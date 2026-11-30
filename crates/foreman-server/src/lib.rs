@@ -1008,6 +1008,15 @@ fn api_routes() -> Router<AppState> {
             "/api/calibration/skew/{id}/macros",
             get(api::calibration::macros_preview).post(api::calibration::macros_apply),
         )
+        .route("/api/calibration/models", get(api::calibration::models))
+        .route(
+            "/api/calibration/models/{id}/stl",
+            post(api::calibration::model_stl),
+        )
+        .route(
+            "/api/calibration/models/{id}/library",
+            post(api::calibration::model_to_library),
+        )
         .route(
             "/api/calibration/shrinkage",
             get(api::calibration::shrink_filaments),

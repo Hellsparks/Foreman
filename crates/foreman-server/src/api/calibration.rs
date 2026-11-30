@@ -16,15 +16,23 @@
 //! - `GET  /api/calibration/shrinkage` — filaments with current values + history
 //! - `POST /api/calibration/shrinkage/preview` — `ShrinkageInput` → result
 //! - `POST /api/calibration/shrinkage/{filament_id}` — `{input, printer_id}` → saved
+//!
+//! Test models (Calistar / Calitower Z):
+//! - `GET  /api/calibration/models` — catalogue and scale bounds
+//! - `POST /api/calibration/models/{id}/stl` — `{percent}` → scaled binary STL
+//! - `POST /api/calibration/models/{id}/library` — `{percent}` → saved in the Library
+//!   folder `Calibration`; from there it is a model like any other.
 
 use axum::{
     extract::{Path, State},
-    http::StatusCode,
+    http::{header, StatusCode},
+    response::{IntoResponse, Response},
     Extension, Json,
 };
 use foreman_core::{
     calibration::{self as cal, CfgFile, PlaneMeasure, ShrinkageInput, ShrinkageResult},
-    domain::SftpEntryKind,
+    calistar::{self, CalCatalogue, ScaledStl},
+    domain::{LibraryEntry, SftpEntryKind},
     driver::PrinterCommand,
     error::AppError,
     remote_fs,
@@ -44,6 +52,9 @@ use crate::{
     state::AppState,
 };
 
+/// Library folder that scaled test models are saved in.
+const MODEL_FOLDER: &str = "Calibration";
+
 fn refused(e: AppError) -> ApiError {
     let printing = matches!(&e, AppError::InvalidInput(m) if m.contains("printing or paused"));
     let mut a = ApiError::from(e);
@@ -52,6 +63,75 @@ fn refused(e: AppError) -> ApiError {
         a.code = Some(svc::CODE_PRINTING);
     }
     a
+}
+
+// ---------------------------------------------------------------------------
+// Test models
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+pub struct ScaleBody {
+    percent: f64,
+}
+
+pub async fn models() -> ApiResult<Json<CalCatalogue>> {
+    Ok(Json(calistar::catalogue()?))
+}
+
+async fn scale(id: String, percent: f64) -> ApiResult<ScaledStl> {
+    let scaled = tokio::task::spawn_blocking(move || calistar::scaled_stl(&id, percent))
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))??;
+    Ok(scaled)
+}
+
+pub async fn model_stl(Path(id): Path<String>, Json(b): Json<ScaleBody>) -> ApiResult<Response> {
+    let s = scale(id, b.percent).await?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "model/stl".to_owned()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{}\"", s.file_name),
+            ),
+        ],
+        s.data,
+    )
+        .into_response())
+}
+
+/// Saving the same model and scale again returns the existing Library entry.
+pub async fn model_to_library(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(b): Json<ScaleBody>,
+) -> ApiResult<(StatusCode, Json<LibraryEntry>)> {
+    let s = scale(id, b.percent).await?;
+    let path = format!("{MODEL_FOLDER}/{}", s.file_name);
+    if let Some(existing) = state.library.find(&path).await? {
+        let on_disk = state.library.file_path(existing.id).await?;
+        if tokio::fs::read(on_disk).await.is_ok_and(|d| d == s.data) {
+            return Ok((StatusCode::OK, Json(existing)));
+        }
+    }
+    let tmp = state
+        .library
+        .tmp_dir()
+        .join(format!(".foreman-calmodel-{}", uuid::Uuid::new_v4()));
+    tokio::fs::write(&tmp, &s.data)
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    match state
+        .library
+        .add_file(MODEL_FOLDER, &s.file_name, &tmp)
+        .await
+    {
+        Ok(entry) => Ok((StatusCode::CREATED, Json(entry))),
+        Err(e) => {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            Err(e.into())
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

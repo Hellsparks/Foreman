@@ -3,6 +3,7 @@
 pub mod auth;
 pub mod bambu_cloud;
 pub mod calibration;
+pub mod calistar;
 pub mod compat;
 pub mod db;
 pub mod domain;

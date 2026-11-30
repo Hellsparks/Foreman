@@ -1,5 +1,9 @@
 /** Calibration (task 5.4, W10): skew per printer, shrinkage per filament. */
-import { request } from "./client";
+import { postBlob, request, saveBlob } from "./client";
+import type { CalAxis } from "./types/CalAxis";
+import type { CalCatalogue } from "./types/CalCatalogue";
+import type { CalModel } from "./types/CalModel";
+import type { LibraryEntry } from "./types/LibraryEntry";
 import type { MacroPatch } from "./types/MacroPatch";
 import type { Plane } from "./types/Plane";
 import type { PlaneMeasure } from "./types/PlaneMeasure";
@@ -15,11 +19,19 @@ import type { SkewPrinter } from "./types/SkewPrinter";
 import type { SkewRecord } from "./types/SkewRecord";
 
 export type {
-  MacroPatch, Plane, PlaneMeasure, PlaneSkew, ShrinkageInput, ShrinkageRecord, ShrinkageResult, ShrinkFilament,
+  CalAxis, CalCatalogue, CalModel, MacroPatch, Plane, PlaneMeasure, PlaneSkew, ShrinkageInput, ShrinkageRecord, ShrinkageResult, ShrinkFilament,
   ShrinkSaved, SkewApplied, SkewPreview, SkewPrinter, SkewRecord,
 };
 
 export const calibrationApi = {
+  models: () => request<CalCatalogue>("GET", "/api/calibration/models"),
+  downloadModel: async (id: string, percent: number) => {
+    const { blob, filename } = await postBlob(`/api/calibration/models/${id}/stl`, { percent });
+    saveBlob(blob, filename ?? `${id}.stl`);
+  },
+  /** Saves the scaled STL in the Library folder `Calibration`. */
+  modelToLibrary: (id: string, percent: number) =>
+    request<LibraryEntry>("POST", `/api/calibration/models/${id}/library`, { percent }),
   skewPrinters: () => request<SkewPrinter[]>("GET", "/api/calibration/skew"),
   skewPreview: (planes: PlaneMeasure[]) => request<SkewPreview>("POST", "/api/calibration/skew/preview", { planes }),
   saveMeasurement: (printerId: number, planes: PlaneMeasure[]) =>

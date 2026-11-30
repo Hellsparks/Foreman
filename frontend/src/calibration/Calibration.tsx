@@ -30,8 +30,9 @@ import {
   shrinkInput,
   skewSummary,
 } from "./calLogic";
+import TestModels from "./TestModels";
 
-type Mode = "skew" | "shr";
+type Mode = "model" | "skew" | "shr";
 const TOPICS = ["printer.status", "printer.connection"];
 
 function errText(e: unknown): string {
@@ -82,6 +83,14 @@ export default function Calibration() {
 
   const allCards: { id: Mode; kicker: string; title: string; desc: string; status: string; tone: string }[] = [
     {
+      id: "model",
+      kicker: "Test print",
+      title: "Test models",
+      desc: "Calistar for XY, Calitower Z for height. Pick a size and scale.",
+      status: "Bundled STL files",
+      tone: "muted",
+    },
+    {
       id: "skew",
       kicker: "Per printer · do first",
       title: "Printer skew",
@@ -121,7 +130,9 @@ export default function Calibration() {
           {error}
         </p>
       )}
-      {mode === "skew" || !filamentRecords ? (
+      {mode === "model" ? (
+        <TestModels toast={addToast} onError={setError} />
+      ) : mode === "skew" || !filamentRecords ? (
         <SkewFlow printers={printers} selected={skewP} onSelect={setSkewP} onChanged={load} toast={addToast} onError={setError} />
       ) : (
         <ShrinkFlow
@@ -306,8 +317,8 @@ function SkewFlow({ printers, selected, onSelect, onChanged, toast, onError }: {
           <section className="tl-sec">
             <h2 className="tl-h2">2 · Print the skew test</h2>
             <p className="tl-small tl-muted">
-              Clear the old correction first so it doesn't hide the error, then print a skew test piece (e.g. the
-              Klipper docs' calibration square; tall piece for XZ/YZ) from the Library yourself.
+              Clear the old correction first so it doesn't hide the error, then print a skew test piece (Calistar from
+              Test models, or the Klipper docs' calibration square; tall piece for XZ/YZ).
             </p>
             <div className="tl-row">
               <code className="tl-code-inline">SET_SKEW CLEAR=1</code>
@@ -651,7 +662,7 @@ function ShrinkFlow({ printers, filaments, onChanged, toast, onError, goSkew }: 
       <section className="tl-sec">
         <h2 className="tl-h2">2 · Print the test piece</h2>
         <p className="tl-small tl-muted">
-          Print a calibration cube or Calistar star in this filament on the printer above, from the Library yourself.
+          Print a calibration cube, or a Calistar / Calitower Z from Test models, in this filament on the printer above.
         </p>
       </section>
 

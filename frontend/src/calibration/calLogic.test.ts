@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { axesFrom, deg, EMPTY_AXES, EMPTY_PLANES, planesFrom, shrinkInput } from "./calLogic";
+import { axesFrom, deg, EMPTY_AXES, EMPTY_PLANES, planesFrom, scaledMm, scalePercent, shrinkInput } from "./calLogic";
 
 describe("calibration helpers", () => {
+  it("clamps the test model scale and scales lengths", () => {
+    expect(scalePercent("", 50, 200)).toBeNull();
+    expect(scalePercent("abc", 50, 200)).toBeNull();
+    expect(scalePercent("87,54", 50, 200)).toBe(87.5);
+    expect(scalePercent("500", 50, 200)).toBe(200);
+    expect(scalePercent("1", 50, 200)).toBe(50);
+    expect(scaledMm(128, 150)).toBe("192");
+    expect(scaledMm(43.002, 50)).toBe("21.5");
+  });
+
   it("needs a complete XY plane", () => {
     expect(planesFrom(EMPTY_PLANES, false)).toBeNull();
     const f = { ...EMPTY_PLANES, XY: ["140.4", "142.8", "99.8"] as [string, string, string] };

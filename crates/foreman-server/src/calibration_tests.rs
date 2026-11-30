@@ -327,3 +327,35 @@ async fn shrinkage_round_trips_through_spoolman_extra_field() {
     .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn test_models_scale_into_the_library_once() {
+    let (_d, app, state, auth) = setup().await;
+    let (s, v) = call(&app, "GET", "/api/calibration/models", &auth, None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["models"].as_array().map(Vec::len), Some(11), "{v}");
+
+    let uri = "/api/calibration/models/calistar_100x2/library";
+    let body = Some(json!({ "percent": 150 }));
+    let (s, first) = call(&app, "POST", uri, &auth, body.clone()).await;
+    assert_eq!(s, StatusCode::CREATED, "{first}");
+    assert_eq!(first["path"], "Calibration/calistar_100x2_150pct.stl");
+    // Same model and scale again: the same entry, no copy.
+    let (s, again) = call(&app, "POST", uri, &auth, body).await;
+    assert_eq!(s, StatusCode::OK, "{again}");
+    assert_eq!(again["id"], first["id"]);
+    let id = first["id"].as_i64().expect("id");
+    let on_disk = state.library.file_path(id).await.expect("path");
+    let want = foreman_core::calistar::scaled_stl("calistar_100x2", 150.0).expect("scale");
+    assert_eq!(std::fs::read(on_disk).expect("read"), want.data);
+
+    let (s, _) = call(
+        &app,
+        "POST",
+        "/api/calibration/models/nope/library",
+        &auth,
+        Some(json!({ "percent": 100 })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}

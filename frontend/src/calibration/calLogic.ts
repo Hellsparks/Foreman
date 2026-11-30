@@ -72,3 +72,15 @@ export function shortDate(iso: string): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 }
+
+/** The typed scale, clamped to the server's bounds (0.1 % steps); null when not a number. */
+export function scalePercent(text: string, min: number, max: number): number | null {
+  const v = Number(text.trim().replace(",", "."));
+  if (text.trim() === "" || !Number.isFinite(v)) return null;
+  return Math.round(Math.min(max, Math.max(min, v)) * 10) / 10;
+}
+
+/** A length at 100 % → at `percent`, for display. */
+export function scaledMm(mm: number, percent: number): string {
+  return String(Math.round(mm * percent) / 100);
+}
