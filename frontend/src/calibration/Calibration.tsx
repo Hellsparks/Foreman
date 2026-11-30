@@ -30,7 +30,7 @@ import {
   shrinkInput,
   skewSummary,
 } from "./calLogic";
-import CalistarPrint from "./CalistarPrint";
+import CalistarPage from "./CalistarPage";
 
 type Mode = "model" | "skew" | "shr";
 const TOPICS = ["printer.status", "printer.connection"];
@@ -40,7 +40,7 @@ function errText(e: unknown): string {
 }
 
 export default function Calibration() {
-  const [mode, setMode] = useState<Mode>("skew");
+  const [mode, setMode] = useState<Mode>("model");
   const [printers, setPrinters] = useState<SkewPrinter[]>([]);
   const [filaments, setFilaments] = useState<ShrinkFilament[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -84,10 +84,10 @@ export default function Calibration() {
   const allCards: { id: Mode; kicker: string; title: string; desc: string; status: string; tone: string }[] = [
     {
       id: "model",
-      kicker: "XY test print",
+      kicker: "XY · one star, both results",
       title: "Calistar",
-      desc: "Pick a star size and a printer, then print it. Measuring comes next.",
-      status: "9 bundled sizes",
+      desc: "Measure a Calistar: skew → printer, shrinkage → filament.",
+      status: "9 star sizes · measure any time",
       tone: "muted",
     },
     {
@@ -131,7 +131,13 @@ export default function Calibration() {
         </p>
       )}
       {mode === "model" ? (
-        <CalistarPrint printers={printers} toast={addToast} onError={setError} />
+        <CalistarPage
+          printers={printers}
+          filaments={filaments ?? []}
+          onChanged={load}
+          toast={addToast}
+          onError={setError}
+        />
       ) : mode === "skew" || !filamentRecords ? (
         <SkewFlow printers={printers} selected={skewP} onSelect={setSkewP} onChanged={load} toast={addToast} onError={setError} />
       ) : (
