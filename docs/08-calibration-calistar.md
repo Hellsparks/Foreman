@@ -40,6 +40,8 @@ Bundle the STL set from paweller/calistar. Record the repo URL + commit, include
 LICENSE, and credit the author in Foreman's third-party notices.
 
 ## Build order
+Status 2026-11-30: 1–3 built on branch `calistar-models` (applies reuse the session 32 endpoints).
+
 1. Model catalogue (backend) — bundle the discrete sizes, list them, send selected to the
    print path. No scaling, no Z.
 2. The page + live math (frontend) — ported TS math, the single page above.
