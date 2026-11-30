@@ -1,7 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from "react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, type ServerInfo } from "../api/client";
-import { IS_TAURI, WindowControls } from "../shell/TopBar";
+import { IS_TAURI, WindowControls, onTitleBarMouseDown } from "../shell/TopBar";
 
 const MIN_PASSWORD = 10;
 const CODE_RE = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/;
@@ -12,24 +11,10 @@ function errText(e: unknown): string {
 
 /** Window frame + centred column shared by every pre-sign-in view. */
 export function AuthShell({ label, crumb, children }: { label: string; crumb: string; children?: ReactNode }) {
-  const win = IS_TAURI ? getCurrentWindow() : null;
   return (
     <div className="auth">
-      <div className="auth__frame" onDragStart={(e) => e.preventDefault()}>
-        <div
-          className="auth__brand"
-          data-tauri-drag-region
-          onMouseDown={
-            win
-              ? (e) => {
-                  if (e.button !== 0 || e.detail === 2) return;
-                  e.preventDefault();
-                  void win.startDragging();
-                }
-              : undefined
-          }
-          onDoubleClick={win ? () => void win.toggleMaximize() : undefined}
-        >
+      <div className="auth__frame" onDragStart={(e) => e.preventDefault()} onMouseDown={onTitleBarMouseDown}>
+        <div className="auth__brand">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true" style={{ color: "var(--fw-accent)" }}>
             <rect x="3" y="3" width="18" height="18" />
             <path d="M3 9h18M9 9v12" />
