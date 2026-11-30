@@ -179,24 +179,30 @@
   position: sticky; top: 0; z-index: 1; display: flex; flex-direction: column; gap: var(--fw-space-3);
   background: var(--fw-raised); padding-bottom: var(--fw-space-2);
 }
-.cs-star { position: relative; width: min(100%, 52dvh, 560px); margin: 0 auto; aspect-ratio: 1; }
+.cs-star { position: relative; width: min(100%, 52dvh, 560px); margin: 0 auto; aspect-ratio: 1; container-type: inline-size; }
 [data-view="list"] .cs-star { width: 100%; }
-.cs-star__img { display: block; width: 100%; height: 100%; border: var(--fw-border-width) solid var(--fw-border); box-sizing: border-box; }
+.cs-star__img { display: block; width: 100%; height: 100%; }
 /* The worksheet's diagrams are drawn dark-on-transparent. */
 [data-fw-mode="dark"] .cs-star__img { filter: invert(1) hue-rotate(180deg); }
 .cs-hint { margin: 0; max-width: 70ch; }
 .cs-offword { color: var(--fw-danger); font-weight: bold; }
 
-/* Targets sit on the diagram's own labels. */
+.cs-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--fw-space-1) var(--fw-space-4); margin: 0; padding: 0; list-style: none; }
+.cs-legend li { display: flex; align-items: center; gap: var(--fw-space-2); }
+.cs-key { width: 20px; border-top: 3px solid var(--fw-info); }
+.cs-key--inner { border-top-color: var(--fw-danger); }
+
+/* Chips are the only labels on the drawing; they scale with it (calistarGeometry.ts). */
 .cs-pt {
-  position: absolute; transform: translate(-50%, -50%); display: inline-flex; align-items: center; gap: 2px;
-  min-width: 30px; min-height: 22px; padding: 0 4px; box-sizing: border-box; justify-content: center;
-  font: bold 11px/1 var(--fw-mono); cursor: pointer; border-radius: var(--fw-radius-control);
+  position: absolute; transform: translate(-50%, -50%); display: inline-flex; align-items: center; justify-content: center; gap: 1px;
+  width: calc(var(--cs-chip-w) * 100cqw); height: calc(var(--cs-chip-h) * 100cqw); padding: 0; box-sizing: border-box;
+  font-family: var(--fw-mono); font-weight: bold; font-size: calc(10 / 520 * 100cqw); line-height: 1; white-space: nowrap;
+  cursor: pointer; border-radius: var(--fw-radius-control);
   background: var(--fw-raised); color: var(--fw-text); border: var(--fw-border-width) solid var(--fw-muted);
   transition: background var(--fw-duration-fast, 120ms), box-shadow var(--fw-duration-fast, 120ms);
 }
 .cs-pt[data-inner] { border-style: dashed; }
-.cs-pt__g { font-size: 10px; color: var(--fw-muted); }
+.cs-pt__g { font-size: .8em; color: var(--fw-muted); }
 .cs-pt[data-state="done"] { border-color: var(--fw-success); background: var(--fw-success-bg); }
 .cs-pt[data-state="done"] .cs-pt__g { color: var(--fw-success); }
 .cs-pt[data-state="off"] {
@@ -208,13 +214,6 @@
 .cs-pt[aria-current="true"] { background: var(--fw-accent-hover); color: var(--fw-on-accent); border-color: var(--fw-accent-hover); z-index: 3; }
 .cs-pt[aria-current="true"] .cs-pt__g { color: var(--fw-on-accent); }
 .cs-pt[aria-current="true"][data-state="off"] { box-shadow: 0 0 0 3px var(--fw-danger), 0 0 10px 2px var(--fw-danger); }
-/* The other end of the active / hovered span. */
-.cs-end {
-  position: absolute; width: 14px; height: 14px; transform: translate(-50%, -50%); border-radius: 50%;
-  border: 2px solid var(--fw-accent-hover); pointer-events: none; box-sizing: border-box;
-}
-.cs-end[data-state="off"] { border-color: var(--fw-danger); }
-
 /* The fixed slot under the diagram, and list rows. */
 .cs-slot {
   display: flex; flex-direction: column; gap: var(--fw-space-2); padding: var(--fw-space-3);
@@ -255,9 +254,8 @@
   [data-view="list"] .cs-mbody { grid-template-columns: minmax(0, 1fr); }
   .cs-stage { padding-top: var(--fw-space-1); border-bottom: var(--fw-border-width) solid var(--fw-border); }
   .cs-star, [data-view="list"] .cs-star { width: min(180px, 100%); }
-  .cs-pt { min-width: 10px; min-height: 10px; width: 10px; height: 10px; padding: 0; border-radius: 50%; }
-  .cs-pt[aria-current="true"] { width: 14px; height: 14px; }
-  .cs-end { width: 10px; height: 10px; }
+  .cs-pt { width: 8px; height: 8px; border-radius: 50%; }
+  .cs-pt[aria-current="true"] { width: 12px; height: 12px; }
   .cs-rrow, .cs-list .cs-rrow { grid-template-columns: 52px repeat(3, minmax(0, 1fr)); }
   .cs-rrow .cs-diff { grid-column: 2 / -1; }
   .cs-list .cs-rrow > .tl-muted { display: none; }

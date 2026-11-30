@@ -5,10 +5,12 @@
  * ○ empty, ✓ measured, red = over 3 % off the nominal. "Next unmeasured" walks the gaps.
  * A plain list view is the keyboard/overview fallback; on a phone the diagram is a small
  * sticky overview and the slot steps through the distances.
+ * The chips are the only labels on the drawing: the SVG's own text and arrows are
+ * stripped at render (calistarSvg.ts) and the legend is drawn in markup.
  *
  * UI only — readings go back through `onCell`; the maths stays in calistarMath.ts.
  */
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { usePhone } from "../hooks/useMediaQuery";
 import { ROW_KINDS, rowCount, type Readings, type RowKind } from "./calistarMath";
 import {
@@ -25,6 +27,8 @@ import {
   ptLabel,
   ptName,
 } from "./calistarPoints";
+import { CHIP_PX, REF_WIDTH, VIEWBOX } from "./calistarGeometry";
+import { svgDataUrl, wallsOnly } from "./calistarSvg";
 
 const GLYPH = { empty: "○", done: "✓", off: "!" } as const;
 
@@ -46,6 +50,23 @@ function stateText(info: PtInfo): string {
 
 const inputId = (p: Pt, j: number) => `cs-in-${ptKey(p)}-${j}`;
 
+/** The m-point diagram with only its wall geometry, as an image URL; null while loading. */
+function useWalls(m: number): string | null {
+  const [url, setUrl] = useState<{ m: number; src: string } | null>(null);
+  useEffect(() => {
+    let live = true;
+    fetch(`/calistar/meas_pts_${m}.svg`)
+      .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`${r.status}`))))
+      .then((t) => live && setUrl({ m, src: svgDataUrl(wallsOnly(t)) }))
+      // Without the drawing the chips and inputs still work.
+      .catch(() => live && setUrl(null));
+    return () => {
+      live = false;
+    };
+  }, [m]);
+  return url?.m === m ? url.src : null;
+}
+
 export default function StarMeasure({
   m,
   width,
@@ -66,7 +87,7 @@ export default function StarMeasure({
   const phone = usePhone();
   const [view, setView] = useState<"diagram" | "list">("diagram");
   const [active, setActive] = useState<Pt>({ kind: "xo", i: 0 });
-  const [hover, setHover] = useState<Pt | null>(null);
+  const walls = useWalls(m);
   const pendingFocus = useRef<string | null>(null);
   // Bumped on every focus request so the effect runs even when `active` didn't change.
   const [focusTick, setFocusTick] = useState(0);
@@ -198,52 +219,58 @@ export default function StarMeasure({
     </div>
   );
 
+  const vb = VIEWBOX[m] ?? [1, 1];
+  const starStyle = {
+    aspectRatio: `${vb[0]} / ${vb[1]}`,
+    "--cs-chip-w": CHIP_PX.w / REF_WIDTH,
+    "--cs-chip-h": CHIP_PX.h / REF_WIDTH,
+  } as CSSProperties;
+
   const diagram = (
-    <div className="cs-star" data-small={phone || undefined}>
-      <img className="cs-star__img" src={`/calistar/meas_pts_${m}.svg`} alt="" />
+    <div className="cs-star" data-small={phone || undefined} style={starStyle}>
+      {walls && <img className="cs-star__img" src={walls} alt="" />}
       {pts.map((p) => {
         const pos = posOf(m, p);
         if (!pos) return null;
         const inf = info(p);
-        const lit = isActive(p) || (hover != null && hover.kind === p.kind && hover.i === p.i);
         return (
-          <span key={ptKey(p)}>
-            {lit && (
-              <span
-                className="cs-end"
-                data-state={inf.state}
-                style={{ left: `${pos.ox}%`, top: `${pos.oy}%` }}
-                aria-hidden="true"
-              />
+          <button
+            key={ptKey(p)}
+            type="button"
+            className="cs-pt"
+            data-state={inf.state}
+            data-inner={p.kind.endsWith("i") || undefined}
+            aria-current={isActive(p) || undefined}
+            aria-label={`${ptLabel(p)}, nominal ${inf.nominal.toFixed(1)} mm, ${stateText(inf)}`}
+            title={`${ptLabel(p)} · ${inf.nominal.toFixed(1)} mm — click to enter readings`}
+            style={{ left: `${pos.x}%`, top: `${pos.y}%` }}
+            tabIndex={phone ? -1 : 0}
+            onFocus={() => setActive(p)}
+            onClick={() => go(p)}
+          >
+            {phone ? null : (
+              <>
+                <span>{ptName(p)}</span>
+                <span className="cs-pt__g" aria-hidden="true">
+                  {GLYPH[inf.state]}
+                </span>
+              </>
             )}
-            <button
-              type="button"
-              className="cs-pt"
-              data-state={inf.state}
-              data-inner={p.kind.endsWith("i") || undefined}
-              aria-current={isActive(p) || undefined}
-              aria-label={`${ptLabel(p)}, nominal ${inf.nominal.toFixed(1)} mm, ${stateText(inf)}`}
-              title={`${ptLabel(p)} · ${inf.nominal.toFixed(1)} mm — click to enter readings`}
-              style={{ left: `${pos.x}%`, top: `${pos.y}%` }}
-              tabIndex={phone ? -1 : 0}
-              onFocus={() => setActive(p)}
-              onMouseEnter={() => setHover(p)}
-              onMouseLeave={() => setHover(null)}
-              onClick={() => go(p)}
-            >
-              {phone ? null : (
-                <>
-                  <span>{ptName(p)}</span>
-                  <span className="cs-pt__g" aria-hidden="true">
-                    {GLYPH[inf.state]}
-                  </span>
-                </>
-              )}
-            </button>
-          </span>
+          </button>
         );
       })}
     </div>
+  );
+
+  const legend = (
+    <ul className="cs-legend tl-small tl-muted" aria-label="Diagram legend">
+      <li>
+        <span className="cs-key cs-key--outer" aria-hidden="true" /> Outer (solid chip)
+      </li>
+      <li>
+        <span className="cs-key cs-key--inner" aria-hidden="true" /> Inner (dashed chip)
+      </li>
+    </ul>
   );
 
   const list = (
@@ -296,6 +323,7 @@ export default function StarMeasure({
       <div className="cs-mbody">
         <div className="cs-stage">
           {diagram}
+          {legend}
           {!phone && (
             <p className="tl-small tl-muted cs-hint">
               {showList
