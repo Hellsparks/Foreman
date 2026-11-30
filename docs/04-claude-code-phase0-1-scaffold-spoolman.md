@@ -236,8 +236,8 @@ After that, `cargo` and `rustc` resolve to the working toolchain.
 
 **Cloud `pushall` (branch `cloud-pushall`, owner instruction 2026-11-19).** Supersedes the "must not publish" note above: the cloud transport may publish exactly one message, `pushall`, to `device/<serial>/request`. It goes out once when a printer's cloud path comes up and at most once per 5 minutes per printer after that (floor held in `CloudHub`, so path flaps cannot reset it). It is the only publish in `bambu_cloud.rs` (`pushall::send` takes only a serial); a unit test counts the publish calls. The control ban stands: no dispatch, upload or camera over cloud.
 
-### Session — 2026-11-30 (calibration test models: Calistar + scaling)
+### Session — 2026-11-30 (Calistar model catalogue, docs/08 item 1)
 
-- **"Send the scaled STL to a printer" is not possible as briefed:** the existing print path refuses STL ("slice first", `transfers.rs`; `/api/send` needs sliced-file metadata). No new print plumbing was added. The scaled STL is saved to the Library (`Calibration/`) or downloaded; the owner slices it and sends the sliced file like any other print.
-- **Calistar bounding box is not its nominal width:** every Calistar is 8 mm wider than `{width}` (e.g. `calistar_120x3` = 128 × 128 × 4 mm). Scaling is uniform, so nominal distances and bounding box both scale by the percentage.
-- **Calitower Z STLs are exported lying down** (height along +Y, 43 × 144 × 37.2 mm). Foreman turns them +90° about X so they stand with Z = 144 mm. Vendored files are unmodified (`crates/foreman-core/assets/calistar/`, upstream commit in `NOTICE.md`).
+- **"Send the selected star through the existing print path" can't send the STL itself:** Foreman doesn't slice (docs/08), and an STL is not printable. Before this session `/api/send` did not refuse STL (compat passed it, so print_now would have uploaded the STL and started it); it now refuses STL with 422 "slice it first", same rule as transfers. "Print this star" sends a *sliced* copy of the chosen star (Library `Calibration/` or `Slicer inbox/`, name starting with `calistar_{w}x{p}`) through the normal `/api/send` print_now, after the normal compat check. With none, the page offers "Put the STL in the Library" and says to slice it for that printer.
+- **Calistar footprint is nominal width + 8 mm** (e.g. `calistar_120x3` = 128 × 128 × 4 mm).
+- Upstream's Calitower Z files are not bundled (docs/08: no Z). Vendored files are unmodified (`crates/foreman-core/assets/calistar/`, commit in `NOTICE.md`, credit in `THIRD_PARTY_NOTICES.md`).
