@@ -226,6 +226,12 @@ set -x __NV_DISABLE_EXPLICIT_SYNC 1
 cargo tauri-dev
 ```
 
+## Credits
+
+Calibration test models (Tools → Calibration): [Calistar and Calitower Z](https://github.com/paweller/calistar)
+by paweller, with history by dirtdigger (Fleur de Cali), GPL-3.0. Provenance and
+licence: [`crates/foreman-core/assets/calistar/NOTICE.md`](crates/foreman-core/assets/calistar/NOTICE.md).
+
 ## Prerequisites
 
 | Tool | Install |
