@@ -235,3 +235,9 @@ After that, `cargo` and `rustc` resolve to the working toolchain.
 **Migration numbering.** #33 (`0018_job_open_unique`) and #34 (`0018_bambu_account`) both used 0018; on this branch the account table is 0019 and the token-rejected column is 0020. Migrations run every statement idempotently on each start, so a database that already ran #34 is unaffected.
 
 **Cloud `pushall` (branch `cloud-pushall`, owner instruction 2026-11-19).** Supersedes the "must not publish" note above: the cloud transport may publish exactly one message, `pushall`, to `device/<serial>/request`. It goes out once when a printer's cloud path comes up and at most once per 5 minutes per printer after that (floor held in `CloudHub`, so path flaps cannot reset it). It is the only publish in `bambu_cloud.rs` (`pushall::send` takes only a serial); a unit test counts the publish calls. The control ban stands: no dispatch, upload or camera over cloud.
+
+### Session — 2026-11-30 (calibration test models: Calistar + scaling)
+
+- **"Send the scaled STL to a printer" is not possible as briefed:** the existing print path refuses STL ("slice first", `transfers.rs`; `/api/send` needs sliced-file metadata). No new print plumbing was added. The scaled STL is saved to the Library (`Calibration/`) or downloaded; the owner slices it and sends the sliced file like any other print.
+- **Calistar bounding box is not its nominal width:** every Calistar is 8 mm wider than `{width}` (e.g. `calistar_120x3` = 128 × 128 × 4 mm). Scaling is uniform, so nominal distances and bounding box both scale by the percentage.
+- **Calitower Z STLs are exported lying down** (height along +Y, 43 × 144 × 37.2 mm). Foreman turns them +90° about X so they stand with Z = 144 mm. Vendored files are unmodified (`crates/foreman-core/assets/calistar/`, upstream commit in `NOTICE.md`).

@@ -82,7 +82,12 @@ Tabs: **Live** (webcam large, temps with presets, progress, pause/resume/cancel,
 
 ### Batch 7 — Service, Tools, Settings, Setup
 - **Service**: due/overdue across fleet (task, printer, hours/grams/jobs vs interval), task Inspector (history with notes/photos, Mark done + note, Snooze 10 h, interval editor hours/grams/jobs).
-- **Tools**: Calibration (pick filament + printer → print test via Send panel → enter measurements → result → Apply to filament); Swatches (2 lines of text, live 3D preview, download STL); **Import** page (upload → map fields → preview diff → apply → batch Undo); **Export** (OrcaSlicer, HueForge, CSV, JSON).
+- **Tools**: Calibration (three cards: Test models, Printer skew, Filament shrinkage — see below); Swatches (2 lines of text, live 3D preview, download STL); **Import** page (upload → map fields → preview diff → apply → batch Undo); **Export** (OrcaSlicer, HueForge, CSV, JSON).
+- **Tools → Calibration → Test models** (size picker + scaling):
+  1. **Model**: axis type select (*XY skew · Calistar* / *Z axis · Calitower Z*), then a size select listing every bundled preset of that axis (Calistar: width × measure points, 80–180 mm; Calitower Z: 120 mm × 3 points, stiff or flex). Defaults: Calistar 120×3, Calitower Z stiff.
+  2. **Scale**: percent input, 50–200 in 0.1 steps, default 100; values outside are limited and the page says so. Uniform scale (thickness too), so show a short hint to prefer a bundled size at 100 %. Two tiles: **nominal width / height** (preset × scale, what calipers should read) and **space needed X × Y × Z** (bounding box × scale; a Calistar is 8 mm wider than its nominal width).
+  3. **Slice and print**: **Save to Library** (primary; folder `Calibration`, file `<model>_<percent>pct.stl`, saving the same one twice reuses it) and **Download STL**. No printer picker and no Send button here: STL can't be sent to a printer, so it is sliced first and the sliced file goes through Send like any print. Credit line for the model author.
+  Skew and shrinkage steps point here for their test print. Shrinkage still starts by picking filament + printer → enter measurements → result → Apply to filament. Worksheet maths for these models and firmware apply from them: not specified yet.
 - **Settings**: single-column groups with explicit Save (General, Server & API keys, Backup, Notifications, Appearance with 4×2 theme picker, Printers list, Data).
 - **Setup** pages: Mode (this machine is the server / connect to server) → Data (fresh / existing Spoolman DB; no Marathon import, D10 dropped) → Printers (discovered list + manual using Config sections) → Features & theme → Fleet with "getting started" attention items.
 - **Add printer** page with discovery list.
