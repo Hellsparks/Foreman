@@ -28,3 +28,5 @@ export { relTime } from "./relTime";
 export { default as PhoneSheet } from "./PhoneSheet";
 export { default as Popover, Menu, OverlayPortal, overlayRoot, place } from "./Popover";
 export type { MenuItem } from "./Popover";
+export { default as FilamentPicker, FilamentSwatch } from "./FilamentPicker";
+export type { FilamentOption } from "./FilamentPicker";
