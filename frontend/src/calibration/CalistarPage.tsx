@@ -94,6 +94,7 @@ export default function CalistarPage({ printers, filaments, onChanged, toast, on
           colours: row?.colours ?? f.colours,
           colour_kind: row?.colour_kind ?? null,
           grams_left: row ? row.grams_left : null,
+          spool_count: row ? row.spool_count : null,
         };
       }),
     [filaments, filRows],

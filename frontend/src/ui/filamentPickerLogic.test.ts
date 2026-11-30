@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { matchesFilament, swatchBackground } from "./filamentPickerLogic";
+import { gramsText, matchesFilament, swatchBackground } from "./filamentPickerLogic";
 
 const f = { id: 1, name: "Dark Grey", vendor: "Prusament", material: "PETG", colours: ["333333"] };
 
@@ -21,5 +21,14 @@ describe("filament picker", () => {
     );
     expect(swatchBackground(["ff0000", "0000ff"], "longitudinal")).toBe("linear-gradient(90deg, #ff0000, #0000ff)");
     expect(swatchBackground(["ff0000", "0000ff"])).toContain("50.00%");
+  });
+
+  it("says no spool instead of 0 g", () => {
+    expect(gramsText(0, 0)).toBe("no spool");
+    expect(gramsText(null, 0)).toBe("no spool");
+    expect(gramsText(0, 1)).toBe("0 g");
+    expect(gramsText(-0.2, 2)).toBe("0 g");
+    expect(gramsText(null, null)).toBeNull();
+    expect(gramsText(750)).toBe("750 g");
   });
 });

@@ -4,7 +4,7 @@
  *
  * - Closed: a real button showing swatch box + name + material (e.g. "■ Dark Grey · PETG").
  * - Open: a search field (role="combobox", aria-activedescendant) over a listbox of
- *   swatch · name · material · grams left. Filters by name / material / vendor.
+ *   swatch · name · material · grams left (or "no spool"). Filters by name / material / vendor.
  * - Keys: on the button ↓/↑/Enter/Space or typing opens; in the list ↑/↓/Home/End move,
  *   Enter picks, Escape closes (focus back on the button), Tab closes and moves on.
  * - Colour is never the only signal: every swatch sits next to the name.
@@ -14,7 +14,7 @@
  */
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import Popover from "./Popover";
-import { gramsText, matchesFilament, swatchBackground, type FilamentOption } from "./filamentPickerLogic";
+import { gramsText, matchesFilament, NO_SPOOL, swatchBackground, type FilamentOption } from "./filamentPickerLogic";
 
 export type { FilamentOption } from "./filamentPickerLogic";
 export { matchesFilament } from "./filamentPickerLogic";
@@ -193,7 +193,7 @@ export default function FilamentPicker({ options, value, onChange, labelledBy, l
         </div>
         <ul ref={list} id={listId} role="listbox" aria-label="Filaments" className="fp-list">
           {shown.map((o) => {
-            const g = gramsText(o.grams_left);
+            const g = gramsText(o.grams_left, o.spool_count);
             return (
               <li
                 key={o.id}
@@ -212,7 +212,7 @@ export default function FilamentPicker({ options, value, onChange, labelledBy, l
                   {o.vendor && <span className="fp-vendor">{o.vendor}</span>}
                 </span>
                 <span className="fp-tag">{o.material ?? "—"}</span>
-                <span className="fp-grams">{g ?? ""}</span>
+                <span className={`fp-grams${g === NO_SPOOL ? " fp-grams--none" : ""}`}>{g ?? ""}</span>
                 <span className="fp-tick" aria-hidden="true">
                   {o.id === value ? "✓" : ""}
                 </span>

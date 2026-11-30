@@ -187,6 +187,14 @@
 .cs-hint { margin: 0; max-width: 70ch; }
 .cs-offword { color: var(--fw-danger); font-weight: bold; }
 
+/* Dimension lines for the active location, over the walls and under the chips. */
+.cs-dims { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.cs-dim { color: var(--fw-info); opacity: .75; }
+.cs-dim[data-side="inner"] { color: var(--fw-danger); }
+.cs-dim[data-focus] { opacity: 1; }
+.cs-dim line { stroke: currentColor; }
+.cs-dim rect { fill: var(--fw-raised); }
+.cs-dim text { fill: currentColor; font-family: var(--fw-mono); font-weight: bold; }
 .cs-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--fw-space-1) var(--fw-space-4); margin: 0; padding: 0; list-style: none; }
 .cs-legend li { display: flex; align-items: center; gap: var(--fw-space-2); }
 .cs-key { width: 20px; border-top: 3px solid var(--fw-info); }
@@ -197,7 +205,7 @@
   position: absolute; transform: translate(-50%, -50%); display: inline-flex; align-items: center; justify-content: center; gap: 1px;
   width: calc(var(--cs-chip-w) * 100cqw); height: calc(var(--cs-chip-h) * 100cqw); padding: 0; box-sizing: border-box;
   font-family: var(--fw-mono); font-weight: bold; font-size: calc(10 / 520 * 100cqw); line-height: 1; white-space: nowrap;
-  cursor: pointer; border-radius: var(--fw-radius-control);
+  cursor: pointer; border-radius: var(--fw-radius-control); z-index: 1;
   background: var(--fw-raised); color: var(--fw-text); border: var(--fw-border-width) solid var(--fw-muted);
   transition: background var(--fw-duration-fast, 120ms), box-shadow var(--fw-duration-fast, 120ms);
 }

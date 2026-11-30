@@ -29,6 +29,7 @@ import {
 } from "./calistarPoints";
 import { CHIP_PX, REF_WIDTH, VIEWBOX } from "./calistarGeometry";
 import { svgDataUrl, wallsOnly } from "./calistarSvg";
+import { dimensionLines } from "./calistarDims";
 
 const GLYPH = { empty: "○", done: "✓", off: "!" } as const;
 
@@ -49,6 +50,33 @@ function stateText(info: PtInfo): string {
 }
 
 const inputId = (p: Pt, j: number) => `cs-in-${ptKey(p)}-${j}`;
+
+/**
+ * Where to measure, for the active location only: a line between the two faces the caliper
+ * touches (outer pair blue, inner pair red), jaw ticks at each face, nominal on the line.
+ */
+function DimensionOverlay({ m, width, pts, active }: { m: number; width: number; pts: Pt[]; active: Pt }) {
+  const vb = VIEWBOX[m];
+  if (!vb) return null;
+  // Drawing units per CSS px at the design width.
+  const px = vb[0] / REF_WIDTH;
+  return (
+    <svg className="cs-dims" viewBox={`0 0 ${vb[0]} ${vb[1]}`} aria-hidden="true" focusable="false">
+      {dimensionLines(m, width, pts, active).map((d) => (
+        <g key={d.key} className="cs-dim" data-side={d.side} data-focus={d.focus || undefined}>
+          {[d.line, ...d.ticks].map((l, j) => (
+            <line key={j} x1={l[0]} y1={l[1]} x2={l[2]} y2={l[3]} strokeWidth={(d.focus ? 2.5 : 1.25) * px} />
+          ))}
+          {/* A plate under the nominal so the line doesn't strike through it. */}
+          <rect x={d.label[0] - (d.text.length * 3.5 + 3) * px} y={d.label[1] - 8 * px} width={(d.text.length * 7 + 6) * px} height={16 * px} />
+          <text x={d.label[0]} y={d.label[1]} fontSize={11 * px} textAnchor="middle" dominantBaseline="central">
+            {d.text}
+          </text>
+        </g>
+      ))}
+    </svg>
+  );
+}
 
 /** The m-point diagram with only its wall geometry, as an image URL; null while loading. */
 function useWalls(m: number): string | null {
@@ -229,6 +257,7 @@ export default function StarMeasure({
   const diagram = (
     <div className="cs-star" data-small={phone || undefined} style={starStyle}>
       {walls && <img className="cs-star__img" src={walls} alt="" />}
+      <DimensionOverlay m={m} width={width} pts={slotPts} active={active} />
       {pts.map((p) => {
         const pos = posOf(m, p);
         if (!pos) return null;

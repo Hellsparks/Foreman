@@ -14,6 +14,8 @@ export interface FilamentOption {
   /** How several colours are laid out; absent → segments. */
   colour_kind?: ColourKind | null;
   grams_left?: number | null;
+  /** Non-archived spools of it; 0 → "no spool" instead of a weight. */
+  spool_count?: number | null;
 }
 
 /** Every whitespace-separated word must appear in the name, material or vendor. */
@@ -35,8 +37,11 @@ export function swatchBackground(colours: string[], kind?: ColourKind | null): s
   return `linear-gradient(90deg, ${stops})`;
 }
 
-/** "1,240 g" (grams left); null when unknown. Never "-0 g". */
-export function gramsText(g: number | null | undefined): string | null {
+export const NO_SPOOL = "no spool";
+
+/** "1,240 g" (grams left), "no spool" when there is none, null when unknown. Never "-0 g". */
+export function gramsText(g: number | null | undefined, spools?: number | null): string | null {
+  if (spools === 0) return NO_SPOOL;
   if (g == null || !Number.isFinite(g)) return null;
   return `${Math.max(0, Math.round(g)).toLocaleString()} g`;
 }
