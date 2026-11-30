@@ -156,6 +156,9 @@
   max-height: calc(100dvh - var(--shell-bar-h, 64px) - var(--fw-space-8)); overflow-y: auto; overscroll-behavior: contain;
 }
 .cs-tiles { grid-template-columns: 1fr; }
+.cs-slice { display: flex; flex-direction: column; gap: var(--fw-space-1); min-width: 0; }
+.cs-slice__sel { width: 100%; min-width: 0; }
+.cs-confirm { display: flex; flex-direction: column; gap: var(--fw-space-2); }
 .cs-applies { gap: var(--fw-space-5); }
 .cs-applies .tl-h2 { font-size: 16px; }
 

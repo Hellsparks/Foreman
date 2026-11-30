@@ -17,6 +17,10 @@
 //! - `POST /api/calibration/shrinkage/preview` — `ShrinkageInput` → result
 //! - `POST /api/calibration/shrinkage/{filament_id}` — `{input, printer_id}` → saved
 //!
+//! Flow (per filament):
+//! - `POST /api/calibration/flow/{filament_id}` — `{flow_ratio}` → written to
+//!   `orcaslicer_config` (the estimate itself is computed in the page)
+//!
 //! Calistar test models (docs/08, build-order item 1):
 //! - `GET  /api/calibration/models` — the bundled star sizes
 //! - `POST /api/calibration/models/{id}/library` — put the STL in the Library folder
@@ -24,6 +28,8 @@
 //! - `GET  /api/calibration/models/{id}/sliced` — sliced copies of that star in the
 //!   Library (`Calibration`, `Slicer inbox`), newest first. The page sends one through
 //!   the normal `/api/send`; an STL itself is never sent to a printer.
+//! - `GET  /api/calibration/models/{id}/slice-settings` — outer wall line width and flow
+//!   ratio embedded in each of those sliced copies, same order
 
 use axum::{
     extract::{Path, State},
@@ -36,6 +42,7 @@ use foreman_core::{
     domain::{LibraryEntry, SftpEntryKind},
     driver::PrinterCommand,
     error::AppError,
+    library::parse,
     remote_fs,
     repo::{self, calibration::SkewRecord},
 };
@@ -47,8 +54,8 @@ use super::ssh::{audit, firmware_restart_allowed, open_fs, ApiError, ApiResult};
 use crate::{
     auth::AuthCtx,
     calibration::{
-        self as svc, SaveShrinkage, ShrinkFilament, ShrinkSaved, SkewApplied, SkewPreview,
-        SkewPrinter,
+        self as svc, FlowSaved, SaveFlow, SaveShrinkage, ShrinkFilament, ShrinkSaved, SkewApplied,
+        SkewPreview, SkewPrinter,
     },
     state::AppState,
 };
@@ -121,6 +128,44 @@ pub async fn model_sliced(
         }
     }
     out.sort_by(|a, b| b.added_at.cmp(&a.added_at));
+    Ok(Json(out))
+}
+
+/// What a sliced copy of a star was printed with.
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct StarSlice {
+    #[ts(type = "number")]
+    pub file_id: i64,
+    pub path: String,
+    /// Outer wall line width, mm; `null` when the file doesn't say.
+    pub outer_wall_line_width: Option<f64>,
+    pub flow_ratio: Option<f64>,
+}
+
+pub async fn model_slice_settings(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Vec<StarSlice>>> {
+    let Json(files) = model_sliced(State(state.clone()), Path(id)).await?;
+    let mut out = Vec::new();
+    for e in files {
+        let path = state.library.file_path(e.id).await?;
+        let read = tokio::task::spawn_blocking(move || parse::slice_settings(&path))
+            .await
+            .map_err(|e| AppError::Internal(e.to_string()))?;
+        // An unreadable file simply has no settings to offer.
+        let s = read.unwrap_or_else(|error| {
+            tracing::warn!(id = e.id, %error, "calibration: could not read slice settings");
+            parse::SliceSettings::default()
+        });
+        out.push(StarSlice {
+            file_id: e.id,
+            path: e.path,
+            outer_wall_line_width: s.outer_wall_line_width,
+            flow_ratio: s.flow_ratio,
+        });
+    }
     Ok(Json(out))
 }
 
@@ -460,6 +505,15 @@ pub async fn shrink_save(
     Ok(Json(
         svc::save_shrinkage(&s.foreman_db.pool, sm(&s)?, id, &b, &ctx.username).await?,
     ))
+}
+
+pub async fn flow_save(
+    State(s): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
+    Path(id): Path<i64>,
+    Json(b): Json<SaveFlow>,
+) -> ApiResult<Json<FlowSaved>> {
+    Ok(Json(svc::save_flow(sm(&s)?, id, &b, &ctx.username).await?))
 }
 
 #[cfg(test)]

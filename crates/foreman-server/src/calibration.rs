@@ -271,6 +271,8 @@ pub struct ShrinkFilament {
     pub colours: Vec<String>,
     pub shrinkage_xy: Option<f64>,
     pub shrinkage_z: Option<f64>,
+    /// Flow ratio stored in `orcaslicer_config`.
+    pub flow_ratio: Option<f64>,
     pub history: Vec<ShrinkageRecord>,
 }
 
@@ -285,7 +287,8 @@ pub async fn shrink_filaments(
         .into_iter()
         .map(|f| {
             let extra = raw.iter().find(|r| r.id == f.id).map(|r| &r.extra);
-            let (xy, z) = cal::read_orca_shrinkage(extra.and_then(orca_text).as_deref());
+            let text = extra.and_then(orca_text);
+            let (xy, z) = cal::read_orca_shrinkage(text.as_deref());
             ShrinkFilament {
                 history: all
                     .iter()
@@ -299,6 +302,7 @@ pub async fn shrink_filaments(
                 colours: f.colours,
                 shrinkage_xy: xy,
                 shrinkage_z: z,
+                flow_ratio: cal::read_orca_flow(text.as_deref()),
             }
         })
         .collect())
@@ -325,6 +329,73 @@ pub struct ShrinkSaved {
     pub replaced_invalid: bool,
 }
 
+async fn filament_record(
+    sm: &Spoolman,
+    filament_id: i64,
+) -> Result<spoolman_rs::models::FilamentResponse, AppError> {
+    spoolman_rs::db::filament::find_by_id(&sm.db.pool, filament_id)
+        .await
+        .map_err(|e| match e {
+            spoolman_rs::error::SpoolmanError::NotFound(_) => {
+                AppError::NotFound(format!("filament #{filament_id}"))
+            }
+            e => AppError::Internal(format!("spoolman: {e}")),
+        })
+}
+
+/// Replace a filament's `orcaslicer_config` through spoolman-rs and announce it.
+async fn write_orca(sm: &Spoolman, filament_id: i64, text: &str) -> Result<(), AppError> {
+    let req: spoolman_rs::models::UpdateFilamentRequest = serde_json::from_value(json!({
+        "extra": { ORCA_FIELD: Value::String(text.to_owned()).to_string() }
+    }))
+    .map_err(|e| AppError::Internal(e.to_string()))?;
+    let updated = spoolman_rs::db::filament::update(&sm.db.pool, filament_id, &req)
+        .await
+        .map_err(|e| AppError::InvalidInput(format!("spoolman: {e}")))?;
+    spoolman_rs::ws::broadcast(&sm.event_tx, "updated", "filament", updated.id, &updated);
+    Ok(())
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+#[ts(export)]
+pub struct SaveFlow {
+    pub flow_ratio: f64,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct FlowSaved {
+    /// What the filament had before.
+    pub old: Option<f64>,
+    pub flow_ratio: f64,
+    /// The `orcaslicer_config` text now on the filament.
+    pub orcaslicer_config: String,
+    /// The old value wasn't a JSON object and was replaced.
+    pub replaced_invalid: bool,
+}
+
+/// Write the flow ratio into the filament's `orcaslicer_config` (used on the next slice).
+pub async fn save_flow(
+    sm: &Spoolman,
+    filament_id: i64,
+    req: &SaveFlow,
+    user: &str,
+) -> Result<FlowSaved, AppError> {
+    let f = filament_record(sm, filament_id).await?;
+    let existing = orca_text(&f.extra);
+    let (text, replaced) = cal::merge_orca_flow(existing.as_deref(), req.flow_ratio)?;
+    write_orca(sm, filament_id, &text).await?;
+    let old = cal::read_orca_flow(existing.as_deref());
+    let flow_ratio = cal::read_orca_flow(Some(&text)).unwrap_or(req.flow_ratio);
+    info!(filament_id, ?old, flow_ratio, user, "flow ratio saved");
+    Ok(FlowSaved {
+        old,
+        flow_ratio,
+        orcaslicer_config: text,
+        replaced_invalid: replaced,
+    })
+}
+
 /// Compute, merge into `orcaslicer_config`, write through spoolman-rs, log.
 pub async fn save_shrinkage(
     pool: &SqlitePool,
@@ -334,26 +405,13 @@ pub async fn save_shrinkage(
     user: &str,
 ) -> Result<ShrinkSaved, AppError> {
     let result = cal::compute_shrinkage(&req.input)?;
-    let what = format!("filament #{filament_id}");
-    let f = spoolman_rs::db::filament::find_by_id(&sm.db.pool, filament_id)
-        .await
-        .map_err(|e| match e {
-            spoolman_rs::error::SpoolmanError::NotFound(_) => AppError::NotFound(what.clone()),
-            e => AppError::Internal(format!("spoolman: {e}")),
-        })?;
+    let f = filament_record(sm, filament_id).await?;
     let (text, replaced) = cal::merge_orca_config(
         orca_text(&f.extra).as_deref(),
         result.shrinkage_xy,
         result.shrinkage_z,
     );
-    let req_sm: spoolman_rs::models::UpdateFilamentRequest = serde_json::from_value(json!({
-        "extra": { ORCA_FIELD: Value::String(text.clone()).to_string() }
-    }))
-    .map_err(|e| AppError::Internal(e.to_string()))?;
-    let updated = spoolman_rs::db::filament::update(&sm.db.pool, filament_id, &req_sm)
-        .await
-        .map_err(|e| AppError::InvalidInput(format!("spoolman: {e}")))?;
-    spoolman_rs::ws::broadcast(&sm.event_tx, "updated", "filament", updated.id, &updated);
+    write_orca(sm, filament_id, &text).await?;
 
     let printer = match req.printer_id {
         Some(id) => Some(repo::printer::get(pool, id).await?),

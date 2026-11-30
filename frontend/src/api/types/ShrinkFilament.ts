@@ -5,4 +5,8 @@ export type ShrinkFilament = { id: number, name: string, vendor: string | null, 
 /**
  * `RRGGBB` values, first = main colour.
  */
-colours: Array<string>, shrinkage_xy: number | null, shrinkage_z: number | null, history: Array<ShrinkageRecord>, };
+colours: Array<string>, shrinkage_xy: number | null, shrinkage_z: number | null, 
+/**
+ * Flow ratio stored in `orcaslicer_config`.
+ */
+flow_ratio: number | null, history: Array<ShrinkageRecord>, };

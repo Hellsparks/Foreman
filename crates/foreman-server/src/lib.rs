@@ -1014,6 +1014,14 @@ fn api_routes() -> Router<AppState> {
             get(api::calibration::model_sliced),
         )
         .route(
+            "/api/calibration/models/{id}/slice-settings",
+            get(api::calibration::model_slice_settings),
+        )
+        .route(
+            "/api/calibration/flow/{id}",
+            post(api::calibration::flow_save),
+        )
+        .route(
             "/api/calibration/models/{id}/library",
             post(api::calibration::model_to_library),
         )

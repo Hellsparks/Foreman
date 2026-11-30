@@ -16,9 +16,11 @@ import { pct, pickSliced } from "./calLogic";
 import { FilamentPicker, type FilamentOption } from "../ui";
 import MacroSection from "./MacroSection";
 import StarMeasure from "./StarMeasure";
+import { ApplyFlow, ExtrusionTile, flowEstimate, useStarSlices } from "./ExtrusionResult";
 import {
   dimensionality,
   emptyReadings,
+  extrusion,
   klipperSkew,
   type Readings,
   ROW_KINDS,
@@ -122,6 +124,7 @@ export default function CalistarPage({ printers, filaments, onChanged, toast, on
     if (model && readings) localStorage.setItem(`${STORE}.${model.id}`, JSON.stringify(readings));
   }, [model, readings]);
 
+  const slices = useStarSlices(model?.id, onError);
   const printer = printers.find((p) => p.id === printerId) ?? null;
   const filament = filaments.find((f) => f.id === filamentId) ?? null;
   const oldXy = printer?.applied?.planes.find((p) => p.plane === "XY") ?? null;
@@ -139,7 +142,7 @@ export default function CalistarPage({ printers, filaments, onChanged, toast, on
     const xy = [x, y].filter((a) => a != null).map((a) => a!.err);
     const shrinkXy = xy.length ? Math.round((100 / (1 + xy.reduce((a, b) => a + b, 0) / xy.length)) * 1000) / 1000 : null;
     const klipper = sk ? klipperSkew(sk.alpha, oldOn && oldXy ? oldXy.degrees : 0) : null;
-    return { x, y, sk, shrinkXy, klipper };
+    return { x, y, sk, shrinkXy, klipper, ex: extrusion(readings, width, m, ce) };
   }, [readings, width, m, ce, oldOn, oldXy]);
 
   // Exact commands Apply would send (existing preview endpoint).
@@ -203,6 +206,22 @@ export default function CalistarPage({ printers, filaments, onChanged, toast, on
     }
   };
 
+  const applyFlow = async (flow: number) => {
+    if (!filament) return;
+    setBusy(true);
+    try {
+      const r = await calibrationApi.saveFlow(filament.id, flow);
+      toast(`Saved on ${filament.name}: flow ratio ${r.old ?? "not set"} → ${r.flow_ratio} (orcaslicer_config, used on the next slice)`);
+      onError(null);
+      await onChanged();
+    } catch (e) {
+      onError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const estimate = flowEstimate(res?.ex ?? null, slices.slice, slices.list != null);
   const filled = ROW_KINDS.some(({ kind }) => readings[kind].some((row) => row.some((c) => c.trim() !== "")));
 
   return (
@@ -312,6 +331,7 @@ export default function CalistarPage({ printers, filaments, onChanged, toast, on
                 )}
               </div>
             </div>
+            <ExtrusionTile ex={res?.ex ?? null} slices={slices.list} slice={slices.slice} onPick={slices.pick} />
           </div>
         </section>
 
@@ -370,6 +390,9 @@ export default function CalistarPage({ printers, filaments, onChanged, toast, on
                 <p className="tl-small tl-muted">Needs X or Y rows.</p>
               )}
             </div>
+          )}
+          {filamentRecords && estimate && "flow" in estimate && filament && (
+            <ApplyFlow flow={estimate.flow} filament={filament} busy={busy} onApply={applyFlow} />
           )}
         </section>
       </aside>

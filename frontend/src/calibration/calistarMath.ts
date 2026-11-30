@@ -2,6 +2,7 @@
  * Calistar worksheet maths, ported from paweller/calistar `worksheet/docs/javascript/
  * calibration.js` (GPL-3.0, commit 5872aca): `setNominals`, `updateSigma`,
  * `calculateDimensionality`, `computeTotalLength`, `calculateSkew`, `updateSkewKlipper`.
+ * `extrusion` / `suggestedFlow` are Foreman's own.
  * Pure functions so the page recomputes live.
  */
 
@@ -154,6 +155,50 @@ export function significance(value: number, sigma: number): { sigmas: number; ve
   if (k < 2) return { sigmas: k, verdict: "probably noise", tone: "muted" };
   if (k < 3) return { sigmas: k, verdict: "likely real", tone: "warn" };
   return { sigmas: k, verdict: "real: correct it", tone: "warn" };
+}
+
+export interface Extrusion {
+  /** Per-face extrusion error δ, mm: positive = over-extrusion, negative = under. */
+  delta: number;
+  sigma: number;
+  /** Outer/inner pairs used. */
+  pairs: number;
+  /** Over / under only when |δ| exceeds its uncertainty. */
+  verdict: "over" | "under" | "noise";
+}
+
+/**
+ * Califlower-style flow readout (not in the Calistar worksheet). Over-extrusion grows
+ * every wall by δ per face, so an outer span reads 2δ long and the matching inner span 2δ
+ * short: δ = (outer − inner) / 4. Mean over the X and Y points that have both, with the
+ * same variance propagation as `dimensionality` (reading σ and caliper error per row).
+ */
+export function extrusion(r: Readings, width: number, m: number, caliperErr: number): Extrusion | null {
+  let sum = 0, sumsq = 0, n = 0;
+  for (const [o, i] of [["xo", "xi"], ["yo", "yi"]] as const) {
+    const inner = rows(r, i, width, m);
+    rows(r, o, width, m).forEach((out, k) => {
+      const inn = inner[k];
+      if (!inn || !Number.isFinite(out.mean) || !Number.isFinite(inn.mean)) return;
+      sum += (out.mean - inn.mean) / 4;
+      sumsq += (out.sigma ** 2 + inn.sigma ** 2 + 2 * caliperErr ** 2) / 16;
+      n++;
+    });
+  }
+  if (!n) return null;
+  const delta = sum / n;
+  const sigma = Math.sqrt(sumsq / (n * n));
+  const verdict = Math.abs(delta) <= sigma ? "noise" : delta > 0 ? "over" : "under";
+  return { delta, sigma, pairs: n, verdict };
+}
+
+/**
+ * Flow ratio that would bring a wall of line width `w` back to size: current × w / (w + 2δ).
+ * An estimate; null when the inputs can't give one.
+ */
+export function suggestedFlow(current: number, w: number, delta: number): number | null {
+  if (!(current > 0) || !(w > 0) || !(w + 2 * delta > 0)) return null;
+  return Math.round(((current * w) / (w + 2 * delta)) * 1000) / 1000;
 }
 
 /** Rows → API spans (`ShrinkageInput`): X = outer + inner X rows, same for Y. */
