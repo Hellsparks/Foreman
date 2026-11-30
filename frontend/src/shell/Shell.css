@@ -622,8 +622,46 @@ body {
   color: var(--fw-on-accent);
 }
 
-/* ── Edge resize handles (Tauri / KDE Wayland fallback) ──────────────────── */
-/* TODO: startResizeDragging via Tauri API if undecorated resize breaks on KDE Wayland */
+/* ── Edge resize handles (Tauri, frameless window; ResizeEdges.tsx) ──────── */
+/* Invisible strips along the window edges, corners on top of the edges. */
+.resize-edge {
+  position: fixed;
+  z-index: 10000;
+  background: transparent;
+}
+
+.resize-edge--n,
+.resize-edge--s {
+  left: var(--fw-space-2);
+  right: var(--fw-space-2);
+  height: var(--fw-space-1);
+  cursor: ns-resize;
+}
+.resize-edge--n { top: 0; }
+.resize-edge--s { bottom: 0; }
+
+.resize-edge--e,
+.resize-edge--w {
+  top: var(--fw-space-2);
+  bottom: var(--fw-space-2);
+  width: var(--fw-space-1);
+  cursor: ew-resize;
+}
+.resize-edge--e { right: 0; }
+.resize-edge--w { left: 0; }
+
+.resize-edge--ne,
+.resize-edge--nw,
+.resize-edge--se,
+.resize-edge--sw {
+  width: var(--fw-space-2);
+  height: var(--fw-space-2);
+  z-index: 10001;
+}
+.resize-edge--ne { top: 0; right: 0; cursor: nesw-resize; }
+.resize-edge--sw { bottom: 0; left: 0; cursor: nesw-resize; }
+.resize-edge--nw { top: 0; left: 0; cursor: nwse-resize; }
+.resize-edge--se { bottom: 0; right: 0; cursor: nwse-resize; }
 
 /* Phone bottom nav base (shown by the media query above) */
 .phone-nav {
