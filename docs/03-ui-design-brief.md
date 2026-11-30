@@ -82,7 +82,7 @@ Tabs: **Live** (webcam large, temps with presets, progress, pause/resume/cancel,
 
 ### Batch 7 — Service, Tools, Settings, Setup
 - **Service**: due/overdue across fleet (task, printer, hours/grams/jobs vs interval), task Inspector (history with notes/photos, Mark done + note, Snooze 10 h, interval editor hours/grams/jobs).
-- **Tools**: Calibration (Calistar, Printer skew, Filament shrinkage — see below); Swatches (2 lines of text, live 3D preview, download STL); **Import** page (upload → map fields → preview diff → apply → batch Undo); **Export** (OrcaSlicer, HueForge, CSV, JSON).
+- **Tools**: Calibration (the Calistar page only, no sub-tabs — see below); Swatches (2 lines of text, live 3D preview, download STL); **Import** page (upload → map fields → preview diff → apply → batch Undo); **Export** (OrcaSlicer, HueForge, CSV, JSON).
 - **Tools → Calibration → Calistar:** build against [`docs/08-calibration-calistar.md`](08-calibration-calistar.md) (one page: star size · printer · filament → print → live measure → Apply skew → printer / Apply shrinkage → filament; XY only, no scaling).
 - **Settings**: single-column groups with explicit Save (General, Server & API keys, Backup, Notifications, Appearance with 4×2 theme picker, Printers list, Data).
 - **Setup** pages: Mode (this machine is the server / connect to server) → Data (fresh / existing Spoolman DB; no Marathon import, D10 dropped) → Printers (discovered list + manual using Config sections) → Features & theme → Fleet with "getting started" attention items.

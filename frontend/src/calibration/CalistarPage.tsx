@@ -12,6 +12,7 @@ import { send, type CompatResult, type LibraryEntry } from "../api/library";
 import { isManualSwaps } from "../api/projects";
 import { useFilament } from "../filament/policy";
 import { pct, pickSliced } from "./calLogic";
+import MacroSection from "./MacroSection";
 import {
   dimensionality,
   emptyReadings,
@@ -384,6 +385,7 @@ export default function CalistarPage({ printers, filaments, onChanged, toast, on
           </div>
         )}
       </section>
+      {printer?.supported && <MacroSection printer={printer} toast={toast} onError={onError} />}
       <p className="tl-small tl-muted">Calistar models, diagrams and maths by paweller (github.com/paweller/calistar), GPL-3.0.</p>
     </>
   );
