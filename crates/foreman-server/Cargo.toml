@@ -109,6 +109,7 @@ assets = [
     ["debian/default", "etc/default/foreman", "644"],
     ["../../README.md", "usr/share/doc/foreman-server/README.md", "644"],
     # Credit + licence of the calibration models compiled into the binary.
+    ["../../THIRD_PARTY_NOTICES.md", "usr/share/doc/foreman-server/THIRD_PARTY_NOTICES.md", "644"],
     ["../foreman-core/assets/calistar/NOTICE.md", "usr/share/doc/foreman-server/calistar-NOTICE.md", "644"],
     ["../foreman-core/assets/calistar/LICENSE", "usr/share/doc/foreman-server/calistar-LICENSE", "644"],
 ]

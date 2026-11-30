@@ -228,9 +228,9 @@ cargo tauri-dev
 
 ## Credits
 
-Calibration test models (Tools → Calibration): [Calistar and Calitower Z](https://github.com/paweller/calistar)
-by paweller, with history by dirtdigger (Fleur de Cali), GPL-3.0. Provenance and
-licence: [`crates/foreman-core/assets/calistar/NOTICE.md`](crates/foreman-core/assets/calistar/NOTICE.md).
+Calibration test models (Tools → Calibration): [Calistar](https://github.com/paweller/calistar)
+by paweller (formerly Fleur de Cali by dirtdigger), GPL-3.0. See
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
 ## Prerequisites
 
