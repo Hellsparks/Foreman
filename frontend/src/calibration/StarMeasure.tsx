@@ -321,6 +321,32 @@ export default function StarMeasure({
 
   const showList = view === "list";
 
+  /** Every distance at a glance, under the slot: pick one to measure it. */
+  const overview = (
+    <div className="cs-pts" role="group" aria-label="All distances">
+      {pts.map((p) => {
+        const inf = info(p);
+        return (
+          <button
+            key={ptKey(p)}
+            type="button"
+            className="cs-prow"
+            data-state={inf.state}
+            aria-current={isActive(p) || undefined}
+            aria-label={`${ptLabel(p)}, ${stateText(inf)}`}
+            onClick={() => go(p)}
+          >
+            <span className={`cs-glyph cs-glyph--${inf.state}`} aria-hidden="true">
+              {GLYPH[inf.state]}
+            </span>
+            <span>{ptLabel(p)}</span>
+            <span className="cs-prow__v">{Number.isFinite(inf.diff) ? `${signed(inf.diff, 2)}` : "—"}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+
   return (
     <section className="tl-sec cs-measure" data-view={view} aria-labelledby="cs-measure-h">
       <div className="cs-mhead">
@@ -346,47 +372,40 @@ export default function StarMeasure({
               List
             </button>
           </span>
+          <label className="cs-cal tl-small">
+            Caliper error, mm
+            <input className="tl-input tl-mono cs-rin" inputMode="decimal" value={caliperErr} onChange={(e) => onCaliperErr(e.target.value)} />
+          </label>
+          {measured > 0 && (
+            <button type="button" className="tl-btn tl-btn--small" onClick={onClear}>
+              Clear all
+            </button>
+          )}
         </span>
       </div>
+      {!phone && (
+        <p className="tl-small tl-muted cs-hint">
+          Click a distance; Enter jumps to the next empty one. One reading is enough.{" "}
+          <span aria-hidden="true">○ empty · ✓ measured · </span>
+          <span className="cs-offword">red</span> = over 3 % off.
+        </p>
+      )}
 
       <div className="cs-mbody">
         <div className="cs-stage">
           {diagram}
           {legend}
-          {!phone && (
-            <p className="tl-small tl-muted cs-hint">
-              {showList
-                ? "Click a distance to jump to its row."
-                : "Click a distance on the star (or Tab to it, Enter) to enter its readings. Enter in a reading jumps to the next unmeasured one."}{" "}
-              <span aria-hidden="true">○ empty · ✓ measured · </span>
-              <span className="cs-offword">red</span> = over 3 % off.
-            </p>
-          )}
-          {!showList && !phone && slot}
         </div>
-        {!showList && phone && (
-          <div className="cs-phone">
-            {slot}
-            {stepper}
-          </div>
-        )}
-        {showList && list}
-      </div>
-
-      <div className="tl-row cs-mfoot">
-        <label className="tl-field cs-cal">
-          <span className="tl-label tl-small">Caliper error, mm</span>
-          <input className="tl-input tl-mono" inputMode="decimal" value={caliperErr} onChange={(e) => onCaliperErr(e.target.value)} />
-        </label>
-        <p className="tl-small tl-muted cs-mfoot__help">
-          Up to three readings per distance; more lowers the noise. Leave one empty to skip it. X and Y give the size error; X
-          outer, Y outer and both diagonals give the skew.
-        </p>
-        {measured > 0 && (
-          <button type="button" className="tl-btn tl-btn--small" onClick={onClear}>
-            Clear all readings
-          </button>
-        )}
+        <div className="cs-side">
+          {showList ? (
+            list
+          ) : (
+            <>
+              {slot}
+              {phone ? stepper : overview}
+            </>
+          )}
+        </div>
       </div>
     </section>
   );

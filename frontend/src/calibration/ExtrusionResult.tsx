@@ -111,7 +111,6 @@ export function ApplyFlow({ flow, filament, busy, onApply }: {
   useEffect(() => setAsking(false), [flow, filament.id]);
   return (
     <div className="cs-apply">
-      <h2 className="tl-h2">Apply flow → {filament.name}</h2>
       {asking ? (
         <div className="cs-confirm" role="group" aria-label="Confirm flow change">
           <p className="tl-small">
@@ -127,11 +126,9 @@ export function ApplyFlow({ flow, filament, busy, onApply }: {
           </div>
         </div>
       ) : (
-        <div className="tl-row">
-          <button type="button" className="tl-btn" disabled={busy} onClick={() => setAsking(true)}>
-            Apply flow → {filament.name}
-          </button>
-        </div>
+        <button type="button" className="tl-btn" disabled={busy} onClick={() => setAsking(true)}>
+          Apply flow → {filament.name}
+        </button>
       )}
     </div>
   );

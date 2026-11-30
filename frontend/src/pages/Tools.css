@@ -107,10 +107,6 @@
 .tl-fg--warn { color: var(--fw-warning); }
 .tl-fg--muted { color: var(--fw-muted); }
 
-/* Calistar page (docs/08) */
-.cs-top { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--fw-space-3); }
-.cs-apply { display: flex; flex-direction: column; gap: var(--fw-space-3); min-width: 0; }
-
 /* Swatches + Export (5.5) */
 .sw-wrap { display: flex; flex-wrap: wrap; gap: var(--fw-space-4); }
 .sw-form { flex: 1 1 320px; }
@@ -145,22 +141,38 @@
   width: 14px; height: 14px; flex: none; background: var(--sw-colour); border: var(--fw-border-width) solid var(--fw-border);
 }
 
-/* Calistar layout: work column + sticky result rail (docs/08). The page spans the
-   .tl-cal grid's full row. */
+/* Calistar layout (docs/08 "Layout"): toolbar row, work column, sticky result rail. The
+   page spans the .tl-cal grid's full row. Nothing here may scroll sideways. */
 .cs-page {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); gap: var(--fw-space-4); align-items: start;
+  display: grid; grid-template-columns: minmax(0, 1fr) clamp(320px, 22vw, 360px); gap: var(--fw-space-4); align-items: start; min-width: 0;
 }
+.cs-toolbar { grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap; align-items: flex-end; padding-block: var(--fw-space-3); }
+.cs-toolbar__size { flex: 0 1 220px; }
+.cs-toolbar__printer { flex: 0 1 260px; }
+.cs-toolbar__filament { flex: 0 1 340px; }
+.cs-toolbar__note { flex: 1 1 240px; align-self: center; min-width: 0; }
+.cs-print { flex: 1 0 100%; display: flex; flex-direction: column; align-items: flex-start; gap: var(--fw-space-2); min-width: 0; overflow-wrap: anywhere; }
 .cs-main { display: flex; flex-direction: column; gap: var(--fw-space-4); min-width: 0; }
 .cs-rail {
-  position: sticky; top: 0; display: flex; flex-direction: column; gap: var(--fw-space-4);
-  max-height: calc(100dvh - var(--shell-bar-h, 64px) - var(--fw-space-8)); overflow-y: auto; overscroll-behavior: contain;
+  position: sticky; top: 0; display: flex; flex-direction: column; gap: var(--fw-space-3); min-width: 0; overflow-wrap: anywhere;
+  max-height: calc(100dvh - var(--shell-bar-h, 64px) - var(--fw-space-3)); overflow: hidden auto; overscroll-behavior: contain;
 }
-.cs-tiles { grid-template-columns: 1fr; }
+.cs-rail .tl-sec { padding: var(--fw-space-3); gap: var(--fw-space-2); }
+.cs-rail p { margin: 0; }
+.cs-rail .tl-btn { max-width: 100%; min-height: var(--fw-control-h-md); padding-block: var(--fw-space-1); overflow-wrap: anywhere; font-size: 13px; }
+.cs-rail .tl-h2 { font-size: 14px; }
+.cs-rail .tl-big { font-size: 18px; }
+.cs-rail .tl-check { min-height: 28px; }
+.cs-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--fw-space-2); }
+.cs-tiles > :nth-child(n + 3) { grid-column: 1 / -1; }
+.cs-tiles .tl-tile { padding-block: var(--fw-space-2); min-width: 0; }
+.cs-applies .cs-apply + .cs-apply { border-top: var(--fw-border-width) solid var(--fw-border); padding-top: var(--fw-space-2); }
+.cs-apply { display: flex; flex-direction: column; gap: var(--fw-space-2); min-width: 0; }
+.cs-commands summary { cursor: pointer; }
+.cs-commands .tl-code { margin-top: var(--fw-space-1); }
 .cs-slice { display: flex; flex-direction: column; gap: var(--fw-space-1); min-width: 0; }
 .cs-slice__sel { width: 100%; min-width: 0; }
 .cs-confirm { display: flex; flex-direction: column; gap: var(--fw-space-2); }
-.cs-applies { gap: var(--fw-space-5); }
-.cs-applies .tl-h2 { font-size: 16px; }
 
 /* Measure panel */
 .cs-mhead { display: flex; flex-wrap: wrap; align-items: center; gap: var(--fw-space-2) var(--fw-space-4); }
@@ -175,19 +187,15 @@
 .cs-seg__b[aria-pressed="true"] { background: var(--fw-surface); font-weight: bold; box-shadow: inset 0 -2px 0 var(--fw-accent); }
 .cs-seg__b:focus-visible, .cs-pt:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: 2px; }
 
-.cs-mbody { display: grid; gap: var(--fw-space-4); align-items: start; }
-[data-view="list"] .cs-mbody { grid-template-columns: minmax(200px, 280px) minmax(0, 1fr); }
-/* The overview stays in view while the readings / list scroll. */
-.cs-stage {
-  position: sticky; top: 0; z-index: 1; display: flex; flex-direction: column; gap: var(--fw-space-3);
-  background: var(--fw-raised); padding-bottom: var(--fw-space-2);
-}
-.cs-star { position: relative; width: min(100%, 52dvh, 560px); margin: 0 auto; aspect-ratio: 1; container-type: inline-size; }
+.cs-mbody { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--fw-space-4); align-items: start; }
+.cs-stage { display: flex; flex-direction: column; gap: var(--fw-space-2); min-width: 0; background: var(--fw-raised); }
+.cs-side { display: flex; flex-direction: column; gap: var(--fw-space-3); min-width: 0; container-type: inline-size; }
+.cs-star { position: relative; width: min(100%, 520px); margin: 0 auto; aspect-ratio: 1; container-type: inline-size; }
 [data-view="list"] .cs-star { width: 100%; }
 .cs-star__img { display: block; width: 100%; height: 100%; }
 /* The worksheet's diagrams are drawn dark-on-transparent. */
 [data-fw-mode="dark"] .cs-star__img { filter: invert(1) hue-rotate(180deg); }
-.cs-hint { margin: 0; max-width: 70ch; }
+.cs-hint { margin: 0; }
 .cs-offword { color: var(--fw-danger); font-weight: bold; }
 
 /* Dimension lines for the active location, over the walls and under the chips. */
@@ -232,10 +240,24 @@
 }
 .cs-slot__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--fw-space-2); }
 .cs-slot__head b { font-size: 18px; }
-.cs-rhead, .cs-rrow { display: grid; grid-template-columns: 64px minmax(0, 3fr) minmax(120px, 1.3fr); gap: var(--fw-space-2); align-items: center; }
-.cs-rrow { grid-template-columns: 64px repeat(3, minmax(0, 1fr)) minmax(120px, 1.3fr); }
-.cs-list .cs-rrow { grid-template-columns: 48px 44px repeat(3, minmax(56px, 1fr)) minmax(96px, 1.1fr); }
-.cs-rhead--nom { grid-template-columns: 48px 44px minmax(0, 3fr) minmax(96px, 1.1fr); }
+/* Number fields keep their width (≤110 px) and never stretch; the diff sits beside them. */
+.cs-rhead, .cs-rrow {
+  display: grid; grid-template-columns: 52px repeat(3, minmax(64px, 110px)) minmax(88px, 1fr); gap: 6px; align-items: center;
+}
+.cs-rhead > :nth-child(2) { grid-column: span 3; }
+.cs-list .cs-rrow, .cs-rhead--nom { grid-template-columns: 40px 44px repeat(3, minmax(64px, 110px)) minmax(88px, 1fr); }
+.cs-rhead--nom > :nth-child(2) { grid-column: auto; }
+.cs-rhead--nom > :nth-child(3) { grid-column: span 3; }
+.cs-rin { text-align: right; min-width: 0; }
+@container (max-width: 399px) {
+  .cs-rrow { grid-template-columns: 52px repeat(3, minmax(0, 110px)); }
+  .cs-rrow .cs-diff { grid-column: 2 / -1; }
+  .cs-rhead { grid-template-columns: 52px repeat(3, minmax(0, 110px)); }
+  .cs-rhead > :last-child { display: none; }
+  .cs-list .cs-rrow, .cs-rhead--nom { grid-template-columns: 40px 44px repeat(3, minmax(0, 110px)); }
+  .cs-list .cs-rrow .cs-diff { grid-column: 3 / -1; }
+  .cs-rhead--nom > :last-child { display: none; }
+}
 .cs-rrow__name { display: flex; align-items: center; gap: var(--fw-space-1); }
 .cs-rrow[data-active] .cs-rrow__name { font-weight: bold; }
 .cs-list .cs-rrow[data-active] { box-shadow: -3px 0 0 var(--fw-accent-hover); }
@@ -243,33 +265,57 @@
 .cs-glyph { width: 1.2em; text-align: center; color: var(--fw-muted); }
 .cs-glyph--done { color: var(--fw-success); }
 .cs-glyph--off { color: var(--fw-danger); font-weight: bold; }
-.cs-diff { color: var(--fw-muted); }
+.cs-diff { color: var(--fw-muted); min-width: 0; }
 .cs-diff--off { color: var(--fw-danger); font-weight: bold; }
 .cs-list { display: flex; flex-direction: column; gap: var(--fw-space-3); min-width: 0; }
 .cs-list__group { display: flex; flex-direction: column; gap: var(--fw-space-1); }
-.cs-mfoot { align-items: flex-end; }
-.cs-mfoot__help { flex: 1 1 260px; margin: 0; max-width: 70ch; }
+.cs-cal { display: inline-flex; align-items: center; gap: var(--fw-space-2); white-space: nowrap; }
+.cs-cal .tl-input { width: 80px; min-height: var(--fw-control-h-md); }
+.cs-pts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--fw-space-1); }
+.cs-prow {
+  display: flex; align-items: center; gap: var(--fw-space-1); min-height: 28px; min-width: 0; padding: 0 var(--fw-space-2); cursor: pointer;
+  font: 12px var(--fw-mono); text-align: left; background: transparent; color: var(--fw-text); border: var(--fw-border-width) solid var(--fw-border);
+}
+.cs-prow:hover { background: var(--fw-surface); }
+.cs-prow:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: 2px; }
+.cs-prow[aria-current="true"] { background: var(--fw-surface); box-shadow: inset 3px 0 0 var(--fw-accent-hover); font-weight: bold; }
+.cs-prow[data-state="off"] { border-color: var(--fw-danger); }
+.cs-prow__v { margin-left: auto; color: var(--fw-muted); }
+.cs-prow[data-state="off"] .cs-prow__v { color: var(--fw-danger); }
 .cs-step { justify-content: space-between; }
 
-/* Narrow desktop: the rail drops under the work column. */
+/* Wide: diagram | readings + points | rail. The diagram stays put while the rest scrolls. */
+@media (min-width: 1400px) {
+  .cs-measure { padding-inline: var(--fw-space-3); }
+  [data-view="diagram"] .cs-mbody { grid-template-columns: minmax(0, 520px) minmax(360px, 1fr); }
+  [data-view="diagram"] .cs-stage { position: sticky; top: 0; }
+  [data-view="diagram"] .cs-star { width: min(100%, 520px, max(360px, 100dvh - 400px)); }
+  /* The list view keeps a small overview in sight beside the rows. */
+  [data-view="list"] .cs-mbody { grid-template-columns: minmax(200px, 260px) minmax(0, 1fr); }
+  [data-view="list"] .cs-stage { position: sticky; top: 0; }
+}
+/* Narrow desktop: the rail drops under everything. */
 @media (max-width: 1099px) {
   .cs-page { grid-template-columns: minmax(0, 1fr); }
   .cs-rail { position: static; max-height: none; overflow: visible; }
-  .cs-tiles { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+  .cs-tiles { grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); }
+  .cs-tiles > :nth-child(n + 3) { grid-column: auto; }
 }
 @media (max-width: 1099px) and (min-width: 760px) {
   .cs-applies { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+  .cs-applies .cs-apply + .cs-apply { border-top: 0; padding-top: 0; }
 }
 /* Phone (doc 06): small sticky overview; the slot steps through the distances. */
 @media (max-width: 759px) {
-  [data-view="list"] .cs-mbody { grid-template-columns: minmax(0, 1fr); }
-  .cs-stage { padding-top: var(--fw-space-1); border-bottom: var(--fw-border-width) solid var(--fw-border); }
+  .cs-toolbar > .tl-field { flex: 1 1 100%; }
+  .cs-stage { position: sticky; top: 0; z-index: 2; padding-top: var(--fw-space-1); border-bottom: var(--fw-border-width) solid var(--fw-border); }
   .cs-star, [data-view="list"] .cs-star { width: min(180px, 100%); }
   .cs-pt { width: 8px; height: 8px; border-radius: 50%; }
   .cs-pt[aria-current="true"] { width: 12px; height: 12px; }
-  .cs-rrow, .cs-list .cs-rrow { grid-template-columns: 52px repeat(3, minmax(0, 1fr)); }
+  .cs-rrow, .cs-list .cs-rrow { grid-template-columns: 52px repeat(3, minmax(0, 110px)); }
   .cs-rrow .cs-diff { grid-column: 2 / -1; }
   .cs-list .cs-rrow > .tl-muted { display: none; }
   .cs-rhead { display: none; }
   .cs-mhead__end { margin-left: 0; }
+  .cs-cal { white-space: normal; }
 }
