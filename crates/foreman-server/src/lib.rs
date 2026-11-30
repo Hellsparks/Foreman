@@ -1010,8 +1010,8 @@ fn api_routes() -> Router<AppState> {
         )
         .route("/api/calibration/models", get(api::calibration::models))
         .route(
-            "/api/calibration/models/{id}/stl",
-            post(api::calibration::model_stl),
+            "/api/calibration/models/{id}/sliced",
+            get(api::calibration::model_sliced),
         )
         .route(
             "/api/calibration/models/{id}/library",

@@ -1,7 +1,5 @@
 /** Calibration (task 5.4, W10): skew per printer, shrinkage per filament. */
-import { postBlob, request, saveBlob } from "./client";
-import type { CalAxis } from "./types/CalAxis";
-import type { CalCatalogue } from "./types/CalCatalogue";
+import { request } from "./client";
 import type { CalModel } from "./types/CalModel";
 import type { LibraryEntry } from "./types/LibraryEntry";
 import type { MacroPatch } from "./types/MacroPatch";
@@ -19,19 +17,16 @@ import type { SkewPrinter } from "./types/SkewPrinter";
 import type { SkewRecord } from "./types/SkewRecord";
 
 export type {
-  CalAxis, CalCatalogue, CalModel, MacroPatch, Plane, PlaneMeasure, PlaneSkew, ShrinkageInput, ShrinkageRecord, ShrinkageResult, ShrinkFilament,
+  CalModel, MacroPatch, Plane, PlaneMeasure, PlaneSkew, ShrinkageInput, ShrinkageRecord, ShrinkageResult, ShrinkFilament,
   ShrinkSaved, SkewApplied, SkewPreview, SkewPrinter, SkewRecord,
 };
 
 export const calibrationApi = {
-  models: () => request<CalCatalogue>("GET", "/api/calibration/models"),
-  downloadModel: async (id: string, percent: number) => {
-    const { blob, filename } = await postBlob(`/api/calibration/models/${id}/stl`, { percent });
-    saveBlob(blob, filename ?? `${id}.stl`);
-  },
-  /** Saves the scaled STL in the Library folder `Calibration`. */
-  modelToLibrary: (id: string, percent: number) =>
-    request<LibraryEntry>("POST", `/api/calibration/models/${id}/library`, { percent }),
+  models: () => request<CalModel[]>("GET", "/api/calibration/models"),
+  /** Puts the star's STL in the Library folder `Calibration` (for slicing). */
+  modelToLibrary: (id: string) => request<LibraryEntry>("POST", `/api/calibration/models/${id}/library`),
+  /** Sliced copies of the star in the Library, newest first. */
+  modelSliced: (id: string) => request<LibraryEntry[]>("GET", `/api/calibration/models/${id}/sliced`),
   skewPrinters: () => request<SkewPrinter[]>("GET", "/api/calibration/skew"),
   skewPreview: (planes: PlaneMeasure[]) => request<SkewPreview>("POST", "/api/calibration/skew/preview", { planes }),
   saveMeasurement: (printerId: number, planes: PlaneMeasure[]) =>
