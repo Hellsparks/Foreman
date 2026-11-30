@@ -48,6 +48,15 @@ Decisions in those docs are final. If something is impossible or contradicts ups
 
 ---
 
+## Tooling
+
+rust-analyzer (LSP) is installed on this machine. Prefer it for symbol navigation,
+go-to-definition, find-references and type lookup instead of grepping the tree - it
+gives accurate types, which matters for the sqlx query structs and ts-rs bindings.
+Use it to check a type or caller before editing rather than a full cargo build.
+
+---
+
 ## Project layout
 
 ```
