@@ -29,6 +29,8 @@ export const exportsApi = {
     saveBlob(blob, filename ?? "foreman-spoolman.json");
   },
   swatchFit: (line1: string, line2: string) => request<SwatchFit>("POST", "/api/swatch/fit", { line1, line2 }),
-  swatchStl: (line1: string, line2: string) => download("/api/swatch/stl", { line1, line2 }, "swatch.stl"),
+  /** The filament id goes into the file name, so its print can mark the swatch. */
+  swatchStl: (line1: string, line2: string, filamentId: number | null) =>
+    download("/api/swatch/stl", { line1, line2, filament_id: filamentId }, "swatch.stl"),
   swatchBatch: (ids: number[]) => download("/api/swatch/batch", { filament_ids: ids }, "foreman-swatches.zip"),
 };

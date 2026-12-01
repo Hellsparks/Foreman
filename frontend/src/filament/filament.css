@@ -552,3 +552,14 @@
   .inv-shop__acts { grid-column: 1 / -1; justify-content: flex-start; }
 }
 .fil-main > p.fil-sub { margin: 0; }
+
+/* ── Swatch column + toggle ─────────────────────────────────────────────── */
+.fil-sw__in { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--fw-space-2); }
+.fil-sw__badge { font: var(--fw-type-label) var(--fw-mono); color: var(--fw-muted); white-space: nowrap; }
+.fil-sw__badge--done { color: var(--fw-text); }
+.fil-sw__toggle { display: flex; align-items: center; gap: var(--fw-space-2); min-height: var(--fw-control-h); }
+.fil-sw__toggle .fil-sub { display: block; }
+@media (max-width: 759px) {
+  /* Phone cards: its own line under the name and stock. */
+  .shell .ph-grid td.fil-sw { grid-column: 1 / -1; text-align: left; padding-bottom: var(--fw-space-1); }
+}

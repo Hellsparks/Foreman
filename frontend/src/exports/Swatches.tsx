@@ -11,7 +11,16 @@ function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-export default function Swatches({ rows, onError }: { rows: ExportRow[]; onError: (e: string | null) => void }) {
+export default function Swatches({
+  rows,
+  preset,
+  onError,
+}: {
+  rows: ExportRow[];
+  /** Filament picked on arrival ("Make swatch"); else the first. */
+  preset: number | null;
+  onError: (e: string | null) => void;
+}) {
   const [pick, setPick] = useState<number | null>(null);
   const [l1, setL1] = useState("");
   const [l2, setL2] = useState("");
@@ -22,7 +31,7 @@ export default function Swatches({ rows, onError }: { rows: ExportRow[]; onError
 
   const row = rows.find((r) => r.id === pick) ?? null;
   useEffect(() => {
-    if (pick === null && rows.length > 0) choose(rows[0]);
+    if (pick === null && rows.length > 0) choose(rows.find((r) => r.id === preset) ?? rows[0]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows]);
 
@@ -54,7 +63,7 @@ export default function Swatches({ rows, onError }: { rows: ExportRow[]; onError
   async function downloadOne() {
     setBusy(true);
     try {
-      await exportsApi.swatchStl(l1, l2);
+      await exportsApi.swatchStl(l1, l2, pick);
       onError(null);
     } catch (e) {
       onError(errText(e));
@@ -136,6 +145,11 @@ export default function Swatches({ rows, onError }: { rows: ExportRow[]; onError
               Download STL
             </button>
           </div>
+          {pick !== null && (
+            <span className="tl-muted tl-small">
+              Keep <span className="tl-mono">swatch-fil{pick}</span> in the file name when you slice: a finished print then marks this filament.
+            </span>
+          )}
         </section>
         <section aria-label="Preview" className="tl-sec sw-preview">
           <div

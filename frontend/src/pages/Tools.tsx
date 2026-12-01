@@ -1,5 +1,6 @@
 /** Tools (W10, W11). Reference: docs/ui-ref/Tools.dc.html. Calibration (5.4), Swatches + Export (5.5); Import comes later. */
 import { useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { exportsApi, type ExportRow } from "../api/exports";
 import Calibration from "../calibration/Calibration";
 import Exports, { FileOrcaExport } from "../exports/Exports";
@@ -19,7 +20,9 @@ const TABS: [Tab, string][] = [
 const RECORD_TABS: Tab[] = ["swatch"];
 
 export default function Tools() {
-  const [tab, setTab] = useState<Tab>("cal");
+  // `?tab=swatch&filament=12`: the Filament page's "Make swatch".
+  const [params] = useSearchParams();
+  const [tab, setTab] = useState<Tab>(() => TABS.find(([id]) => id === params.get("tab"))?.[0] ?? "cal");
   const [rows, setRows] = useState<ExportRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { filamentRecords } = useFilament();
@@ -68,7 +71,7 @@ export default function Tools() {
       ) : rows === null ? (
         <p className="tl-muted">Loading filaments…</p>
       ) : tab === "swatch" ? (
-        <Swatches rows={rows} onError={onError} />
+        <Swatches rows={rows} preset={Number(params.get("filament")) || null} onError={onError} />
       ) : (
         <Exports rows={rows} onError={onError} />
       )}

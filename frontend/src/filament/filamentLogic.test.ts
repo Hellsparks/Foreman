@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { draftToForm, emptyDraft, fitColours, normHex, toggleModifier } from "../api/filaments";
+import {
+  draftToForm,
+  emptyDraft,
+  fitColours,
+  normHex,
+  swatchLabel,
+  toggleModifier,
+  withoutSwatch,
+  type FilamentRow,
+} from "../api/filaments";
 
 const reasons = new Map([
   ["CF", "carbon fibre"],
@@ -55,5 +64,22 @@ describe("draftToForm", () => {
     expect(g.vendor_id).toBeNull();
     expect(g.vendor_name).toBe("Sunlu");
     expect(g.hue_td).toBeNull(); // TD is single-colour only
+  });
+});
+
+describe("swatches", () => {
+  const row = (id: number, swatch_printed: boolean, swatch_printed_at: string | null = null) =>
+    ({ id, swatch_printed, swatch_printed_at }) as FilamentRow;
+
+  it("filters to exactly the unmarked ones", () => {
+    const rows = [row(1, false), row(2, true, "2026-12-01T12:00:00Z"), row(3, true), row(4, false)];
+    expect(withoutSwatch(rows).map((f) => f.id)).toEqual([1, 4]);
+    expect(withoutSwatch([row(2, true)])).toEqual([]);
+  });
+
+  it("labels printed with its date, by hand without one", () => {
+    expect(swatchLabel(row(1, false))).toBe("no swatch");
+    expect(swatchLabel(row(2, true))).toBe("printed ✓");
+    expect(swatchLabel(row(3, true, "2026-12-01T12:00:00Z"), "en-GB")).toBe("printed ✓ 1 Dec 2026");
   });
 });
