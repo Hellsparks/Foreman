@@ -35,6 +35,9 @@ Decisions in those docs are final. If something is impossible or contradicts ups
 - No `unwrap()` / `expect()` in server code paths. Errors via `thiserror`; logs via `tracing`.
 - Errors propagate as `AppError` from `foreman-core`.
 
+### Secrets
+- Never write a signing key password (or any secret) to a file on disk. Passwords go to the owner's password manager and GitHub secrets only.
+
 ### Shell compatibility
 - Dev machine: CachyOS, fish shell, Wayland, NVIDIA. Second machine: Windows 11.
 - Every command in docs and README must work in **fish** and on Windows.
