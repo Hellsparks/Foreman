@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 
+use chrono::{DateTime, SecondsFormat, Utc};
 use foreman_core::{error::AppError, filament::SpoolFacts, materials};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -284,6 +285,10 @@ pub struct FilamentRow {
     /// `RRGGBB`, no `#`; one for single colour.
     pub colours: Vec<String>,
     pub hue_td: Option<f64>,
+    /// A swatch of it has been printed (Spoolman extra field `swatch`).
+    pub swatch_printed: bool,
+    /// When (RFC 3339, extra field `swatch_printed_at`); `None` when marked by hand.
+    pub swatch_printed_at: Option<String>,
     #[ts(type = "number | null")]
     pub extruder_temp: Option<i64>,
     #[ts(type = "number | null")]
@@ -425,6 +430,7 @@ fn row(f: &FilamentResponse, spools: &[SpoolFacts]) -> FilamentRow {
         .iter()
         .filter(|s| s.filament_id == f.id && !s.archived)
         .collect();
+    let swatch_printed = matches!(dec(&f.extra, "swatch"), Some(Value::Bool(true)));
     FilamentRow {
         id: f.id,
         name: f
@@ -442,6 +448,8 @@ fn row(f: &FilamentResponse, spools: &[SpoolFacts]) -> FilamentRow {
             Some(Value::Number(n)) => n.as_f64(),
             _ => None,
         },
+        swatch_printed,
+        swatch_printed_at: dec_str(&f.extra, "swatch_printed_at").filter(|_| swatch_printed),
         extruder_temp: f.settings_extruder_temp,
         bed_temp: f.settings_bed_temp,
         density: f.density,
@@ -682,6 +690,40 @@ pub async fn update_filament(
         .await
         .map_err(sm_err(&what))?;
     let f = sm_filament::find_by_id(&sm.db.pool, id)
+        .await
+        .map_err(sm_err(&what))?;
+    spoolman_rs::ws::broadcast(&sm.event_tx, "updated", "filament", f.id, &f);
+    filament(sm, id).await
+}
+
+/// `PUT /api/filaments/{id}/swatch`: mark or unmark by hand.
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+#[ts(export)]
+pub struct SwatchMark {
+    pub printed: bool,
+}
+
+/// Set a filament's swatch flag and date. Only these two extra fields change.
+/// `at` is the print time; marking by hand has none (the date isn't known).
+pub async fn set_swatch(
+    sm: &Spoolman,
+    id: i64,
+    printed: bool,
+    at: Option<DateTime<Utc>>,
+) -> Result<FilamentRow, AppError> {
+    let what = format!("filament #{id}");
+    sm_filament::find_by_id(&sm.db.pool, id)
+        .await
+        .map_err(sm_err(&what))?;
+    let at = at
+        .filter(|_| printed)
+        .map(|t| enc(json!(t.to_rfc3339_opts(SecondsFormat::Secs, true))))
+        .unwrap_or(Value::Null);
+    let req = serde_json::from_value(json!({
+        "extra": { "swatch": enc(json!(printed)), "swatch_printed_at": at },
+    }))
+    .map_err(|e| bad(e.to_string()))?;
+    let f = sm_filament::update(&sm.db.pool, id, &req)
         .await
         .map_err(sm_err(&what))?;
     spoolman_rs::ws::broadcast(&sm.event_tx, "updated", "filament", f.id, &f);

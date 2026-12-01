@@ -345,6 +345,35 @@ pub fn file_slug(s: &str) -> String {
     }
 }
 
+/// Marks a file name as a swatch of one filament: `swatch-fil12-…`. Slicers keep
+/// the STL's name in the sliced file's, so the print job can read it back.
+const SWATCH_TAG: &str = "swatch-fil";
+
+/// The STL name of a swatch; with a filament, the name carries its id.
+pub fn swatch_file_name(filament_id: Option<i64>, l: &SwatchLines) -> String {
+    let slug = file_slug(&format!("{} {}", l.line1, l.line2));
+    match filament_id {
+        Some(id) => format!("{SWATCH_TAG}{id}-{slug}.stl"),
+        None => format!("swatch-{slug}.stl"),
+    }
+}
+
+/// The filament a file is a swatch of, from its name (folders are ignored, `_` may
+/// stand for `-`). `None` for every other file.
+pub fn swatch_filament_of(file_name: &str) -> Option<i64> {
+    let base = file_name.rsplit(['/', '\\']).next().unwrap_or(file_name);
+    let base = base.to_ascii_lowercase().replace('_', "-");
+    let (_, rest) = base.split_once(SWATCH_TAG)?;
+    let end = rest
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(rest.len());
+    let (digits, tail) = rest.split_at(end);
+    if tail.starts_with(char::is_alphanumeric) {
+        return None;
+    }
+    digits.parse().ok().filter(|id| *id > 0)
+}
+
 /// A zip of swatch STLs, one per filament, with the default lines.
 pub async fn swatch_zip(sm: &Spoolman, ids: &[i64]) -> Result<Vec<u8>, AppError> {
     let rows = export_filaments(sm, Some(ids)).await?;
@@ -352,14 +381,8 @@ pub async fn swatch_zip(sm: &Spoolman, ids: &[i64]) -> Result<Vec<u8>, AppError>
         .iter()
         .map(|(f, _)| {
             let (line1, line2) = swatch_lines(f);
-            (
-                format!(
-                    "swatch-{}-{}.stl",
-                    f.id,
-                    file_slug(&format!("{line1} {line2}"))
-                ),
-                SwatchLines { line1, line2 },
-            )
+            let lines = SwatchLines { line1, line2 };
+            (swatch_file_name(Some(f.id), &lines), lines)
         })
         .collect();
     tokio::task::spawn_blocking(move || -> Result<Vec<u8>, AppError> {

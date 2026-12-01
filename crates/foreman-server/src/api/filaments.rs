@@ -3,6 +3,7 @@
 //! - `GET  /api/filament/catalogue`  — base materials (+ defaults) and modifier groups
 //! - `GET  /api/vendors` · `POST /api/vendors` · `PATCH /api/vendors/{id}`
 //! - `GET  /api/filaments` · `POST /api/filaments` · `GET|PATCH /api/filaments/{id}`
+//! - `PUT  /api/filaments/{id}/swatch` — `{printed}`: mark / unmark its swatch by hand
 //! - `POST /api/spools`              — N spools of a filament (or of a new one)
 //! - `POST /api/spools/{id}/clone`   — `{quantity}` copies of a spool
 //! - `GET  /api/spools/locations`    — locations in use
@@ -20,8 +21,8 @@ use foreman_core::{
 use super::spools::{err, sm, ApiErr};
 use crate::{
     filaments::{
-        self, CloneSpool, CreateSpools, CreatedSpools, FilamentForm, FilamentRow, VendorForm,
-        VendorRow,
+        self, CloneSpool, CreateSpools, CreatedSpools, FilamentForm, FilamentRow, SwatchMark,
+        VendorForm, VendorRow,
     },
     state::AppState,
 };
@@ -90,6 +91,17 @@ pub async fn update_filament(
     Json(form): Json<FilamentForm>,
 ) -> Result<Json<FilamentRow>, ApiErr> {
     filaments::update_filament(sm(&state)?, id, &form)
+        .await
+        .map(Json)
+        .map_err(err)
+}
+
+pub async fn set_swatch(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(mark): Json<SwatchMark>,
+) -> Result<Json<FilamentRow>, ApiErr> {
+    filaments::set_swatch(sm(&state)?, id, mark.printed, None)
         .await
         .map(Json)
         .map_err(err)

@@ -251,3 +251,11 @@ After that, `cargo` and `rustc` resolve to the working toolchain.
 - **Filament picker data:** `/api/calibration/shrinkage` has no colour layout or grams, so the page also reads `/api/filaments` and joins by id for `colour_kind` and `grams_left` (no backend change). Colours are the same `colours` list (multi_color_hexes, else color_hex).
 - **Phone "stepped list":** below 760 px the diagram is a small sticky overview (dots, no labels) and the slot steps through the distances with Prev/Next; the List toggle is still there.
 - Maths and both applies unchanged (`calistarMath.ts`, apply handlers moved into the rail as-is).
+
+### Swatch overview — 2026-12-01
+
+**The swatch generator does not send prints.** The brief said "when the swatch generator sends a print, the job carries which filament the swatch is for". Tools → Swatches only downloads STLs (they need slicing), so there is no send to attach a filament to. Instead the STL name carries it (`swatch-fil<id>-….stl`; slicers keep it in the sliced file's name), and `job.swatch_filament_id` is read from the file name when the job opens. A renamed file, or a plate named after another model, marks nothing; mark those by hand.
+
+**`swatch` already meant "printed".** The Foreman default extra field `swatch` (boolean, "Has printed swatch", also used by the old app) is reused as the flag; no `swatch_printed` field was added. The date is a new datetime field `swatch_printed_at`.
+
+**Migration renumbered on rebase (2026-12-02).** The swatch column was `0018_swatch_job` on its branch; main already had 0018–0020, so it is `0021_swatch_job`. A database that ran the branch's 0018 already has the column: the runner skips the "duplicate column" error and `user_version` moves to the new `SCHEMA_VERSION`.

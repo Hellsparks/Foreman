@@ -905,6 +905,10 @@ fn api_routes() -> Router<AppState> {
             "/api/filaments/{id}",
             get(api::filaments::get_filament).patch(api::filaments::update_filament),
         )
+        .route(
+            "/api/filaments/{id}/swatch",
+            put(api::filaments::set_swatch),
+        )
         // Templates + projects (5.1)
         .route(
             "/api/templates",

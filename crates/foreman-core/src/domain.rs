@@ -776,6 +776,9 @@ pub struct Job {
     pub tools: Vec<JobTool>,
     /// `/api/library/files/{id}/thumb` when the file has one.
     pub thumb_url: Option<String>,
+    /// The filament this print is a swatch of; `None` for every other print.
+    #[ts(type = "number | null")]
+    pub swatch_filament_id: Option<i64>,
 }
 
 /// `PATCH /api/jobs/{id}`.

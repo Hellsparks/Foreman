@@ -422,6 +422,7 @@ pub async fn set_values(
 /// | url                | text    |      |
 /// | hue_td             | float   | TD   |
 /// | swatch             | boolean |      |
+/// | swatch_printed_at  | datetime|      |  (when the swatch was printed)
 /// | orcaslicer_config  | text    |      |
 /// | material_modifier  | text    |      |
 /// | abrasive           | boolean |      |  (Foreman 4.1: filament guard)
@@ -447,6 +448,12 @@ pub async fn ensure_foreman_defaults(pool: &AnyPool, engine: &Engine) -> crate::
             key: "swatch",
             name: "Has printed swatch",
             field_type: ExtraFieldType::Boolean,
+            unit: None,
+        },
+        DefaultField {
+            key: "swatch_printed_at",
+            name: "Swatch printed on",
+            field_type: ExtraFieldType::Datetime,
             unit: None,
         },
         DefaultField {

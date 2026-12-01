@@ -257,7 +257,10 @@ async fn swatch_stl_fit_and_batch() {
     assert_eq!(ct, "application/zip");
     let files = unzip(&bytes);
     assert_eq!(files.len(), 2);
-    assert_eq!(files[0].0, format!("swatch-{asa}-prusament-asa-orange.stl"));
+    assert_eq!(
+        files[0].0,
+        format!("swatch-fil{asa}-prusament-asa-orange.stl")
+    );
     for (_, b) in files {
         let m = foreman_swatch::IndexedMesh::from_binary_stl(&b).expect("stl");
         assert!(m.check().is_watertight());
@@ -269,4 +272,33 @@ async fn exports_need_login() {
     let (_d, app, _, _) = seed().await;
     let (s, _, _) = raw(&app, "/api/exports/orca", "", json!({})).await;
     assert_eq!(s, StatusCode::UNAUTHORIZED);
+}
+
+#[test]
+fn swatch_file_names_carry_the_filament_and_nothing_else_matches() {
+    use crate::exports::{swatch_filament_of, swatch_file_name, SwatchLines};
+    let lines = SwatchLines {
+        line1: "Fil3d PLA".into(),
+        line2: "Teal".into(),
+    };
+    let stl = swatch_file_name(Some(12), &lines);
+    assert_eq!(stl, "swatch-fil12-fil3d-pla-teal.stl");
+    for name in [
+        stl.as_str(),
+        "swatch-fil12-fil3d-pla-teal_PLA_14m.gcode",
+        "swatches/0.2mm_Swatch_Fil12.gcode.3mf",
+    ] {
+        assert_eq!(swatch_filament_of(name), Some(12), "{name}");
+    }
+    for name in [
+        swatch_file_name(None, &lines).as_str(),
+        "swatch-fil3d-pla.gcode",
+        "swatch-fil-12.gcode",
+        "swatch-12-teal.gcode",
+        "swatch-fil0-x.gcode",
+        "swatch-fil12/benchy.gcode",
+        "benchy.gcode",
+    ] {
+        assert_eq!(swatch_filament_of(name), None, "{name}");
+    }
 }

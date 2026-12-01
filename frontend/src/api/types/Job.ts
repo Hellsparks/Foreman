@@ -42,4 +42,8 @@ material: string | null, tools: Array<JobTool>,
 /**
  * `/api/library/files/{id}/thumb` when the file has one.
  */
-thumb_url: string | null, };
+thumb_url: string | null, 
+/**
+ * The filament this print is a swatch of; `None` for every other print.
+ */
+swatch_filament_id: number | null, };

@@ -5,7 +5,7 @@ import type { FilamentRow } from "../api/filaments";
 function fil(over: Partial<FilamentRow> = {}): FilamentRow {
   return {
     id: 1, name: "Galaxy Black", vendor_id: 3, vendor: "Prusament", material: "PETG", modifiers: [], abrasive: false,
-    colour_kind: "single", colours: ["1d1d22"], hue_td: null, extruder_temp: null, bed_temp: null, density: 1.27,
+    colour_kind: "single", colours: ["1d1d22"], hue_td: null, swatch_printed: false, swatch_printed_at: null, extruder_temp: null, bed_temp: null, density: 1.27,
     diameter: 1.75, price: 299, url: null, article_number: null, comment: null, spool_weight: 200, spool_count: 1,
     grams_left: 800, weight: 1000, ...over,
   };
