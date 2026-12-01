@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { axesFrom, deg, EMPTY_AXES, EMPTY_PLANES, planesFrom, shrinkInput } from "./calLogic";
+import { axesFrom, deg, EMPTY_AXES, EMPTY_PLANES, planesFrom, pickSliced, shrinkInput } from "./calLogic";
 
 describe("calibration helpers", () => {
+  it("picks the first sliced star the printer can take", () => {
+    expect(pickSliced([])).toBe(-1);
+    expect(pickSliced([{ verdict: "mismatch" }, undefined, { verdict: "plate" }, { verdict: "ready" }])).toBe(2);
+    expect(pickSliced([{ verdict: "busy" }, { verdict: "offline" }])).toBe(-1);
+  });
+
   it("needs a complete XY plane", () => {
     expect(planesFrom(EMPTY_PLANES, false)).toBeNull();
     const f = { ...EMPTY_PLANES, XY: ["140.4", "142.8", "99.8"] as [string, string, string] };

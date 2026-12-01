@@ -226,6 +226,12 @@ set -x __NV_DISABLE_EXPLICIT_SYNC 1
 cargo tauri-dev
 ```
 
+## Credits
+
+Calibration test models (Tools → Calibration): [Calistar](https://github.com/paweller/calistar)
+by paweller (formerly Fleur de Cali by dirtdigger), GPL-3.0. See
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+
 ## Prerequisites
 
 | Tool | Install |

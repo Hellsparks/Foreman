@@ -72,3 +72,8 @@ export function shortDate(iso: string): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 }
+
+/** First sliced star the chosen printer can take now (ready, or plate to confirm), newest first. */
+export function pickSliced<T extends { verdict: string }>(checks: (T | undefined)[]): number {
+  return checks.findIndex((c) => c?.verdict === "ready" || c?.verdict === "plate");
+}

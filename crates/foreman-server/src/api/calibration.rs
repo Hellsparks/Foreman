@@ -16,6 +16,14 @@
 //! - `GET  /api/calibration/shrinkage` — filaments with current values + history
 //! - `POST /api/calibration/shrinkage/preview` — `ShrinkageInput` → result
 //! - `POST /api/calibration/shrinkage/{filament_id}` — `{input, printer_id}` → saved
+//!
+//! Calistar test models (docs/08, build-order item 1):
+//! - `GET  /api/calibration/models` — the bundled star sizes
+//! - `POST /api/calibration/models/{id}/library` — put the STL in the Library folder
+//!   `Calibration` for slicing (saving it again returns the same entry)
+//! - `GET  /api/calibration/models/{id}/sliced` — sliced copies of that star in the
+//!   Library (`Calibration`, `Slicer inbox`), newest first. The page sends one through
+//!   the normal `/api/send`; an STL itself is never sent to a printer.
 
 use axum::{
     extract::{Path, State},
@@ -24,7 +32,8 @@ use axum::{
 };
 use foreman_core::{
     calibration::{self as cal, CfgFile, PlaneMeasure, ShrinkageInput, ShrinkageResult},
-    domain::SftpEntryKind,
+    calistar::{self, CalModel},
+    domain::{LibraryEntry, SftpEntryKind},
     driver::PrinterCommand,
     error::AppError,
     remote_fs,
@@ -44,6 +53,9 @@ use crate::{
     state::AppState,
 };
 
+/// Library folder that Calistar STLs are saved in for slicing.
+const MODEL_FOLDER: &str = "Calibration";
+
 fn refused(e: AppError) -> ApiError {
     let printing = matches!(&e, AppError::InvalidInput(m) if m.contains("printing or paused"));
     let mut a = ApiError::from(e);
@@ -52,6 +64,64 @@ fn refused(e: AppError) -> ApiError {
         a.code = Some(svc::CODE_PRINTING);
     }
     a
+}
+
+// ---------------------------------------------------------------------------
+// Test models
+// ---------------------------------------------------------------------------
+
+pub async fn models() -> ApiResult<Json<Vec<CalModel>>> {
+    Ok(Json(calistar::catalogue()?))
+}
+
+/// Saving the same star again returns the existing Library entry.
+pub async fn model_to_library(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<(StatusCode, Json<LibraryEntry>)> {
+    let (m, stl) = calistar::get(&id)?;
+    let path = format!("{MODEL_FOLDER}/{}", m.file);
+    if let Some(existing) = state.library.find(&path).await? {
+        let on_disk = state.library.file_path(existing.id).await?;
+        if tokio::fs::read(on_disk).await.is_ok_and(|d| d == stl) {
+            return Ok((StatusCode::OK, Json(existing)));
+        }
+    }
+    let tmp = state
+        .library
+        .tmp_dir()
+        .join(format!(".foreman-calmodel-{}", uuid::Uuid::new_v4()));
+    tokio::fs::write(&tmp, stl)
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    match state.library.add_file(MODEL_FOLDER, &m.file, &tmp).await {
+        Ok(entry) => Ok((StatusCode::CREATED, Json(entry))),
+        Err(e) => {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            Err(e.into())
+        }
+    }
+}
+
+/// Printable Library files in `Calibration` or `Slicer inbox` whose name starts with
+/// the model id (`calistar_120x3…`), newest first.
+pub async fn model_sliced(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Vec<LibraryEntry>>> {
+    let (m, _) = calistar::get(&id)?;
+    let mut out = Vec::new();
+    for folder in [MODEL_FOLDER, crate::api::library::SLICER_INBOX] {
+        for e in state.library.list(folder).await.unwrap_or_default() {
+            let name = e.name.to_ascii_lowercase();
+            let printable = matches!(e.format.as_deref(), Some("gcode" | "bgcode" | "3mf"));
+            if printable && name.starts_with(&m.id) {
+                out.push(e);
+            }
+        }
+    }
+    out.sort_by(|a, b| b.added_at.cmp(&a.added_at));
+    Ok(Json(out))
 }
 
 // ---------------------------------------------------------------------------

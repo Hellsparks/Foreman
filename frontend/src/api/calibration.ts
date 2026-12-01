@@ -1,5 +1,7 @@
 /** Calibration (task 5.4, W10): skew per printer, shrinkage per filament. */
 import { request } from "./client";
+import type { CalModel } from "./types/CalModel";
+import type { LibraryEntry } from "./types/LibraryEntry";
 import type { MacroPatch } from "./types/MacroPatch";
 import type { Plane } from "./types/Plane";
 import type { PlaneMeasure } from "./types/PlaneMeasure";
@@ -15,11 +17,16 @@ import type { SkewPrinter } from "./types/SkewPrinter";
 import type { SkewRecord } from "./types/SkewRecord";
 
 export type {
-  MacroPatch, Plane, PlaneMeasure, PlaneSkew, ShrinkageInput, ShrinkageRecord, ShrinkageResult, ShrinkFilament,
+  CalModel, MacroPatch, Plane, PlaneMeasure, PlaneSkew, ShrinkageInput, ShrinkageRecord, ShrinkageResult, ShrinkFilament,
   ShrinkSaved, SkewApplied, SkewPreview, SkewPrinter, SkewRecord,
 };
 
 export const calibrationApi = {
+  models: () => request<CalModel[]>("GET", "/api/calibration/models"),
+  /** Puts the star's STL in the Library folder `Calibration` (for slicing). */
+  modelToLibrary: (id: string) => request<LibraryEntry>("POST", `/api/calibration/models/${id}/library`),
+  /** Sliced copies of the star in the Library, newest first. */
+  modelSliced: (id: string) => request<LibraryEntry[]>("GET", `/api/calibration/models/${id}/sliced`),
   skewPrinters: () => request<SkewPrinter[]>("GET", "/api/calibration/skew"),
   skewPreview: (planes: PlaneMeasure[]) => request<SkewPreview>("POST", "/api/calibration/skew/preview", { planes }),
   saveMeasurement: (printerId: number, planes: PlaneMeasure[]) =>

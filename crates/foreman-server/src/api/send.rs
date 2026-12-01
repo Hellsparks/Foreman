@@ -96,6 +96,15 @@ pub async fn send_file(
     Extension(ctx): Extension<AuthCtx>,
     Json(req): Json<SendRequest>,
 ) -> Result<(StatusCode, Json<SendResult>), (StatusCode, Json<serde_json::Value>)> {
+    // An STL is a model, not a print: it must be sliced first (same rule as transfers).
+    if let Ok(e) = state.library.get(req.file_id).await {
+        if e.name.to_ascii_lowercase().ends_with(".stl") {
+            return Err((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({ "error": format!("{} is an STL: slice it first", e.name) })),
+            ));
+        }
+    }
     if !req.accept_manual_swaps {
         if let Some(n) = crate::projects::manual_swap_colours(&state, req.file_id).await {
             let name = state
