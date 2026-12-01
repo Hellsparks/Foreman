@@ -81,8 +81,8 @@ pub fn parse_path(path: &Path) -> Parsed {
 // Text G-code
 // ---------------------------------------------------------------------------
 
-fn parse_gcode_file(path: &Path) -> Result<Parsed, String> {
-    let mut f = File::open(path).map_err(|e| e.to_string())?;
+/// Comments from the head and tail of a text G-code (header and config block).
+fn scan_head_tail(f: &mut File) -> Result<Scan, String> {
     let len = f.metadata().map_err(|e| e.to_string())?.len() as usize;
     let mut head = vec![0u8; len.min(HEAD_BYTES)];
     f.read_exact(&mut head).map_err(|e| e.to_string())?;
@@ -96,6 +96,12 @@ fn parse_gcode_file(path: &Path) -> Result<Parsed, String> {
         f.read_exact(&mut tail).map_err(|e| e.to_string())?;
         scan.feed(&String::from_utf8_lossy(&tail), true);
     }
+    Ok(scan)
+}
+
+fn parse_gcode_file(path: &Path) -> Result<Parsed, String> {
+    let mut f = File::open(path).map_err(|e| e.to_string())?;
+    let scan = scan_head_tail(&mut f)?;
     // Body pass for slots.
     f.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
     let mut body = BodyScan::default();
@@ -264,6 +270,113 @@ fn detect_slicer(body: &str) -> Option<(String, Option<String>)> {
         _ => name,
     };
     Some((name, version))
+}
+
+// ---------------------------------------------------------------------------
+// Slice settings (read on demand, not stored)
+// ---------------------------------------------------------------------------
+
+/// The slicer settings a flow estimate needs, from a sliced file's embedded config.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct SliceSettings {
+    /// Outer wall line width, mm.
+    pub outer_wall_line_width: Option<f64>,
+    /// Flow ratio (Prusa: extrusion multiplier) of the first filament that prints.
+    pub flow_ratio: Option<f64>,
+}
+
+/// Read [`SliceSettings`] from a `.gcode`, `.bgcode` or `.3mf` file. Missing values are
+/// `None`; only an unreadable file is an error.
+pub fn slice_settings(path: &Path) -> Result<SliceSettings, String> {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let kv = match format_of(name) {
+        "gcode" => scan_head_tail(&mut File::open(path).map_err(|e| e.to_string())?)?.kv,
+        "bgcode" => read_bgcode(path)?.0,
+        "3mf" => kv_3mf(path)?,
+        _ => HashMap::new(),
+    };
+    Ok(settings_from_kv(&kv))
+}
+
+/// The config of the first sliced plate, else the project settings.
+fn kv_3mf(path: &Path) -> Result<HashMap<String, String>, String> {
+    let f = File::open(path).map_err(|e| e.to_string())?;
+    let mut zip = zip::ZipArchive::new(f).map_err(|e| format!("3mf: {e}"))?;
+    let plate = zip
+        .file_names()
+        .filter_map(|n| n.ok().map(|s| s.into_owned()))
+        .filter_map(|n| plate_number(&n, "Metadata/plate_", ".gcode").map(|i| (i, n)))
+        .min();
+    if let Some((_, name)) = plate {
+        let entry = zip.by_name(&name).map_err(|e| e.to_string())?;
+        let (head, tail) = head_tail(entry, &mut BodyScan::default()).map_err(|e| e.to_string())?;
+        let mut scan = Scan::default();
+        scan.feed(&String::from_utf8_lossy(&head), false);
+        if !tail.is_empty() {
+            scan.feed(&String::from_utf8_lossy(&tail), true);
+        }
+        return Ok(scan.kv);
+    }
+    Ok(
+        read_entry(&mut zip, "Metadata/project_settings.config", 8 << 20)
+            .map(|json| project_settings_kv(&json))
+            .unwrap_or_default(),
+    )
+}
+
+fn settings_from_kv(kv: &HashMap<String, String>) -> SliceSettings {
+    // Per-filament lists: take the first filament that extrudes anything.
+    let used = kv
+        .get("filament used [g]")
+        .and_then(|v| {
+            split_list(v)
+                .iter()
+                .position(|g| g.trim().parse::<f64>().is_ok_and(|g| g > 0.0))
+        })
+        .unwrap_or(0);
+    let flow_ratio = ["filament_flow_ratio", "extrusion_multiplier"]
+        .iter()
+        .find_map(|k| {
+            let list = split_list(kv.get(*k)?);
+            let v = list.get(used).or_else(|| list.first())?;
+            v.trim().parse::<f64>().ok()
+        })
+        .filter(|v| (0.5..=1.5).contains(v));
+
+    let nozzle = first_number(kv.get("nozzle_diameter"));
+    let plausible = |w: &f64| (0.05..=3.0).contains(w);
+    // `0` means "use the default line width"; Orca percentages are of the nozzle.
+    let orca = ["outer_wall_line_width", "line_width"]
+        .iter()
+        .find_map(|k| {
+            let v = unquote(kv.get(*k)?);
+            match v.strip_suffix('%') {
+                Some(p) => Some(p.trim().parse::<f64>().ok()? / 100.0 * nozzle?),
+                None => v.parse().ok(),
+            }
+            .filter(plausible)
+        })
+        .filter(|_| kv.contains_key("outer_wall_line_width"));
+    // PrusaSlicer percentages are not of the nozzle: only plain millimetres, else the
+    // width it printed in the header (`0.45mm`).
+    let prusa = || {
+        [
+            "external_perimeter_extrusion_width",
+            "external perimeters extrusion width",
+        ]
+        .iter()
+        .find_map(|k| {
+            let v = unquote(kv.get(*k)?);
+            v.trim_end_matches("mm")
+                .parse::<f64>()
+                .ok()
+                .filter(plausible)
+        })
+    };
+    SliceSettings {
+        outer_wall_line_width: orca.or_else(prusa),
+        flow_ratio,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -463,7 +576,10 @@ fn used(tools: &[ToolUsage]) -> impl Iterator<Item = &ToolUsage> {
 // Binary G-code (pure-Rust `binarygcode` reader; only metadata + thumbnail blocks)
 // ---------------------------------------------------------------------------
 
-fn parse_bgcode_file(path: &Path) -> Result<Parsed, String> {
+/// Metadata key/values and thumbnails `(width, height, png)` of a binary G-code.
+type BgcodeBlocks = (HashMap<String, String>, Vec<(u32, u32, Vec<u8>)>);
+
+fn read_bgcode(path: &Path) -> Result<BgcodeBlocks, String> {
     use binarygcode::{BlockKind, DeserialisedResult, Deserialiser};
 
     let mut f = File::open(path).map_err(|e| e.to_string())?;
@@ -508,6 +624,11 @@ fn parse_bgcode_file(path: &Path) -> Result<Parsed, String> {
         }
         de.digest(&buf[..n]);
     }
+    Ok((kv, thumbs))
+}
+
+fn parse_bgcode_file(path: &Path) -> Result<Parsed, String> {
+    let (kv, thumbs) = read_bgcode(path)?;
     let mut meta = meta_from_maps(&kv, &HashMap::new());
     // The body is compressed G-code blocks; slots come from the metadata only.
     let (kind, slots) = slots::build(&meta.tools, None, semm(&kv), false, &[]);
@@ -688,14 +809,18 @@ fn application(model_xml: &str) -> Option<(String, Option<String>)> {
 
 /// Bambu/Orca `Metadata/project_settings.config` (JSON) for unsliced projects.
 fn meta_from_project_settings(json: &[u8]) -> FileMeta {
-    let Ok(v) = serde_json::from_slice::<serde_json::Value>(json) else {
-        return FileMeta {
-            parse_status: "ok".into(),
-            ..Default::default()
-        };
-    };
+    meta_from_maps(&project_settings_kv(json), &HashMap::new())
+}
+
+fn project_settings_kv(json: &[u8]) -> HashMap<String, String> {
     let mut kv = HashMap::new();
+    let Ok(v) = serde_json::from_slice::<serde_json::Value>(json) else {
+        return kv;
+    };
     for key in [
+        "outer_wall_line_width",
+        "line_width",
+        "filament_flow_ratio",
         "printer_model",
         "printer_settings_id",
         "nozzle_diameter",
@@ -715,7 +840,7 @@ fn meta_from_project_settings(json: &[u8]) -> FileMeta {
         };
         kv.insert(key.to_owned(), joined);
     }
-    meta_from_maps(&kv, &HashMap::new())
+    kv
 }
 
 #[derive(Debug, Default)]
@@ -808,6 +933,35 @@ fn parse_slice_info(xml: &str) -> SliceInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slice_settings_from_the_config_block() {
+        let read = |text: &str| {
+            let mut scan = Scan::default();
+            scan.feed(text, false);
+            settings_from_kv(&scan.kv)
+        };
+        let orca = read(
+            "; filament used [g] = 0.00, 12.5\n; filament_flow_ratio = 0.95,0.98\n\
+             ; nozzle_diameter = 0.4\n; outer_wall_line_width = 0.42\n; line_width = 0.45\n",
+        );
+        assert_eq!(orca.outer_wall_line_width, Some(0.42));
+        assert_eq!(orca.flow_ratio, Some(0.98));
+        let percent = read("; nozzle_diameter = 0.4\n; outer_wall_line_width = 105%\n");
+        assert!((percent.outer_wall_line_width.unwrap_or(0.0) - 0.42).abs() < 1e-9);
+        let auto = read("; outer_wall_line_width = 0\n; line_width = 0.45\n");
+        assert_eq!(auto.outer_wall_line_width, Some(0.45));
+        let prusa = read(
+            "; external perimeters extrusion width = 0.45mm\n; extrusion_multiplier = 1\n\
+             ; external_perimeter_extrusion_width = 0\n",
+        );
+        assert_eq!(prusa.outer_wall_line_width, Some(0.45));
+        assert_eq!(prusa.flow_ratio, Some(1.0));
+        assert_eq!(
+            read("G1 X0\n; line_width = 0.4\n"),
+            SliceSettings::default()
+        );
+    }
 
     #[test]
     fn durations() {

@@ -376,6 +376,40 @@ pub fn merge_orca_config(
     (serde_json::Value::Object(obj).to_string(), replaced)
 }
 
+/// Plausible range for a filament flow ratio.
+pub const FLOW_RANGE: (f64, f64) = (0.5, 1.5);
+
+/// Set `filament_flow_ratio` in an `orcaslicer_config` text, keeping the other keys
+/// (same rules as [`merge_orca_config`]). Refuses a ratio outside [`FLOW_RANGE`].
+pub fn merge_orca_flow(existing: Option<&str>, flow: f64) -> Result<(String, bool), AppError> {
+    if !(FLOW_RANGE.0..=FLOW_RANGE.1).contains(&flow) {
+        return Err(AppError::InvalidInput(format!(
+            "flow ratio {flow} is outside {}–{}",
+            FLOW_RANGE.0, FLOW_RANGE.1
+        )));
+    }
+    let (text, replaced) = merge_orca_config(existing, None, None);
+    let mut v: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| AppError::Internal(e.to_string()))?;
+    let rounded = (flow * 1000.0).round() / 1000.0;
+    v["filament_flow_ratio"] = serde_json::json!(orca_num(rounded));
+    Ok((v.to_string(), replaced))
+}
+
+/// Read the flow ratio (`filament_flow_ratio`, else `flow_ratio`) from an
+/// `orcaslicer_config` text: a number, a string, or Orca's per-variant list.
+pub fn read_orca_flow(text: Option<&str>) -> Option<f64> {
+    let v: serde_json::Value = serde_json::from_str(text?).ok()?;
+    ["filament_flow_ratio", "flow_ratio"].iter().find_map(|k| {
+        let mut x = v.get(k)?;
+        if let Some(first) = x.as_array().and_then(|a| a.first()) {
+            x = first;
+        }
+        x.as_f64()
+            .or_else(|| x.as_str().and_then(|s| s.trim().parse().ok()))
+    })
+}
+
 /// `100.402`, `100.2`, `100` — up to 3 decimals, no trailing zeros.
 pub fn orca_num(v: f64) -> String {
     len(v)
@@ -944,6 +978,20 @@ mod tests {
         })
         .unwrap();
         assert_eq!(r.shrinkage_xy, Some(100.0));
+    }
+
+    #[test]
+    fn orca_flow_merge_keeps_other_keys() {
+        let old = r#"{"filament_flow_ratio":["0.98","0.98"],"shrinkage_xy":"99.5"}"#;
+        assert_eq!(read_orca_flow(Some(old)), Some(0.98));
+        let (text, replaced) = merge_orca_flow(Some(old), 0.9634).expect("merge");
+        assert!(!replaced);
+        assert_eq!(read_orca_flow(Some(&text)), Some(0.963));
+        assert_eq!(read_orca_shrinkage(Some(&text)).0, Some(99.5));
+        assert_eq!(read_orca_flow(Some(r#"{"flow_ratio":0.95}"#)), Some(0.95));
+        assert_eq!(read_orca_flow(None), None);
+        assert!(merge_orca_flow(None, 1.8).is_err());
+        assert!(merge_orca_flow(None, f64::NAN).is_err());
     }
 
     #[test]

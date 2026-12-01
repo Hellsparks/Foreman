@@ -5,10 +5,12 @@
  * ○ empty, ✓ measured, red = over 3 % off the nominal. "Next unmeasured" walks the gaps.
  * A plain list view is the keyboard/overview fallback; on a phone the diagram is a small
  * sticky overview and the slot steps through the distances.
+ * The chips are the only labels on the drawing: the SVG's own text and arrows are
+ * stripped at render (calistarSvg.ts) and the legend is drawn in markup.
  *
  * UI only — readings go back through `onCell`; the maths stays in calistarMath.ts.
  */
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { usePhone } from "../hooks/useMediaQuery";
 import { ROW_KINDS, rowCount, type Readings, type RowKind } from "./calistarMath";
 import {
@@ -25,6 +27,9 @@ import {
   ptLabel,
   ptName,
 } from "./calistarPoints";
+import { CHIP_PX, REF_WIDTH, VIEWBOX } from "./calistarGeometry";
+import { svgDataUrl, wallsOnly } from "./calistarSvg";
+import { dimensionLines } from "./calistarDims";
 
 const GLYPH = { empty: "○", done: "✓", off: "!" } as const;
 
@@ -46,6 +51,50 @@ function stateText(info: PtInfo): string {
 
 const inputId = (p: Pt, j: number) => `cs-in-${ptKey(p)}-${j}`;
 
+/**
+ * Where to measure, for the active location only: a line between the two faces the caliper
+ * touches (outer pair blue, inner pair red), jaw ticks at each face, nominal on the line.
+ */
+function DimensionOverlay({ m, width, pts, active }: { m: number; width: number; pts: Pt[]; active: Pt }) {
+  const vb = VIEWBOX[m];
+  if (!vb) return null;
+  // Drawing units per CSS px at the design width.
+  const px = vb[0] / REF_WIDTH;
+  return (
+    <svg className="cs-dims" viewBox={`0 0 ${vb[0]} ${vb[1]}`} aria-hidden="true" focusable="false">
+      {dimensionLines(m, width, pts, active).map((d) => (
+        <g key={d.key} className="cs-dim" data-side={d.side} data-focus={d.focus || undefined}>
+          {[d.line, ...d.ticks].map((l, j) => (
+            <line key={j} x1={l[0]} y1={l[1]} x2={l[2]} y2={l[3]} strokeWidth={(d.focus ? 2.5 : 1.25) * px} />
+          ))}
+          {/* A plate under the nominal so the line doesn't strike through it. */}
+          <rect x={d.label[0] - (d.text.length * 3.5 + 3) * px} y={d.label[1] - 8 * px} width={(d.text.length * 7 + 6) * px} height={16 * px} />
+          <text x={d.label[0]} y={d.label[1]} fontSize={11 * px} textAnchor="middle" dominantBaseline="central">
+            {d.text}
+          </text>
+        </g>
+      ))}
+    </svg>
+  );
+}
+
+/** The m-point diagram with only its wall geometry, as an image URL; null while loading. */
+function useWalls(m: number): string | null {
+  const [url, setUrl] = useState<{ m: number; src: string } | null>(null);
+  useEffect(() => {
+    let live = true;
+    fetch(`/calistar/meas_pts_${m}.svg`)
+      .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`${r.status}`))))
+      .then((t) => live && setUrl({ m, src: svgDataUrl(wallsOnly(t)) }))
+      // Without the drawing the chips and inputs still work.
+      .catch(() => live && setUrl(null));
+    return () => {
+      live = false;
+    };
+  }, [m]);
+  return url?.m === m ? url.src : null;
+}
+
 export default function StarMeasure({
   m,
   width,
@@ -66,7 +115,7 @@ export default function StarMeasure({
   const phone = usePhone();
   const [view, setView] = useState<"diagram" | "list">("diagram");
   const [active, setActive] = useState<Pt>({ kind: "xo", i: 0 });
-  const [hover, setHover] = useState<Pt | null>(null);
+  const walls = useWalls(m);
   const pendingFocus = useRef<string | null>(null);
   // Bumped on every focus request so the effect runs even when `active` didn't change.
   const [focusTick, setFocusTick] = useState(0);
@@ -198,52 +247,59 @@ export default function StarMeasure({
     </div>
   );
 
+  const vb = VIEWBOX[m] ?? [1, 1];
+  const starStyle = {
+    aspectRatio: `${vb[0]} / ${vb[1]}`,
+    "--cs-chip-w": CHIP_PX.w / REF_WIDTH,
+    "--cs-chip-h": CHIP_PX.h / REF_WIDTH,
+  } as CSSProperties;
+
   const diagram = (
-    <div className="cs-star" data-small={phone || undefined}>
-      <img className="cs-star__img" src={`/calistar/meas_pts_${m}.svg`} alt="" />
+    <div className="cs-star" data-small={phone || undefined} style={starStyle}>
+      {walls && <img className="cs-star__img" src={walls} alt="" />}
+      <DimensionOverlay m={m} width={width} pts={slotPts} active={active} />
       {pts.map((p) => {
         const pos = posOf(m, p);
         if (!pos) return null;
         const inf = info(p);
-        const lit = isActive(p) || (hover != null && hover.kind === p.kind && hover.i === p.i);
         return (
-          <span key={ptKey(p)}>
-            {lit && (
-              <span
-                className="cs-end"
-                data-state={inf.state}
-                style={{ left: `${pos.ox}%`, top: `${pos.oy}%` }}
-                aria-hidden="true"
-              />
+          <button
+            key={ptKey(p)}
+            type="button"
+            className="cs-pt"
+            data-state={inf.state}
+            data-inner={p.kind.endsWith("i") || undefined}
+            aria-current={isActive(p) || undefined}
+            aria-label={`${ptLabel(p)}, nominal ${inf.nominal.toFixed(1)} mm, ${stateText(inf)}`}
+            title={`${ptLabel(p)} · ${inf.nominal.toFixed(1)} mm — click to enter readings`}
+            style={{ left: `${pos.x}%`, top: `${pos.y}%` }}
+            tabIndex={phone ? -1 : 0}
+            onFocus={() => setActive(p)}
+            onClick={() => go(p)}
+          >
+            {phone ? null : (
+              <>
+                <span>{ptName(p)}</span>
+                <span className="cs-pt__g" aria-hidden="true">
+                  {GLYPH[inf.state]}
+                </span>
+              </>
             )}
-            <button
-              type="button"
-              className="cs-pt"
-              data-state={inf.state}
-              data-inner={p.kind.endsWith("i") || undefined}
-              aria-current={isActive(p) || undefined}
-              aria-label={`${ptLabel(p)}, nominal ${inf.nominal.toFixed(1)} mm, ${stateText(inf)}`}
-              title={`${ptLabel(p)} · ${inf.nominal.toFixed(1)} mm — click to enter readings`}
-              style={{ left: `${pos.x}%`, top: `${pos.y}%` }}
-              tabIndex={phone ? -1 : 0}
-              onFocus={() => setActive(p)}
-              onMouseEnter={() => setHover(p)}
-              onMouseLeave={() => setHover(null)}
-              onClick={() => go(p)}
-            >
-              {phone ? null : (
-                <>
-                  <span>{ptName(p)}</span>
-                  <span className="cs-pt__g" aria-hidden="true">
-                    {GLYPH[inf.state]}
-                  </span>
-                </>
-              )}
-            </button>
-          </span>
+          </button>
         );
       })}
     </div>
+  );
+
+  const legend = (
+    <ul className="cs-legend tl-small tl-muted" aria-label="Diagram legend">
+      <li>
+        <span className="cs-key cs-key--outer" aria-hidden="true" /> Outer (solid chip)
+      </li>
+      <li>
+        <span className="cs-key cs-key--inner" aria-hidden="true" /> Inner (dashed chip)
+      </li>
+    </ul>
   );
 
   const list = (
@@ -264,6 +320,32 @@ export default function StarMeasure({
   );
 
   const showList = view === "list";
+
+  /** Every distance at a glance, under the slot: pick one to measure it. */
+  const overview = (
+    <div className="cs-pts" role="group" aria-label="All distances">
+      {pts.map((p) => {
+        const inf = info(p);
+        return (
+          <button
+            key={ptKey(p)}
+            type="button"
+            className="cs-prow"
+            data-state={inf.state}
+            aria-current={isActive(p) || undefined}
+            aria-label={`${ptLabel(p)}, ${stateText(inf)}`}
+            onClick={() => go(p)}
+          >
+            <span className={`cs-glyph cs-glyph--${inf.state}`} aria-hidden="true">
+              {GLYPH[inf.state]}
+            </span>
+            <span>{ptLabel(p)}</span>
+            <span className="cs-prow__v">{Number.isFinite(inf.diff) ? `${signed(inf.diff, 2)}` : "—"}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
 
   return (
     <section className="tl-sec cs-measure" data-view={view} aria-labelledby="cs-measure-h">
@@ -290,46 +372,40 @@ export default function StarMeasure({
               List
             </button>
           </span>
+          <label className="cs-cal tl-small">
+            Caliper error, mm
+            <input className="tl-input tl-mono cs-rin" inputMode="decimal" value={caliperErr} onChange={(e) => onCaliperErr(e.target.value)} />
+          </label>
+          {measured > 0 && (
+            <button type="button" className="tl-btn tl-btn--small" onClick={onClear}>
+              Clear all
+            </button>
+          )}
         </span>
       </div>
+      {!phone && (
+        <p className="tl-small tl-muted cs-hint">
+          Click a distance; Enter jumps to the next empty one. One reading is enough.{" "}
+          <span aria-hidden="true">○ empty · ✓ measured · </span>
+          <span className="cs-offword">red</span> = over 3 % off.
+        </p>
+      )}
 
       <div className="cs-mbody">
         <div className="cs-stage">
           {diagram}
-          {!phone && (
-            <p className="tl-small tl-muted cs-hint">
-              {showList
-                ? "Click a distance to jump to its row."
-                : "Click a distance on the star (or Tab to it, Enter) to enter its readings. Enter in a reading jumps to the next unmeasured one."}{" "}
-              <span aria-hidden="true">○ empty · ✓ measured · </span>
-              <span className="cs-offword">red</span> = over 3 % off.
-            </p>
-          )}
-          {!showList && !phone && slot}
+          {legend}
         </div>
-        {!showList && phone && (
-          <div className="cs-phone">
-            {slot}
-            {stepper}
-          </div>
-        )}
-        {showList && list}
-      </div>
-
-      <div className="tl-row cs-mfoot">
-        <label className="tl-field cs-cal">
-          <span className="tl-label tl-small">Caliper error, mm</span>
-          <input className="tl-input tl-mono" inputMode="decimal" value={caliperErr} onChange={(e) => onCaliperErr(e.target.value)} />
-        </label>
-        <p className="tl-small tl-muted cs-mfoot__help">
-          Up to three readings per distance; more lowers the noise. Leave one empty to skip it. X and Y give the size error; X
-          outer, Y outer and both diagonals give the skew.
-        </p>
-        {measured > 0 && (
-          <button type="button" className="tl-btn tl-btn--small" onClick={onClear}>
-            Clear all readings
-          </button>
-        )}
+        <div className="cs-side">
+          {showList ? (
+            list
+          ) : (
+            <>
+              {slot}
+              {phone ? stepper : overview}
+            </>
+          )}
+        </div>
       </div>
     </section>
   );

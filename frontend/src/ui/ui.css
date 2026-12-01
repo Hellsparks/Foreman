@@ -423,6 +423,7 @@
 .fp-opt__main .fp-name { overflow: hidden; text-overflow: ellipsis; }
 .fp-vendor { font-size: 12px; color: var(--fw-muted); overflow: hidden; text-overflow: ellipsis; }
 .fp-grams { font-family: var(--fw-mono); font-size: 12px; color: var(--fw-muted); text-align: right; min-width: 6ch; }
+.fp-grams--none { font-family: inherit; font-style: italic; white-space: nowrap; }
 .fp-tick { color: var(--fw-success); font-size: 13px; }
 .fp-empty { padding: var(--fw-space-3); color: var(--fw-muted); font-size: 13px; }
 @media (max-width: 759px) {

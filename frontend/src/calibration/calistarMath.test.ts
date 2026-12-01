@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dimensionality, emptyReadings, klipperSkew, nominalAt, type Readings, rows, rowCount, skew, spans } from "./calistarMath";
+import { dimensionality, emptyReadings, klipperSkew, nominalAt, type Readings, rows, rowCount, skew, spans, extrusion, suggestedFlow } from "./calistarMath";
 
 /** A star printed with X scaled sx, Y scaled sy and the XY angle alpha (deg). */
 function printed(width: number, m: number, sx: number, sy: number, alphaDeg: number): Readings {
@@ -62,5 +62,61 @@ describe("calistar worksheet maths", () => {
       expect(factor).toBeCloseTo(want, 6);
       expect(k.correctionDeg).toBeCloseTo(old + 90 - alpha, 9);
     }
+  });
+});
+
+describe("calistar extrusion", () => {
+  /** A 3-point 120 mm star whose faces are each `d` mm over; X and Y filled. */
+  const star = (d: number) => {
+    const r = emptyReadings(3);
+    for (let i = 0; i < 3; i++) {
+      const nom = nominalAt(120, 3, i);
+      r.xo[i] = r.yo[i] = [String(nom + 2 * d), "", ""];
+      r.xi[i] = r.yi[i] = [String(nom - 2 * d), "", ""];
+    }
+    return r;
+  };
+
+  it("is zero for symmetric pairs, even with a size error", () => {
+    const r = star(0);
+    r.xo[0] = r.xi[0] = ["119.4", "", ""];
+    const e = extrusion(r, 120, 3, 0.01)!;
+    expect(e.delta).toBeCloseTo(0, 9);
+    expect(e.verdict).toBe("noise");
+    expect(e.pairs).toBe(6);
+  });
+
+  it("is positive when outer is larger than inner, negative the other way", () => {
+    const over = extrusion(star(0.02), 120, 3, 0.01)!;
+    expect(over.delta).toBeCloseTo(0.02, 9);
+    expect(over.verdict).toBe("over");
+    const under = extrusion(star(-0.02), 120, 3, 0.01)!;
+    expect(under.delta).toBeCloseTo(-0.02, 9);
+    expect(under.verdict).toBe("under");
+  });
+
+  it("propagates the caliper error and does not flag within noise", () => {
+    const e = extrusion(star(0.001), 120, 3, 0.01)!;
+    expect(e.sigma).toBeCloseTo(Math.sqrt((6 * 2 * 0.01 ** 2) / 16) / 6, 12);
+    expect(e.verdict).toBe("noise");
+    // Scatter between repeated readings widens the band.
+    const r = star(0.02);
+    for (const k of ["xo", "xi", "yo", "yi"] as const) r[k] = r[k].map((row) => [String(Number(row[0]) - 0.2), String(Number(row[0]) + 0.2), ""]);
+    expect(extrusion(r, 120, 3, 0.01)!.verdict).toBe("noise");
+  });
+
+  it("needs both sides of a pair", () => {
+    const r = emptyReadings(2);
+    r.xo[0] = ["100.1", "", ""];
+    r.yi[1] = ["49.9", "", ""];
+    expect(extrusion(r, 100, 2, 0.01)).toBeNull();
+  });
+
+  it("moves the suggested flow against the error", () => {
+    expect(suggestedFlow(0.98, 0.42, 0)).toBe(0.98);
+    expect(suggestedFlow(0.98, 0.42, 0.02)).toBe(0.895);
+    expect(suggestedFlow(0.98, 0.42, -0.02)!).toBeGreaterThan(0.98);
+    expect(suggestedFlow(0.98, 0, 0.02)).toBeNull();
+    expect(suggestedFlow(0.98, 0.42, -0.3)).toBeNull();
   });
 });

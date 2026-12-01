@@ -307,6 +307,33 @@ async fn shrinkage_round_trips_through_spoolman_extra_field() {
     assert_eq!(row["shrinkage_xy"], 100.402);
     assert_eq!(row["history"].as_array().map(Vec::len), Some(1));
 
+    // The flow ratio goes into the same config and keeps the shrinkage keys.
+    let flow = format!("/api/calibration/flow/{fid}");
+    let (s, v) = call(
+        &app,
+        "POST",
+        &flow,
+        &auth,
+        Some(json!({ "flow_ratio": 0.9312 })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["old"], 0.95);
+    assert_eq!(v["flow_ratio"], 0.931);
+    let (_, list) = call(&app, "GET", "/api/calibration/shrinkage", &auth, None).await;
+    let row = list
+        .as_array()
+        .and_then(|a| a.iter().find(|f| f["id"] == fid))
+        .expect("row");
+    assert_eq!(row["flow_ratio"], 0.931);
+    assert_eq!(row["shrinkage_xy"], 100.402);
+    let bad = Some(json!({ "flow_ratio": 9.0 }));
+    let (s, _) = call(&app, "POST", &flow, &auth, bad).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let one = Some(json!({ "flow_ratio": 1.0 }));
+    let (s, _) = call(&app, "POST", "/api/calibration/flow/99999", &auth, one).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
     // Unknown filament → 404; implausible → 400.
     let (s, _) = call(
         &app,
