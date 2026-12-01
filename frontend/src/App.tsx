@@ -16,6 +16,7 @@ import DevComponents from "./pages/DevComponents";
 import AuthGate from "./auth/AuthGate";
 import DesktopRoot from "./desktop/DesktopRoot";
 import { IS_TAURI } from "./shell/TopBar";
+import ResizeEdges from "./shell/ResizeEdges";
 
 export default function App() {
   const app = (
@@ -45,7 +46,14 @@ export default function App() {
     </BrowserRouter>
   );
   // The desktop app picks a server; the browser talks to the server that served it.
-  return IS_TAURI ? <DesktopRoot>{app}</DesktopRoot> : <AuthGate>{app}</AuthGate>;
+  return IS_TAURI ? (
+    <>
+      <DesktopRoot>{app}</DesktopRoot>
+      <ResizeEdges />
+    </>
+  ) : (
+    <AuthGate>{app}</AuthGate>
+  );
 }
 
 function NotFound() {

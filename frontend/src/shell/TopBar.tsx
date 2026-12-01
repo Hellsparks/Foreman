@@ -1,5 +1,5 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { useRef, useState } from "react";
+import { useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import type { ConnectionState } from "../hooks/useEventStream";
 import { useRoute } from "../desktop/route";
@@ -13,6 +13,31 @@ export const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" i
 export const TOPBAR_SLOT_ID = "topbar-page-slot";
 /** Phone: pages portal their own header buttons (search, "⋯") into this element. */
 export const TOPBAR_ACTIONS_ID = "topbar-actions-slot";
+
+/** Anything under the pointer that has its own click behaviour; the bar must not drag from these. */
+const NO_DRAG = "button, a, input, select, textarea, label, [role='tab'], [role='menu'], [role='menuitem'], [contenteditable='true'], [data-no-drag]";
+
+/**
+ * Title bar mousedown, for the whole bar (Tauri only).
+ *
+ * One handler on the bar instead of `data-tauri-drag-region`: that attribute only
+ * drags when the pressed element is the tagged one itself, so every child was a dead
+ * spot, and combined with our own call it started the drag twice. On Wayland the
+ * move has to begin inside the mousedown (the compositor checks the input serial),
+ * so we call startDragging() here and toggle maximize on the second press, because
+ * once the compositor has the pointer the webview may never see a dblclick.
+ */
+export function onTitleBarMouseDown(e: ReactMouseEvent<HTMLElement>): void {
+  if (!IS_TAURI || e.button !== 0) return;
+  if (e.target instanceof Element && e.target.closest(NO_DRAG)) return;
+  e.preventDefault();
+  const win = getCurrentWindow();
+  if (e.detail >= 2) {
+    void win.toggleMaximize();
+  } else {
+    void win.startDragging();
+  }
+}
 
 export function WindowControls() {
   const win = getCurrentWindow();
@@ -76,7 +101,6 @@ interface TopBarProps {
 }
 
 export default function TopBar({ connectionState: _connectionState }: TopBarProps) {
-  const win = IS_TAURI ? getCurrentWindow() : null;
   const route = useRoute();
   const navigate = useNavigate();
   const { pathname } = useLocation();
@@ -91,6 +115,7 @@ export default function TopBar({ connectionState: _connectionState }: TopBarProp
       role="banner"
       data-search-open={searchOpen}
       onDragStart={(e) => e.preventDefault()}
+      onMouseDown={onTitleBarMouseDown}
     >
       <div id={TOPBAR_SLOT_ID} className="topbar__page" />
       {/* Phone: page title (hidden when the page puts its own header in the slot). */}
@@ -149,25 +174,8 @@ export default function TopBar({ connectionState: _connectionState }: TopBarProp
         </svg>
       </button>
 
-      {/* Spacer — drag region when inside Tauri.
-          data-tauri-drag-region works on Windows/X11; on Wayland we need
-          startDragging() called directly from the mousedown event so the
-          compositor receives the correct input serial. */}
-      <div
-        className="topbar__spacer"
-        data-tauri-drag-region
-        style={{ flex: 1, cursor: IS_TAURI ? "grab" : undefined }}
-        onMouseDown={
-          win
-            ? (e) => {
-                if (e.button !== 0 || e.detail === 2) return;
-                e.preventDefault();
-                win.startDragging();
-              }
-            : undefined
-        }
-        onDoubleClick={win ? () => win.toggleMaximize() : undefined}
-      />
+      {/* Spacer: pushes the buttons right. The whole bar drags (onTitleBarMouseDown). */}
+      <div className="topbar__spacer" style={{ flex: 1 }} />
 
       {/* Send — primary: navigate to Library */}
       <button
