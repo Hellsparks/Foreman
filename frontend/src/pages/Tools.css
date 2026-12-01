@@ -109,15 +109,6 @@
 
 /* Calistar page (docs/08) */
 .cs-top { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--fw-space-3); }
-.cs-meas { display: flex; flex-wrap: wrap; gap: var(--fw-space-4); align-items: flex-start; }
-.cs-diagram { width: 280px; max-width: 100%; border: var(--fw-border-width) solid var(--fw-border); }
-/* The worksheet's diagrams are drawn dark-on-transparent. */
-[data-fw-mode="dark"] .cs-diagram { filter: invert(1) hue-rotate(180deg); }
-.cs-help { flex: 1 1 260px; display: flex; flex-direction: column; gap: var(--fw-space-2); align-items: flex-start; }
-.cs-help p { margin: 0; }
-.cs-cal { max-width: 160px; }
-.cs-group { display: flex; flex-direction: column; gap: var(--fw-space-1); }
-.cs-row { display: grid; grid-template-columns: 32px 52px repeat(3, minmax(0, 1fr)) 72px; gap: var(--fw-space-2); align-items: center; }
 .cs-apply { display: flex; flex-direction: column; gap: var(--fw-space-3); min-width: 0; }
 
 /* Swatches + Export (5.5) */
@@ -152,4 +143,124 @@
 .ex-dot {
   --sw-colour: var(--fw-muted);
   width: 14px; height: 14px; flex: none; background: var(--sw-colour); border: var(--fw-border-width) solid var(--fw-border);
+}
+
+/* Calistar layout: work column + sticky result rail (docs/08). The page spans the
+   .tl-cal grid's full row. */
+.cs-page {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); gap: var(--fw-space-4); align-items: start;
+}
+.cs-main { display: flex; flex-direction: column; gap: var(--fw-space-4); min-width: 0; }
+.cs-rail {
+  position: sticky; top: 0; display: flex; flex-direction: column; gap: var(--fw-space-4);
+  max-height: calc(100dvh - var(--shell-bar-h, 64px) - var(--fw-space-8)); overflow-y: auto; overscroll-behavior: contain;
+}
+.cs-tiles { grid-template-columns: 1fr; }
+.cs-applies { gap: var(--fw-space-5); }
+.cs-applies .tl-h2 { font-size: 16px; }
+
+/* Measure panel */
+.cs-mhead { display: flex; flex-wrap: wrap; align-items: center; gap: var(--fw-space-2) var(--fw-space-4); }
+.cs-mhead__end { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: var(--fw-space-2); }
+.cs-offcount { color: var(--fw-danger); font-weight: bold; }
+.cs-seg { display: inline-flex; border: var(--fw-border-width) solid var(--fw-border); border-radius: var(--fw-radius-control); overflow: hidden; }
+.cs-seg__b {
+  min-height: var(--fw-control-h-md); padding: 0 var(--fw-space-3); border: 0; background: transparent; color: var(--fw-text);
+  font: inherit; font-size: 13px; cursor: pointer;
+}
+.cs-seg__b + .cs-seg__b { border-left: var(--fw-border-width) solid var(--fw-border); }
+.cs-seg__b[aria-pressed="true"] { background: var(--fw-surface); font-weight: bold; box-shadow: inset 0 -2px 0 var(--fw-accent); }
+.cs-seg__b:focus-visible, .cs-pt:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: 2px; }
+
+.cs-mbody { display: grid; gap: var(--fw-space-4); align-items: start; }
+[data-view="list"] .cs-mbody { grid-template-columns: minmax(200px, 280px) minmax(0, 1fr); }
+/* The overview stays in view while the readings / list scroll. */
+.cs-stage {
+  position: sticky; top: 0; z-index: 1; display: flex; flex-direction: column; gap: var(--fw-space-3);
+  background: var(--fw-raised); padding-bottom: var(--fw-space-2);
+}
+.cs-star { position: relative; width: min(100%, 52dvh, 560px); margin: 0 auto; aspect-ratio: 1; }
+[data-view="list"] .cs-star { width: 100%; }
+.cs-star__img { display: block; width: 100%; height: 100%; border: var(--fw-border-width) solid var(--fw-border); box-sizing: border-box; }
+/* The worksheet's diagrams are drawn dark-on-transparent. */
+[data-fw-mode="dark"] .cs-star__img { filter: invert(1) hue-rotate(180deg); }
+.cs-hint { margin: 0; max-width: 70ch; }
+.cs-offword { color: var(--fw-danger); font-weight: bold; }
+
+/* Targets sit on the diagram's own labels. */
+.cs-pt {
+  position: absolute; transform: translate(-50%, -50%); display: inline-flex; align-items: center; gap: 2px;
+  min-width: 30px; min-height: 22px; padding: 0 4px; box-sizing: border-box; justify-content: center;
+  font: bold 11px/1 var(--fw-mono); cursor: pointer; border-radius: var(--fw-radius-control);
+  background: var(--fw-raised); color: var(--fw-text); border: var(--fw-border-width) solid var(--fw-muted);
+  transition: background var(--fw-duration-fast, 120ms), box-shadow var(--fw-duration-fast, 120ms);
+}
+.cs-pt[data-inner] { border-style: dashed; }
+.cs-pt__g { font-size: 10px; color: var(--fw-muted); }
+.cs-pt[data-state="done"] { border-color: var(--fw-success); background: var(--fw-success-bg); }
+.cs-pt[data-state="done"] .cs-pt__g { color: var(--fw-success); }
+.cs-pt[data-state="off"] {
+  border-color: var(--fw-danger); background: var(--fw-danger-bg); color: var(--fw-danger);
+  box-shadow: 0 0 0 3px var(--fw-danger-bg), 0 0 10px 2px var(--fw-danger);
+}
+.cs-pt[data-state="off"] .cs-pt__g { color: var(--fw-danger); }
+.cs-pt:hover { background: var(--fw-surface); z-index: 2; }
+.cs-pt[aria-current="true"] { background: var(--fw-accent-hover); color: var(--fw-on-accent); border-color: var(--fw-accent-hover); z-index: 3; }
+.cs-pt[aria-current="true"] .cs-pt__g { color: var(--fw-on-accent); }
+.cs-pt[aria-current="true"][data-state="off"] { box-shadow: 0 0 0 3px var(--fw-danger), 0 0 10px 2px var(--fw-danger); }
+/* The other end of the active / hovered span. */
+.cs-end {
+  position: absolute; width: 14px; height: 14px; transform: translate(-50%, -50%); border-radius: 50%;
+  border: 2px solid var(--fw-accent-hover); pointer-events: none; box-sizing: border-box;
+}
+.cs-end[data-state="off"] { border-color: var(--fw-danger); }
+
+/* The fixed slot under the diagram, and list rows. */
+.cs-slot {
+  display: flex; flex-direction: column; gap: var(--fw-space-2); padding: var(--fw-space-3);
+  border: var(--fw-border-width) solid var(--fw-border); background: var(--fw-surface); min-height: 156px; box-sizing: border-box;
+}
+.cs-slot__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--fw-space-2); }
+.cs-slot__head b { font-size: 18px; }
+.cs-rhead, .cs-rrow { display: grid; grid-template-columns: 64px minmax(0, 3fr) minmax(120px, 1.3fr); gap: var(--fw-space-2); align-items: center; }
+.cs-rrow { grid-template-columns: 64px repeat(3, minmax(0, 1fr)) minmax(120px, 1.3fr); }
+.cs-list .cs-rrow { grid-template-columns: 48px 44px repeat(3, minmax(56px, 1fr)) minmax(96px, 1.1fr); }
+.cs-rhead--nom { grid-template-columns: 48px 44px minmax(0, 3fr) minmax(96px, 1.1fr); }
+.cs-rrow__name { display: flex; align-items: center; gap: var(--fw-space-1); }
+.cs-rrow[data-active] .cs-rrow__name { font-weight: bold; }
+.cs-list .cs-rrow[data-active] { box-shadow: -3px 0 0 var(--fw-accent-hover); }
+.cs-rin[aria-invalid="true"] { border-color: var(--fw-danger); }
+.cs-glyph { width: 1.2em; text-align: center; color: var(--fw-muted); }
+.cs-glyph--done { color: var(--fw-success); }
+.cs-glyph--off { color: var(--fw-danger); font-weight: bold; }
+.cs-diff { color: var(--fw-muted); }
+.cs-diff--off { color: var(--fw-danger); font-weight: bold; }
+.cs-list { display: flex; flex-direction: column; gap: var(--fw-space-3); min-width: 0; }
+.cs-list__group { display: flex; flex-direction: column; gap: var(--fw-space-1); }
+.cs-mfoot { align-items: flex-end; }
+.cs-mfoot__help { flex: 1 1 260px; margin: 0; max-width: 70ch; }
+.cs-step { justify-content: space-between; }
+
+/* Narrow desktop: the rail drops under the work column. */
+@media (max-width: 1099px) {
+  .cs-page { grid-template-columns: minmax(0, 1fr); }
+  .cs-rail { position: static; max-height: none; overflow: visible; }
+  .cs-tiles { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+}
+@media (max-width: 1099px) and (min-width: 760px) {
+  .cs-applies { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+}
+/* Phone (doc 06): small sticky overview; the slot steps through the distances. */
+@media (max-width: 759px) {
+  [data-view="list"] .cs-mbody { grid-template-columns: minmax(0, 1fr); }
+  .cs-stage { padding-top: var(--fw-space-1); border-bottom: var(--fw-border-width) solid var(--fw-border); }
+  .cs-star, [data-view="list"] .cs-star { width: min(180px, 100%); }
+  .cs-pt { min-width: 10px; min-height: 10px; width: 10px; height: 10px; padding: 0; border-radius: 50%; }
+  .cs-pt[aria-current="true"] { width: 14px; height: 14px; }
+  .cs-end { width: 10px; height: 10px; }
+  .cs-rrow, .cs-list .cs-rrow { grid-template-columns: 52px repeat(3, minmax(0, 1fr)); }
+  .cs-rrow .cs-diff { grid-column: 2 / -1; }
+  .cs-list .cs-rrow > .tl-muted { display: none; }
+  .cs-rhead { display: none; }
+  .cs-mhead__end { margin-left: 0; }
 }

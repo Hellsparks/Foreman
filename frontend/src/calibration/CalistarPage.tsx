@@ -5,24 +5,24 @@
  * Maths: ./calistarMath.ts (Calistar worksheet port). Applies reuse the existing
  * calibration endpoints. Readings are kept in this browser per star size.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { calibrationApi, type CalModel, type ShrinkFilament, type SkewPreview, type SkewPrinter } from "../api/calibration";
+import { filamentApi, type FilamentRow } from "../api/filaments";
 import { send, type CompatResult, type LibraryEntry } from "../api/library";
 import { isManualSwaps } from "../api/projects";
 import { useFilament } from "../filament/policy";
 import { pct, pickSliced } from "./calLogic";
+import { FilamentPicker, type FilamentOption } from "../ui";
 import MacroSection from "./MacroSection";
+import StarMeasure from "./StarMeasure";
 import {
   dimensionality,
   emptyReadings,
   klipperSkew,
-  nominalAt,
   type Readings,
   ROW_KINDS,
-  rowCount,
   rows,
-  rowStats,
   significance,
   skew,
   spans,
@@ -72,8 +72,32 @@ export default function CalistarPage({ printers, filaments, onChanged, toast, on
   const [ack, setAck] = useState(false);
   const [preview, setPreview] = useState<SkewPreview | null>(null);
   const [busy, setBusy] = useState(false);
+  const [filRows, setFilRows] = useState<FilamentRow[]>([]);
+  const filLabel = useId();
   // Doc 07 §A: with tracking Off there are no filament records to pick or write to.
   const { filamentRecords } = useFilament();
+
+  useEffect(() => {
+    // Colour layout and grams left for the picker; the picker still works without them.
+    if (!filamentRecords) return setFilRows([]);
+    filamentApi.filaments().then(setFilRows, () => setFilRows([]));
+  }, [filaments, filamentRecords]);
+  const filOptions = useMemo<FilamentOption[]>(
+    () =>
+      filaments.map((f) => {
+        const row = filRows.find((r) => r.id === f.id);
+        return {
+          id: f.id,
+          name: f.name,
+          vendor: f.vendor,
+          material: f.material,
+          colours: row?.colours ?? f.colours,
+          colour_kind: row?.colour_kind ?? null,
+          grams_left: row ? row.grams_left : null,
+        };
+      }),
+    [filaments, filRows],
+  );
 
   useEffect(() => {
     calibrationApi.models().then(setModels, (e) => onError(errText(e)));
@@ -181,213 +205,174 @@ export default function CalistarPage({ printers, filaments, onChanged, toast, on
   const filled = ROW_KINDS.some(({ kind }) => readings[kind].some((row) => row.some((c) => c.trim() !== "")));
 
   return (
-    <>
-      <section className="tl-sec">
-        <div className="cs-top">
-          <label className="tl-field">
-            <span className="tl-label">Star size</span>
-            <select className="tl-input" value={model.id} onChange={(e) => setModelId(e.target.value)}>
-              {models.map((x) => (
-                <option key={x.id} value={x.id}>
-                  {x.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="tl-field">
-            <span className="tl-label">Printer</span>
-            <select className="tl-input" value={printerId ?? ""} onChange={(e) => setPrinterId(Number(e.target.value))}>
-              {printers.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} · {p.supported ? (p.state ?? "offline") : "no skew apply"}
-                </option>
-              ))}
-            </select>
-          </label>
-          {filamentRecords && (
+    <div className="cs-page">
+      <div className="cs-main">
+        <section className="tl-sec">
+          <div className="cs-top">
             <label className="tl-field">
-              <span className="tl-label">Filament</span>
-              <select className="tl-input" value={filamentId ?? ""} onChange={(e) => setFilamentId(Number(e.target.value))}>
-                {filaments.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {[f.vendor, f.name].filter(Boolean).join(" ")} (#{f.id})
-                    {f.shrinkage_xy != null ? ` · XY ${f.shrinkage_xy}%` : ""}
+              <span className="tl-label">Star size</span>
+              <select className="tl-input" value={model.id} onChange={(e) => setModelId(e.target.value)}>
+                {models.map((x) => (
+                  <option key={x.id} value={x.id}>
+                    {x.label}
                   </option>
                 ))}
               </select>
             </label>
-          )}
-        </div>
-        <p className="tl-small tl-muted">
-          Footprint <span className="tl-mono">{model.size_mm[0]} × {model.size_mm[1]} mm</span>, 4 mm tall · {m} measure
-          points per axis. Bigger star, better signal: pick the largest that fits the bed and your calipers.
-        </p>
-      </section>
-
-      <StarPrint model={model} printer={printer} toast={toast} onError={onError} />
-
-      <section className="tl-sec">
-        <h2 className="tl-h2">Measure</h2>
-        <div className="cs-meas">
-          <img className="cs-diagram" src={`/calistar/meas_pts_${m}.svg`} alt={`Where to measure a ${m}-point Calistar`} />
-          <div className="cs-help tl-small tl-muted">
-            <p>
-              Up to three caliper readings per distance; one is enough, more lowers the noise. Leave a row empty to skip it.
-              Each outer measurement should have its inner partner (it cancels flow error).
-            </p>
-            <p>X and Y rows give the size error; X outer, Y outer and both diagonals give the skew.</p>
-            <label className="tl-field cs-cal">
-              <span className="tl-label tl-small">Caliper error, mm</span>
-              <input className="tl-input tl-mono" inputMode="decimal" value={caliperErr} onChange={(e) => setCaliperErr(e.target.value)} />
+            <label className="tl-field">
+              <span className="tl-label">Printer</span>
+              <select className="tl-input" value={printerId ?? ""} onChange={(e) => setPrinterId(Number(e.target.value))}>
+                {printers.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} · {p.supported ? (p.state ?? "offline") : "no skew apply"}
+                  </option>
+                ))}
+              </select>
             </label>
-            {filled && (
-              <button type="button" className="tl-btn tl-btn--small" onClick={() => setReadings(emptyReadings(m))}>
-                Clear all readings
-              </button>
+            {filamentRecords && (
+              <div className="tl-field">
+                <span className="tl-label" id={filLabel}>
+                  Filament
+                </span>
+                <FilamentPicker
+                  options={filOptions}
+                  value={filamentId}
+                  onChange={setFilamentId}
+                  labelledBy={filLabel}
+                  triggerNote={(o) => {
+                    const xy = filaments.find((f) => f.id === o.id)?.shrinkage_xy;
+                    return xy != null ? `XY ${xy} %` : null;
+                  }}
+                />
+              </div>
             )}
           </div>
-        </div>
-        {ROW_KINDS.map(({ kind, label }) => (
-          <div key={kind} className="cs-group">
-            <b className="tl-small">{label}</b>
-            {readings[kind].slice(0, rowCount(kind, m)).map((row, i) => {
-              const nominal = nominalAt(width, m, i);
-              const st = rowStats(nominal, row);
-              const off = Number.isFinite(st.mean) && Math.abs(st.mean - nominal) / nominal > 0.03;
+          <p className="tl-small tl-muted">
+            Footprint <span className="tl-mono">{model.size_mm[0]} × {model.size_mm[1]} mm</span>, 4 mm tall · {m} measure
+            points per axis. Bigger star, better signal: pick the largest that fits the bed and your calipers.
+          </p>
+        </section>
+
+        <StarPrint model={model} printer={printer} toast={toast} onError={onError} />
+
+        <StarMeasure
+          m={m}
+          width={width}
+          readings={readings}
+          onCell={(kind, i, j, v) => set(kind, i, j, v)}
+          caliperErr={caliperErr}
+          onCaliperErr={setCaliperErr}
+          onClear={() => setReadings(emptyReadings(m))}
+        />
+        {printer?.supported && <MacroSection printer={printer} toast={toast} onError={onError} />}
+        <p className="tl-small tl-muted">Calistar models, diagrams and maths by paweller (github.com/paweller/calistar), GPL-3.0.</p>
+      </div>
+
+      <aside className="cs-rail" aria-label="Result and apply">
+        <section className="tl-sec">
+          <h2 className="tl-h2">Result</h2>
+          {!filled && <p className="tl-small tl-muted">Enter readings; results update as you type.</p>}
+          <div className="tl-tiles cs-tiles">
+            {(["x", "y"] as const).map((a) => {
+              const r = res?.[a];
+              const sg = r ? significance(r.err, r.sigma) : null;
               return (
-                <div key={i} className="cs-row">
-                  <span className="tl-mono tl-small">
-                    {kind.startsWith("d") ? (kind === "d1" ? "D" : "d") : kind[0].toUpperCase()}
-                    {i + 1}
-                  </span>
-                  <span className="tl-mono tl-small tl-muted">{nominal.toFixed(1)}</span>
-                  {row.map((c, j) => (
-                    <input
-                      key={j}
-                      className="tl-input tl-mono"
-                      inputMode="decimal"
-                      aria-label={`${label} ${i + 1} reading ${j + 1}`}
-                      placeholder="—"
-                      value={c}
-                      onChange={(e) => set(kind, i, j, e.target.value)}
-                    />
-                  ))}
-                  <span className={`tl-mono tl-small ${off ? "tl-fg--warn" : "tl-muted"}`}>
-                    {Number.isFinite(st.mean) ? `${fmt(st.mean - nominal, 2)}${off ? " ?" : ""}` : ""}
-                  </span>
+                <div key={a} className="tl-tile">
+                  <div className="tl-mono tl-small tl-muted">{a.toUpperCase()} SIZE ERROR</div>
+                  <div className="tl-mono tl-big">{r ? `${fmt(r.err * 100)} %` : "—"}</div>
+                  <div className="tl-small tl-muted">
+                    {r && sg ? (
+                      <>
+                        ± {(r.sigma * 100).toFixed(3)} % · {r.n} rows · <span className={`tl-fg--${sg.tone}`}>{sg.sigmas.toFixed(1)}σ, {sg.verdict}</span>
+                      </>
+                    ) : (
+                      "needs X/Y rows"
+                    )}
+                  </div>
                 </div>
               );
             })}
-          </div>
-        ))}
-        <p className="tl-small tl-muted">Columns: point · nominal mm · readings · difference from nominal (“?” = over 3 % off, check the row).</p>
-      </section>
-
-      <section className="tl-sec">
-        <h2 className="tl-h2">Result</h2>
-        {!filled && <p className="tl-small tl-muted">Enter readings above; results update as you type.</p>}
-        <div className="tl-tiles">
-          {(["x", "y"] as const).map((a) => {
-            const r = res?.[a];
-            const sg = r ? significance(r.err, r.sigma) : null;
-            return (
-              <div key={a} className="tl-tile">
-                <div className="tl-mono tl-small tl-muted">{a.toUpperCase()} SIZE ERROR</div>
-                <div className="tl-mono tl-big">{r ? `${fmt(r.err * 100)} %` : "—"}</div>
-                <div className="tl-small tl-muted">
-                  {r && sg ? (
-                    <>
-                      ± {(r.sigma * 100).toFixed(3)} % · {r.n} rows · <span className={`tl-fg--${sg.tone}`}>{sg.sigmas.toFixed(1)}σ, {sg.verdict}</span>
-                    </>
-                  ) : (
-                    "needs X/Y rows"
-                  )}
-                </div>
+            <div className="tl-tile">
+              <div className="tl-mono tl-small tl-muted">XY SKEW</div>
+              <div className="tl-mono tl-big">{res?.sk ? `${fmt(res.sk.skew, 4)}°` : "—"}</div>
+              <div className="tl-small tl-muted">
+                {res?.sk ? (
+                  (() => {
+                    const sg = significance(res.sk.skew, res.sk.sigma);
+                    return (
+                      <>
+                        ± {res.sk.sigma.toFixed(4)}° · angle {res.sk.alpha.toFixed(4)}° ·{" "}
+                        <span className={`tl-fg--${sg.tone}`}>{sg.sigmas.toFixed(1)}σ, {sg.verdict}</span>
+                      </>
+                    );
+                  })()
+                ) : (
+                  "needs X outer, Y outer, D and d"
+                )}
               </div>
-            );
-          })}
-          <div className="tl-tile">
-            <div className="tl-mono tl-small tl-muted">XY SKEW</div>
-            <div className="tl-mono tl-big">{res?.sk ? `${fmt(res.sk.skew, 4)}°` : "—"}</div>
-            <div className="tl-small tl-muted">
-              {res?.sk ? (
-                (() => {
-                  const sg = significance(res.sk.skew, res.sk.sigma);
-                  return (
-                    <>
-                      ± {res.sk.sigma.toFixed(4)}° · angle {res.sk.alpha.toFixed(4)}° ·{" "}
-                      <span className={`tl-fg--${sg.tone}`}>{sg.sigmas.toFixed(1)}σ, {sg.verdict}</span>
-                    </>
-                  );
-                })()
-              ) : (
-                "needs X outer, Y outer, D and d"
-              )}
             </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      <section className="tl-sec tl-grid2">
-        <div className="cs-apply">
-          <h2 className="tl-h2">Apply skew → {printer?.name ?? "printer"}</h2>
-          {k ? (
-            <>
-              <p className="tl-small">
-                Correction <b className="tl-mono">{fmt(k.correctionDeg, 4)}°</b> · Klipper{" "}
-                <code className="tl-code-inline">SET_SKEW XY={k.ac},{k.bd},{k.ad}</code>
-              </p>
-              {oldXy && printer?.supported && (
-                <label className="tl-check">
-                  <input type="checkbox" checked={oldOn} onChange={() => setOldOn(!oldOn)} /> The star printed with the current
-                  correction on ({fmt(oldXy.degrees, 4)}°) — add to it
-                </label>
-              )}
-              {preview && <pre className="tl-code" aria-label="Commands">{preview.commands.join("\n")}</pre>}
-              {!skewBlock && (
-                <label className="tl-check">
-                  <input type="checkbox" checked={ack} onChange={() => setAck(!ack)} /> SAVE_CONFIG restarts Klipper (heaters off,
-                  homing lost) — understood
-                </label>
-              )}
-              <div className="tl-row">
-                <button type="button" className="tl-btn tl-btn--primary" disabled={busy || !!skewBlock || !ack} onClick={() => void applySkew()}>
-                  Apply skew to {printer?.name ?? "printer"}
-                </button>
-              </div>
-              {skewBlock && <span className="tl-small tl-fg--warn">{skewBlock}</span>}
-            </>
-          ) : (
-            <p className="tl-small tl-muted">Needs a skew result.</p>
-          )}
-        </div>
-        {filamentRecords && (
+        <section className="tl-sec cs-applies">
           <div className="cs-apply">
-            <h2 className="tl-h2">Apply shrinkage → {filament?.name ?? "filament"}</h2>
-            {res?.shrinkXy != null ? (
+            <h2 className="tl-h2">Apply skew → {printer?.name ?? "printer"}</h2>
+            {k ? (
               <>
                 <p className="tl-small">
-                  <span className="tl-mono">shrinkage_xy {res.shrinkXy} %</span> · now {pct(filament?.shrinkage_xy ?? null)}
+                  Correction <b className="tl-mono">{fmt(k.correctionDeg, 4)}°</b> · Klipper{" "}
+                  <code className="tl-code-inline">SET_SKEW XY={k.ac},{k.bd},{k.ad}</code>
                 </p>
-                <p className="tl-small tl-muted">
-                  Stored in the filament's orcaslicer_config for the next slice; it doesn't change a file already sliced.
-                  {filament?.shrinkage_xy != null && " Measure a star sliced without the old value, or the two stack."}
-                </p>
+                {oldXy && printer?.supported && (
+                  <label className="tl-check">
+                    <input type="checkbox" checked={oldOn} onChange={() => setOldOn(!oldOn)} /> The star printed with the current
+                    correction on ({fmt(oldXy.degrees, 4)}°) — add to it
+                  </label>
+                )}
+                {preview && <pre className="tl-code" aria-label="Commands">{preview.commands.join("\n")}</pre>}
+                {!skewBlock && (
+                  <label className="tl-check">
+                    <input type="checkbox" checked={ack} onChange={() => setAck(!ack)} /> SAVE_CONFIG restarts Klipper (heaters off,
+                    homing lost) — understood
+                  </label>
+                )}
                 <div className="tl-row">
-                  <button type="button" className="tl-btn tl-btn--primary" disabled={busy || !filament} onClick={() => void applyShrink()}>
-                    Apply shrinkage to {filament?.name ?? "filament"}
+                  <button type="button" className="tl-btn tl-btn--primary" disabled={busy || !!skewBlock || !ack} onClick={() => void applySkew()}>
+                    Apply skew to {printer?.name ?? "printer"}
                   </button>
                 </div>
+                {skewBlock && <span className="tl-small tl-fg--warn">{skewBlock}</span>}
               </>
             ) : (
-              <p className="tl-small tl-muted">Needs X or Y rows.</p>
+              <p className="tl-small tl-muted">Needs a skew result.</p>
             )}
           </div>
-        )}
-      </section>
-      {printer?.supported && <MacroSection printer={printer} toast={toast} onError={onError} />}
-      <p className="tl-small tl-muted">Calistar models, diagrams and maths by paweller (github.com/paweller/calistar), GPL-3.0.</p>
-    </>
+          {filamentRecords && (
+            <div className="cs-apply">
+              <h2 className="tl-h2">Apply shrinkage → {filament?.name ?? "filament"}</h2>
+              {res?.shrinkXy != null ? (
+                <>
+                  <p className="tl-small">
+                    <span className="tl-mono">shrinkage_xy {res.shrinkXy} %</span> · now {pct(filament?.shrinkage_xy ?? null)}
+                  </p>
+                  <p className="tl-small tl-muted">
+                    Stored in the filament's orcaslicer_config for the next slice; it doesn't change a file already sliced.
+                    {filament?.shrinkage_xy != null && " Measure a star sliced without the old value, or the two stack."}
+                  </p>
+                  <div className="tl-row">
+                    <button type="button" className="tl-btn tl-btn--primary" disabled={busy || !filament} onClick={() => void applyShrink()}>
+                      Apply shrinkage to {filament?.name ?? "filament"}
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <p className="tl-small tl-muted">Needs X or Y rows.</p>
+              )}
+            </div>
+          )}
+        </section>
+      </aside>
+    </div>
   );
 }
 
