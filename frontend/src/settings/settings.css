@@ -1,0 +1,39 @@
+/* Settings (plan 09 phase B): section list left, one section right; phone: list → section. Tokens only. */
+.set-layout {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: var(--fw-space-6);
+  align-items: start;
+}
+.set-nav {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  border: var(--fw-border-width) solid var(--fw-border);
+  background: var(--fw-raised);
+}
+.set-nav__link {
+  display: flex;
+  align-items: center;
+  min-height: var(--fw-control-h);
+  padding: 0 var(--fw-space-4);
+  border-left: 3px solid transparent;
+  color: var(--fw-text);
+  text-decoration: none;
+  font: var(--fw-type-ui) var(--fw-sans);
+}
+.set-nav__link + .set-nav__link { border-top: var(--fw-border-width) solid var(--fw-border); }
+.set-nav__link:hover { background: var(--fw-surface); }
+.set-nav__link[aria-current="page"] { border-left-color: var(--fw-accent-hover); font-weight: 700; }
+.set-nav__link:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: -2px; }
+.set-section { min-width: 0; }
+.set-section > section { display: flex; flex-direction: column; }
+.set-nav__link { justify-content: space-between; }
+
+@media (max-width: 759px) {
+  .shell .set-nav { position: static; border-left: 0; border-right: 0; }
+  .shell .set-nav__link { min-height: 48px; border-left: 0; }
+  .shell .set-section { display: flex; flex-direction: column; gap: var(--fw-space-3); }
+  .shell .set-back { align-self: flex-start; }
+}

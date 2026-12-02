@@ -42,9 +42,7 @@
 @media (max-width: 759px) {
   /* ── Buttons: width is content + padding ─────────────────────────────── */
   .shell .ui-btn,
-  .shell .ui-btn--small,
-  .shell .fleet__add-btn,
-  .shell .fil-btn--add {
+  .shell .ui-btn--small {
     min-width: 0;
   }
   .shell .ui-btn { padding: 0 var(--fw-space-3); }
@@ -194,8 +192,6 @@
 
   /* ── Page rhythm ─────────────────────────────────────────────────────── */
   .shell .fil-main { padding: var(--fw-space-4) 0 var(--fw-space-4); gap: var(--fw-space-3); }
-  .shell .fil-filters { gap: var(--fw-space-1) var(--fw-space-2); }
-  .shell .fil-filters .fil-input { flex-basis: 140px; }
 
   /* ── Tools list rows: name left, meta right, one line where it fits ──── */
   .shell .tl-list__row {
@@ -461,7 +457,6 @@
 /* ── Per page (doc 06 §4). Phone only. ─────────────────────────────────── */
 @media (max-width: 759px) {
   /* Fleet: printers as rows (PhoneFleet.dc.html): name, job line, one chip. */
-  .shell .fleet__header { display: none; }
   .shell .fleet { gap: var(--fw-space-2); }
   .shell .fleet__grid { gap: var(--fw-space-2); }
   .shell .fleet-card__fw,
@@ -481,26 +476,14 @@
   /* Filament: sections in the left panel, search in the header, filters behind
      one chip, add actions in "⋯", list edge to edge. */
   .shell .fil-head { border: 0; gap: 0; }
-  .shell .fil-head__sub,
-  .shell .fil-count,
-  .shell .fil-filters:has(> .fil-btn--add) {
-    display: none;
-  }
+  .shell .fil-count { display: none; }
   .shell .fil-main { padding: 0 0 var(--fw-space-4); gap: var(--fw-space-2); }
-  .shell .fil-phonebar { justify-content: flex-end; }
   .shell .ui-filterbar .ui-overflow-btn { margin-left: auto; }
-  .ui-filter-body .fil-filters { flex-direction: column; align-items: stretch; }
-  .ui-filter-body .fil-segs { flex-wrap: wrap; }
-  .ui-filter-body .fil-input { flex: none; width: 100%; }
-  /* Beats the row's flex-basis, which would be a height in the sheet's column. */
-  .shell .ui-filter-body .fil-filters .fil-input,
-  .ui-filter-body .fil-filters .fil-input { flex: none; }
 }
 @media (max-width: 759px) {
   /* Jobs: sections in the left panel; queue cards = thumbnail, name, one chip;
      history = one row per job (outcome dot, name, relative time, grams);
      stats = one number per tile, label beneath, two per row. */
-  .shell .jobs-head__row,
   .shell .jobs-hint,
   .shell .jobs-card__grip,
   .shell .jobs-card__meta,
@@ -509,7 +492,6 @@
   .shell .jh-kpi__sub {
     display: none;
   }
-  .shell .jobs-head { border: 0; margin: 0; padding: 0; }
   .shell .jobs-card__file { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .shell .jobs-btn,
   .shell .jobs-card__more { min-height: var(--fw-control-h); min-width: var(--fw-control-h); }
@@ -653,7 +635,6 @@
 }
 @media (max-width: 759px) {
   /* Service (closest rules: list rows, filters behind one chip, add at the end). */
-  .shell .svc-head { display: none; }
   .shell .svc { gap: var(--fw-space-3); }
   .shell .svc--printer { padding-top: 0; }
   .shell .svc-row {
@@ -670,23 +651,10 @@
   .shell .svc-row .svc-btn:disabled { display: none; }
   .shell .svc-btn,
   .shell .svc-btn--small { min-height: var(--fw-control-h); }
-  .ui-filter-body .svc-bar { flex-direction: column; align-items: stretch; }
   .ui-filter-body .svc-seg button,
   .ui-filter-body .svc-soon input { min-height: var(--fw-control-h); }
 }
 @media (max-width: 759px) {
-  /* Settings groups (phone-only left panel). */
-  .set-groups { display: flex; flex-direction: column; }
-  .set-groups__link {
-    display: flex;
-    align-items: center;
-    min-height: 48px;
-    padding: 0 var(--fw-space-4);
-    border-bottom: var(--fw-border-width) solid var(--fw-border);
-    color: var(--fw-text);
-    text-decoration: none;
-  }
-  .set-groups__link:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: -2px; }
   /* Pages whose only header is the screen-reader title take no space. */
   .shell .page-header { margin-bottom: 0; }
   .shell .tl-head { border: 0; margin: 0; padding: 0; }
@@ -763,9 +731,7 @@
   .shell .fw-document-face b span { display: none; }
   .shell .fw-document-face b { font-size: 10px; }
   /* Page headers that only hold the screen-reader title take no gap either. */
-  .shell .attn-page > .page-header,
-  .shell .tl-head,
-  .shell .jobs-head {
+  .shell .tl-head {
     display: contents;
   }
 }
@@ -820,9 +786,5 @@
   .shell .printer-live { padding-top: 0; }
   .edge-panel .fb-button.fb-small { min-height: var(--fw-control-h); }
   /* Service: an empty "Due work" box is not worth a screen of chrome on phone. */
-  .shell .svc-sec[aria-label="Due work"]:has(.svc-empty) { display: none; }
-}
-@media (max-width: 759px) {
-  /* Settings is a grid (doc 06 §10): its screen-reader-only header takes no row. */
-  .shell .set-page > .page-header { display: contents; }
+  .shell .svc-sec[aria-label="Due work"]:has(.ui-empty) { display: none; }
 }

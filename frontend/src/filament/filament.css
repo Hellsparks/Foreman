@@ -174,17 +174,10 @@
 /* ── Filament page ──────────────────────────────────────────────────────── */
 .fil-page { display: flex; flex-direction: column; min-width: 0; }
 .fil-head {
-  display: flex;
-  flex-direction: column;
   gap: var(--fw-space-3);
+  margin-bottom: 0;
   border-bottom: var(--fw-border-width) solid var(--fw-border);
 }
-.fil-head__title {
-  margin: 0;
-  font: 500 var(--fw-type-heading) / var(--fw-line-heading) var(--fw-sans);
-  letter-spacing: var(--fw-tracking-heading);
-}
-.fil-head__sub { margin: var(--fw-space-1) 0 0; color: var(--fw-muted); }
 .fil-tabs { display: flex; flex-wrap: wrap; margin-bottom: -1px; }
 .fil-tab {
   min-height: var(--fw-control-h);
@@ -203,8 +196,6 @@
   font-weight: bold;
 }
 .fil-main { padding: var(--fw-space-6) 0 0; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
-.fil-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--fw-space-2); }
-.fil-filters .fil-input { flex: 1 1 220px; }
 .fil-segs { display: flex; flex-wrap: wrap; }
 .fil-seg {
   min-height: var(--fw-control-h);
@@ -304,7 +295,6 @@
 .spool-insp__colour { flex-direction: row; align-items: center; gap: 10px; font: 12px var(--fw-mono); }
 
 /* ── Filament form (4.2): collapsing sections ───────────────────────────── */
-.fil-btn--add { flex: none; min-width: 120px; }
 /* Form sections and field rows reflow with the room they get (doc 06 §10). */
 .ff-secs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); gap: var(--fw-space-2); align-items: start; }
 .ff-sec { border: var(--fw-border-width) solid var(--fw-border); background: var(--fw-raised); }

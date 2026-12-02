@@ -1,11 +1,11 @@
 /** Project list. Reference: docs/ui-ref/Projects.dc.html lines 47–71. */
 import { useCallback, useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { hours, progressText, projectsApi, type ProjectSummary } from "../api/projects";
 import { money } from "../api/inventory";
 import { useEventStream } from "../hooks/useEventStream";
 import { usePhone } from "../hooks/useMediaQuery";
-import { EdgePanel, PhoneTitle } from "../ui";
+import { EdgePanel, EmptyState, PageHeader } from "../ui";
 import { Dot } from "./Thumb";
 
 const TOPICS = ["queue", "job"];
@@ -44,21 +44,13 @@ export default function ProjectList() {
 
   return (
     <div className="prj">
-      <div className="prj-head">
-        <div className="prj-head__main">
-          <h1 className="prj-title phone-dup-title">Projects</h1>
-          <p className="prj-sub">Due soonest first. Progress counts prints, not plates.</p>
-        </div>
-        <Link className="prj-btn" to="templates">
-          Templates
-        </Link>
-        <Link className="prj-btn prj-btn--primary" to="new">
-          New project
-        </Link>
-      </div>
-      <PhoneTitle>
-        Projects <span>· {filter === "active" ? "Active" : "Archived"}</span>
-      </PhoneTitle>
+      <PageHeader
+        title="Projects"
+        section={filter === "active" ? "Active" : "Archived"}
+        stats="Due soonest first. Progress counts prints, not plates."
+        primary={{ label: "New project", to: "new" }}
+        more={[{ label: "Templates", to: "templates" }]}
+      />
       <EdgePanel side="left" label="Show projects" storageKey="projects.filter">
       <div role="group" aria-label="Show" className="prj-segs">
         {(
@@ -75,23 +67,15 @@ export default function ProjectList() {
       </EdgePanel>
       {error && <p className="prj-note prj-note--bad" role="alert">{error}</p>}
       {rows == null || shown.length === 0 ? (
-        <div className="prj-cards page-fill">
-          {rows == null ? (
-            <p className="prj-muted">Loading…</p>
-          ) : (
-            <p className="prj-muted">
-              {filter === "active" ? (
-                <>
-                  No active projects. <Link to="new">Start one from a template</Link>.
-                </>
-              ) : (
-                "Nothing here."
-              )}
-            </p>
-          )}
-        </div>
+        rows == null ? (
+          <EmptyState>Loading…</EmptyState>
+        ) : filter === "active" ? (
+          <EmptyState action={{ label: "Start one from a template", to: "new" }}>No active projects.</EmptyState>
+        ) : (
+          <EmptyState>No finished or archived projects.</EmptyState>
+        )
       ) : (
-        <div className="prj-cards page-fill">
+        <div className="prj-cards">
           {shown.map((p) => {
             const due = dueLabel(p);
             const t = p.totals;
@@ -148,16 +132,6 @@ export default function ProjectList() {
               )
             );
           })}
-        </div>
-      )}
-      {phone && (
-        <div className="prj-phone-add">
-          <Link className="ui-list-add" to="new">
-            + New project
-          </Link>
-          <Link className="ui-list-add" to="templates">
-            Templates
-          </Link>
         </div>
       )}
     </div>

@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api/client";
 import AttentionList from "../attention/AttentionList";
+import { PageHeader } from "../ui";
 import { attentionGroup, groupsOf } from "../attention/attentionLogic";
 import { useAttention } from "../attention/useAttention";
 
@@ -27,9 +28,7 @@ export default function Attention() {
 
   return (
     <div className="attn-page">
-      <div className="page-header" style={{ marginBottom: 0 }}>
-        <h1 className="page-header__title phone-dup-title">Attention</h1>
-      </div>
+      <PageHeader title="Attention" stats={loaded ? `${items.length} open` : undefined} />
       {groups.length > 1 && (
         <div className="attn-page__filters" role="group" aria-label="Filter by type">
           <button type="button" className="attn-chip" aria-pressed={active == null} onClick={() => setGroup(null)}>
@@ -42,7 +41,7 @@ export default function Attention() {
           ))}
         </div>
       )}
-      <div className="attn-page__list page-fill">
+      <div className="attn-page__list">
         {loaded ? <AttentionList items={shown} printerNames={names} onResolved={remove} /> : <p className="attn-empty">Loading…</p>}
       </div>
     </div>

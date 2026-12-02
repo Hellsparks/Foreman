@@ -27,8 +27,7 @@ import {
   type TaskView,
 } from "../api/maintenance";
 import { useEventStream } from "../hooks/useEventStream";
-import { usePhone } from "../hooks/useMediaQuery";
-import { FilterSheet, PhoneTitle } from "../ui";
+import { EmptyState, FilterBar, PageHeader } from "../ui";
 import type { ShellContext } from "../shell/Shell";
 import { ToastStack, useToasts } from "../ui";
 import "./Service.css";
@@ -168,48 +167,29 @@ export default function Service() {
     return m;
   }, [tasks, printers]);
 
-  const phone = usePhone();
   const filtered = (list: TaskView[]) =>
     list.filter((t) => filter === "all" || (filter === "due" ? t.progress.state !== "ok" : t.progress.state === "overdue"));
   const dueShown = filtered(due);
 
   return (
     <div className="svc">
-      <div className="svc-head">
-        <div className="svc-head__main">
-          <h1 className="svc-title phone-dup-title">Service</h1>
-          <p className="svc-sub">
-            {ov
-              ? `${over} overdue · ${soon} due soon · ${tasks.length} task${tasks.length === 1 ? "" : "s"} across ${printers.length} printer${printers.length === 1 ? "" : "s"}`
-              : "Loading…"}
-          </p>
-        </div>
-        <button type="button" className="svc-btn" onClick={() => show({ kind: "new", printerId: printers[0]?.id ?? null })}>
-          New task
-        </button>
-      </div>
-
-      <PhoneTitle>
-        Service{over + soon > 0 ? <span> · {over + soon} due</span> : null}
-      </PhoneTitle>
-      <FilterSheet active={filter === "all" ? 0 : 1}>
-      <div className="svc-bar">
-        <div role="group" aria-label="Show" className="svc-seg">
-          {(
-            [
-              ["all", "All"],
-              ["due", "Due & soon"],
-              ["over", "Overdue"],
-            ] as [Filter, string][]
-          ).map(([id, label]) => (
-            <button key={id} type="button" aria-pressed={filter === id} onClick={() => setFilter(id)}>
-              {label}
-            </button>
-          ))}
-        </div>
-        {ov && <DueSoonSetting pct={ov.due_soon_pct} onSaved={load} onError={setError} />}
-      </div>
-      </FilterSheet>
+      <PageHeader
+        title="Service"
+        section={over + soon > 0 ? `${over + soon} due` : undefined}
+        stats={
+          ov
+            ? `${over} overdue · ${soon} due soon · ${tasks.length} task${tasks.length === 1 ? "" : "s"} across ${printers.length} printer${printers.length === 1 ? "" : "s"}`
+            : "Loading…"
+        }
+        primary={{ label: "New task", onClick: () => show({ kind: "new", printerId: printers[0]?.id ?? null }) }}
+      />
+      <FilterBar
+        label="Service filters"
+        filters={[
+          { kind: "chips", key: "show", label: "Show", options: [["all", "All"], ["due", "Due & soon"], ["over", "Overdue"]], value: filter, onChange: (v) => setFilter(v as Filter) },
+        ]}
+        extra={ov && <DueSoonSetting pct={ov.due_soon_pct} onSaved={load} onError={setError} />}
+      />
 
       {error && (
         <p className="svc-error" role="alert">
@@ -220,11 +200,11 @@ export default function Service() {
       <section className="svc-sec" aria-label="Due work">
         <h2 className="svc-sec__title">Due work</h2>
         <div className="svc-list">
-          {dueShown.length === 0 ? <p className="svc-empty">✓ Nothing due.</p> : dueShown.map((v) => row(v, true))}
+          {dueShown.length === 0 ? <EmptyState tone="ok">✓ Nothing due.</EmptyState> : dueShown.map((v) => row(v, true))}
         </div>
       </section>
 
-      <div className="svc-grid auto-cols page-fill">
+      <div className="svc-grid auto-cols">
       {filter === "all" &&
         [...byPrinter.entries()].map(([pid, list]) => (
           <section key={pid} className="svc-sec" aria-label={printerName(pid)}>
@@ -239,7 +219,7 @@ export default function Service() {
             </div>
             <div className="svc-list">
               {list.length === 0 ? (
-                <p className="svc-empty">No service tasks yet — add one or start from the common ones.</p>
+                <EmptyState action={{ label: "Add task", onClick: () => show({ kind: "new", printerId: pid }) }}>No service tasks yet.</EmptyState>
               ) : (
                 list.map((v) => row(v, false))
               )}
@@ -247,12 +227,6 @@ export default function Service() {
           </section>
         ))}
       </div>
-
-      {phone && (
-        <button type="button" className="ui-list-add" onClick={() => show({ kind: "new", printerId: printers[0]?.id ?? null })}>
-          + New task
-        </button>
-      )}
 
       {panels}
     </div>
@@ -272,7 +246,7 @@ export function PrinterServiceTab({ printerId }: { printerId: number }) {
   const soon = mine.filter((t) => t.progress.state !== "ok").length - over;
   return (
     <div className="svc svc--printer" role="tabpanel" aria-label="Service">
-      <section className="svc-sec page-fill page-fill--col" aria-label="Service tasks">
+      <section className="svc-sec" aria-label="Service tasks">
         <div className="svc-sec__head">
           <h2 className="svc-sec__title">
             {ov ? `${over} overdue · ${soon} due soon · ${mine.length} task${mine.length === 1 ? "" : "s"}` : "Loading…"}
@@ -289,9 +263,9 @@ export function PrinterServiceTab({ printerId }: { printerId: number }) {
             {error}
           </p>
         )}
-        <div className="svc-list page-fill">
+        <div className="svc-list">
           {ov && mine.length === 0 ? (
-            <p className="svc-empty">No service tasks yet — add one or start from the common ones.</p>
+            <EmptyState action={{ label: "Add task", onClick: () => show({ kind: "new", printerId }) }}>No service tasks yet.</EmptyState>
           ) : (
             mine.map((v) => row(v, false))
           )}

@@ -1,0 +1,195 @@
+/* Shared page building blocks (plan 09 phase B): PageHeader, FilterBar,
+ * EmptyState. Fieldwork tokens only. */
+
+/* ── PageHeader ─────────────────────────────────────────────────────────── */
+.ui-page-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fw-space-3);
+  margin-bottom: var(--fw-space-4);
+}
+.ui-page-head__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--fw-space-3);
+}
+.ui-page-head__text { flex: 1 1 300px; min-width: 0; }
+.ui-page-head__title {
+  margin: 0;
+  font: 500 var(--fw-type-heading) / var(--fw-line-heading) var(--fw-sans);
+  letter-spacing: var(--fw-tracking-heading);
+  color: var(--fw-text);
+}
+.ui-page-head__stats {
+  margin: var(--fw-space-1) 0 0;
+  color: var(--fw-muted);
+  font: var(--fw-type-body) / var(--fw-line-body) var(--fw-sans);
+}
+.ui-page-head__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--fw-space-2);
+}
+.ui-page-head__primary {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--fw-control-h);
+  padding: 0 var(--fw-space-4);
+  border: var(--fw-border-width) solid transparent;
+  border-radius: var(--fw-radius-control);
+  background: var(--fw-accent-hover);
+  color: var(--fw-on-accent);
+  font: 700 var(--fw-type-ui) var(--fw-mono);
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ui-page-head__primary:disabled { opacity: 0.5; cursor: not-allowed; }
+.ui-page-head__more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--fw-control-h);
+  min-height: var(--fw-control-h);
+  border: var(--fw-border-width) solid var(--fw-muted);
+  border-radius: var(--fw-radius-control);
+  background: transparent;
+  color: var(--fw-text);
+  cursor: pointer;
+}
+.ui-page-head__more:hover { background: var(--fw-surface); }
+.ui-page-head__primary:focus-visible,
+.ui-page-head__more:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: 2px; }
+
+/* ── FilterBar ──────────────────────────────────────────────────────────── */
+.ui-fbar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fw-space-2);
+  margin-bottom: var(--fw-space-3);
+}
+.ui-fbar__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--fw-space-2);
+}
+.ui-fbar__search,
+.ui-fbar__select,
+.ui-fbar__field input {
+  min-height: var(--fw-control-h);
+  border: var(--fw-border-width) solid var(--fw-muted);
+  background: var(--fw-raised);
+  color: var(--fw-text);
+  padding: 0 var(--fw-space-3);
+  border-radius: var(--fw-radius-control);
+  font: var(--fw-type-ui) var(--fw-sans);
+  box-sizing: border-box;
+}
+.ui-fbar__search { flex: 1 1 240px; min-width: 0; max-width: 420px; }
+.ui-fbar__chips { display: flex; flex-wrap: wrap; }
+.ui-fbar__chip {
+  min-height: var(--fw-control-h);
+  padding: 0 14px;
+  border: var(--fw-border-width) solid var(--fw-muted);
+  background: var(--fw-raised);
+  color: var(--fw-text);
+  cursor: pointer;
+  font: var(--fw-type-ui) var(--fw-sans);
+  white-space: nowrap;
+}
+.ui-fbar__chips .ui-fbar__chip { margin-left: calc(-1 * var(--fw-border-width)); }
+.ui-fbar__chips .ui-fbar__chip:first-child { margin-left: 0; border-radius: var(--fw-radius-control) 0 0 var(--fw-radius-control); }
+.ui-fbar__chips .ui-fbar__chip:last-child { border-radius: 0 var(--fw-radius-control) var(--fw-radius-control) 0; }
+.ui-fbar__toggle { border-radius: var(--fw-radius-control); }
+.ui-fbar__chip[aria-pressed="true"] {
+  position: relative;
+  border-color: var(--fw-accent-hover);
+  background: var(--fw-accent-hover);
+  color: var(--fw-on-accent);
+}
+.ui-fbar__field { display: flex; align-items: center; gap: var(--fw-space-1); }
+.ui-fbar__field-k,
+.ui-fbar__group-k,
+.ui-fbar__count {
+  font: var(--fw-type-label) var(--fw-mono);
+  letter-spacing: var(--fw-tracking-label);
+  text-transform: uppercase;
+  color: var(--fw-muted);
+}
+.ui-fbar__clear {
+  min-height: var(--fw-control-h);
+  padding: 0 var(--fw-space-3);
+  border: var(--fw-border-width) solid var(--fw-muted);
+  background: transparent;
+  color: var(--fw-text);
+  border-radius: var(--fw-radius-control);
+  cursor: pointer;
+  font: var(--fw-type-ui) var(--fw-sans);
+}
+.ui-fbar__search:focus-visible,
+.ui-fbar__select:focus-visible,
+.ui-fbar__field input:focus-visible,
+.ui-fbar__chip:focus-visible,
+.ui-fbar__clear:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: 1px; z-index: 1; }
+
+/* Phone: one row (Filter button + count); groups stack inside the sheet. */
+.ui-fbar--phone { flex-direction: row; align-items: center; }
+.ui-fbar--phone .ui-filterbar { flex: 1 1 auto; }
+.ui-fbar__group { display: flex; flex-direction: column; gap: var(--fw-space-2); }
+.ui-fbar__group .ui-fbar__field { align-items: stretch; flex-direction: column; }
+.ui-fbar__group .ui-fbar__select { width: 100%; }
+
+.ui-filter-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 var(--fw-space-1);
+  border-radius: var(--fw-radius-pill);
+  background: var(--fw-accent-hover);
+  color: var(--fw-on-accent);
+  font: 700 var(--fw-type-label) var(--fw-mono);
+}
+
+/* ── EmptyState ─────────────────────────────────────────────────────────── */
+.ui-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--fw-space-3);
+  padding: var(--fw-space-3) var(--fw-space-4);
+  color: var(--fw-muted);
+  font: var(--fw-type-body) / var(--fw-line-body) var(--fw-sans);
+}
+.ui-empty--ok .ui-empty__text { color: var(--fw-success); }
+.ui-empty__action {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--fw-control-h);
+  padding: 0 var(--fw-space-3);
+  border: var(--fw-border-width) solid var(--fw-muted);
+  border-radius: var(--fw-radius-control);
+  background: transparent;
+  color: var(--fw-text);
+  font: var(--fw-type-ui) var(--fw-sans);
+  text-decoration: none;
+  cursor: pointer;
+}
+.ui-empty__action:hover { background: var(--fw-surface); }
+.ui-empty__action:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: 2px; }
+/* In a table: the cell holds the line, left-aligned. */
+td > .ui-empty { padding: var(--fw-space-2) 0; }
+
+.topbar__search-slot { display: contents; }
+
+/* Phone: the top bar carries the title and actions (doc 06 §1); the page's
+   own header keeps only what lives in it (tabs go to the left panel). */
+@media (max-width: 759px) {
+  .shell .ui-page-head,
+  .shell .ui-page-head__row,
+  .shell .ui-page-head__text { display: contents; }
+  .shell .ui-fbar { margin-bottom: var(--fw-space-2); }
+}

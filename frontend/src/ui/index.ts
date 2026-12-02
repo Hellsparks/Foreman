@@ -30,3 +30,8 @@ export { default as Popover, Menu, OverlayPortal, overlayRoot, place } from "./P
 export type { MenuItem } from "./Popover";
 export { default as FilamentPicker, FilamentSwatch } from "./FilamentPicker";
 export type { FilamentOption } from "./FilamentPicker";
+export { default as PageHeader } from "./PageHeader";
+export type { PageAction } from "./PageHeader";
+export { default as FilterBar, activeFilterCount } from "./FilterBar";
+export type { FilterDef, FilterSearch } from "./FilterBar";
+export { default as EmptyState } from "./EmptyState";

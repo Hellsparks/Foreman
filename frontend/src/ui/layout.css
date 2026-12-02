@@ -1,12 +1,12 @@
-/* Page layout at every width (doc 06 §8–§11). Tokens only.
+/* Page layout at every width (doc 06 §8–§11, §9 as changed by plan 09 phase B).
  *
- * §9 Content regions fill the remaining height: the work area is a flex
- *    column, the page fills it, and the page's content region (`.page-fill`)
- *    takes what is left, so a list, grid or panel reaches the bottom of the
- *    viewport whatever its item count. Empty space is inside the container.
- * §10 Desktop fills the width: groups of cards and sections are an auto-fit
- *    grid (`.auto-cols`) with a minmax track; they reflow to 1–4 columns.
- *    Reading text keeps a ~70ch measure.
+ * §9 Panels size to their content: the work area is a flex column and the
+ *    page fills it, but a page's content region (`.page-fill`) takes only the
+ *    height its content needs. No container stretches to full height when it
+ *    has little inside; an empty list is one EmptyState line, not a tall box.
+ * §10 Desktop fills the width: lists span it; groups of cards and sections
+ *    are an auto-fit grid (`.auto-cols`) with a minmax track; they reflow to
+ *    1–4 columns. Reading text keeps a ~70ch measure.
  */
 .shell__work {
   display: flex;
@@ -18,8 +18,9 @@
 }
 
 .page-fill {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-height: 0;
+  min-width: 0;
 }
 .page-fill--col {
   display: flex;

@@ -6,7 +6,7 @@ import { api, type PrinterWithStatus } from "../api/client";
 import { FAIL_REASONS, jobs, type Job, type JobOutcome, type JobStats } from "../api/jobs";
 import { useEventStream } from "../hooks/useEventStream";
 import { useSignedUrl } from "../hooks/useSignedUrl";
-import { FilterSheet, HeaderActions, HeaderSearch, StatusChip, relTime, type Tone } from "../ui";
+import { EmptyState, FilterBar, StatusChip, relTime, type Tone } from "../ui";
 import { OVERLAY_INSPECTOR_QUERY, usePhone } from "../hooks/useMediaQuery";
 import EdgePanel from "../ui/EdgePanel";
 
@@ -189,101 +189,43 @@ export function JobsHistory({
 
   const printerFiltered = !scoped && printerId != null;
   const filtered = q || outcome !== "all" || printerFiltered || material || spoolId != null || from || to;
-  const nFilters = [outcome !== "all", printerFiltered, !!material, spoolId != null, !!from, !!to].filter(Boolean).length;
 
   return (
     <div className="jh-layout page-fill">
       <main className="jobs-main jh-main">
-        <HeaderActions>
-          <HeaderSearch value={q} onChange={setQ} label="Search history" />
-        </HeaderActions>
-        <FilterSheet active={nFilters}>
-        <div className="jh-toolbar">
-          <label className="jh-search">
-            <span className="jh-sr">Search history</span>
-            <input type="search" placeholder="Search file…" value={q} onChange={(e) => setQ(e.target.value)} />
-          </label>
-          <div role="group" aria-label="Outcome" className="jh-seg">
-            {OUTCOMES.map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                aria-pressed={outcome === id}
-                className={`jh-seg__btn${outcome === id ? " jh-seg__btn--on" : ""}`}
-                onClick={() => setOutcome(id)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="jh-toolbar">
-          {!scoped && (
-          <select
-            aria-label="Printer"
-            className="jh-select"
-            value={printerId ?? ""}
-            onChange={(e) => setPrinterId(e.target.value ? Number(e.target.value) : null)}
-          >
-            <option value="">All printers</option>
-            {printers.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-          )}
-          <label className="jh-field">
-            <span className="jh-field__k">Material</span>
-            <input
-              list="jh-materials"
-              value={material}
-              placeholder="Any"
-              onChange={(e) => setMaterial(e.target.value)}
-              size={8}
-            />
-            <datalist id="jh-materials">
-              {materials.map((m) => (
-                <option key={m} value={m} />
-              ))}
-            </datalist>
-          </label>
-          {spools && (
-            <label className="jh-field">
-              <span className="jh-field__k">Spool</span>
-              <input value={spool} placeholder="#id" onChange={(e) => setSpool(e.target.value)} size={5} />
-            </label>
-          )}
-          <label className="jh-field">
-            <span className="jh-field__k">From</span>
-            <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
-          </label>
-          <label className="jh-field">
-            <span className="jh-field__k">To</span>
-            <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
-          </label>
-          {filtered && (
-            <button
-              type="button"
-              className="jh-clear"
-              onClick={() => {
-                setQ("");
-                setOutcome("all");
-                setPrinterId(fixedPrinterId ?? null);
-                setMaterial("");
-                setSpool("");
-                setFrom("");
-                setTo("");
-              }}
-            >
-              Clear filters
-            </button>
-          )}
-        </div>
-        </FilterSheet>
-        <div className="jh-count">
-          {total} {total === 1 ? "job" : "jobs"}
-        </div>
+        <FilterBar
+          label="History filters"
+          search={{ value: q, onChange: setQ, label: "Search history", placeholder: "Search file…" }}
+          filters={[
+            { kind: "chips", key: "outcome", label: "Outcome", options: OUTCOMES, value: outcome, onChange: setOutcome },
+            ...(scoped
+              ? []
+              : [
+                  {
+                    kind: "select" as const,
+                    key: "printer",
+                    label: "Printer",
+                    value: printerId == null ? "" : String(printerId),
+                    onChange: (v: string) => setPrinterId(v ? Number(v) : null),
+                    options: [["", "All printers"], ...printers.map((p): [string, string] => [String(p.id), p.name])] as [string, string][],
+                  },
+                ]),
+            { kind: "field", key: "material", label: "Material", value: material, onChange: setMaterial, placeholder: "Any", size: 8, suggestions: materials },
+            ...(spools ? [{ kind: "field" as const, key: "spool", label: "Spool", value: spool, onChange: setSpool, placeholder: "#id", size: 5 }] : []),
+            { kind: "field", key: "from", label: "From", value: from, onChange: setFrom, type: "date" },
+            { kind: "field", key: "to", label: "To", value: to, onChange: setTo, type: "date" },
+          ]}
+          onClear={() => {
+            setQ("");
+            setOutcome("all");
+            setPrinterId(fixedPrinterId ?? null);
+            setMaterial("");
+            setSpool("");
+            setFrom("");
+            setTo("");
+          }}
+          count={`${total} ${total === 1 ? "job" : "jobs"}`}
+        />
         {err && <p className="jobs-err">{err}</p>}
         <div className="jh-table-wrap">
           <table className="jh-table ph-table ph-hist">
@@ -300,8 +242,10 @@ export function JobsHistory({
             <tbody>
               {list.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="jh-empty">
-                    {filtered ? "No jobs match these filters." : scoped ? "No jobs on this printer yet. Prints show up here when they start." : "No jobs yet. Prints show up here when they start."}
+                  <td colSpan={6}>
+                    <EmptyState>
+                      {filtered ? "No jobs match these filters." : scoped ? "No jobs on this printer yet. Prints show up here when they start." : "No jobs yet. Prints show up here when they start."}
+                    </EmptyState>
                   </td>
                 </tr>
               )}

@@ -9,6 +9,7 @@ import { grams, materialLabel, SPOOL_TOPICS, spools, type LoadedSlot } from "../
 import LoadSpoolPanel from "./LoadSpoolPanel";
 import SpoolSwatch from "./SpoolSwatch";
 import "./filament.css";
+import EmptyState from "../ui/EmptyState";
 
 export default function PrinterSpoolsTab({ printerId }: { printerId: number }) {
   const [slots, setSlots] = useState<LoadedSlot[] | null>(null);
@@ -37,11 +38,17 @@ export default function PrinterSpoolsTab({ printerId }: { printerId: number }) {
   return (
     <div className="pspools" role="tabpanel" aria-label="Spools">
       <div className="pspools__main">
-        <p className="fil-muted" style={{ fontSize: "var(--fw-font-size)" }}>
-          {anyWritable
-            ? "Pick a slot to load or change its spool. Material, nozzle and remaining filament are checked in the panel."
-            : slots?.[0]?.read_only_reason ?? "This printer reports no filament slots."}
-        </p>
+        {slots == null ? (
+          <EmptyState>Loading slots…</EmptyState>
+        ) : slots.length === 0 ? (
+          <EmptyState>This printer reports no filament slots.</EmptyState>
+        ) : (
+          <p className="fil-muted" style={{ fontSize: "var(--fw-font-size)" }}>
+            {anyWritable
+              ? "Pick a slot to load or change its spool. Material, nozzle and remaining filament are checked in the panel."
+              : slots[0]?.read_only_reason ?? "This printer reports no filament slots."}
+          </p>
+        )}
         {error && <p className="fil-note fil-note--bad" role="alert">{error}</p>}
         <div className="pspools__grid">
           {(slots ?? []).map((s) => {
