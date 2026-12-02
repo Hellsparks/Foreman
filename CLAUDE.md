@@ -13,6 +13,9 @@ Decisions in those docs are final. If something is impossible or contradicts ups
 
 ## Rules
 
+### Session start
+At the start of every session, run gh pr list. If any PR other than this session's is open, list them and ask the owner whether to merge before starting. Main must never fall behind checked work.
+
 ### Language split
 - **Backend:** Rust only. No Python, no Node.js at runtime.
   - **One exception (owner, 2026-11-10, D11):** `crates/foreman-bambu-helper/` may contain one C++ glue file (built by the `cc` crate) that loads Bambu's prebuilt network plugin, the way OrcaSlicer does. All logic stays in Rust; no other crate links C++. See doc 05 Phase 2C.
