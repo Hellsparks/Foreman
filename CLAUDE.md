@@ -138,6 +138,7 @@ If brief disagrees with upstream source, **upstream wins**. Log the correction i
 - Launch the desktop app in dev mode from `crates/foreman-desktop/` with `../../frontend/node_modules/.bin/tauri dev` (Windows: `..\..\frontend\node_modules\.bin\tauri dev`). It starts Vite from `frontend/` on :5173 and loads the UI from there. `cargo tauri-dev` does not work here: the `cargo tauri` subcommand (tauri-cli) is not installed.
 - Never start a shell command with `cd`, whether followed by `&&` or `;`. The shell already starts in the repo root: use relative paths (or `git -C <dir>`, `npm --prefix <dir>`), and keep the number of shell calls low.
 - Don't read or search files with shell `grep`/`sed`/`head`/`cat`: use the built-in Read and Grep tools, which don't trigger permission prompts. Use Bash only for things that must actually run: cargo, npm, git, gh, starting servers.
+- Edit files with the Edit/Write tools, never with python/sed/heredoc scripts.
 - Keep scratch files inside the repo in `.dev-logs/scratch/` (gitignored), never in `/tmp` or anywhere else outside the repo: paths outside it trigger permission prompts.
 - Multi-step checks (start server, poll, query, stop) go in a script under `scripts/`, run as one command. Don't write long one-liners with shell variables and loops: the permission checker can't analyze them and asks every time.
 - After changing Rust code, always restart the server before testing. A stale binary has wasted two sessions already.
