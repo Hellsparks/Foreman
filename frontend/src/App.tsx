@@ -16,8 +16,7 @@ import SetupWizard from "./setup/SetupWizard";
 import DevComponents from "./pages/DevComponents";
 import AuthGate from "./auth/AuthGate";
 import DesktopRoot from "./desktop/DesktopRoot";
-import { IS_TAURI } from "./shell/TopBar";
-import ResizeEdges from "./shell/ResizeEdges";
+import { IS_TAURI, ResizeEdges } from "./shell/window";
 
 export default function App() {
   const app = (

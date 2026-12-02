@@ -11,7 +11,7 @@ import RerunSetup from "../setup/RerunSetup";
 import BambuCloudSettings from "../integrations/BambuCloudSettings";
 import { EdgePanel } from "../ui";
 import { AboutSettings, AppSettings } from "../desktop/AboutSettings";
-import { IS_TAURI } from "../shell/TopBar";
+import { IS_TAURI } from "../shell/window";
 
 // Accent preview colours per theme × mode — matches tokens.css accent-hover values.
 // Used only for the swatch dots; never hardcoded in component logic.

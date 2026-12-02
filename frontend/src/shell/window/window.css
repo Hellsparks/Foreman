@@ -1,0 +1,83 @@
+/* Window chrome (desktop app, frameless window). Protected: see CLAUDE.md.
+   Imported at the top of Shell.css so the phone media query there still wins. */
+
+/* ── Window controls (Tauri undecorated) ─────────────────────────────────── */
+.topbar__wc {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: var(--fw-space-2);
+  flex-shrink: 0;
+}
+
+.topbar__wc-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: var(--fw-radius-control);
+  color: var(--fw-muted);
+  cursor: pointer;
+  transition: background var(--fw-duration-fast), color var(--fw-duration-fast);
+}
+
+.topbar__wc-btn:hover {
+  background: var(--fw-background);
+  color: var(--fw-text);
+}
+
+.topbar__wc-btn:focus-visible {
+  outline: 2px solid var(--fw-focus);
+  outline-offset: 2px;
+}
+
+.topbar__wc-btn--close:hover {
+  background: var(--fw-danger);
+  color: var(--fw-on-accent);
+}
+
+/* ── Edge resize handles (Tauri, frameless window; ResizeEdges.tsx) ──────── */
+/* Invisible strips along the window edges, corners on top of the edges. */
+.resize-edge {
+  position: fixed;
+  z-index: 10000;
+  background: transparent;
+}
+
+.resize-edge--n,
+.resize-edge--s {
+  left: var(--fw-space-2);
+  right: var(--fw-space-2);
+  height: var(--fw-space-1);
+  cursor: ns-resize;
+}
+.resize-edge--n { top: 0; }
+.resize-edge--s { bottom: 0; }
+
+.resize-edge--e,
+.resize-edge--w {
+  top: var(--fw-space-2);
+  bottom: var(--fw-space-2);
+  width: var(--fw-space-1);
+  cursor: ew-resize;
+}
+.resize-edge--e { right: 0; }
+.resize-edge--w { left: 0; }
+
+.resize-edge--ne,
+.resize-edge--nw,
+.resize-edge--se,
+.resize-edge--sw {
+  width: var(--fw-space-2);
+  height: var(--fw-space-2);
+  z-index: 10001;
+}
+.resize-edge--ne { top: 0; right: 0; cursor: nesw-resize; }
+.resize-edge--sw { bottom: 0; left: 0; cursor: nesw-resize; }
+.resize-edge--nw { top: 0; left: 0; cursor: nwse-resize; }
+.resize-edge--se { bottom: 0; right: 0; cursor: nwse-resize; }
+

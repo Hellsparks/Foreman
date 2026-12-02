@@ -321,6 +321,8 @@ if [ ! -d frontend/node_modules ]; then
 fi
 step frontend-types fe npx --no-install tsc -p tsconfig.app.json --noEmit
 step frontend-build fe npx --no-install vite build
+# Protected window chrome (CLAUDE.md): its own step so a break is named.
+step window-chrome fe npm run test:window-chrome
 step frontend-test fe npm test
 
 if step server-build cargo build -p foreman-server; then

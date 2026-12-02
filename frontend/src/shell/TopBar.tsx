@@ -1,89 +1,16 @@
 import { useFilament } from "../filament/policy";
-import { getCurrentWindow } from "@tauri-apps/api/window";
-import { useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { IS_TAURI, WindowControls, onTitleBarMouseDown } from "./window";
+import { useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import type { ConnectionState } from "../hooks/useEventStream";
 import { useRoute } from "../desktop/route";
 import { usePhone } from "../hooks/useMediaQuery";
 import AttentionBell from "../attention/AttentionBell";
 
-/** True only when running inside the Tauri shell. */
-export const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-
 /** Pages portal their title/status into this element. */
 export const TOPBAR_SLOT_ID = "topbar-page-slot";
 /** Phone: pages portal their own header buttons (search, "⋯") into this element. */
 export const TOPBAR_ACTIONS_ID = "topbar-actions-slot";
-
-/** Anything under the pointer that has its own click behaviour; the bar must not drag from these. */
-const NO_DRAG = "button, a, input, select, textarea, label, [role='tab'], [role='menu'], [role='menuitem'], [contenteditable='true'], [data-no-drag]";
-
-/**
- * Title bar mousedown, for the whole bar (Tauri only).
- *
- * One handler on the bar instead of `data-tauri-drag-region`: that attribute only
- * drags when the pressed element is the tagged one itself, so every child was a dead
- * spot, and combined with our own call it started the drag twice. On Wayland the
- * move has to begin inside the mousedown (the compositor checks the input serial),
- * so we call startDragging() here and toggle maximize on the second press, because
- * once the compositor has the pointer the webview may never see a dblclick.
- */
-export function onTitleBarMouseDown(e: ReactMouseEvent<HTMLElement>): void {
-  if (!IS_TAURI || e.button !== 0) return;
-  if (e.target instanceof Element && e.target.closest(NO_DRAG)) return;
-  e.preventDefault();
-  const win = getCurrentWindow();
-  if (e.detail >= 2) {
-    void win.toggleMaximize();
-  } else {
-    void win.startDragging();
-  }
-}
-
-export function WindowControls() {
-  const win = getCurrentWindow();
-
-  return (
-    <div className="topbar__wc" role="group" aria-label="Window controls">
-      {/* Minimize */}
-      <button
-        type="button"
-        className="topbar__wc-btn"
-        aria-label="Minimize"
-        onClick={() => win.minimize()}
-      >
-        <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-          <line x1="1" y1="5" x2="9" y2="5" />
-        </svg>
-      </button>
-
-      {/* Maximize / restore */}
-      <button
-        type="button"
-        className="topbar__wc-btn"
-        aria-label="Maximize or restore"
-        onClick={() => win.toggleMaximize()}
-      >
-        <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-          <rect x="1" y="1" width="8" height="8" />
-        </svg>
-      </button>
-
-      {/* Close */}
-      <button
-        type="button"
-        className="topbar__wc-btn topbar__wc-btn--close"
-        aria-label="Close"
-        onClick={() => win.close()}
-      >
-        <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-          <line x1="1" y1="1" x2="9" y2="9" />
-          <line x1="9" y1="1" x2="1" y2="9" />
-        </svg>
-      </button>
-    </div>
-  );
-}
 
 const PAGE_TITLES: [string, string][] = [
   ["/fleet", "Fleet"], ["/printer", "Printer"], ["/jobs", "Jobs"], ["/library", "Library"],

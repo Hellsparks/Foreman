@@ -29,6 +29,11 @@ At the start of every session, run gh pr list. If any PR other than this session
 - Support all 4 schemes (fieldwork / vector / foundry / olive) × light/dark via `data-fw-theme` / `data-fw-mode` on `<html>`.
 - No per-printer custom themes (Mainsail CSS scraping removed per D6).
 
+### Window chrome
+Window chrome (frontend/src/shell/window/ and the window capability permissions) is protected. Don't modify it unless the task is about window chrome. If a layout change makes the window-chrome tests fail, fix the layout, not the tests.
+
+(Guard: `frontend/src/shell/window/windowChrome.test.tsx`, run by `cargo check-all` as the `window-chrome` step. Permissions live in `crates/foreman-desktop/capabilities/default.json`.)
+
 ### Commits
 - Run `cargo check-all` before every commit (`scripts/dev-check.sh`: stops the server, fmt, clippy -D warnings, cargo test, frontend type-check + build + tests, rebuilds and starts the server, checks `/api/health` commit == HEAD, stops it; `--printers` adds read-only HellV0 checks, `--keep` leaves the server running).
 - Use `cargo check-all` instead of running fmt/clippy/test/build separately. Read `.dev-logs/<step>.log` only for steps that failed.
