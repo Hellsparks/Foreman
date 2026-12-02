@@ -4,8 +4,8 @@
 //! Path comes from server config.
 //!
 //! Uses `SqlitePool` directly — no `AnyPool`, typed binds throughout.
-//! Migration SQL is embedded as a string constant; tables are created with
-//! `IF NOT EXISTS` so the runner is idempotent on every startup.
+//! Migrations are tracked in `schema_migrations` and each runs exactly once
+//! (see [`MIGRATIONS`] and CLAUDE.md "Adding a migration").
 
 use std::path::Path;
 
@@ -19,20 +19,29 @@ use crate::error::AppError;
 /// Embedded initial schema (all tables, idempotent via IF NOT EXISTS).
 const SCHEMA_SQL: &str = include_str!("../migrations/0001_initial.sql");
 
-/// Incremental migrations applied after the initial schema.
-/// Each is a single SQL statement. We catch "duplicate column" errors to make
-/// them idempotent (the column already exists in fresh databases).
-const MIGRATIONS: &[&str] = &[
+/// Migrations from before tracking (0002–0021), grouped by migration id. The old
+/// runner ran every statement on every start, so they are all idempotent ("duplicate
+/// column" skipped). Frozen: never edit or append; new migrations go in [`MIGRATIONS`].
+const LEGACY: &[(&str, &[&str])] = &[
     // 0002: TLS fingerprint pinning for Bambu printers.
+    ("0002_tls_fingerprint", &[
     "ALTER TABLE printer ADD COLUMN tls_fingerprint TEXT",
+    ]),
     // 0003: Path failover timing settings.
+    ("0003_path_settings", &[
     "ALTER TABLE printer ADD COLUMN fail_after_checks INTEGER NOT NULL DEFAULT 3",
     "ALTER TABLE printer ADD COLUMN return_after_secs  INTEGER NOT NULL DEFAULT 60",
+    ]),
     // 0004: SSH host key presented after a change, awaiting approval.
+    ("0004_ssh_pending_key", &[
     "ALTER TABLE printer_ssh ADD COLUMN pending_host_key_fingerprint TEXT",
+    ]),
     // 0005: idle auto-close for SSH connections (seconds, 0 = never).
+    ("0005_ssh_idle_timeout", &[
     "ALTER TABLE printer_ssh ADD COLUMN idle_timeout_secs INTEGER NOT NULL DEFAULT 900",
+    ]),
     // 0006: single admin, server-side sessions, API keys (tokens stored as SHA-256).
+    ("0006_auth", &[
     "CREATE TABLE IF NOT EXISTS admin_user (\
        id INTEGER PRIMARY KEY NOT NULL CHECK (id = 1), username TEXT NOT NULL, \
        password_hash TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
@@ -43,7 +52,9 @@ const MIGRATIONS: &[&str] = &[
        id INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, prefix TEXT NOT NULL, \
        key_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL, last_used_at TEXT, \
        revoked_at TEXT)",
+    ]),
     // 0007: Library index + parsed file facts (see migrations/0007_library.sql).
+    ("0007_library", &[
     "CREATE TABLE IF NOT EXISTS library_entry (\
        id INTEGER PRIMARY KEY NOT NULL, path TEXT NOT NULL, parent TEXT NOT NULL, kind TEXT NOT NULL, \
        size INTEGER NOT NULL DEFAULT 0, hash TEXT, mtime INTEGER, added_at TEXT NOT NULL, \
@@ -60,11 +71,15 @@ const MIGRATIONS: &[&str] = &[
        layer_count INTEGER, bed_width REAL, bed_depth REAL, filament_settings_id TEXT, \
        suggested_spool_id INTEGER, tools_json TEXT NOT NULL DEFAULT '[]', \
        plates_json TEXT NOT NULL DEFAULT '[]', thumb_file TEXT, parsed_at TEXT NOT NULL)",
+    ]),
     // 0008: slicer profiles per printer + plate-clear + auto-start (3.3 + 3.4).
+    ("0008_send", &[
     "ALTER TABLE printer ADD COLUMN slicer_profiles TEXT NOT NULL DEFAULT '[]'",
     "ALTER TABLE printer ADD COLUMN plate_clear INTEGER NOT NULL DEFAULT 1",
     "ALTER TABLE printer ADD COLUMN auto_start_from_queue INTEGER NOT NULL DEFAULT 1",
+    ]),
     // 0009: printer queues + fleet queue (3.5, see migrations/0009_queue.sql).
+    ("0009_queue", &[
     "CREATE TABLE IF NOT EXISTS queue_item (\
        id INTEGER PRIMARY KEY NOT NULL, file_id INTEGER NOT NULL, file_name TEXT NOT NULL, \
        source TEXT NOT NULL DEFAULT 'manual', added_by TEXT NOT NULL, added_at TEXT NOT NULL, \
@@ -73,7 +88,9 @@ const MIGRATIONS: &[&str] = &[
        from_fleet INTEGER NOT NULL DEFAULT 0, position INTEGER NOT NULL DEFAULT 0, \
        error TEXT, updated_at TEXT NOT NULL)",
     "CREATE INDEX IF NOT EXISTS ix_queue_item_status ON queue_item (status)",
+    ]),
     // 0010: job engine (3.6, see migrations/0010_jobs.sql).
+    ("0010_jobs", &[
     "CREATE TABLE IF NOT EXISTS job (\
        id INTEGER PRIMARY KEY NOT NULL, \
        printer_id INTEGER REFERENCES printer(id) ON DELETE SET NULL, \
@@ -88,13 +105,17 @@ const MIGRATIONS: &[&str] = &[
     "CREATE INDEX IF NOT EXISTS ix_job_started ON job (started_at)",
     "ALTER TABLE printer ADD COLUMN usage_reporter TEXT NOT NULL DEFAULT 'auto'",
     "ALTER TABLE attention_item ADD COLUMN job_id INTEGER",
+    ]),
     // 0011: tracked filaments (4.3, see migrations/0011_inventory.sql).
+    ("0011_inventory", &[
     "CREATE TABLE IF NOT EXISTS tracked_filament (\
        filament_id INTEGER PRIMARY KEY NOT NULL, \
        target INTEGER NOT NULL, \
        buy_below INTEGER NOT NULL, \
        updated_at TEXT NOT NULL)",
+    ]),
     // 0012: templates + projects (5.1, see migrations/0012_projects.sql).
+    ("0012_projects", &[
     "CREATE TABLE IF NOT EXISTS template (\
        id INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, category TEXT, notes TEXT, \
        thumb_file_id INTEGER, body_json TEXT NOT NULL DEFAULT '{}', \
@@ -120,10 +141,14 @@ const MIGRATIONS: &[&str] = &[
        at TEXT NOT NULL, text TEXT NOT NULL)",
     "ALTER TABLE queue_item ADD COLUMN project_plate_id INTEGER",
     "ALTER TABLE job ADD COLUMN project_plate_id INTEGER",
+    ]),
     // 0013: filament slots per file (5.2, see migrations/0013_slots.sql).
+    ("0013_slots", &[
     "ALTER TABLE file_meta ADD COLUMN slot_kind TEXT",
     "ALTER TABLE file_meta ADD COLUMN slots_json TEXT",
+    ]),
     // 0014: maintenance tasks + service log (5.3, see migrations/0014_maintenance.sql).
+    ("0014_maintenance", &[
     "CREATE TABLE IF NOT EXISTS maintenance_task (\
        id INTEGER PRIMARY KEY NOT NULL, \
        printer_id INTEGER NOT NULL REFERENCES printer(id) ON DELETE CASCADE, \
@@ -140,7 +165,9 @@ const MIGRATIONS: &[&str] = &[
        notes TEXT, prev_since TEXT, prev_snooze REAL NOT NULL DEFAULT 0)",
     "CREATE INDEX IF NOT EXISTS ix_maintenance_log_task ON maintenance_log (task_id)",
     "CREATE INDEX IF NOT EXISTS ix_maintenance_log_printer ON maintenance_log (printer_id)",
+    ]),
     // 0015: open Attention items unique per (printer, kind) (session 32, see
+    ("0015_attention_unique", &[
     // migrations/0015_attention_unique.sql). Clear duplicates (keep the oldest
     // open one), then enforce it.
     "UPDATE attention_item SET cleared_at = COALESCE(cleared_at, created_at) \
@@ -149,7 +176,9 @@ const MIGRATIONS: &[&str] = &[
        GROUP BY COALESCE(printer_id, -1), kind)",
     "CREATE UNIQUE INDEX IF NOT EXISTS ux_attention_item_open \
      ON attention_item (COALESCE(printer_id, -1), kind) WHERE cleared_at IS NULL",
+    ]),
     // 0016: calibration history (5.4, see migrations/0016_calibration.sql).
+    ("0016_calibration", &[
     "CREATE TABLE IF NOT EXISTS skew_calibration (\
        id INTEGER PRIMARY KEY NOT NULL, \
        printer_id INTEGER NOT NULL REFERENCES printer(id) ON DELETE CASCADE, \
@@ -164,12 +193,16 @@ const MIGRATIONS: &[&str] = &[
        shrinkage_xy REAL, shrinkage_z REAL, saved_at TEXT NOT NULL, saved_by TEXT NOT NULL)",
     "CREATE INDEX IF NOT EXISTS ix_shrinkage_calibration_filament \
      ON shrinkage_calibration (filament_id)",
+    ]),
     // 0017: MCP access per API key (6.5, see migrations/0017_mcp.sql).
+    ("0017_mcp", &[
     "CREATE TABLE IF NOT EXISTS mcp_key_policy (\
        api_key_id INTEGER PRIMARY KEY NOT NULL REFERENCES api_key(id) ON DELETE CASCADE, \
        tools_json TEXT, allow_destructive INTEGER NOT NULL DEFAULT 0, \
        rate_per_minute INTEGER NOT NULL DEFAULT 60, updated_at TEXT NOT NULL)",
+    ]),
     // 0018: one open job per printer (see migrations/0018_job_open_unique.sql). Keep
+    ("0018_job_open_unique", &[
     // the oldest running job per printer, close the rest, then enforce it.
     "UPDATE job SET end_state = 'error', ended_at = COALESCE(ended_at, started_at), \
      error = 'duplicate job opened by a start race (merged by migration 0018)', \
@@ -178,7 +211,9 @@ const MIGRATIONS: &[&str] = &[
      AND id NOT IN (SELECT MIN(id) FROM job WHERE end_state = 'running' GROUP BY printer_id)",
     "CREATE UNIQUE INDEX IF NOT EXISTS ux_job_open_printer \
      ON job (printer_id) WHERE end_state = 'running'",
+    ]),
     // 0019: Bambu Cloud accounts (doc 07 §B, see migrations/0019_bambu_account.sql).
+    ("0019_bambu_account", &[
     "CREATE TABLE IF NOT EXISTS bambu_account (\
        id INTEGER PRIMARY KEY NOT NULL, label TEXT NOT NULL, \
        region TEXT NOT NULL CHECK (region IN ('global', 'china')), email TEXT NOT NULL, \
@@ -186,18 +221,43 @@ const MIGRATIONS: &[&str] = &[
        created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
     "ALTER TABLE printer ADD COLUMN bambu_account_id INTEGER \
      REFERENCES bambu_account(id) ON DELETE SET NULL",
+    ]),
     // 0020: Bambu Cloud transport (doc 07 §B session 3, see migrations/0020_bambu_token_rejected.sql).
+    ("0020_bambu_token_rejected", &[
     // Set when Bambu refuses the stored token; nothing retries until it is replaced.
     "ALTER TABLE bambu_account ADD COLUMN token_rejected_at TEXT",
+    ]),
     // 0021: the filament a swatch print is for (see migrations/0021_swatch_job.sql).
+    ("0021_swatch_job", &[
     // Already present on databases that ran the pre-rebase 0018: "duplicate column" is skipped.
     "ALTER TABLE job ADD COLUMN swatch_filament_id INTEGER",
+    ]),
 ];
 
-/// Schema level of this build: one step per [`MIGRATIONS`] statement (they are only
-/// ever appended). Written to `PRAGMA user_version` on connect, so a backup can tell
+/// Number of `PRAGMA user_version` steps the legacy list stands for: the old runner
+/// counted one per statement (50) plus the initial schema. Fixed forever.
+const LEGACY_SCHEMA_VERSION: u32 = 51;
+
+/// One tracked migration: a stable id (`NNNN_name`, the file name under
+/// `migrations/` without `.sql`) and its SQL, one or more statements.
+///
+/// Each runs exactly once, inside a transaction together with its
+/// `schema_migrations` row. Never edit one that has shipped; add a new one.
+#[derive(Debug, Clone, Copy)]
+pub struct Migration {
+    pub id: &'static str,
+    pub sql: &'static str,
+}
+
+/// Migrations added after tracking began (0022 onward), applied in order.
+/// Append only, e.g.
+/// `Migration { id: "0022_x", sql: include_str!("../migrations/0022_x.sql") }`.
+pub const MIGRATIONS: &[Migration] = &[];
+
+/// Schema level of this build: the legacy level plus one per [`MIGRATIONS`] entry.
+/// Written to `PRAGMA user_version` on connect (never lowered), so a backup can tell
 /// whether its `foreman.db` came from a newer Foreman.
-pub const SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32 + 1;
+pub const SCHEMA_VERSION: u32 = LEGACY_SCHEMA_VERSION + MIGRATIONS.len() as u32;
 
 /// Read `PRAGMA user_version` (0 for databases from before session 35).
 pub async fn schema_version(pool: &SqlitePool) -> Result<u32, AppError> {
@@ -208,6 +268,12 @@ pub async fn schema_version(pool: &SqlitePool) -> Result<u32, AppError> {
     Ok(u32::try_from(v).unwrap_or(0))
 }
 
+fn db_err(context: &str) -> impl Fn(sqlx::Error) -> AppError + '_ {
+    move |e| AppError::Database(format!("{context}: {e}"))
+}
+
+const NOW_SQL: &str = "strftime('%Y-%m-%dT%H:%M:%SZ', 'now')";
+
 /// Foreman-native database handle.
 #[derive(Debug, Clone)]
 pub struct ForemanDb {
@@ -215,9 +281,14 @@ pub struct ForemanDb {
 }
 
 impl ForemanDb {
-    /// Open (or create) the Foreman SQLite database at `path` and apply the
-    /// embedded schema (idempotent — `CREATE TABLE IF NOT EXISTS`).
+    /// Open (or create) the Foreman SQLite database at `path` and bring its schema
+    /// up to date: every migration in [`MIGRATIONS`] not yet recorded in
+    /// `schema_migrations` runs once. A failing migration stops startup.
     pub async fn connect(path: &Path) -> Result<Self, AppError> {
+        Self::open(path, MIGRATIONS).await
+    }
+
+    async fn open(path: &Path, migrations: &[Migration]) -> Result<Self, AppError> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|e| AppError::Database(format!("create data dir: {e}")))?;
@@ -233,34 +304,129 @@ impl ForemanDb {
             .await
             .map_err(|e| AppError::Database(format!("open db: {e}")))?;
 
-        Self::run_schema(&pool).await?;
-        Self::run_migrations(&pool).await?;
-        if schema_version(&pool).await? < SCHEMA_VERSION {
-            sqlx::query(sqlx::AssertSqlSafe(format!(
-                "PRAGMA user_version = {SCHEMA_VERSION}"
-            )))
-            .execute(&pool)
-            .await
-            .map_err(|e| AppError::Database(e.to_string()))?;
+        let tracked: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'",
+        )
+        .fetch_one(&pool)
+        .await
+        .map_err(db_err("read schema_migrations"))?;
+        if tracked == 0 {
+            Self::bootstrap(&pool).await?;
         }
+        Self::apply(&pool, migrations).await?;
 
         Ok(ForemanDb { pool })
     }
 
-    /// Apply incremental migrations, ignoring "duplicate column" errors
-    /// so they are idempotent across fresh and existing databases.
-    async fn run_migrations(pool: &SqlitePool) -> Result<(), AppError> {
-        for stmt in MIGRATIONS {
-            match sqlx::query(*stmt).execute(pool).await {
-                Ok(_) => {}
-                Err(e) => {
-                    let msg = e.to_string();
-                    if msg.contains("duplicate column") {
-                        continue;
+    /// First start with migration tracking. A database at the legacy level (51) or
+    /// above already ran every legacy statement (the old runner ran them all on every
+    /// start): record them as applied without running anything. A fresh or older
+    /// database runs the initial schema and the legacy statements the old way
+    /// (idempotent, "duplicate column" skipped) once, then records them.
+    async fn bootstrap(pool: &SqlitePool) -> Result<(), AppError> {
+        let version = schema_version(pool).await?;
+        let run_legacy = version < LEGACY_SCHEMA_VERSION;
+        if run_legacy {
+            tracing::info!(user_version = version, "foreman db: applying legacy schema");
+            // Outside the transaction: it sets journal_mode, which SQLite refuses inside one.
+            Self::run_schema(pool).await?;
+        } else {
+            tracing::info!(
+                user_version = version,
+                "foreman db: recording legacy migrations as applied"
+            );
+        }
+
+        let mut tx = pool.begin().await.map_err(db_err("begin bootstrap"))?;
+        if run_legacy {
+            for (id, stmts) in LEGACY {
+                for stmt in *stmts {
+                    if let Err(e) = sqlx::query(*stmt).execute(&mut *tx).await {
+                        if !e.to_string().contains("duplicate column") {
+                            return Err(AppError::Database(format!(
+                                "migration {id} failed, nothing was applied: {e}\nSQL: {stmt}"
+                            )));
+                        }
                     }
-                    return Err(AppError::Database(format!("migration: {e}\nSQL: {stmt}")));
                 }
             }
+        }
+        sqlx::query(
+            "CREATE TABLE schema_migrations (\
+               id TEXT PRIMARY KEY NOT NULL, applied_at TEXT NOT NULL)",
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err("create schema_migrations"))?;
+        let ids = std::iter::once("0001_initial").chain(LEGACY.iter().map(|(id, _)| *id));
+        for id in ids {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "INSERT INTO schema_migrations (id, applied_at) VALUES (?, {NOW_SQL})"
+            )))
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_err("record legacy migration"))?;
+        }
+        if version < LEGACY_SCHEMA_VERSION {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "PRAGMA user_version = {LEGACY_SCHEMA_VERSION}"
+            )))
+            .execute(&mut *tx)
+            .await
+            .map_err(db_err("set user_version"))?;
+        }
+        tx.commit().await.map_err(db_err("commit bootstrap"))?;
+        Ok(())
+    }
+
+    /// Run each migration not yet in `schema_migrations`, in order, each in its own
+    /// transaction with its record. On failure the transaction rolls back and the
+    /// error names the migration. Then raise `user_version` to match (never lower).
+    async fn apply(pool: &SqlitePool, migrations: &[Migration]) -> Result<(), AppError> {
+        let applied: std::collections::HashSet<String> =
+            sqlx::query_scalar("SELECT id FROM schema_migrations")
+                .fetch_all(pool)
+                .await
+                .map_err(db_err("read schema_migrations"))?
+                .into_iter()
+                .collect();
+
+        let mut done = 0u32;
+        for m in migrations {
+            if applied.contains(m.id) {
+                done += 1;
+                continue;
+            }
+            let fail = |e: sqlx::Error| {
+                AppError::Database(format!(
+                    "migration {} failed and was rolled back; Foreman cannot start until \
+                     it is fixed: {e}",
+                    m.id
+                ))
+            };
+            let mut tx = pool.begin().await.map_err(fail)?;
+            sqlx::raw_sql(m.sql).execute(&mut *tx).await.map_err(fail)?;
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "INSERT INTO schema_migrations (id, applied_at) VALUES (?, {NOW_SQL})"
+            )))
+            .bind(m.id)
+            .execute(&mut *tx)
+            .await
+            .map_err(fail)?;
+            tx.commit().await.map_err(fail)?;
+            tracing::info!(migration = m.id, "foreman db: migration applied");
+            done += 1;
+        }
+
+        let target = LEGACY_SCHEMA_VERSION + done;
+        if schema_version(pool).await? < target {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "PRAGMA user_version = {target}"
+            )))
+            .execute(pool)
+            .await
+            .map_err(db_err("set user_version"))?;
         }
         Ok(())
     }
@@ -287,6 +453,22 @@ impl ForemanDb {
     }
 }
 
+/// Test helper: make a database look like one last opened by a build from before
+/// migration tracking, at `user_version` `version`.
+#[cfg(test)]
+pub(crate) async fn reset_to_pre_tracking(pool: &SqlitePool, version: u32) {
+    sqlx::query("DROP TABLE schema_migrations")
+        .execute(pool)
+        .await
+        .expect("drop schema_migrations");
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "PRAGMA user_version = {version}"
+    )))
+    .execute(pool)
+    .await
+    .expect("set user_version");
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -296,7 +478,8 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
 
-    /// A database from before 0018 holds two open jobs on one printer: reconnecting
+    /// A pre-tracking database below the legacy level runs the legacy statements once
+    /// on bootstrap. One from before 0018 holds two open jobs on one printer: reconnecting
     /// keeps the oldest, closes the other without deduction, and enforces the index.
     #[tokio::test]
     async fn migration_0018_merges_duplicate_open_jobs() {
@@ -328,6 +511,7 @@ mod tests {
             .await
             .expect("job");
         }
+        reset_to_pre_tracking(&db.pool, 50).await;
         db.pool.close().await;
         let db = ForemanDb::connect(&path).await.expect("reconnect");
         let rows: Vec<(i64, String, String)> =
@@ -422,10 +606,7 @@ mod tests {
         .execute(&db.pool)
         .await
         .expect("job");
-        sqlx::query("PRAGMA user_version = 50")
-            .execute(&db.pool)
-            .await
-            .expect("set version");
+        reset_to_pre_tracking(&db.pool, 50).await;
         db.pool.close().await;
 
         let db = ForemanDb::connect(&path).await.expect("reconnect");
@@ -438,5 +619,210 @@ mod tests {
         let v = schema_version(&db.pool).await.expect("version");
         assert_eq!(v, SCHEMA_VERSION);
         assert!(v > 50, "must move past the branch build's 50");
+    }
+    // --- migration tracking ---------------------------------------------------
+
+    const COUNTER_TABLE: Migration = Migration {
+        id: "9000_test_counter",
+        sql: "CREATE TABLE test_counter (n INTEGER NOT NULL); \
+              INSERT INTO test_counter (n) VALUES (0);",
+    };
+    /// A data migration: re-running it would be visible in the counter.
+    const BUMP: Migration = Migration {
+        id: "9001_test_bump",
+        sql: "UPDATE test_counter SET n = n + 1;",
+    };
+    /// Changes data, then fails: everything it did must roll back.
+    const BROKEN: Migration = Migration {
+        id: "9002_test_broken",
+        sql: "UPDATE test_counter SET n = n + 100; \
+              INSERT INTO no_such_table (x) VALUES (1);",
+    };
+
+    async fn applied_ids(pool: &SqlitePool) -> Vec<String> {
+        sqlx::query_scalar("SELECT id FROM schema_migrations ORDER BY id")
+            .fetch_all(pool)
+            .await
+            .expect("ids")
+    }
+
+    async fn counter(pool: &SqlitePool) -> i64 {
+        sqlx::query_scalar("SELECT n FROM test_counter")
+            .fetch_one(pool)
+            .await
+            .expect("counter")
+    }
+
+    fn legacy_ids() -> Vec<String> {
+        std::iter::once("0001_initial")
+            .chain(LEGACY.iter().map(|(id, _)| *id))
+            .map(String::from)
+            .collect()
+    }
+
+    /// The legacy level is what the old per-statement runner wrote: frozen at 51.
+    #[test]
+    fn legacy_level_matches_old_statement_count() {
+        let stmts: usize = LEGACY.iter().map(|(_, s)| s.len()).sum();
+        assert_eq!(stmts as u32 + 1, LEGACY_SCHEMA_VERSION);
+        assert_eq!(LEGACY.len(), 20, "0002..=0021");
+        assert_eq!(LEGACY.last().map(|(id, _)| *id), Some("0021_swatch_job"));
+    }
+
+    /// A fresh database gets the full schema, every migration recorded once, and
+    /// the matching user_version.
+    #[tokio::test]
+    async fn fresh_db_applies_everything_once() {
+        let dir = TempDir::new().expect("tempdir");
+        let path = dir.path().join("foreman.db");
+        let db = ForemanDb::open(&path, &[COUNTER_TABLE, BUMP])
+            .await
+            .expect("open");
+        let mut want = legacy_ids();
+        want.extend(["9000_test_counter".into(), "9001_test_bump".into()]);
+        assert_eq!(applied_ids(&db.pool).await, want);
+        assert_eq!(swatch_columns(&db.pool).await, 1, "legacy ran on fresh db");
+        assert_eq!(counter(&db.pool).await, 1);
+        assert_eq!(
+            schema_version(&db.pool).await.expect("v"),
+            LEGACY_SCHEMA_VERSION + 2
+        );
+    }
+
+    /// An existing database at user_version 51 without tracking is bootstrapped by
+    /// recording, not running: the legacy UPDATE (0018) and CREATE INDEX do not re-run.
+    #[tokio::test]
+    async fn existing_db_at_51_bootstraps_without_rerunning() {
+        let dir = TempDir::new().expect("tempdir");
+        let path = dir.path().join("foreman.db");
+        let db = ForemanDb::connect(&path).await.expect("connect");
+        sqlx::query("DROP INDEX ux_job_open_printer")
+            .execute(&db.pool)
+            .await
+            .expect("drop index");
+        sqlx::query(
+            "INSERT INTO printer (id, name, firmware, tags, sort_order, created_at, updated_at) \
+             VALUES (1, 'P', 'moonraker', '[]', 0, 'x', 'x')",
+        )
+        .execute(&db.pool)
+        .await
+        .expect("printer");
+        for id in [1, 2] {
+            sqlx::query(
+                "INSERT INTO job (id, printer_id, printer_name, file_name, started_at) \
+                 VALUES (?, 1, 'P', 'f', '2026-01-01T00:00:00Z')",
+            )
+            .bind(id)
+            .execute(&db.pool)
+            .await
+            .expect("job");
+        }
+        reset_to_pre_tracking(&db.pool, 51).await;
+        db.pool.close().await;
+
+        let db = ForemanDb::connect(&path).await.expect("reconnect");
+        assert_eq!(applied_ids(&db.pool).await, legacy_ids());
+        let running: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM job WHERE end_state = 'running'")
+                .fetch_one(&db.pool)
+                .await
+                .expect("count");
+        assert_eq!(running, 2, "0018's UPDATE must not re-run");
+        let index: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name = 'ux_job_open_printer'",
+        )
+        .fetch_one(&db.pool)
+        .await
+        .expect("index");
+        assert_eq!(index, 0, "0018's CREATE INDEX must not re-run");
+        assert_eq!(schema_version(&db.pool).await.expect("v"), 51);
+    }
+
+    /// A data migration runs exactly once across three restarts.
+    #[tokio::test]
+    async fn data_migration_runs_once_across_restarts() {
+        let dir = TempDir::new().expect("tempdir");
+        let path = dir.path().join("foreman.db");
+        // First start: an existing (bootstrapped) DB from before these migrations.
+        ForemanDb::connect(&path)
+            .await
+            .expect("first")
+            .pool
+            .close()
+            .await;
+        for _ in 0..3 {
+            let db = ForemanDb::open(&path, &[COUNTER_TABLE, BUMP])
+                .await
+                .expect("restart");
+            assert_eq!(counter(&db.pool).await, 1);
+            db.pool.close().await;
+        }
+        let db = ForemanDb::open(&path, &[COUNTER_TABLE, BUMP])
+            .await
+            .expect("open");
+        let rows: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM schema_migrations WHERE id = '9001_test_bump'",
+        )
+        .fetch_one(&db.pool)
+        .await
+        .expect("rows");
+        assert_eq!(rows, 1);
+    }
+
+    /// A failing migration rolls back (data and record), blocks startup with an
+    /// error naming it, and keeps blocking on the next start.
+    #[tokio::test]
+    async fn failing_migration_rolls_back_and_blocks_startup() {
+        let dir = TempDir::new().expect("tempdir");
+        let path = dir.path().join("foreman.db");
+        ForemanDb::open(&path, &[COUNTER_TABLE, BUMP])
+            .await
+            .expect("good")
+            .pool
+            .close()
+            .await;
+        for _ in 0..2 {
+            let err = ForemanDb::open(&path, &[COUNTER_TABLE, BUMP, BROKEN])
+                .await
+                .expect_err("must not start")
+                .to_string();
+            assert!(err.contains("9002_test_broken"), "{err}");
+            assert!(err.contains("rolled back"), "{err}");
+        }
+        let db = ForemanDb::open(&path, &[COUNTER_TABLE, BUMP])
+            .await
+            .expect("reopen without it");
+        assert_eq!(counter(&db.pool).await, 1, "the +100 was rolled back");
+        assert!(!applied_ids(&db.pool)
+            .await
+            .contains(&"9002_test_broken".to_string()));
+        assert_eq!(
+            schema_version(&db.pool).await.expect("v"),
+            LEGACY_SCHEMA_VERSION + 2
+        );
+    }
+
+    /// user_version is never lowered: a database from a newer build keeps its level,
+    /// so backup restore can still tell it is newer.
+    #[tokio::test]
+    async fn newer_user_version_is_kept() {
+        let dir = TempDir::new().expect("tempdir");
+        let path = dir.path().join("foreman.db");
+        let db = ForemanDb::connect(&path).await.expect("connect");
+        let newer = SCHEMA_VERSION + 5;
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "PRAGMA user_version = {newer}"
+        )))
+        .execute(&db.pool)
+        .await
+        .expect("bump");
+        db.pool.close().await;
+        let db = ForemanDb::connect(&path).await.expect("reconnect");
+        assert_eq!(schema_version(&db.pool).await.expect("v"), newer);
+        // Same on first start with tracking.
+        reset_to_pre_tracking(&db.pool, newer).await;
+        db.pool.close().await;
+        let db = ForemanDb::connect(&path).await.expect("bootstrap");
+        assert_eq!(schema_version(&db.pool).await.expect("v"), newer);
     }
 }

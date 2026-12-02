@@ -39,6 +39,13 @@ Window chrome (frontend/src/shell/window/ and the window capability permissions)
 - Use `cargo check-all` instead of running fmt/clippy/test/build separately. Read `.dev-logs/<step>.log` only for steps that failed.
 - Small commits — one checkbox (or a cluster) per commit.
 
+### Adding a migration (Foreman DB)
+- Migrations live in `crates/foreman-core/src/db.rs` → `MIGRATIONS` and run exactly once, tracked in `schema_migrations`.
+- Next id: one past the highest file in `crates/foreman-core/migrations/` (e.g. `0022_name`). Write `migrations/0022_name.sql` and append `Migration { id: "0022_name", sql: include_str!("../migrations/0022_name.sql") }`.
+- One migration per PR. Never edit, reorder or remove one that has been merged; fix mistakes with a new migration. `LEGACY` (0002–0021) is frozen.
+- Data migrations (UPDATE backfills, renames, table rebuilds) are fine now. Each runs in a transaction with its record; if it fails, it rolls back and the server refuses to start, naming the migration.
+- `user_version` (= `SCHEMA_VERSION`, used by backup restore's "newer build" check) follows automatically and is never lowered. Don't touch Spoolman's `alembic_version`.
+
 ### Code quality
 - No `unwrap()` / `expect()` in server code paths. Errors via `thiserror`; logs via `tracing`.
 - Errors propagate as `AppError` from `foreman-core`.
@@ -126,7 +133,10 @@ If brief disagrees with upstream source, **upstream wins**. Log the correction i
 - Before any test that needs the server: kill whatever is on the port, rebuild, start the new binary in the background with output to a log file, wait until `/api/health` answers, then test. Same for the frontend dev server.
 - Before starting the server or desktop app, list running vite, foreman-server and foreman-desktop processes and stop any that aren't running from this repo's folder. When a session ends, don't leave dev servers running from scratch or worktree copies. (A Vite left running from an old scratch copy once served the desktop app an outdated UI, and the owner thought finished work had been lost.)
 - Launch the desktop app in dev mode from `crates/foreman-desktop/` with `../../frontend/node_modules/.bin/tauri dev` (Windows: `..\..\frontend\node_modules\.bin\tauri dev`). It starts Vite from `frontend/` on :5173 and loads the UI from there. `cargo tauri-dev` does not work here: the `cargo tauri` subcommand (tauri-cli) is not installed.
-- Shell commands: don't start them with `cd … &&`, because that triggers a permission prompt every time. Use absolute paths, `git -C <dir>` and `npm --prefix <dir>`, and keep the number of shell calls low.
+- Never start a shell command with `cd`, whether followed by `&&` or `;`. The shell already starts in the repo root: use relative paths (or `git -C <dir>`, `npm --prefix <dir>`), and keep the number of shell calls low.
+- Don't read or search files with shell `grep`/`sed`/`head`/`cat`: use the built-in Read and Grep tools, which don't trigger permission prompts. Use Bash only for things that must actually run: cargo, npm, git, gh, starting servers.
+- Keep scratch files inside the repo in `.dev-logs/scratch/` (gitignored), never in `/tmp` or anywhere else outside the repo: paths outside it trigger permission prompts.
+- Multi-step checks (start server, poll, query, stop) go in a script under `scripts/`, run as one command. Don't write long one-liners with shell variables and loops: the permission checker can't analyze them and asks every time.
 - After changing Rust code, always restart the server before testing. A stale binary has wasted two sessions already.
 - The server logs its commit and build time at startup (`foreman-server starting … commit=… built_at=…`) and `/api/health` returns `{commit, built_at}`; check the commit matches HEAD (`cargo check-all` does this).
 - To call protected routes locally, get a token with `cargo server -- dev-token` (or `target/debug/foreman-server dev-token`): a 30-minute admin session, token only on stdout. Send it as `Authorization: Bearer <token>`. **Never hand-edit the database to authenticate.**

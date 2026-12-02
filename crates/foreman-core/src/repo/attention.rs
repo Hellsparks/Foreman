@@ -313,6 +313,8 @@ mod tests {
             .await
             .unwrap();
         }
+        // ...on a database from before migration tracking, below the legacy level.
+        crate::db::reset_to_pre_tracking(&db.pool, 50).await;
         db.pool.close().await;
         let db = ForemanDb::connect(&path).await.unwrap();
         let open = list_active(&db.pool).await.unwrap();
