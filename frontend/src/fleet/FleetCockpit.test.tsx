@@ -12,11 +12,13 @@ import type { Job } from "../api/jobs";
 import type { QueueBoard } from "../api/queue";
 import type { PrinterStatus } from "../api/types/PrinterStatus";
 
-vi.mock("../hooks/useMediaQuery", () => ({ usePhone: () => false }));
+const mq = vi.hoisted(() => ({ phone: false }));
+vi.mock("../hooks/useMediaQuery", () => ({ usePhone: () => mq.phone }));
 // No websocket in tests; live updates are the server's job events.
 vi.mock("../hooks/useEventStream", () => ({ useEventStream: () => ({ connectionState: "connected", lastHeartbeat: null }) }));
 
 import FleetCockpit from "./FleetCockpit";
+import FleetCockpitPhone from "./FleetCockpitPhone";
 
 (globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -186,20 +188,23 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   vi.unstubAllGlobals();
+  mq.phone = false;
 });
 
-async function render(printers: PrinterWithStatus[]) {
+async function render(printers: PrinterWithStatus[], opts: { phone?: boolean; onAdd?: () => void } = {}) {
+  mq.phone = !!opts.phone;
+  const Cockpit = opts.phone ? FleetCockpitPhone : FleetCockpit;
   await act(async () => {
     root.render(
       <MemoryRouter>
-        <FleetCockpit
+        <Cockpit
           printers={printers}
           statusOf={(p) => p.status}
           slots={[]}
           snapTs={{}}
           selectedId={null}
           menuFor={null}
-          addAction={{ label: "Add printer", onClick: () => {} }}
+          addAction={{ label: "Add printer", onClick: opts.onAdd ?? (() => {}) }}
           addPanel={null}
           onSelect={() => {}}
           onMenuToggle={() => {}}
@@ -315,5 +320,97 @@ describe("Right rail", () => {
     expect(server.jobs[0].outcome).toBe("good");
     expect(good.getAttribute("aria-pressed")).toBe("true");
     expect(finished.textContent).toContain("✓ Good");
+  });
+});
+
+// ── Phone (< 760 px): same logic, phone layout ──────────────────────────────
+
+/** One fleet in every state the cards decide on, with two actionable needs. */
+function mixedFleet() {
+  server.board = {
+    lanes: [lane(null, "Fleet queue"), lane(1, "HellV0", false), lane(2, "Voron"), lane(3, "P1S"), lane(4, "Ender"), lane(5, "Mini")],
+  };
+  server.board.lanes[2].items = [waiting(5, 2, "bracket.gcode")];
+  server.attention = [
+    { id: 1, printer_id: 1, kind: "print_finished", title: "HellV0: print finished — clear the plate", body: null, created_at: "2026-12-02T10:00:00Z" },
+    { id: 2, printer_id: 4, kind: "maintenance:7", title: "Ender: lubricate rods", body: null, created_at: "2026-12-02T10:00:00Z" },
+    { id: 3, printer_id: 5, kind: "offline", title: "Mini: offline", body: null, created_at: "2026-12-02T10:00:00Z" },
+  ];
+  return [
+    printer(1, "HellV0", status("idle")),
+    printer(2, "Voron", status("idle")),
+    printer(3, "P1S", status("idle"), { firmware: "bambu", capabilities: WATCH, reach: "cloud", active_path_name: "Bambu Cloud" }),
+    printer(4, "Ender", status("printing", { progress: 0.63, filename: "vase.gcode", layer: 120, total_layers: 300, remaining_time: 3900 })),
+    printer(5, "Mini", status("offline")),
+  ];
+}
+
+/** Per printer: the label of its primary action, or null. */
+function cardActions(primarySel: string): Record<string, string | null> {
+  const out: Record<string, string | null> = {};
+  for (const a of host.querySelectorAll<HTMLElement>("article[aria-label]")) {
+    out[a.getAttribute("aria-label")!] = a.querySelector(primarySel)?.textContent?.trim() ?? null;
+  }
+  return out;
+}
+
+const needButtons = () => buttons(host.querySelector('section[aria-label="Needs you"]')!);
+
+describe("Phone cockpit", () => {
+  it("offers the same actions as desktop for the same state (shared logic)", async () => {
+    const fleet = mixedFleet();
+    await render(fleet);
+    const desktop = { cards: cardActions(".cockpit-card__primary"), needs: needButtons(), stats: host.querySelector(".ui-page-head__stats")?.textContent };
+    act(() => root.unmount());
+    root = createRoot(host);
+    await render(mixedFleet(), { phone: true });
+    const phone = { cards: cardActions(".cockpit-pcard__primary"), needs: needButtons() };
+
+    expect(desktop.cards).toEqual({ HellV0: "Plate cleared", Voron: "Start next", P1S: null, Ender: null, Mini: null });
+    expect(phone.cards).toEqual(desktop.cards);
+    expect(desktop.needs).toEqual(["Plate cleared", "Mark done"]);
+    expect(phone.needs).toEqual(desktop.needs);
+    // Phone cards carry the progress line and the watch-only path like desktop.
+    expect(cardOf("Ender").textContent).toContain("63% · layer 120/300 · 1 h 5 m left");
+    expect(cardOf("P1S").querySelector(".cockpit-card__path--warn")?.textContent).toBe("via Bambu Cloud · watch-only");
+    expect(cardOf("P1S").textContent).toContain("No camera over Bambu Cloud");
+    expect(desktop.stats).toBe("5 printers · 1 printing · 3 need you");
+  });
+
+  it("filter chips sit in one row with counts and filter the cards", async () => {
+    await render(mixedFleet(), { phone: true });
+    const row = host.querySelector('[role="group"][aria-label="Printer filters"]')!;
+    expect(buttons(row)).toEqual(["All 5", "Printing 1", "Needs you 3", "Idle 1"]);
+    const printing = [...row.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Printing"))!;
+    act(() => printing.click());
+    expect([...host.querySelectorAll("article[aria-label]")].map((a) => a.getAttribute("aria-label"))).toEqual(["Ender"]);
+  });
+
+  it("Up next and Just finished are collapsed with their count; open shows 44 px rating", async () => {
+    server.board = { lanes: [lane(null, "Fleet queue"), lane(1, "HellV0")] };
+    server.board.lanes[0].items = [waiting(7, null, "fleet-head.gcode")];
+    server.jobs = [job(30, "benchy.gcode"), job(29, "clip.gcode")];
+    await render([printer(1, "HellV0", status("idle"))], { phone: true });
+    const up = host.querySelector('section[aria-label="Up next"]')!;
+    const fin = host.querySelector('section[aria-label="Just finished"]')!;
+    const toggle = (s: Element) => s.querySelector<HTMLButtonElement>(".cockpit-pfold__toggle")!;
+    expect(toggle(up).getAttribute("aria-expanded")).toBe("false");
+    expect(toggle(up).textContent).toBe("Up next1");
+    expect(toggle(fin).textContent).toBe("Just finished2");
+    expect(fin.textContent).not.toContain("benchy.gcode");
+    act(() => toggle(fin).click());
+    expect(fin.textContent).toContain("benchy.gcode");
+    expect(fin.querySelectorAll(".cockpit-rate__btn")).toHaveLength(4);
+  });
+
+  it("empty state shows a visible Add printer button", async () => {
+    const onAdd = vi.fn();
+    await render([], { phone: true, onAdd });
+    const empty = host.querySelector(".ui-empty")!;
+    expect(empty.textContent).toContain("No printers yet.");
+    const add = [...empty.querySelectorAll("button")].find((b) => b.textContent === "Add printer")!;
+    expect(add).toBeTruthy();
+    act(() => add.click());
+    expect(onAdd).toHaveBeenCalledOnce();
   });
 });

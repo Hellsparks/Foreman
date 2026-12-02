@@ -326,6 +326,22 @@
     text-overflow: ellipsis;
   }
   .topbar__ptitle > span { color: var(--fw-muted); }
+  /* Title over a one-line stats line, both inside the 48 px header (Fleet). */
+  .topbar__ptitle > .topbar__pstack {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    color: var(--fw-text);
+  }
+  .topbar__pstack-title { font-size: 20px; line-height: 1.1; }
+  .topbar__pstats {
+    font: 12px / 1.3 var(--fw-mono);
+    letter-spacing: 0;
+    color: var(--fw-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .topbar__psearch-btn[data-active="true"] { border-color: var(--fw-accent); }
   /* Open page search takes the whole header. */
   .topbar:has(.topbar__psearch) > :not(.topbar__actions),

@@ -38,6 +38,8 @@ interface Props {
   more?: PageAction[];
   /** Phone: icon buttons for the header, before the "⋯" (e.g. HeaderSearch). */
   phoneActions?: ReactNode;
+  /** Phone: show the stats line under the title inside the 48 px header (Fleet). */
+  phoneStats?: boolean;
   /** Under the title row (section tabs). */
   children?: ReactNode;
   className?: string;
@@ -51,7 +53,7 @@ const Dots = () => (
   </svg>
 );
 
-export default function PageHeader({ title, section, stats, primary, more = [], phoneActions, children, className }: Props) {
+export default function PageHeader({ title, section, stats, primary, more = [], phoneActions, phoneStats, children, className }: Props) {
   const phone = usePhone();
   const nav = useNavigate();
   const primaryHref = useHref(primary?.to ?? ".");
@@ -105,8 +107,17 @@ export default function PageHeader({ title, section, stats, primary, more = [], 
       </div>
       {children}
       <PhoneTitle>
-        {title}
-        {section != null && section !== "" ? <span> · {section}</span> : null}
+        {phoneStats && stats != null ? (
+          <span className="topbar__pstack">
+            <span className="topbar__pstack-title">{title}</span>
+            <small className="topbar__pstats">{stats}</small>
+          </span>
+        ) : (
+          <>
+            {title}
+            {section != null && section !== "" ? <span> · {section}</span> : null}
+          </>
+        )}
       </PhoneTitle>
       {phone && (
         <HeaderActions>
