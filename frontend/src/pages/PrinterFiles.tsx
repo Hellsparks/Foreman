@@ -804,12 +804,26 @@ function SshTerminal({ printerId }: { printerId: number }) {
     };
     host.addEventListener("paste", onPaste, true);
 
-    const ro = new ResizeObserver(() => {
+    // Fit only when the bounded host really changed size, debounced: the host's
+    // size comes from the layout, never from the terminal, so this can't loop.
+    let fitTimer: ReturnType<typeof setTimeout> | null = null;
+    let last = { w: host.clientWidth, h: host.clientHeight };
+    const refit = () => {
+      fitTimer = null;
+      const w = host.clientWidth;
+      const h = host.clientHeight;
       // Hidden tab (display: none) reports 0×0; keep the last size.
-      if (host.clientWidth === 0 || host.clientHeight === 0) return;
+      if (w === 0 || h === 0 || (w === last.w && h === last.h)) return;
+      last = { w, h };
+      const before = { cols: term.cols, rows: term.rows };
       fit.fit();
+      if (term.cols === before.cols && term.rows === before.rows) return;
       setSize({ cols: term.cols, rows: term.rows });
       if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
+    };
+    const ro = new ResizeObserver(() => {
+      if (fitTimer) clearTimeout(fitTimer);
+      fitTimer = setTimeout(refit, 100);
     });
     ro.observe(host);
 
@@ -821,6 +835,7 @@ function SshTerminal({ printerId }: { printerId: number }) {
 
     return () => {
       ro.disconnect();
+      if (fitTimer) clearTimeout(fitTimer);
       mo.disconnect();
       host.removeEventListener("paste", onPaste, true);
       onData.dispose();
@@ -1032,7 +1047,11 @@ function SshTerminal({ printerId }: { printerId: number }) {
         </div>
       )}
 
-      <div ref={hostRef} className="pf-xterm" />
+      {/* The padding lives on the frame: the fit addon measures the host's computed
+          height, which under border-box would include it and add a row per fit. */}
+      <div className="pf-xterm">
+        <div ref={hostRef} className="pf-xterm__host" />
+      </div>
 
       {paste && (
         <div className="pf-paste" role="alertdialog" aria-label="Confirm multi-line paste">
