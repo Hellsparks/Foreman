@@ -53,6 +53,9 @@ Window chrome (frontend/src/shell/window/ and the window capability permissions)
 ### Secrets
 - Never write a signing key password (or any secret) to a file on disk. Passwords go to the owner's password manager and GitHub secrets only.
 
+### Claude Code settings
+- Never edit Claude Code settings - not ~/.claude/ and not the repo's .claude/. If a permission or setting gets in the way, tell the owner instead.
+
 ### Shell compatibility
 - Dev machine: CachyOS, fish shell, Wayland, NVIDIA. Second machine: Windows 11.
 - Every command in docs and README must work in **fish** and on Windows.
