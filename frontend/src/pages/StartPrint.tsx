@@ -157,7 +157,7 @@ export default function StartPrint() {
               {compat && compat.length === 0 && <p className="sp-note">No printers configured.</p>}
               <ul className="sp-list page-fill" role="list">
                 {(compat ?? []).map((c) => {
-                  const can = c.verdict === "ready" || c.verdict === "plate";
+                  const can = c.actions.print_now;
                   return (
                     <li key={Number(c.printer_id)}>
                       <button type="button" className="sp-row" disabled={!can} onClick={() => setPrinter(c)}>
@@ -175,7 +175,7 @@ export default function StartPrint() {
           )}
           {step === 3 && printer && (
             <div className="sp-confirm">
-              {printer.verdict === "plate" && (
+              {printer.actions.needs_plate_confirm && (
                 <label className="sp-check">
                   <input type="checkbox" checked={plateOk} onChange={(e) => setPlateOk(e.target.checked)} />
                   Plate is clear — I removed the last print
@@ -189,7 +189,7 @@ export default function StartPrint() {
               <button
                 type="button"
                 className="sp-btn sp-btn--primary"
-                disabled={busy || (printer.verdict === "plate" && !plateOk)}
+                disabled={busy || (printer.actions.needs_plate_confirm && !plateOk)}
                 onClick={() => void go()}
               >
                 {busy ? "Starting…" : `Print on ${printer.printer_name}`}

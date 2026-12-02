@@ -459,14 +459,24 @@
 }
 .fw-send-row {
   display: grid;
-  grid-template-columns: auto 1fr auto auto;
-  gap: var(--fw-space-2);
-  align-items: center;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas:
+    "dot name"
+    ".   reason"
+    ".   actions";
+  column-gap: var(--fw-space-2);
+  row-gap: var(--fw-space-1);
+  align-items: baseline;
+  padding: var(--fw-space-2) 0;
   font: var(--fw-type-label) var(--fw-mono);
 }
-.fw-send-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fw-send-reason { color: var(--fw-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fw-send-fix { color: var(--fw-muted); font-style: italic; }
+.fw-send-row + .fw-send-row { border-top: var(--fw-border-width) solid var(--fw-border); }
+.fw-send-dot { grid-area: dot; }
+/* Names and reasons are never cut: they wrap. */
+.fw-send-name { grid-area: name; font-weight: 600; overflow-wrap: anywhere; }
+.fw-send-reason { grid-area: reason; color: var(--fw-muted); overflow-wrap: anywhere; }
+.fw-send-fix { font-style: italic; }
+.fw-send-actions { grid-area: actions; display: flex; flex-wrap: wrap; gap: var(--fw-space-2); }
 .fw-send-loading,
 .fw-send-err,
 .fw-send-empty {

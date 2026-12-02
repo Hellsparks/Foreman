@@ -147,10 +147,7 @@ pub struct StartNextResult {
 
 /// Refuse a printer lane the file can never print on (too big, wrong nozzle, cloud mode).
 fn hard_mismatch(r: &CompatResult) -> bool {
-    matches!(
-        r.verdict,
-        Verdict::TooBig | Verdict::Nozzle | Verdict::Unsupported
-    )
+    !r.verdict.actions().queue
 }
 
 async fn check_lane(

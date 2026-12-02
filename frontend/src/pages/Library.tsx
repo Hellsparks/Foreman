@@ -24,6 +24,7 @@ import {
 import { isManualSwaps, kindLabel } from "../api/projects";
 import { EdgePanel, HeaderActions, HeaderSearch, OverflowMenu } from "../ui";
 import { OVERLAY_INSPECTOR_QUERY, usePhone } from "../hooks/useMediaQuery";
+import SendRow from "./SendRow";
 import "./Library.css";
 
 /** Library page — one browser for the Library and each Klipper printer's G-code storage. */
@@ -1377,54 +1378,18 @@ export default function Library() {
                     <span className="fw-send-empty">No printers configured</span>
                   )}
                   <div className="fw-send-list">
-                    {compat.map((c) => {
-                      const verdictColor =
-                        c.verdict === "ready"
-                          ? "var(--fw-success)"
-                          : c.verdict === "plate"
-                            ? "var(--fw-warning)"
-                            : c.verdict === "busy" || c.verdict === "offline" || c.verdict === "cloud_only"
-                              ? "var(--fw-muted)"
-                              : "var(--fw-danger)";
-                      return (
-                        <div key={Number(c.printer_id)} className="fw-send-row">
-                          <span style={{ color: verdictColor }}>●</span>
-                          <span className="fw-send-name">{c.printer_name}</span>
-                          <span className="fw-send-reason">{c.reason}</span>
-                          {(c.verdict === "ready" || c.verdict === "plate") && (
-                            <button
-                              type="button"
-                              className="fb-button fb-primary fb-small"
-                              disabled={sendBusy || (c.verdict === "plate" && !plateConfirm)}
-                              onClick={() => void doPrintNow(Number(c.printer_id))}
-                            >
-                              Print now
-                            </button>
-                          )}
-                          {(c.verdict === "unsupported" || c.verdict === "cloud_only") && (
-                            <button type="button" className="fb-button fb-primary fb-small" disabled title={c.reason}>
-                              Print now
-                            </button>
-                          )}
-                          {c.quick_fix && c.verdict !== "plate" && (
-                            <span className="fw-send-fix">{c.quick_fix}</span>
-                          )}
-                          {c.verdict !== "too_big" && c.verdict !== "nozzle" && c.verdict !== "unsupported" && (
-                            <button
-                              type="button"
-                              className="fb-button fb-small"
-                              disabled={sendBusy}
-                              title={`Add to ${c.printer_name}'s queue`}
-                              onClick={() => void doQueue(Number(c.printer_id))}
-                            >
-                              Queue
-                            </button>
-                          )}
-                        </div>
-                      );
-                    })}
+                    {compat.map((c) => (
+                      <SendRow
+                        key={Number(c.printer_id)}
+                        result={c}
+                        busy={sendBusy}
+                        plateConfirmed={plateConfirm}
+                        onPrintNow={() => void doPrintNow(Number(c.printer_id))}
+                        onQueue={() => void doQueue(Number(c.printer_id))}
+                      />
+                    ))}
                   </div>
-                  {compat.some((c) => c.verdict === "plate") && (
+                  {compat.some((c) => c.actions.needs_plate_confirm) && (
                     <label className="fw-send-plate">
                       <input
                         type="checkbox"
