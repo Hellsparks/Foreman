@@ -466,7 +466,8 @@ export function PrinterCard({
   const jobName = status?.filename ?? (state === "offline" ? "Not reachable" : "Ready for next job");
   const sub = jobSubLine(status);
   const isOffline = state === "offline";
-  const snapshotUrl = useSignedUrl(isOffline ? null : api.snapshotPath(printer.id, snapshotTs));
+  // Only printers whose capabilities include a camera are asked for a snapshot (no 404s for Bambu).
+  const snapshotUrl = useSignedUrl(isOffline || !printer.capabilities.webcam ? null : api.snapshotPath(printer.id, snapshotTs));
 
   return (
     <article
@@ -520,7 +521,7 @@ export function PrinterCard({
           <div className="fleet-card__job">{jobName}</div>
           {sub && <div className="fleet-card__sub">{sub}</div>}
         </div>
-        <CameraThumb url={snapshotUrl} />
+        <CameraThumb url={snapshotUrl} none={printer.reach === "cloud" ? "NO CAMERA OVER CLOUD" : "NO CAMERA"} />
       </div>
 
       {/* Progress bar */}
@@ -553,7 +554,7 @@ export function PrinterCard({
 
 // ── CameraThumb ───────────────────────────────────────────────────────────────
 
-function CameraThumb({ url }: { url: string | null }) {
+function CameraThumb({ url, none }: { url: string | null; none: string }) {
   const [err, setErr] = useState(false);
   // Reset error when url changes.
   useEffect(() => setErr(false), [url]);
@@ -569,7 +570,7 @@ function CameraThumb({ url }: { url: string | null }) {
         />
       ) : (
         <span className="fleet-card__cam-label">
-          {url ? "NO SIGNAL" : "NO CAMERA"}
+          {url ? "NO SIGNAL" : none}
         </span>
       )}
     </div>

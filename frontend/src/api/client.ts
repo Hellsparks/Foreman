@@ -9,9 +9,10 @@ import type { ShellMacro } from "./types/ShellMacro";
 import type { CreateShellMacro } from "./types/CreateShellMacro";
 import type { UpdateShellMacro } from "./types/UpdateShellMacro";
 import type { ApiKey } from "./types/ApiKey";
+import type { PrinterFeatures } from "./types/PrinterFeatures";
 import { apiUrl, authHeaders, wsUrl } from "./conn";
 
-export type { PrinterSsh, UpsertPrinterSsh, SftpEntry, ShellMacro, CreateShellMacro, UpdateShellMacro };
+export type { PrinterSsh, UpsertPrinterSsh, SftpEntry, ShellMacro, CreateShellMacro, UpdateShellMacro, PrinterFeatures };
 
 class ApiError extends Error {
   constructor(
@@ -137,6 +138,8 @@ export interface PrinterWithStatus {
   reach?: "lan" | "cloud";
   /** Bambu Cloud account this printer is linked to (it then has a cloud path). */
   bambu_account_id?: number | null;
+  /** What the UI may offer here, from driver + active path (server decides). */
+  capabilities: PrinterFeatures;
 }
 
 /** "via <path>" label: a backup path, or Bambu Cloud even when it is the only path. */
