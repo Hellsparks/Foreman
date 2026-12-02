@@ -6,7 +6,7 @@ import Calibration from "../calibration/Calibration";
 import Exports, { FileOrcaExport } from "../exports/Exports";
 import { useFilament } from "../filament/policy";
 import Swatches from "../exports/Swatches";
-import { EdgePanel, PhoneTitle } from "../ui";
+import { EdgePanel, EmptyState, PageHeader } from "../ui";
 import "./Tools.css";
 
 type Tab = "cal" | "swatch" | "import" | "export";
@@ -42,11 +42,7 @@ export default function Tools() {
 
   return (
     <div className="tl">
-      <header className="tl-head">
-        <h1 className="tl-title phone-dup-title">Tools</h1>
-        <PhoneTitle>
-          Tools <span>· {TABS.find(([id]) => id === tab)?.[1]}</span>
-        </PhoneTitle>
+      <PageHeader className="tl-head" title="Tools" section={TABS.find(([id]) => id === tab)?.[1]}>
         <EdgePanel side="left" label="Tools sections" storageKey="tools.sections">
         <div role="tablist" aria-label="Tools" className="tl-tabs">
           {tabs.map(([id, label]) => (
@@ -56,7 +52,7 @@ export default function Tools() {
           ))}
         </div>
         </EdgePanel>
-      </header>
+      </PageHeader>
       {needRows && error && (
         <p className="tl-error" role="alert">
           {error}
@@ -65,7 +61,7 @@ export default function Tools() {
       {tab === "cal" ? (
         <Calibration />
       ) : tab === "import" ? (
-        <p className="tl-muted">Coming in a later session.</p>
+        <EmptyState>Import is coming in a later session.</EmptyState>
       ) : !filamentRecords ? (
         tab === "export" ? <FileOrcaExport onError={onError} /> : null
       ) : rows === null ? (

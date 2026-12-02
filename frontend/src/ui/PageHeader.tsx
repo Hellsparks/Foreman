@@ -10,10 +10,10 @@
  * stays for screen readers only; the stats line is hidden.
  */
 import type { ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
+import { useHref, useNavigate } from "react-router-dom";
 import { usePhone } from "../hooks/useMediaQuery";
 import OverflowMenu from "./OverflowMenu";
-import { HeaderActions, PhoneTitle } from "./PhoneHeader";
+import { HeaderActions, PageSearchSlot, PhoneTitle } from "./PhoneHeader";
 import { Menu } from "./Popover";
 
 export interface PageAction {
@@ -54,6 +54,7 @@ const Dots = () => (
 export default function PageHeader({ title, section, stats, primary, more = [], phoneActions, children, className }: Props) {
   const phone = usePhone();
   const nav = useNavigate();
+  const primaryHref = useHref(primary?.to ?? ".");
   const run = (a: PageAction) => (a.to ? nav(a.to) : a.onClick?.());
   const menuItems = (primary ? [primary, ...more] : more).map((a) => ({
     label: a.label,
@@ -86,7 +87,7 @@ export default function PageHeader({ title, section, stats, primary, more = [], 
               (primary.to && !primary.disabled ? (
                 <a
                   className="ui-page-head__primary"
-                  href={primary.to}
+                  href={primaryHref}
                   onClick={(e) => {
                     e.preventDefault();
                     nav(primary.to as string);
@@ -107,8 +108,9 @@ export default function PageHeader({ title, section, stats, primary, more = [], 
         {title}
         {section != null && section !== "" ? <span> · {section}</span> : null}
       </PhoneTitle>
-      {(phoneActions || menuItems.length > 0) && (
+      {phone && (
         <HeaderActions>
+          <PageSearchSlot />
           {phoneActions}
           {menuItems.length > 0 && <OverflowMenu label={`${title} actions`} items={menuItems} />}
         </HeaderActions>

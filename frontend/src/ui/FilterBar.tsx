@@ -8,9 +8,10 @@
  * bottom sheet.
  */
 import type { ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { usePhone } from "../hooks/useMediaQuery";
 import FilterSheet from "./FilterSheet";
-import { HeaderActions, HeaderSearch } from "./PhoneHeader";
+import { HeaderActions, HeaderSearch, usePageSearchSlot } from "./PhoneHeader";
 
 export type FilterDef =
   /** One-of chips ("All · Good · Failed"). Active when value ≠ defaultValue. */
@@ -50,6 +51,8 @@ interface Props {
   count?: ReactNode;
   /** Accessible name of the bar. */
   label?: string;
+  /** A page control that belongs with the filters (desktop: end of the row; phone: in the sheet). */
+  extra?: ReactNode;
   className?: string;
 }
 
@@ -123,8 +126,9 @@ function Control({ f }: { f: FilterDef }) {
   }
 }
 
-export default function FilterBar({ search, filters, onClear, count, label = "Filters", className }: Props) {
+export default function FilterBar({ search, filters, onClear, count, label = "Filters", extra, className }: Props) {
   const phone = usePhone();
+  const searchSlot = usePageSearchSlot();
   const active = activeFilterCount(filters);
   const anything = active > 0 || (search?.value ?? "") !== "";
   const clear = onClear && anything && (
@@ -136,19 +140,24 @@ export default function FilterBar({ search, filters, onClear, count, label = "Fi
   if (phone) {
     return (
       <div className={`ui-fbar ui-fbar--phone${className ? ` ${className}` : ""}`} role="search" aria-label={label}>
-        {search && (
-          <HeaderActions>
-            <HeaderSearch value={search.value} onChange={search.onChange} label={search.label} />
-          </HeaderActions>
-        )}
-        {filters.length > 0 ? (
+        {search &&
+          (searchSlot ? (
+            createPortal(<HeaderSearch value={search.value} onChange={search.onChange} label={search.label} />, searchSlot)
+          ) : (
+            <HeaderActions>
+              <HeaderSearch value={search.value} onChange={search.onChange} label={search.label} />
+            </HeaderActions>
+          ))}
+        {filters.length > 0 || extra ? (
           <FilterSheet active={active} extra={count != null ? <span className="ui-fbar__count">{count}</span> : undefined}>
             {filters.map((f) => (
               <div key={f.key} className="ui-fbar__group">
-                <span className="ui-fbar__group-k">{f.kind === "toggle" ? "Show" : f.label}</span>
+                {/* A field carries its own label. */}
+                {f.kind !== "field" && <span className="ui-fbar__group-k">{f.kind === "toggle" ? "Show" : f.label}</span>}
                 <Control f={f} />
               </div>
             ))}
+            {extra}
             {clear}
           </FilterSheet>
         ) : (
@@ -175,6 +184,7 @@ export default function FilterBar({ search, filters, onClear, count, label = "Fi
           <Control key={f.key} f={f} />
         ))}
         {clear}
+        {extra}
       </div>
       {count != null && <div className="ui-fbar__count">{count}</div>}
     </div>

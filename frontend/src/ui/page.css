@@ -182,3 +182,14 @@
 .ui-empty__action:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: 2px; }
 /* In a table: the cell holds the line, left-aligned. */
 td > .ui-empty { padding: var(--fw-space-2) 0; }
+
+.topbar__search-slot { display: contents; }
+
+/* Phone: the top bar carries the title and actions (doc 06 §1); the page's
+   own header keeps only what lives in it (tabs go to the left panel). */
+@media (max-width: 759px) {
+  .shell .ui-page-head,
+  .shell .ui-page-head__row,
+  .shell .ui-page-head__text { display: contents; }
+  .shell .ui-fbar { margin-bottom: var(--fw-space-2); }
+}

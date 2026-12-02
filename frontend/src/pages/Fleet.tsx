@@ -15,8 +15,7 @@ import type { ShellContext } from "../shell/Shell";
 import { SPOOL_TOPICS, spools, type LoadedSlot } from "../api/spools";
 import LoadSpoolPanel from "../filament/LoadSpoolPanel";
 import { useFilament } from "../filament/policy";
-import { StatusChip, ProgressBar, Swatch, Menu, type MenuItem } from "../ui";
-import { usePhone } from "../hooks/useMediaQuery";
+import { StatusChip, ProgressBar, Swatch, Menu, PageHeader, type MenuItem } from "../ui";
 import type { Tone } from "../ui";
 import { useSignedUrl } from "../hooks/useSignedUrl";
 import { everyText, maintenanceApi, type TaskTemplate } from "../api/maintenance";
@@ -143,7 +142,6 @@ function amsChips(
 // ── Fleet page ───────────────────────────────────────────────────────────────
 
 export default function Fleet() {
-  const phone = usePhone();
   const navigate = useNavigate();
   const {
     statuses,
@@ -306,21 +304,11 @@ export default function Fleet() {
   return (
     <div className="fleet">
       {/* ── Header ──────────────────────────────────────────────────────── */}
-      <div className="fleet__header">
-        <div>
-          <h1 className="fleet__title phone-dup-title">Fleet</h1>
-          <p className="fleet__summary">{summaryLine()}</p>
-        </div>
-        <div className="fleet__header-actions">
-          <button
-            type="button"
-            className="fleet__add-btn"
-            onClick={() => setShowAddPanel((v) => !v)}
-          >
-            {showAddPanel ? "Cancel" : "Add printer"}
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        title="Fleet"
+        stats={summaryLine()}
+        primary={{ label: showAddPanel ? "Cancel adding a printer" : "Add printer", onClick: () => setShowAddPanel((v) => !v) }}
+      />
 
       {/* ── Add printer panel ────────────────────────────────────────────── */}
       {showAddPanel && (
@@ -363,13 +351,6 @@ export default function Fleet() {
             );
           })}
         </section>
-      )}
-
-      {/* Phone: the header's Add printer moves to the end of the list (doc 06 §1). */}
-      {phone && !loading && printers.length > 0 && (
-        <button type="button" className="ui-list-add" onClick={() => setShowAddPanel((v) => !v)}>
-          {showAddPanel ? "Cancel adding a printer" : "+ Add printer"}
-        </button>
       )}
 
       {/* ── Inspector portal ─────────────────────────────────────────────── */}

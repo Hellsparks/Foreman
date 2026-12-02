@@ -12,6 +12,7 @@ import { StatusChip } from "../ui";
 import { relTime } from "../ui/relTime";
 import { attentionSymbol, attentionTone, attentionWord, isService, serviceTask } from "./attentionLogic";
 import "./Attention.css";
+import EmptyState from "../ui/EmptyState";
 
 interface Props {
   items: AttentionItem[];
@@ -82,7 +83,7 @@ export default function AttentionList({ items, printerNames = {}, onResolved, on
   };
 
   if (items.length === 0) {
-    return <p className="attn-empty">✓ Nothing needs you right now.</p>;
+    return <EmptyState tone="ok" className="attn-empty">✓ Nothing needs you right now.</EmptyState>;
   }
 
   return (
