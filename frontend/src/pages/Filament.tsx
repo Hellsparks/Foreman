@@ -36,8 +36,7 @@ import {
   type VendorRow,
 } from "../api/filaments";
 import "../filament/filament.css";
-import { EdgePanel, ExternalLink, FilterSheet, HeaderActions, HeaderSearch, OverflowMenu, PhoneTitle } from "../ui";
-import { usePhone } from "../hooks/useMediaQuery";
+import { EdgePanel, EmptyState, ExternalLink, FilterBar, PageHeader } from "../ui";
 import InventoryTab from "../filament/InventoryTab";
 import LocationsTab, { NO_LOCATION } from "../filament/LocationsTab";
 import { inventoryApi, type Inventory, type Locations } from "../api/inventory";
@@ -74,7 +73,6 @@ export default function Filament() {
   const { openInspector, closeInspector, inspectorOpen, inspectorBodyId } =
     useOutletContext<ShellContext>();
   const [tab, setTab] = useState<Tab>("spools");
-  const phone = usePhone();
   const [rows, setRows] = useState<SpoolRow[] | null>(null);
   const [fils, setFils] = useState<FilamentRow[] | null>(null);
   const [vendors, setVendors] = useState<VendorRow[]>([]);
@@ -175,27 +173,25 @@ export default function Filament() {
 
   return (
     <div className="fil-page">
-      <header className="fil-head">
-        <div>
-          <h1 className="fil-head__title phone-dup-title">Filament</h1>
-          <p className="fil-head__sub">
-            {rows == null
-              ? "Loading spools…"
-              : `${all.length} spool${all.length === 1 ? "" : "s"} · ${kg.toFixed(1)} kg on hand · ${lowCount} low · ${filaments.length} filament${filaments.length === 1 ? "" : "s"} · ${vendors.length} vendor${vendors.length === 1 ? "" : "s"}`}
-          </p>
-        </div>
-        <PhoneTitle>
-          Filament <span>· {TABS.find(([id]) => id === tab)?.[1]}</span>
-        </PhoneTitle>
-        {(tab === "spools" || tab === "filaments") && (
-          <HeaderActions>
-            {tab === "spools" ? (
-              <HeaderSearch value={q} onChange={setQ} label="Search spools" />
-            ) : (
-              <HeaderSearch value={fq} onChange={setFq} label="Search filaments" />
-            )}
-          </HeaderActions>
-        )}
+      <PageHeader
+        className="fil-head"
+        title="Filament"
+        section={TABS.find(([id]) => id === tab)?.[1]}
+        stats={
+          rows == null
+            ? "Loading spools…"
+            : `${all.length} spool${all.length === 1 ? "" : "s"} · ${kg.toFixed(1)} kg on hand · ${lowCount} low · ${filaments.length} filament${filaments.length === 1 ? "" : "s"} · ${vendors.length} vendor${vendors.length === 1 ? "" : "s"}`
+        }
+        primary={
+          tab === "spools"
+            ? { label: "Add spool", onClick: () => show({ kind: "new-spool", filamentId: null }) }
+            : tab === "filaments"
+              ? { label: "Add filament", onClick: () => show({ kind: "filament", id: null }) }
+              : tab === "vendors"
+                ? { label: "Add vendor", onClick: () => show({ kind: "vendor", id: null }) }
+                : null
+        }
+      >
         <EdgePanel side="left" label="Filament sections" storageKey="filament.sections">
         <div role="tablist" aria-label="Filament sections" className="fil-tabs">
           {TABS.map(([id, label]) => (
@@ -205,16 +201,11 @@ export default function Filament() {
           ))}
         </div>
         </EdgePanel>
-      </header>
+      </PageHeader>
 
       <main className="fil-main page-fill">
         {error && <p className="fil-note fil-note--bad" role="alert">{error}</p>}
         {toast && <p className="fil-note fil-note--ok" role="status">{toast}</p>}
-        {phone && tab === "vendors" && (
-          <div className="ui-filterbar fil-phonebar">
-            <OverflowMenu label="Vendor actions" items={[{ label: "Add vendor", onSelect: () => show({ kind: "vendor", id: null }) }]} />
-          </div>
-        )}
         {tab === "filaments" ? (
           <FilamentsTab
             rows={filsShown}
@@ -232,14 +223,12 @@ export default function Filament() {
             setVendor={setFvendor}
             selected={panel?.kind === "filament" ? panel.id : null}
             onOpen={(f) => show({ kind: "filament", id: f.id })}
-            onAdd={() => show({ kind: "filament", id: null })}
           />
         ) : tab === "vendors" ? (
           <VendorsTab
             rows={vendors}
             selected={panel?.kind === "vendor" ? panel.id : null}
             onOpen={(v) => show({ kind: "vendor", id: v.id })}
-            onAdd={() => show({ kind: "vendor", id: null })}
           />
         ) : tab === "inventory" ? (
           <InventoryTab
@@ -265,52 +254,36 @@ export default function Filament() {
           />
         ) : (
           <>
-            <div className="fil-filters">
-              <input
-                type="search"
-                className="fil-input"
-                aria-label="Search spools"
-                placeholder="#id, name, colour, location…"
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-              />
-              <button type="button" className="fil-btn fil-btn--primary fil-btn--add" onClick={() => show({ kind: "new-spool", filamentId: null })}>
-                Add spool
-              </button>
-            </div>
-            <FilterSheet
-              active={(mat !== "all" ? 1 : 0) + (low ? 1 : 0) + (showArchived ? 1 : 0) + (loc ? 1 : 0)}
-              extra={
-                <OverflowMenu label="Spool actions" items={[{ label: "Add spool", onSelect: () => show({ kind: "new-spool", filamentId: null }) }]} />
-              }
-            >
-            <div className="fil-filters">
-              <div role="group" aria-label="Material" className="fil-segs">
-                {["all", ...materials].map((m) => (
-                  <button key={m} type="button" className="fil-seg" aria-pressed={mat === m} onClick={() => setMat(m)}>
-                    {m === "all" ? "All" : m}
-                  </button>
-                ))}
-              </div>
-              <button type="button" className="fil-seg" aria-pressed={low} onClick={() => setLow(!low)}>
-                Low · under {LOW_GRAMS} g
-              </button>
-              <button type="button" className="fil-seg" aria-pressed={showArchived} onClick={() => setShowArchived(!showArchived)}>
-                Show archived
-              </button>
-              <select className="fil-input fil-select" aria-label="Location" value={loc} onChange={(e) => setLoc(e.target.value)}>
-                <option value="">All locations</option>
-                {(locs?.locations ?? []).map((l) => (
-                  <option key={l.name} value={l.name}>
-                    {l.name} · {l.spool_count}
-                  </option>
-                ))}
-                {loc && loc !== NO_LOCATION && !locs?.locations.some((l) => l.name === loc) && <option value={loc}>{loc}</option>}
-                <option value={NO_LOCATION}>No location</option>
-              </select>
-            </div>
-            </FilterSheet>
-            <div className="fil-count">{shown.length} shown</div>
+            <FilterBar
+              label="Spool filters"
+              search={{ value: q, onChange: setQ, label: "Search spools", placeholder: "#id, name, colour, location…" }}
+              filters={[
+                { kind: "chips", key: "mat", label: "Material", options: [["all", "All"], ...materials.map((m): [string, string] => [m, m])], value: mat, onChange: setMat },
+                { kind: "toggle", key: "low", label: `Low · under ${LOW_GRAMS} g`, pressed: low, onChange: setLow },
+                { kind: "toggle", key: "archived", label: "Show archived", pressed: showArchived, onChange: setShowArchived },
+                {
+                  kind: "select",
+                  key: "loc",
+                  label: "Location",
+                  value: loc,
+                  onChange: setLoc,
+                  options: [
+                    ["", "All locations"],
+                    ...(locs?.locations ?? []).map((l): [string, string] => [l.name, `${l.name} · ${l.spool_count}`]),
+                    ...(loc && loc !== NO_LOCATION && !locs?.locations.some((l) => l.name === loc) ? [[loc, loc] as [string, string]] : []),
+                    [NO_LOCATION, "No location"],
+                  ],
+                },
+              ]}
+              onClear={() => {
+                setQ("");
+                setMat("all");
+                setLow(false);
+                setShowArchived(false);
+                setLoc("");
+              }}
+              count={`${shown.length} shown`}
+            />
             <div className="fil-table-wrap page-fill">
               <table className="fil-table ph-table ph-grid">
                 <thead>
@@ -382,8 +355,8 @@ export default function Filament() {
                   })}
                   {rows != null && shown.length === 0 && (
                     <tr>
-                      <td colSpan={4} style={{ padding: "var(--fw-space-4)" }} className="fil-placeholder">
-                        {all.length ? "No spool matches." : "No spools in Spoolman yet."}
+                      <td colSpan={4}>
+                        <EmptyState>{all.length ? "No spool matches." : "No spools in Spoolman yet."}</EmptyState>
                       </td>
                     </tr>
                   )}
@@ -497,7 +470,6 @@ function FilamentsTab({
   setVendor,
   selected,
   onOpen,
-  onAdd,
 }: {
   rows: FilamentRow[];
   total: number;
@@ -514,52 +486,26 @@ function FilamentsTab({
   setVendor: (v: string) => void;
   selected: number | null;
   onOpen: (f: FilamentRow) => void;
-  onAdd: () => void;
 }) {
   const navigate = useNavigate();
   return (
     <>
-      <div className="fil-filters">
-        <input
-          type="search"
-          className="fil-input"
-          aria-label="Search filaments"
-          placeholder="Name, vendor, material, colour…"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-        />
-        <button type="button" className="fil-btn fil-btn--primary fil-btn--add" onClick={onAdd}>
-          Add filament
-        </button>
-      </div>
-      <FilterSheet
-        active={(mat !== "all" ? 1 : 0) + (noSwatch ? 1 : 0) + (vendor ? 1 : 0)}
-        extra={<OverflowMenu label="Filament actions" items={[{ label: "Add filament", onSelect: onAdd }]} />}
-      >
-        <div className="fil-filters">
-          <div role="group" aria-label="Material" className="fil-segs">
-            {["all", ...materials].map((m) => (
-              <button key={m} type="button" className="fil-seg" aria-pressed={mat === m} onClick={() => setMat(m)}>
-                {m === "all" ? "All" : m}
-              </button>
-            ))}
-          </div>
-          <button type="button" className="fil-seg" aria-pressed={noSwatch} onClick={() => setNoSwatch(!noSwatch)}>
-            No swatch yet · {noSwatchCount}
-          </button>
-          <select className="fil-input fil-select" aria-label="Vendor" value={vendor} onChange={(e) => setVendor(e.target.value)}>
-            <option value="">All vendors</option>
-            {vendors.map((v) => (
-              <option key={v} value={v}>
-                {v}
-              </option>
-            ))}
-          </select>
-        </div>
-      </FilterSheet>
-      <div className="fil-count">
-        {rows.length === total ? `${total} filaments` : `${rows.length} of ${total} filaments`}
-      </div>
+      <FilterBar
+        label="Filament filters"
+        search={{ value: q, onChange: setQ, label: "Search filaments", placeholder: "Name, vendor, material, colour…" }}
+        filters={[
+          { kind: "chips", key: "mat", label: "Material", options: [["all", "All"], ...materials.map((m): [string, string] => [m, m])], value: mat, onChange: setMat },
+          { kind: "toggle", key: "noswatch", label: `No swatch yet · ${noSwatchCount}`, pressed: noSwatch, onChange: setNoSwatch },
+          { kind: "select", key: "vendor", label: "Vendor", value: vendor, onChange: setVendor, options: [["", "All vendors"], ...vendors.map((v): [string, string] => [v, v])] },
+        ]}
+        onClear={() => {
+          setQ("");
+          setMat("all");
+          setNoSwatch(false);
+          setVendor("");
+        }}
+        count={rows.length === total ? `${total} filaments` : `${rows.length} of ${total} filaments`}
+      />
       <div className="fil-table-wrap page-fill">
         <table className="fil-table ph-table ph-grid">
           <thead>
@@ -641,8 +587,8 @@ function FilamentsTab({
             ))}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={7} style={{ padding: "var(--fw-space-4)" }} className="fil-placeholder">
-                  {noSwatch && total && !noSwatchCount ? "Every filament has a swatch." : total ? "No filament matches." : "No filaments yet. Add one, or add a spool and create its filament there."}
+                <td colSpan={7}>
+                  <EmptyState>{noSwatch && total && !noSwatchCount ? "Every filament has a swatch." : total ? "No filament matches." : "No filaments yet. Add one, or add a spool and create its filament there."}</EmptyState>
                 </td>
               </tr>
             )}
@@ -656,26 +602,25 @@ function FilamentsTab({
 // ── Vendors tab (reference lines 196–208) ────────────────────────────────────
 
 function VendorsTab({
-  rows,
+  rows: all,
   selected,
   onOpen,
-  onAdd,
 }: {
   rows: VendorRow[];
   selected: number | null;
   onOpen: (v: VendorRow) => void;
-  onAdd: () => void;
 }) {
+  const [q, setQ] = useState("");
+  const needle = q.trim().toLowerCase();
+  const rows = needle ? all.filter((v) => `${v.name} ${v.comment ?? ""}`.toLowerCase().includes(needle)) : all;
   return (
     <>
-      <div className="fil-filters">
-        <div className="fil-count" style={{ flex: 1 }}>
-          {rows.length} vendor{rows.length === 1 ? "" : "s"}
-        </div>
-        <button type="button" className="fil-btn fil-btn--primary fil-btn--add" onClick={onAdd}>
-          Add vendor
-        </button>
-      </div>
+      <FilterBar
+        label="Vendor filters"
+        search={{ value: q, onChange: setQ, label: "Search vendors", placeholder: "Vendor name…" }}
+        filters={[]}
+        count={rows.length === all.length ? `${all.length} vendor${all.length === 1 ? "" : "s"}` : `${rows.length} of ${all.length} vendors`}
+      />
       <div className="fil-table-wrap page-fill">
         <table className="fil-table ph-table ph-grid">
           <thead>
@@ -716,8 +661,8 @@ function VendorsTab({
             ))}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={4} style={{ padding: "var(--fw-space-4)" }} className="fil-placeholder">
-                  No vendors yet.
+                <td colSpan={4}>
+                  <EmptyState>{all.length ? "No vendor matches." : "No vendors yet."}</EmptyState>
                 </td>
               </tr>
             )}

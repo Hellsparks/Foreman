@@ -7,7 +7,7 @@ import type { PrinterStatus } from "../api/types/PrinterStatus";
 import { useEventStream } from "../hooks/useEventStream";
 import { useSignedUrl } from "../hooks/useSignedUrl";
 import type { ShellContext } from "../shell/Shell";
-import { Menu, StatusChip, type Tone } from "../ui";
+import { EmptyState, Menu, StatusChip, type Tone } from "../ui";
 import "./Jobs.css";
 
 type LaneKey = number | null;
@@ -220,14 +220,14 @@ export function QueueBoard({
   };
 
   return (
-    <main className="jobs-main page-fill">
+    <main className="jobs-main">
       <p className="jobs-hint">
         {printerId == null
           ? "Drag cards between lanes, or use ⋯ on a card. The fleet lane feeds any compatible printer, preferring one that already has the right filament loaded. A printer starts the next job only after its plate is cleared."
           : "Drag to reorder, or use ⋯ on a card to move it to another printer or remove it. The next job starts only after the plate is cleared."}
       </p>
       {loadErr && <p className="jobs-err">{loadErr}</p>}
-      <div className="jobs-board page-fill page-fill--col">
+      <div className="jobs-board">
         <div className="jobs-lanes">
           {shown.map((lane) => {
             const key = laneKey(lane);
@@ -288,11 +288,9 @@ export function QueueBoard({
                 </div>
                 <div className="jobs-lane__body">
                   {lane.items.length === 0 && (
-                    <p className="jobs-lane__empty">
-                      {lane.printer_id == null
-                        ? "Nothing waiting."
-                        : "Nothing queued here. Drop a card or let the fleet queue fill it."}
-                    </p>
+                    <EmptyState className="jobs-lane__empty">
+                      {lane.printer_id == null ? "Nothing waiting." : "Nothing queued here."}
+                    </EmptyState>
                   )}
                   {lane.items.map((c) => {
                     const movable = c.item.status === "waiting" || c.item.status === "failed";

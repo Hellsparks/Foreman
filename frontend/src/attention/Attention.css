@@ -160,7 +160,7 @@
 .attn-chip--reason { border-style: dashed; }
 .attn-btn:focus-visible,
 .attn-chip:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: 2px; }
-.attn-empty { margin: 0; padding: var(--fw-space-3) 0; color: var(--fw-muted); }
+.attn-empty { margin: 0; padding: var(--fw-space-3) 0; }
 .attn-error { margin: 0 0 var(--fw-space-2); color: var(--fw-danger); }
 
 /* ── Attention page ─────────────────────────────────────────────────────── */
@@ -169,15 +169,9 @@
   flex-direction: column;
   gap: var(--fw-space-4);
 }
-/* The list region fills the page (doc 06 §9); empty, it is a framed panel with the message inside. */
+/* The list sizes to its content (doc 06 §9); empty, it is one line. */
 .attn-page__list { display: flex; flex-direction: column; }
-.attn-page__list > .attn-empty {
-  flex: 1;
-  padding: var(--fw-space-4);
-  border: var(--fw-border-width) solid var(--fw-border);
-  background: var(--fw-raised);
-  max-width: none;
-}
+.attn-page > .ui-page-head { margin-bottom: 0; }
 /* Cards reflow into columns on wide screens (doc 06 §10). */
 .attn-page__list .attn-list {
   display: grid;

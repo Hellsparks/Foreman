@@ -17,6 +17,7 @@ import DevComponents from "./pages/DevComponents";
 import AuthGate from "./auth/AuthGate";
 import DesktopRoot from "./desktop/DesktopRoot";
 import { IS_TAURI, ResizeEdges } from "./shell/window";
+import { PageHeader } from "./ui";
 
 export default function App() {
   const app = (
@@ -59,10 +60,7 @@ export default function App() {
 function NotFound() {
   return (
     <div>
-      <div className="page-header">
-        <p className="page-header__eyebrow">404</p>
-        <h1 className="page-header__title">Page not found</h1>
-      </div>
+      <PageHeader title="Page not found" stats="404" />
       <p className="page-placeholder">
         The URL you requested does not exist. Use the navigation rail to find
         what you need.

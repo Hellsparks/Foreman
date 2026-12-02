@@ -32,7 +32,7 @@ export default function DesktopNotices() {
     };
   }, [address]);
 
-  const review = () => navigate("/settings#about-heading");
+  const review = () => navigate("/settings/about");
 
   return (
     <>

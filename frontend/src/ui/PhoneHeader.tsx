@@ -5,7 +5,7 @@
  *  - HeaderActions: page buttons in the header; they replace the global search.
  *  - HeaderSearch: a search icon that expands to a field over the whole header.
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { usePhone } from "../hooks/useMediaQuery";
 
@@ -74,5 +74,33 @@ export function HeaderSearch({ value, onChange, label }: SearchProps) {
         </svg>
       </button>
     </div>
+  );
+}
+
+// ── Page search slot ─────────────────────────────────────────────────────────
+// PageHeader puts this slot before its "⋯", so a FilterBar's search icon lands
+// left of the menu (title · search · ⋯) whatever order the two mount in.
+
+let searchSlot: HTMLElement | null = null;
+const slotListeners = new Set<() => void>();
+const setSearchSlot = (el: HTMLElement | null) => {
+  if (searchSlot === el) return;
+  searchSlot = el;
+  slotListeners.forEach((l) => l());
+};
+
+/** Rendered by PageHeader inside its header actions. */
+export function PageSearchSlot() {
+  return <span className="topbar__search-slot" ref={setSearchSlot} />;
+}
+
+/** The current page's search slot, or null when the page has no PageHeader. */
+export function usePageSearchSlot(): HTMLElement | null {
+  return useSyncExternalStore(
+    (l) => {
+      slotListeners.add(l);
+      return () => slotListeners.delete(l);
+    },
+    () => searchSlot,
   );
 }

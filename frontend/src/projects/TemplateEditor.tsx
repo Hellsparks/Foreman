@@ -23,6 +23,7 @@ import {
 } from "../api/projects";
 import Thumb, { Dot } from "./Thumb";
 import LibraryPicker from "./LibraryPicker";
+import { EmptyState, PageHeader } from "../ui";
 import { entrySlots } from "./grouping";
 
 const EMPTY: TemplateForm = { name: "", category: null, notes: null, thumb_file_id: null, slots: [], plates: [] };
@@ -59,19 +60,11 @@ export function TemplateList() {
       <Link className="prj-back" to="..">
         ← Projects
       </Link>
-      <div className="prj-head">
-        <div className="prj-head__main">
-          <h1 className="prj-title">Templates</h1>
-          <p className="prj-sub">Reusable plates + colour slots. Start a project from one.</p>
-        </div>
-        <Link className="prj-btn prj-btn--primary" to="new">
-          New template
-        </Link>
-      </div>
+      <PageHeader title="Templates" stats="Reusable plates + colour slots. Start a project from one." primary={{ label: "New template", to: "new" }} />
       {error && <p className="prj-note prj-note--bad" role="alert">{error}</p>}
-      <section className="prj-sec page-fill">
-        {rows == null && <p className="prj-muted">Loading…</p>}
-        {rows?.length === 0 && <p className="prj-muted">No templates yet.</p>}
+      <section className="prj-sec">
+        {rows == null && <EmptyState>Loading…</EmptyState>}
+        {rows?.length === 0 && <EmptyState action={{ label: "New template", to: "new" }}>No templates yet.</EmptyState>}
         <div className="tpl-list">
           {rows?.map((t) => (
             <div key={t.id} className="tpl-list__row">

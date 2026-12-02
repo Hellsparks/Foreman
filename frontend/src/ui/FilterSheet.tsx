@@ -5,6 +5,7 @@
  */
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { usePhone } from "../hooks/useMediaQuery";
+import { OverlayPortal } from "./Popover";
 
 interface Props {
   /** How many filters differ from their default. */
@@ -50,10 +51,16 @@ export default function FilterSheet({ active, extra, children }: Props) {
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
             <path d="M4 6h16M7 12h10M10 18h4" />
           </svg>
-          Filter{active > 0 ? ` · ${active}` : ""}
+          Filter
+          {active > 0 && (
+            <span className="ui-filter-badge" aria-label={`${active} active`}>
+              {active}
+            </span>
+          )}
         </button>
         {extra}
       </div>
+      <OverlayPortal>
       {open && <div className="phone-sheet__scrim" onClick={() => setOpen(false)} />}
       <div id={id} className="phone-sheet" role="dialog" aria-label="Filter" data-open={open} inert={!open ? true : undefined}>
         <div className="phone-sheet__head">
@@ -66,6 +73,7 @@ export default function FilterSheet({ active, extra, children }: Props) {
         </div>
         <div className="ui-filter-body">{children}</div>
       </div>
+      </OverlayPortal>
     </>
   );
 }
