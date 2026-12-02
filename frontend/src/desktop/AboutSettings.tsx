@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { api } from "../api/client";
 import type { HealthResponse } from "../api/types/HealthResponse";
-import { IS_TAURI } from "../shell/TopBar";
+import { IS_TAURI } from "../shell/window";
 import Button from "../ui/Button";
 import ExternalLink from "../ui/ExternalLink";
 import { desktop, type AppInfo, type DesktopPrefs } from "./bridge";

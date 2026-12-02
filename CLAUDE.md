@@ -29,6 +29,11 @@ At the start of every session, run gh pr list. If any PR other than this session
 - Support all 4 schemes (fieldwork / vector / foundry / olive) × light/dark via `data-fw-theme` / `data-fw-mode` on `<html>`.
 - No per-printer custom themes (Mainsail CSS scraping removed per D6).
 
+### Window chrome
+Window chrome (frontend/src/shell/window/ and the window capability permissions) is protected. Don't modify it unless the task is about window chrome. If a layout change makes the window-chrome tests fail, fix the layout, not the tests.
+
+(Guard: `frontend/src/shell/window/windowChrome.test.tsx`, run by `cargo check-all` as the `window-chrome` step. Permissions live in `crates/foreman-desktop/capabilities/default.json`.)
+
 ### Commits
 - Run `cargo check-all` before every commit (`scripts/dev-check.sh`: stops the server, fmt, clippy -D warnings, cargo test, frontend type-check + build + tests, rebuilds and starts the server, checks `/api/health` commit == HEAD, stops it; `--printers` adds read-only HellV0 checks, `--keep` leaves the server running).
 - Use `cargo check-all` instead of running fmt/clippy/test/build separately. Read `.dev-logs/<step>.log` only for steps that failed.
@@ -119,6 +124,9 @@ If brief disagrees with upstream source, **upstream wins**. Log the correction i
 
 - You start, restart and stop the dev server yourself. Never ask the owner to do it.
 - Before any test that needs the server: kill whatever is on the port, rebuild, start the new binary in the background with output to a log file, wait until `/api/health` answers, then test. Same for the frontend dev server.
+- Before starting the server or desktop app, list running vite, foreman-server and foreman-desktop processes and stop any that aren't running from this repo's folder. When a session ends, don't leave dev servers running from scratch or worktree copies. (A Vite left running from an old scratch copy once served the desktop app an outdated UI, and the owner thought finished work had been lost.)
+- Launch the desktop app in dev mode from `crates/foreman-desktop/` with `../../frontend/node_modules/.bin/tauri dev` (Windows: `..\..\frontend\node_modules\.bin\tauri dev`). It starts Vite from `frontend/` on :5173 and loads the UI from there. `cargo tauri-dev` does not work here: the `cargo tauri` subcommand (tauri-cli) is not installed.
+- Shell commands: don't start them with `cd … &&`, because that triggers a permission prompt every time. Use absolute paths, `git -C <dir>` and `npm --prefix <dir>`, and keep the number of shell calls low.
 - After changing Rust code, always restart the server before testing. A stale binary has wasted two sessions already.
 - The server logs its commit and build time at startup (`foreman-server starting … commit=… built_at=…`) and `/api/health` returns `{commit, built_at}`; check the commit matches HEAD (`cargo check-all` does this).
 - To call protected routes locally, get a token with `cargo server -- dev-token` (or `target/debug/foreman-server dev-token`): a 30-minute admin session, token only on stdout. Send it as `Authorization: Bearer <token>`. **Never hand-edit the database to authenticate.**

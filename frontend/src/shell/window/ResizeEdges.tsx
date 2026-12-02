@@ -5,7 +5,7 @@ import { getCurrentWindow, type Window } from "@tauri-apps/api/window";
 type ResizeDirection = Parameters<Window["startResizeDragging"]>[0];
 
 /** Edge and corner grab zones, with the class suffix that places and styles each. */
-const ZONES: [ResizeDirection, string][] = [
+export const RESIZE_ZONES: [ResizeDirection, string][] = [
   ["North", "n"],
   ["South", "s"],
   ["East", "e"],
@@ -51,7 +51,7 @@ export default function ResizeEdges() {
 
   return (
     <>
-      {ZONES.map(([dir, cls]) => (
+      {RESIZE_ZONES.map(([dir, cls]) => (
         <div key={cls} className={`resize-edge resize-edge--${cls}`} aria-hidden="true" onMouseDown={start(dir)} />
       ))}
     </>

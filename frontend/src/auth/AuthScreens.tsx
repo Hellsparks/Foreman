@@ -1,6 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { api, type ServerInfo } from "../api/client";
-import { IS_TAURI, WindowControls, onTitleBarMouseDown } from "../shell/TopBar";
+import { IS_TAURI, WindowControls, onTitleBarMouseDown } from "../shell/window";
 
 const MIN_PASSWORD = 10;
 const CODE_RE = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/;
