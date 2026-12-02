@@ -18,6 +18,7 @@ import {
   fitColours,
   materialFull,
   normHex,
+  swatchLabel,
   toggleModifier,
   type FilamentDraft,
   type FilamentRow,
@@ -413,6 +414,7 @@ export default function FilamentPanel({
   onClose,
   onSaved,
   onOpenDuplicate,
+  onSwatchMarked,
 }: {
   /** Edit this one; null = new. */
   filament: FilamentRow | null;
@@ -425,6 +427,8 @@ export default function FilamentPanel({
   /** `addSpool` = "Save + add spool of it". */
   onSaved: (f: FilamentRow, addSpool: boolean) => void;
   onOpenDuplicate: (f: FilamentRow) => void;
+  /** The swatch was marked or unmarked (saved at once, apart from the form). */
+  onSwatchMarked: () => void;
 }) {
   const [draft, setDraft] = useState<FilamentDraft>(() =>
     filament ? draftFromRow(filament) : { ...emptyDraft(catalogue?.materials[0]), vendor: presetVendor ?? "" },
@@ -444,6 +448,20 @@ export default function FilamentPanel({
       onSaved(f, addSpool);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+      setBusy(false);
+    }
+  };
+
+  const markSwatch = async (printed: boolean) => {
+    if (!filament) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await filamentApi.setSwatch(filament.id, printed);
+      onSwatchMarked();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
       setBusy(false);
     }
   };
@@ -481,6 +499,15 @@ export default function FilamentPanel({
         onOpenDuplicate={onOpenDuplicate}
         folded={!isNew}
       />
+      {filament && (
+        <label className="fil-sw__toggle">
+          <input type="checkbox" checked={filament.swatch_printed} disabled={busy} onChange={(e) => void markSwatch(e.target.checked)} />
+          <span>
+            Swatch printed
+            <span className="fil-sub">{swatchLabel(filament)} · saved at once</span>
+          </span>
+        </label>
+      )}
       {error && (
         <p className="fil-note fil-note--bad" role="alert">
           {error}

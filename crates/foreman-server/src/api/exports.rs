@@ -4,7 +4,7 @@
 //! - `POST /api/exports/orca` — `{filament_ids?}` → zip of OrcaSlicer filament profiles
 //! - `POST /api/exports/hueforge` — `{filament_ids?}` → HueForge library JSON
 //! - `POST /api/swatch/fit` — `{line1, line2}` → sizes (preview; builds no mesh)
-//! - `POST /api/swatch/stl` — `{line1, line2}` → binary STL
+//! - `POST /api/swatch/stl` — `{line1, line2, filament_id?}` → binary STL
 //! - `POST /api/swatch/batch` — `{filament_ids}` → zip of STLs with each filament's default text
 
 use axum::{
@@ -13,6 +13,7 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
+use serde::Deserialize;
 
 use super::ssh::{ApiError, ApiResult};
 use crate::{
@@ -77,10 +78,19 @@ pub async fn swatch_fit(Json(b): Json<SwatchLines>) -> Json<SwatchFit> {
     Json(svc::swatch_fit(&b))
 }
 
-pub async fn swatch_stl(Json(b): Json<SwatchLines>) -> ApiResult<Response> {
-    let name = svc::file_slug(&format!("{} {}", b.line1, b.line2));
-    let stl = svc::swatch_stl(b).await?;
-    Ok(download(stl, "model/stl", &format!("swatch-{name}.stl")))
+/// `/api/swatch/stl` body: the lines, and the filament the swatch is of.
+#[derive(Debug, Deserialize)]
+pub struct StlRequest {
+    #[serde(flatten)]
+    lines: SwatchLines,
+    #[serde(default)]
+    filament_id: Option<i64>,
+}
+
+pub async fn swatch_stl(Json(b): Json<StlRequest>) -> ApiResult<Response> {
+    let name = svc::swatch_file_name(b.filament_id, &b.lines);
+    let stl = svc::swatch_stl(b.lines).await?;
+    Ok(download(stl, "model/stl", &name))
 }
 
 pub async fn swatch_batch(

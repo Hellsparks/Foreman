@@ -35,6 +35,7 @@ struct JobRow {
     material: Option<String>,
     tools_json: String,
     thumb_url: Option<String>,
+    swatch_filament_id: Option<i64>,
 }
 
 impl JobRow {
@@ -60,13 +61,15 @@ impl JobRow {
             material: self.material,
             tools: serde_json::from_str(&self.tools_json).unwrap_or_default(),
             thumb_url: self.thumb_url,
+            swatch_filament_id: self.swatch_filament_id,
         }
     }
 }
 
 const COLS: &str = "id, printer_id, printer_name, file_id, file_name, queue_item_id, started_at, \
      ended_at, duration_secs, end_state, outcome, fail_reason, error, usage_reporter, \
-     grams_planned, grams_used, grams_deducted, material, tools_json, thumb_url";
+     grams_planned, grams_used, grams_deducted, material, tools_json, thumb_url, \
+     swatch_filament_id";
 
 fn db(e: sqlx::Error) -> AppError {
     AppError::Database(e.to_string())
@@ -87,6 +90,8 @@ pub struct NewJob {
     pub usage_reporter: String,
     pub tools: Vec<JobTool>,
     pub thumb_url: Option<String>,
+    /// The filament this print is a swatch of.
+    pub swatch_filament_id: Option<i64>,
 }
 
 /// Open a running job, or attach to the printer's existing one.
@@ -104,8 +109,8 @@ pub async fn open_exclusive(pool: &SqlitePool, j: &NewJob) -> Result<(Job, bool)
     let material = j.tools.first().and_then(|t| t.material.clone());
     let res = sqlx::query(
         "INSERT INTO job (printer_id, printer_name, file_id, file_name, queue_item_id, \
-         started_at, usage_reporter, grams_planned, material, tools_json, thumb_url) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         started_at, usage_reporter, grams_planned, material, tools_json, thumb_url, \
+         swatch_filament_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(j.printer_id)
     .bind(&j.printer_name)
@@ -118,6 +123,7 @@ pub async fn open_exclusive(pool: &SqlitePool, j: &NewJob) -> Result<(Job, bool)
     .bind(material)
     .bind(tools_json(&j.tools))
     .bind(&j.thumb_url)
+    .bind(j.swatch_filament_id)
     .execute(pool)
     .await;
     match res {
@@ -174,6 +180,19 @@ pub async fn attach(pool: &SqlitePool, existing: Job, j: &NewJob) -> Result<Job,
              WHERE id = ? AND queue_item_id IS NULL AND end_state = 'running'",
         )
         .bind(j.queue_item_id)
+        .bind(existing.id)
+        .execute(pool)
+        .await
+        .map_err(db)?
+        .rows_affected();
+        changed |= n == 1;
+    }
+    if existing.swatch_filament_id.is_none() && j.swatch_filament_id.is_some() {
+        let n = sqlx::query(
+            "UPDATE job SET swatch_filament_id = ? \
+             WHERE id = ? AND swatch_filament_id IS NULL AND end_state = 'running'",
+        )
+        .bind(j.swatch_filament_id)
         .bind(existing.id)
         .execute(pool)
         .await

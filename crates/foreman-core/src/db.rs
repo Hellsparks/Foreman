@@ -189,6 +189,9 @@ const MIGRATIONS: &[&str] = &[
     // 0020: Bambu Cloud transport (doc 07 §B session 3, see migrations/0020_bambu_token_rejected.sql).
     // Set when Bambu refuses the stored token; nothing retries until it is replaced.
     "ALTER TABLE bambu_account ADD COLUMN token_rejected_at TEXT",
+    // 0021: the filament a swatch print is for (see migrations/0021_swatch_job.sql).
+    // Already present on databases that ran the pre-rebase 0018: "duplicate column" is skipped.
+    "ALTER TABLE job ADD COLUMN swatch_filament_id INTEGER",
 ];
 
 /// Schema level of this build: one step per [`MIGRATIONS`] statement (they are only
@@ -392,5 +395,48 @@ mod tests {
 
         let _db1 = ForemanDb::connect(&path).await.expect("first open");
         let _db2 = ForemanDb::connect(&path).await.expect("second open");
+    }
+
+    async fn swatch_columns(pool: &SqlitePool) -> i64 {
+        sqlx::query_scalar(
+            "SELECT COUNT(*) FROM pragma_table_info('job') WHERE name = 'swatch_filament_id'",
+        )
+        .fetch_one(pool)
+        .await
+        .expect("table_info")
+    }
+
+    /// A database that ran the swatch migration as 0018 on its branch (column
+    /// present, `user_version` 50) migrates through 0021 without error, keeps its
+    /// data, and ends at this build's version: past 50, so nothing reads it as newer
+    /// and later migrations still run.
+    #[tokio::test]
+    async fn migration_0021_on_a_db_that_already_has_the_column() {
+        let dir = TempDir::new().expect("tempdir");
+        let path = dir.path().join("foreman.db");
+        let db = ForemanDb::connect(&path).await.expect("connect");
+        sqlx::query(
+            "INSERT INTO job (id, printer_name, file_name, started_at, swatch_filament_id) \
+             VALUES (1, 'P', 'swatch-fil12-x.gcode', '2026-01-01T00:00:00Z', 12)",
+        )
+        .execute(&db.pool)
+        .await
+        .expect("job");
+        sqlx::query("PRAGMA user_version = 50")
+            .execute(&db.pool)
+            .await
+            .expect("set version");
+        db.pool.close().await;
+
+        let db = ForemanDb::connect(&path).await.expect("reconnect");
+        assert_eq!(swatch_columns(&db.pool).await, 1);
+        let kept: Option<i64> = sqlx::query_scalar("SELECT swatch_filament_id FROM job")
+            .fetch_one(&db.pool)
+            .await
+            .expect("row");
+        assert_eq!(kept, Some(12));
+        let v = schema_version(&db.pool).await.expect("version");
+        assert_eq!(v, SCHEMA_VERSION);
+        assert!(v > 50, "must move past the branch build's 50");
     }
 }

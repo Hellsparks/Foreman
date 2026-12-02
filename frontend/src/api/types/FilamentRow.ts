@@ -8,7 +8,15 @@ export type FilamentRow = { id: number, name: string, vendor_id: number | null, 
 /**
  * `RRGGBB`, no `#`; one for single colour.
  */
-colours: Array<string>, hue_td: number | null, extruder_temp: number | null, bed_temp: number | null, density: number, diameter: number, price: number | null, url: string | null, article_number: string | null, comment: string | null, 
+colours: Array<string>, hue_td: number | null, 
+/**
+ * A swatch of it has been printed (Spoolman extra field `swatch`).
+ */
+swatch_printed: boolean, 
+/**
+ * When (RFC 3339, extra field `swatch_printed_at`); `None` when marked by hand.
+ */
+swatch_printed_at: string | null, extruder_temp: number | null, bed_temp: number | null, density: number, diameter: number, price: number | null, url: string | null, article_number: string | null, comment: string | null, 
 /**
  * Empty spool weight a new spool gets: filament's, else the vendor's.
  */

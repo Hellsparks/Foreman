@@ -410,3 +410,64 @@ async fn catalogue_lists_materials_and_abrasive_modifiers() {
         json!({ "name": "CF", "abrasive": true, "why": "carbon fibre" })
     );
 }
+
+#[tokio::test]
+async fn swatch_mark_by_hand_and_from_a_print() {
+    let (_d, app, state, t) = ready().await;
+    let mut f = form("Teal", "PLA", &["CF"]);
+    f["url"] = json!("https://example.com/teal");
+    let (_, made) = call(&app, "POST", "/api/filaments", &t, Some(f.clone())).await;
+    let id = made["id"].as_i64().expect("id");
+    assert_eq!(made["swatch_printed"], json!(false));
+    assert_eq!(made["swatch_printed_at"], Value::Null);
+    let uri = format!("/api/filaments/{id}/swatch");
+    let stored = || async {
+        let f = sm_filament::find_by_id(&sm(&state).db.pool, id)
+            .await
+            .expect("filament");
+        serde_json::to_value(&f).expect("json")
+    };
+
+    // By hand: printed, no date. Other extra fields stay.
+    let (s, b) = call(&app, "PUT", &uri, &t, Some(json!({ "printed": true }))).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["swatch_printed"], json!(true));
+    assert_eq!(b["swatch_printed_at"], Value::Null);
+    assert_eq!(b["url"], json!("https://example.com/teal"));
+    assert_eq!(b["abrasive"], json!(true));
+    assert_eq!(extra(&stored().await, "swatch"), json!(true));
+
+    // What a finished swatch job does: the same flag, with the date.
+    let at = "2026-12-01T10:30:00Z".parse().expect("time");
+    let row = crate::filaments::set_swatch(sm(&state), id, true, Some(at))
+        .await
+        .expect("mark");
+    assert_eq!(
+        row.swatch_printed_at.as_deref(),
+        Some("2026-12-01T10:30:00Z")
+    );
+
+    // Editing the filament keeps both.
+    let (s, b) = call(&app, "PATCH", &format!("/api/filaments/{id}"), &t, Some(f)).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["swatch_printed"], json!(true));
+    assert_eq!(b["swatch_printed_at"], json!("2026-12-01T10:30:00Z"));
+
+    // Unmark drops the date.
+    let (_, b) = call(&app, "PUT", &uri, &t, Some(json!({ "printed": false }))).await;
+    assert_eq!(b["swatch_printed"], json!(false));
+    assert_eq!(b["swatch_printed_at"], Value::Null);
+    let raw = stored().await;
+    assert_eq!(extra(&raw, "swatch"), json!(false));
+    assert!(raw["extra"].get("swatch_printed_at").is_none(), "{raw}");
+
+    let (s, _) = call(
+        &app,
+        "PUT",
+        "/api/filaments/9999/swatch",
+        &t,
+        Some(json!({ "printed": true })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}

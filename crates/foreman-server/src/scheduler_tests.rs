@@ -34,6 +34,8 @@ struct Mock {
     fail_upload: bool,
     caps: HashMap<i64, PrinterCapabilities>,
     deductions: Vec<(i64, f64)>,
+    /// Filaments marked as having a printed swatch, one entry per call.
+    swatches: Vec<i64>,
     /// Printers whose Moonraker active spool was released.
     released: Vec<i64>,
     mode: FilamentMode,
@@ -122,6 +124,10 @@ impl SchedEnv for MockEnv {
     }
     fn filament_mode(&self) -> FilamentMode {
         self.lock().mode
+    }
+    async fn mark_swatch_printed(&self, filament_id: i64) -> Result<(), AppError> {
+        self.lock().swatches.push(filament_id);
+        Ok(())
     }
     async fn release_active_spool(&self, printer_id: i64) -> Result<(), AppError> {
         self.lock().released.push(printer_id);
@@ -824,6 +830,57 @@ mod jobs {
             repo::job::deduct_state(&r.pool, j.id).await.expect("state"),
             "skipped"
         );
+    }
+
+    /// Print `name` from the printer's side (a sliced file sent to it) and end it.
+    async fn print_named(r: &Rig, name: &str, end: PrintEnd) -> Job {
+        let named = |state, end| PrinterStatus {
+            filename: Some(name.to_owned()),
+            ..st(state, end)
+        };
+        r.push(1, named(PrinterState::Printing, None)).await;
+        assert!(
+            r.env.lock().swatches.is_empty(),
+            "nothing is marked while printing"
+        );
+        r.push(1, named(PrinterState::Idle, Some(end))).await;
+        // A repeated end event.
+        r.push(1, named(PrinterState::Idle, Some(end))).await;
+        r.jobs().await.remove(0)
+    }
+
+    const SWATCH_GCODE: &str = "swatch-fil12-polymaker-pla-teal_PLA_14m.gcode";
+
+    #[tokio::test]
+    async fn finished_swatch_job_marks_its_filament_once() {
+        let r = rig(None).await;
+        let j = print_named(&r, SWATCH_GCODE, PrintEnd::Complete).await;
+        assert_eq!(j.swatch_filament_id, Some(12));
+        assert_eq!(r.env.lock().swatches, [12]);
+    }
+
+    #[tokio::test]
+    async fn cancelled_or_failed_swatch_job_marks_nothing() {
+        for end in [PrintEnd::Cancelled, PrintEnd::Error] {
+            let r = rig(None).await;
+            let j = print_named(&r, SWATCH_GCODE, end).await;
+            assert_eq!(j.swatch_filament_id, Some(12), "{end:?}");
+            assert!(r.env.lock().swatches.is_empty(), "{end:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn normal_job_never_marks_a_swatch() {
+        for name in [
+            "benchy_PLA_1h.gcode",
+            "swatch-2-colour-test.gcode",
+            "swatch-polymaker-pla-teal.gcode",
+        ] {
+            let r = rig(None).await;
+            let j = print_named(&r, name, PrintEnd::Complete).await;
+            assert_eq!(j.swatch_filament_id, None, "{name}");
+            assert!(r.env.lock().swatches.is_empty(), "{name}");
+        }
     }
 
     #[tokio::test]

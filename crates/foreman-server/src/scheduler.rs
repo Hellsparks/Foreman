@@ -64,6 +64,8 @@ pub trait SchedEnv: Send + Sync + 'static {
     async fn start(&self, printer_id: i64, name: &str) -> Result<(), AppError>;
     /// Take `grams` off a Spoolman spool (Foreman-reported usage, 3.6).
     async fn deduct(&self, spool_id: i64, grams: f64) -> Result<(), AppError>;
+    /// Record on a Spoolman filament that its swatch has been printed.
+    async fn mark_swatch_printed(&self, filament_id: i64) -> Result<(), AppError>;
     /// Clear Moonraker's active spool (its `[spoolman]` link) on a printer, so it
     /// stops counting extrusion against one spool. A Moonraker server call, not a
     /// printer command.
@@ -91,6 +93,17 @@ pub struct LiveEnv {
 
 #[async_trait]
 impl SchedEnv for LiveEnv {
+    async fn mark_swatch_printed(&self, filament_id: i64) -> Result<(), AppError> {
+        // Filament records exist in every tracking mode (store, not spools).
+        let sm = self
+            .tracking
+            .store()
+            .ok_or_else(|| AppError::Internal("Spoolman is not running".into()))?;
+        crate::filaments::set_swatch(sm, filament_id, true, Some(chrono::Utc::now()))
+            .await
+            .map(|_| ())
+    }
+
     async fn snapshots(&self) -> Vec<PrinterSnapshot> {
         let printers = repo::printer::list(&self.pool).await.unwrap_or_default();
         let mut snaps = Vec::with_capacity(printers.len());

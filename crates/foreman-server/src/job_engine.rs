@@ -7,6 +7,9 @@
 //!   (`complete` / `cancelled` / `error`, from the firmware's own end state), work
 //!   out the grams used, and deduct them from Spoolman when Foreman is the reporter.
 //!
+//! A job whose file is a swatch (see [`crate::exports::swatch_filament_of`]) carries
+//! that filament's id and marks it as printed when it ends `complete`.
+//!
 //! Deduction runs at most once per job: [`repo::job::claim_deduction`] is a
 //! conditional `none → pending` update, the job row survives restarts, and a
 //! printer that is still printing after a restart re-attaches to its running job
@@ -204,6 +207,7 @@ pub async fn job_started(
         Some(id) => env.thumb_url(id).await,
         None => None,
     };
+    let swatch_filament_id = crate::exports::swatch_filament_of(&name);
     let (job, created) = repo::job::open_exclusive(
         pool,
         &NewJob {
@@ -215,6 +219,7 @@ pub async fn job_started(
             usage_reporter: reporter.into(),
             tools,
             thumb_url,
+            swatch_filament_id,
         },
     )
     .await?;
@@ -334,6 +339,17 @@ pub async fn job_ended(
         frac,
         "job ended"
     );
+    // A swatch that printed through marks its filament. Before the deduction, so
+    // clients reloading on the spool event already see it.
+    if let (JobEnd::Complete, Some(filament)) = (end, job.swatch_filament_id) {
+        match env.mark_swatch_printed(filament).await {
+            Ok(()) => info!(job = job.id, filament, "swatch printed"),
+            Err(e) => warn!(
+                job = job.id,
+                filament, "could not mark the swatch printed: {e}"
+            ),
+        }
+    }
     deduct_once(pool, env, job.id, &job.usage_reporter, tools).await?;
     // Maintenance counters accrue from the job just closed.
     if let Err(e) = crate::maintenance::evaluate_printer(pool, bus, printer_id).await {

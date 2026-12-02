@@ -10,6 +10,7 @@ import type { MaterialCatalogue } from "./types/MaterialCatalogue";
 import type { MaterialInfo } from "./types/MaterialInfo";
 import type { ModifierGroup } from "./types/ModifierGroup";
 import type { SpoolFacts } from "./types/SpoolFacts";
+import type { SwatchMark } from "./types/SwatchMark";
 import type { VendorForm } from "./types/VendorForm";
 import type { VendorRow } from "./types/VendorRow";
 
@@ -35,11 +36,28 @@ export const filamentApi = {
   filaments: () => request<FilamentRow[]>("GET", "/api/filaments"),
   createFilament: (f: FilamentForm) => request<FilamentRow>("POST", "/api/filaments", f),
   updateFilament: (id: number, f: FilamentForm) => request<FilamentRow>("PATCH", `/api/filaments/${id}`, f),
+  setSwatch: (id: number, printed: boolean) =>
+    request<FilamentRow>("PUT", `/api/filaments/${id}/swatch`, { printed } satisfies SwatchMark),
   createSpools: (req: CreateSpools) => request<CreatedSpools>("POST", "/api/spools", req),
   cloneSpool: (id: number, quantity: number) =>
     request<SpoolFacts[]>("POST", `/api/spools/${id}/clone`, { quantity } satisfies CloneSpool),
   locations: () => request<string[]>("GET", "/api/spools/locations"),
 };
+
+// ── Swatches ──────────────────────────────────────────────────────────────
+
+/** The "No swatch yet" filter. */
+export function withoutSwatch(rows: FilamentRow[]): FilamentRow[] {
+  return rows.filter((f) => !f.swatch_printed);
+}
+
+/** "printed ✓ 1 Dec 2026", "printed ✓" (marked by hand) or "no swatch". */
+export function swatchLabel(f: Pick<FilamentRow, "swatch_printed" | "swatch_printed_at">, locale?: string): string {
+  if (!f.swatch_printed) return "no swatch";
+  const at = f.swatch_printed_at ? new Date(f.swatch_printed_at) : null;
+  if (!at || Number.isNaN(at.getTime())) return "printed ✓";
+  return `printed ✓ ${at.toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" })}`;
+}
 
 // ── Colours ───────────────────────────────────────────────────────────────
 
