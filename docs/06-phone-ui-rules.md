@@ -72,10 +72,11 @@ These apply at every width, phone and desktop.
 - Bottom sheets ("⋯" on phone, More) portal to the same root.
 - No container gets `overflow: hidden/auto` just to clip rounded corners. `overflow` is only for real scrollers and for clipping images, progress fills and stripes.
 
-## 9. Content regions fill the remaining height
-- The work area is a flex column, and the page fills it. The page's content region (`.page-fill`: the list, grid, table frame or panel) takes the remaining height, so it reaches the bottom of the viewport whatever the item count: 0, 1 or 500.
-- Empty space belongs inside the container, not to the page background. Empty states go inside the container.
+## 9. Panels size to their content (changed 2026-12-02, plan 09 phase B)
+- The work area is a flex column and the page fills it, but a page's content region (`.page-fill`: the list, grid, table frame or panel) takes only the height its content needs. No container stretches to full height when it has little inside.
+- Lists fill the width, not the height. An empty list or panel is one `EmptyState` line (plus an optional action) inside the container, never a full-height empty box.
 - Pages end on the shell's bottom gutter (32 px desktop). No extra bottom padding goes under the content region.
+- (Replaces the earlier "content regions fill the remaining height" rule from session 34e: the 2026-12-02 audit showed it produced tall empty panels.)
 
 ## 10. Desktop fills the width
 - No page max-widths. Only reading text keeps a measure: paragraphs `max-width: 70ch`.
