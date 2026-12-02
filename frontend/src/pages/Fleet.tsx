@@ -15,59 +15,25 @@ import type { ShellContext } from "../shell/Shell";
 import { SPOOL_TOPICS, spools, type LoadedSlot } from "../api/spools";
 import LoadSpoolPanel from "../filament/LoadSpoolPanel";
 import { useFilament } from "../filament/policy";
-import { StatusChip, ProgressBar, Swatch, Menu, PageHeader, type MenuItem } from "../ui";
-import type { Tone } from "../ui";
+import { StatusChip, ProgressBar, Swatch, Menu, PageHeader } from "../ui";
 import { useSignedUrl } from "../hooks/useSignedUrl";
+import { usePhone } from "../hooks/useMediaQuery";
 import { everyText, maintenanceApi, type TaskTemplate } from "../api/maintenance";
 import FleetGettingStarted from "../setup/FleetGettingStarted";
+import {
+  amsChips,
+  ensureProtocol,
+  fwLabel,
+  printerMenuItems,
+  statusSymbol,
+  statusTone,
+  statusWord,
+  tempsLine,
+} from "../fleet/cardParts";
+import FleetCockpit from "../fleet/FleetCockpit";
 import "./Fleet.css";
 
 // ── helpers ──────────────────────────────────────────────────────────────────
-
-function fwLabel(fw: string): string {
-  return fw.toUpperCase();
-}
-
-/** Ensure a URL has a protocol prefix (bare IPs become http://). */
-function ensureProtocol(url: string): string {
-  return /^https?:\/\//i.test(url) ? url : `http://${url}`;
-}
-
-interface ChipData {
-  hex: string | undefined;
-  label: string;
-  empty: boolean;
-}
-
-function statusTone(state: string): Tone {
-  switch (state) {
-    case "printing": return "info";
-    case "paused":   return "warn";
-    case "error":    return "bad";
-    case "offline":  return "off";
-    default:         return "ok";
-  }
-}
-
-function statusSymbol(state: string): string {
-  switch (state) {
-    case "printing": return "▶";
-    case "paused":   return "‖";
-    case "error":    return "✖";
-    case "offline":  return "○";
-    default:         return "●";
-  }
-}
-
-function statusWord(state: string): string {
-  switch (state) {
-    case "printing": return "Printing";
-    case "paused":   return "Paused";
-    case "error":    return "Error";
-    case "offline":  return "Offline";
-    default:         return "Idle";
-  }
-}
 
 function formatSeconds(secs: number): string {
   const h = Math.floor(secs / 3600);
@@ -90,56 +56,9 @@ function jobSubLine(status: PrinterStatus | null | undefined): string {
   return "";
 }
 
-function tempsLine(status: PrinterStatus | null | undefined): string {
-  if (!status) return "—";
-  const parts: string[] = [];
-  if (status.nozzle) {
-    const t = status.nozzle.target > 0
-      ? ` / ${status.nozzle.target.toFixed(0)}`
-      : "";
-    parts.push(`Nozzle ${status.nozzle.actual.toFixed(0)}${t} °C`);
-  }
-  if (status.bed) {
-    const t = status.bed.target > 0
-      ? ` / ${status.bed.target.toFixed(0)}`
-      : "";
-    parts.push(`Bed ${status.bed.actual.toFixed(0)}${t} °C`);
-  }
-  return parts.length > 0 ? parts.join(" · ") : "—";
-}
-
-function amsChips(
-  status: PrinterStatus | null | undefined,
-  fw: string,
-  slots: LoadedSlot[] = [],
-): ChipData[] {
-  // Klipper: Moonraker's active spool (task 4.1).
-  const klipper = slots.filter((s) => s.spool_id != null || s.writable);
-  if (fw !== "bambu" && klipper.length) {
-    return klipper.map((s) => ({
-      hex: s.spool?.color_hex ? `#${s.spool.color_hex}` : undefined,
-      label: s.spool
-        ? `${s.label} #${s.spool.id} ${s.spool.material ?? ""} ${Math.round(s.spool.remaining_weight ?? 0)} g`.replace(/\s+/g, " ")
-        : s.spool_id != null
-          ? `${s.label} #${s.spool_id}`
-          : `${s.label} no spool`,
-      empty: !s.spool?.color_hex,
-    }));
-  }
-  if (!status) return [];
-  if (fw === "bambu" && status.ams_trays && status.ams_trays.length > 0) {
-    return status.ams_trays
-      .filter((t) => t.slot < 254)
-      .map((t, i) => ({
-        hex: t.color ? `#${t.color}` : undefined,
-        label: `AMS${i + 1} ${t.material ?? "?"}`,
-        empty: !t.color,
-      }));
-  }
-  return [];
-}
-
 // ── Fleet page ───────────────────────────────────────────────────────────────
+
+const CONNECTION_TOPICS = ["printer.connection"];
 
 export default function Fleet() {
   const navigate = useNavigate();
@@ -194,6 +113,11 @@ export default function Fleet() {
 
   const onSpoolEvent = useCallback(() => void loadSlots(), [loadSlots]);
   useEventStream(onSpoolEvent, SPOOL_TOPICS);
+  // A path switch (LAN ↔ Bambu Cloud) changes what a printer allows: refetch
+  // the list so its capabilities follow (websocket, no polling).
+  const onConnectionEvent = useCallback(() => void loadPrinters(), [loadPrinters]);
+  useEventStream(onConnectionEvent, CONNECTION_TOPICS);
+  const phone = usePhone();
 
   // Refresh snapshots every 10 s.
   useEffect(() => {
@@ -301,21 +225,42 @@ export default function Fleet() {
 
   const selectedPrinter = printers.find((p) => p.id === selectedId) ?? null;
 
+  const addAction = {
+    label: showAddPanel ? "Cancel adding a printer" : "Add printer",
+    onClick: () => setShowAddPanel((v) => !v),
+  };
+  const addPanel = showAddPanel && (
+    <div className="fleet__add-panel">
+      <AddPrinterForm onSubmit={handleAdd} />
+    </div>
+  );
+  // Desktop with printers: the cockpit (plan 09 phase C). Phone keeps the grid below.
+  const cockpit = !phone && !loading && printers.length > 0;
+
   return (
     <div className="fleet">
+      {cockpit ? (
+        <FleetCockpit
+          printers={printers}
+          statusOf={liveStatus}
+          slots={slots}
+          snapTs={snapTs}
+          selectedId={selectedId}
+          menuFor={menuFor}
+          addAction={addAction}
+          addPanel={addPanel}
+          onSelect={selectPrinter}
+          onMenuToggle={(id) => setMenuFor((prev) => (prev === id ? null : id))}
+          onOpenPage={(id) => navigate(`/printer/${id}`)}
+          onLoadSpool={startLoad}
+        />
+      ) : (
+        <>
       {/* ── Header ──────────────────────────────────────────────────────── */}
-      <PageHeader
-        title="Fleet"
-        stats={summaryLine()}
-        primary={{ label: showAddPanel ? "Cancel adding a printer" : "Add printer", onClick: () => setShowAddPanel((v) => !v) }}
-      />
+      <PageHeader title="Fleet" stats={summaryLine()} primary={addAction} />
 
       {/* ── Add printer panel ────────────────────────────────────────────── */}
-      {showAddPanel && (
-        <div className="fleet__add-panel">
-          <AddPrinterForm onSubmit={handleAdd} />
-        </div>
-      )}
+      {addPanel}
 
       {/* ── Printer grid ─────────────────────────────────────────────────── */}
       {loading ? (
@@ -351,6 +296,8 @@ export default function Fleet() {
             );
           })}
         </section>
+      )}
+        </>
       )}
 
       {/* ── Inspector portal ─────────────────────────────────────────────── */}
@@ -411,39 +358,7 @@ export function PrinterCard({
     status?.progress != null ? Math.round(status.progress * 100) : 0;
   const hasProgress = pct > 0 && pct < 100;
   const chips = amsChips(status, printer.firmware, slots);
-  const canLoad = slots.some((s) => s.writable);
-  const noControl = printer.control_unsupported ?? null;
-  const paused = state === "paused";
-  const menuItems: MenuItem[] = [
-    { label: "Open printer page", onSelect: onOpenPage },
-    ...(state === "printing" || paused
-      ? [
-          {
-            label: paused ? "Resume" : "Pause",
-            disabled: !!noControl,
-            onSelect: () =>
-              void api.sendCommand(printer.id, paused ? "resume" : "pause").catch((e) => console.error(`${printer.name}:`, e)),
-          },
-        ]
-      : []),
-    ...(noControl ? [{ label: noControl, heading: true }] : []),
-    ...(canLoad ? [{ label: "Load spool…", onSelect: onLoadSpool }] : []),
-    ...(printer.primary_url
-      ? [
-          {
-            label: (
-              <>
-                Open native UI
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="square" aria-hidden="true">
-                  <path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6" />
-                </svg>
-              </>
-            ),
-            onSelect: () => window.open(ensureProtocol(printer.primary_url!), "_blank", "noopener,noreferrer"),
-          },
-        ]
-      : []),
-  ];
+  const menuItems = printerMenuItems(printer, state, slots, onOpenPage, onLoadSpool);
   const jobName = status?.filename ?? (state === "offline" ? "Not reachable" : "Ready for next job");
   const sub = jobSubLine(status);
   const isOffline = state === "offline";
