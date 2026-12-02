@@ -140,6 +140,10 @@ export interface PrinterWithStatus {
   bambu_account_id?: number | null;
   /** What the UI may offer here, from driver + active path (server decides). */
   capabilities: PrinterFeatures;
+  /** The plate gate: false after a print until someone confirms "Plate cleared". */
+  plate_clear?: boolean;
+  /** The scheduler starts queued jobs here by itself. */
+  auto_start_from_queue?: boolean;
 }
 
 /** "via <path>" label: a backup path, or Bambu Cloud even when it is the only path. */
