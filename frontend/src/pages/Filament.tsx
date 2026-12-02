@@ -60,6 +60,16 @@ type Panel =
   | { kind: "filament"; id: number | null; vendor?: string }
   | { kind: "vendor"; id: number | null };
 
+/** The five most common materials, for the filter buttons. */
+function topMaterials(list: (string | null)[]): string[] {
+  const count = new Map<string, number>();
+  for (const raw of list) {
+    const m = (raw ?? "").toUpperCase();
+    if (m) count.set(m, (count.get(m) ?? 0) + 1);
+  }
+  return [...count.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([m]) => m);
+}
+
 export default function Filament() {
   const { openInspector, closeInspector, inspectorOpen, inspectorBodyId } =
     useOutletContext<ShellContext>();
@@ -79,6 +89,8 @@ export default function Filament() {
   const [mat, setMat] = useState("all");
   const [low, setLow] = useState(false);
   const [noSwatch, setNoSwatch] = useState(false);
+  const [fmat, setFmat] = useState("all");
+  const [fvendor, setFvendor] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -122,14 +134,8 @@ export default function Filament() {
 
   const all = rows ?? [];
   const filaments = fils ?? [];
-  const materials = useMemo(() => {
-    const count = new Map<string, number>();
-    for (const r of all) {
-      const m = (r.spool.material ?? "").toUpperCase();
-      if (m) count.set(m, (count.get(m) ?? 0) + 1);
-    }
-    return [...count.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([m]) => m);
-  }, [all]);
+  const materials = useMemo(() => topMaterials(all.map((r) => r.spool.material)), [all]);
+  const filMaterials = useMemo(() => topMaterials(filaments.map((f) => f.material)), [filaments]);
 
   const shown = all.filter((r) => {
     const s = r.spool;
@@ -144,6 +150,8 @@ export default function Filament() {
     return q.toLowerCase().replace(/#(?=[0-9a-f]{6})/g, "").split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
   });
   const filsShown = (noSwatch ? withoutSwatch(filaments) : filaments).filter((f) => {
+    if (fmat !== "all" && (f.material ?? "").toUpperCase() !== fmat) return false;
+    if (fvendor && f.vendor !== fvendor) return false;
     if (!fq.trim()) return true;
     const hay = [f.vendor, f.name, f.material, ...f.modifiers, ...f.colours].filter(Boolean).join(" ").toLowerCase();
     return fq.toLowerCase().replace(/#/g, "").split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
@@ -202,21 +210,9 @@ export default function Filament() {
       <main className="fil-main page-fill">
         {error && <p className="fil-note fil-note--bad" role="alert">{error}</p>}
         {toast && <p className="fil-note fil-note--ok" role="status">{toast}</p>}
-        {phone && (tab === "filaments" || tab === "vendors") && (
+        {phone && tab === "vendors" && (
           <div className="ui-filterbar fil-phonebar">
-            {tab === "filaments" && (
-              <button type="button" className="fil-seg" aria-pressed={noSwatch} onClick={() => setNoSwatch(!noSwatch)}>
-                No swatch yet · {withoutSwatch(filaments).length}
-              </button>
-            )}
-            <OverflowMenu
-              label={tab === "filaments" ? "Filament actions" : "Vendor actions"}
-              items={[
-                tab === "filaments"
-                  ? { label: "Add filament", onSelect: () => show({ kind: "filament", id: null }) }
-                  : { label: "Add vendor", onSelect: () => show({ kind: "vendor", id: null }) },
-              ]}
-            />
+            <OverflowMenu label="Vendor actions" items={[{ label: "Add vendor", onSelect: () => show({ kind: "vendor", id: null }) }]} />
           </div>
         )}
         {tab === "filaments" ? (
@@ -228,6 +224,12 @@ export default function Filament() {
             noSwatch={noSwatch}
             setNoSwatch={setNoSwatch}
             noSwatchCount={withoutSwatch(filaments).length}
+            materials={filMaterials}
+            mat={fmat}
+            setMat={setFmat}
+            vendors={[...new Set(filaments.flatMap((f) => (f.vendor ? [f.vendor] : [])))].sort((a, b) => a.localeCompare(b))}
+            vendor={fvendor}
+            setVendor={setFvendor}
             selected={panel?.kind === "filament" ? panel.id : null}
             onOpen={(f) => show({ kind: "filament", id: f.id })}
             onAdd={() => show({ kind: "filament", id: null })}
@@ -487,6 +489,12 @@ function FilamentsTab({
   noSwatch,
   setNoSwatch,
   noSwatchCount,
+  materials,
+  mat,
+  setMat,
+  vendors,
+  vendor,
+  setVendor,
   selected,
   onOpen,
   onAdd,
@@ -498,6 +506,12 @@ function FilamentsTab({
   noSwatch: boolean;
   setNoSwatch: (v: boolean) => void;
   noSwatchCount: number;
+  materials: string[];
+  mat: string;
+  setMat: (m: string) => void;
+  vendors: string[];
+  vendor: string;
+  setVendor: (v: string) => void;
   selected: number | null;
   onOpen: (f: FilamentRow) => void;
   onAdd: () => void;
@@ -514,13 +528,35 @@ function FilamentsTab({
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
-        <button type="button" className="fil-seg" aria-pressed={noSwatch} onClick={() => setNoSwatch(!noSwatch)}>
-          No swatch yet · {noSwatchCount}
-        </button>
         <button type="button" className="fil-btn fil-btn--primary fil-btn--add" onClick={onAdd}>
           Add filament
         </button>
       </div>
+      <FilterSheet
+        active={(mat !== "all" ? 1 : 0) + (noSwatch ? 1 : 0) + (vendor ? 1 : 0)}
+        extra={<OverflowMenu label="Filament actions" items={[{ label: "Add filament", onSelect: onAdd }]} />}
+      >
+        <div className="fil-filters">
+          <div role="group" aria-label="Material" className="fil-segs">
+            {["all", ...materials].map((m) => (
+              <button key={m} type="button" className="fil-seg" aria-pressed={mat === m} onClick={() => setMat(m)}>
+                {m === "all" ? "All" : m}
+              </button>
+            ))}
+          </div>
+          <button type="button" className="fil-seg" aria-pressed={noSwatch} onClick={() => setNoSwatch(!noSwatch)}>
+            No swatch yet · {noSwatchCount}
+          </button>
+          <select className="fil-input fil-select" aria-label="Vendor" value={vendor} onChange={(e) => setVendor(e.target.value)}>
+            <option value="">All vendors</option>
+            {vendors.map((v) => (
+              <option key={v} value={v}>
+                {v}
+              </option>
+            ))}
+          </select>
+        </div>
+      </FilterSheet>
       <div className="fil-count">
         {rows.length === total ? `${total} filaments` : `${rows.length} of ${total} filaments`}
       </div>
