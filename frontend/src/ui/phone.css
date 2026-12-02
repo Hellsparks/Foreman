@@ -655,18 +655,6 @@
   .ui-filter-body .svc-soon input { min-height: var(--fw-control-h); }
 }
 @media (max-width: 759px) {
-  /* Settings groups (phone-only left panel). */
-  .set-groups { display: flex; flex-direction: column; }
-  .set-groups__link {
-    display: flex;
-    align-items: center;
-    min-height: 48px;
-    padding: 0 var(--fw-space-4);
-    border-bottom: var(--fw-border-width) solid var(--fw-border);
-    color: var(--fw-text);
-    text-decoration: none;
-  }
-  .set-groups__link:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: -2px; }
   /* Pages whose only header is the screen-reader title take no space. */
   .shell .page-header { margin-bottom: 0; }
   .shell .tl-head { border: 0; margin: 0; padding: 0; }
@@ -798,9 +786,5 @@
   .shell .printer-live { padding-top: 0; }
   .edge-panel .fb-button.fb-small { min-height: var(--fw-control-h); }
   /* Service: an empty "Due work" box is not worth a screen of chrome on phone. */
-  .shell .svc-sec[aria-label="Due work"]:has(.svc-empty) { display: none; }
-}
-@media (max-width: 759px) {
-  /* Settings is a grid (doc 06 §10): its screen-reader-only header takes no row. */
-  .shell .set-page > .page-header { display: contents; }
+  .shell .svc-sec[aria-label="Due work"]:has(.ui-empty) { display: none; }
 }
