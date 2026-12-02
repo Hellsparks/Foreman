@@ -47,6 +47,36 @@ pub enum Verdict {
     CloudOnly,
 }
 
+/// What Send may offer for one printer, decided from its verdict alone
+/// ([`Verdict::actions`]). Send, the queue and the UI all read this.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SendActions {
+    /// "Print now" can start it on this printer.
+    pub print_now: bool,
+    /// "Print now" only after the user confirms the plate is clear.
+    pub needs_plate_confirm: bool,
+    /// The file can wait in this printer's queue.
+    pub queue: bool,
+}
+
+impl Verdict {
+    /// The one place that maps a verdict to the actions Send offers.
+    pub fn actions(&self) -> SendActions {
+        let print_now = matches!(self, Verdict::Ready | Verdict::Plate);
+        SendActions {
+            print_now,
+            needs_plate_confirm: *self == Verdict::Plate,
+            // A file that can never print here (too big, wrong nozzle, the
+            // printer refuses control) doesn't wait in its queue either.
+            queue: !matches!(
+                self,
+                Verdict::TooBig | Verdict::Nozzle | Verdict::Unsupported
+            ),
+        }
+    }
+}
+
 /// Reason shown wherever a cloud-mode printer's print controls are refused.
 pub const CLOUD_MODE: &str = "Not supported (cloud mode)";
 
@@ -81,6 +111,68 @@ pub fn control_refusal(p: &Printer, reach: Reach) -> Option<(Verdict, &'static s
     }
     // Bambu over LAN stays read-only until signed / Developer-Mode dispatch exists.
     (p.firmware == FirmwareKind::Bambu).then_some((Verdict::Unsupported, CLOUD_MODE))
+}
+
+/// What the UI may offer on one printer, from its driver and active connection
+/// path ([`printer_features`]). The printer page renders from this, never from
+/// the driver name.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PrinterFeatures {
+    /// Only status can be shown: temps, state, progress, AMS. No controls.
+    pub watch_only: bool,
+    /// G-code console.
+    pub console: bool,
+    /// Named macros.
+    pub macros: bool,
+    /// XY/Z jog and homing.
+    pub jog: bool,
+    /// Z babystep (ΔZ).
+    pub z_babystep: bool,
+    /// Motors off.
+    pub motors_off: bool,
+    /// Extrude / retract.
+    pub extruder: bool,
+    /// Set nozzle / bed targets.
+    pub set_temps: bool,
+    /// Pause / resume / cancel the running print.
+    pub print_control: bool,
+    /// A camera Foreman can show (`/api/printers/{id}/snapshot` answers).
+    pub webcam: bool,
+    /// Printer files over SFTP (Files tab).
+    pub files: bool,
+    /// SSH terminal (Terminal tab).
+    pub terminal: bool,
+    /// Files can be sent and started here.
+    pub send: bool,
+}
+
+/// The one place that decides [`PrinterFeatures`]. `has_webcam`: the driver
+/// reported a camera with a snapshot URL.
+pub fn printer_features(p: &Printer, reach: Reach, has_webcam: bool) -> PrinterFeatures {
+    let refused = control_refusal(p, reach).is_some();
+    let lan = reach.can_send();
+    // Commands go through the driver; the server refuses them all while
+    // `control_refusal` says so (Bambu over LAN, anything over cloud).
+    let cmds = !refused;
+    let klipper = p.firmware == FirmwareKind::Moonraker;
+    let ssh = lan && p.firmware != FirmwareKind::Bambu;
+    PrinterFeatures {
+        watch_only: refused,
+        console: cmds,
+        macros: cmds && klipper,
+        jog: cmds,
+        z_babystep: cmds && klipper,
+        motors_off: cmds,
+        extruder: cmds,
+        set_temps: cmds,
+        print_control: cmds,
+        // Bambu Cloud carries no camera; on LAN only a camera with a snapshot URL counts.
+        webcam: lan && has_webcam,
+        files: ssh,
+        terminal: ssh,
+        send: !refused,
+    }
 }
 
 /// The reason alone (see [`control_refusal`]).
@@ -122,6 +214,9 @@ pub struct CompatResult {
     pub quick_fix: Option<String>,
     /// Filament match level (independent of the verdict's other checks).
     pub filament: FilamentMatch,
+    /// What Send may offer here: always `verdict.actions()`.
+    #[serde(default)]
+    pub actions: SendActions,
 }
 
 // ---------------------------------------------------------------------------
@@ -289,7 +384,8 @@ fn filament_check(file: &FileMeta, snap: &PrinterSnapshot) -> (FilamentMatch, Op
 /// snapshot's mode allows ([`FilamentMode::allows`]).
 pub fn check(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
     let view = snap.for_mode();
-    let r = check_view(file, &view);
+    let mut r = check_view(file, &view);
+    r.actions = r.verdict.actions();
     debug_assert!(
         snap.mode.allows(&r.verdict),
         "{:?} in {:?}",
@@ -319,6 +415,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
             reason: reason.into(),
             quick_fix: None,
             filament: fil,
+            actions: SendActions::default(),
         };
     }
     if *state == PrinterState::Offline {
@@ -329,6 +426,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
             reason: "offline".into(),
             quick_fix: None,
             filament: fil,
+            actions: SendActions::default(),
         };
     }
 
@@ -344,6 +442,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
                         reason: format!("file needs {fw:.0}×{fd:.0} mm, bed is {bw:.0}×{bd:.0} mm"),
                         quick_fix: None,
                         filament: fil,
+                        actions: SendActions::default(),
                     };
                 }
             }
@@ -365,6 +464,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
             reason: "file uses abrasive filament; printer has no hardened nozzle".into(),
             quick_fix: None,
             filament: fil,
+            actions: SendActions::default(),
         };
     }
 
@@ -382,6 +482,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
                         ),
                         quick_fix: None,
                         filament: fil,
+                        actions: SendActions::default(),
                     };
                 }
             }
@@ -397,6 +498,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
             reason: "clear plate first".into(),
             quick_fix: Some("Plate cleared".into()),
             filament: fil,
+            actions: SendActions::default(),
         };
     }
 
@@ -422,6 +524,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
             reason: eta,
             quick_fix: None,
             filament: fil,
+            actions: SendActions::default(),
         };
     }
 
@@ -447,6 +550,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
                 reason,
                 quick_fix: Some("Load matching spool".into()),
                 filament: fil,
+                actions: SendActions::default(),
             };
         }
         FilamentMatch::Empty if snap.mode.allows(&Verdict::NoSpool) => {
@@ -457,6 +561,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
                 reason: format!("no spool loaded · file wants {}", wanted()),
                 quick_fix: Some("Load spool".into()),
                 filament: fil,
+                actions: SendActions::default(),
             };
         }
         _ => {}
@@ -509,6 +614,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
         reason,
         quick_fix,
         filament: fil,
+        actions: SendActions::default(),
     }
 }
 
@@ -887,6 +993,99 @@ mod tests {
             remaining_weight: Some(grams),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn printer_features_per_driver_and_path() {
+        let mut p = idle_klipper(vec![]).printer;
+        // Klipper over LAN: everything (camera only when it reports one).
+        let k = printer_features(&p, Reach::Lan, true);
+        assert_eq!(
+            k,
+            PrinterFeatures {
+                watch_only: false,
+                console: true,
+                macros: true,
+                jog: true,
+                z_babystep: true,
+                motors_off: true,
+                extruder: true,
+                set_temps: true,
+                print_control: true,
+                webcam: true,
+                files: true,
+                terminal: true,
+                send: true,
+            }
+        );
+        assert!(!printer_features(&p, Reach::Lan, false).webcam);
+
+        // Bambu over LAN: the server refuses every command (control_refusal) and the
+        // driver implements none, so only what is watched; no SSH; camera if reported.
+        p.firmware = FirmwareKind::Bambu;
+        let b = printer_features(&p, Reach::Lan, false);
+        assert_eq!(
+            b,
+            PrinterFeatures {
+                watch_only: true,
+                ..PrinterFeatures::default()
+            }
+        );
+        assert!(printer_features(&p, Reach::Lan, true).webcam);
+
+        // Cloud only: watch-only, and no camera even if one is known.
+        let c = printer_features(&p, Reach::Cloud, true);
+        assert_eq!(
+            c,
+            PrinterFeatures {
+                watch_only: true,
+                ..PrinterFeatures::default()
+            }
+        );
+        // The features agree with the one control rule.
+        for (fw, reach) in [
+            (FirmwareKind::Moonraker, Reach::Lan),
+            (FirmwareKind::Bambu, Reach::Lan),
+            (FirmwareKind::Bambu, Reach::Cloud),
+        ] {
+            p.firmware = fw;
+            let f = printer_features(&p, reach, true);
+            assert_eq!(f.watch_only, control_refusal(&p, reach).is_some());
+            assert_eq!(f.send, !f.watch_only);
+        }
+    }
+
+    #[test]
+    fn verdict_decides_send_actions() {
+        let a = |v: Verdict| {
+            let s = v.actions();
+            (s.print_now, s.needs_plate_confirm, s.queue)
+        };
+        assert_eq!(a(Verdict::Ready), (true, false, true));
+        assert_eq!(a(Verdict::Plate), (true, true, true));
+        for v in [
+            Verdict::Busy,
+            Verdict::Material,
+            Verdict::NoSpool,
+            Verdict::Offline,
+            Verdict::CloudOnly,
+        ] {
+            assert_eq!(a(v.clone()), (false, false, true), "{v:?}");
+        }
+        for v in [Verdict::TooBig, Verdict::Nozzle, Verdict::Unsupported] {
+            assert_eq!(a(v.clone()), (false, false, false), "{v:?}");
+        }
+        // check() always fills the result's actions from its verdict.
+        let meta = make_meta();
+        let mut bambu = idle_klipper(vec![]);
+        bambu.printer.firmware = FirmwareKind::Bambu;
+        let r = check(&meta, &bambu);
+        assert_eq!(r.actions, Verdict::Unsupported.actions());
+        bambu.reach = Reach::Cloud;
+        let r = check(&meta, &bambu);
+        assert!(!r.actions.print_now && r.actions.queue);
+        let r = check(&meta, &idle_klipper(vec![]));
+        assert!(r.actions.print_now);
     }
 
     #[test]

@@ -16,7 +16,7 @@ use axum::{
     Json,
 };
 use foreman_core::{
-    compat::{self, CompatResult, PrinterSnapshot, Verdict},
+    compat::{self, CompatResult, PrinterSnapshot},
     domain::{FileMeta, QueueSource},
     error::AppError,
     repo,
@@ -209,10 +209,11 @@ async fn print_now(
     let compat_result = compat::check(&meta, &snap);
 
     // Allow Ready, or Plate if the user confirmed.
+    let actions = compat_result.verdict.actions();
     match &compat_result.verdict {
-        Verdict::Ready => {}
-        Verdict::Plate if req.plate_confirm && req.dry_run => {}
-        Verdict::Plate if req.plate_confirm => {
+        _ if actions.print_now && !actions.needs_plate_confirm => {}
+        _ if actions.print_now && req.plate_confirm && req.dry_run => {}
+        _ if actions.print_now && req.plate_confirm => {
             // User says plate is clear — mark it and close the "clear the plate" item.
             let _ = repo::printer::set_plate_clear(&state.foreman_db.pool, printer_id, true).await;
             let _ = state.scheduler.clear_plate_attention(printer_id).await;

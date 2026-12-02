@@ -465,15 +465,17 @@ function StarPrint({ model, printer, toast, onError }: { model: CalModel; printe
             <p className="tl-small">
               <span className="tl-mono">{file.path}</span> · <span className="tl-muted">{check.reason}</span>
             </p>
-            {check.verdict === "plate" && (
+            {check.actions.needs_plate_confirm && (
               <label className="tl-check">
                 <input type="checkbox" checked={plateOk} onChange={() => setPlateOk(!plateOk)} /> Plate is clear — I removed the last print
               </label>
             )}
             <div className="tl-row">
-              <button type="button" className="tl-btn tl-btn--primary" disabled={busy || (check.verdict === "plate" && !plateOk)} onClick={() => void print()}>
-                Print this star on {printer.name}
-              </button>
+              {check.actions.print_now && (
+                <button type="button" className="tl-btn tl-btn--primary" disabled={busy || (check.actions.needs_plate_confirm && !plateOk)} onClick={() => void print()}>
+                  Print this star on {printer.name}
+                </button>
+              )}
               {swapAsk && (
                 <button type="button" className="tl-btn" disabled={busy} onClick={() => void print(true)}>
                   Swap filament by hand · print anyway

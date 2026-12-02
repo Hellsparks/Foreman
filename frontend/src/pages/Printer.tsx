@@ -20,6 +20,8 @@ import type { Tone } from "../ui/StatusChip";
 import { useSignedUrl } from "../hooks/useSignedUrl";
 import { usePhone } from "../hooks/useMediaQuery";
 import "./Printer.css";
+import { liveSections, noCameraText } from "./liveSections";
+import LiveWatch from "./LiveWatch";
 
 // ---------------------------------------------------------------------------
 // Status helpers (shared with Fleet)
@@ -161,6 +163,8 @@ export default function Printer() {
   const state = liveStatus?.state ?? "offline";
   const isPrinting = state === "printing" || state === "paused";
   const noControl = printer?.control_unsupported ?? null;
+  // What this printer offers (driver + active path, decided by the server). The Live tab renders from this only.
+  const can = printer ? liveSections(printer.capabilities) : null;
 
   // Temp input draft state (avoids WS overwriting while typing)
   const [nozzleDraft, setNozzleDraft] = useState("");
@@ -183,7 +187,7 @@ export default function Printer() {
   // Webcam
   const [activeCam, setActiveCam] = useState(0);
   const [camTs, setCamTs] = useState(Date.now());
-  const camSrc = useSignedUrl(printerId ? api.snapshotPath(printerId, camTs) : null);
+  const camSrc = useSignedUrl(printerId && printer?.capabilities.webcam ? api.snapshotPath(printerId, camTs) : null);
 
   // Cancel dialog
   const [cancelOpen, setCancelOpen] = useState(false);
@@ -338,7 +342,7 @@ export default function Printer() {
       <header className="printer-header">
         <EdgePanel side="left" label="Printer sections" storageKey="printer.sections">
         <div className="printer-tabs" role="tablist" aria-label="Printer sections" ref={tabsRef}>
-          {TABS.filter((t) => t !== "Terminal" || printer.firmware !== "bambu")
+          {TABS.filter((t) => (t !== "Terminal" || printer.capabilities.terminal) && (t !== "Files" || printer.capabilities.files))
             .filter((t) => filament.spools || !SPOOL_TABS.includes(t))
             .map((t) => (
             <button
@@ -355,16 +359,15 @@ export default function Printer() {
         </EdgePanel>
         <div className="printer-header__spacer" />
         {phone ? (
-          (isPrinting || printer.primary_url) && (
+          ((isPrinting && can?.printControl) || printer.primary_url) && (
             <HeaderActions>
             <Menu
               label="Printer actions"
               items={[
-                ...(isPrinting
+                ...(isPrinting && can?.printControl
                   ? [
-                      { label: state === "paused" ? "Resume" : "Pause", disabled: !!noControl, onSelect: () => cmd(state === "paused" ? "resume" : "pause") },
-                      { label: "Cancel print…", danger: true, disabled: !!noControl, onSelect: () => setCancelOpen(true) },
-                      ...(noControl ? [{ label: noControl, heading: true }] : []),
+                      { label: state === "paused" ? "Resume" : "Pause", onSelect: () => cmd(state === "paused" ? "resume" : "pause") },
+                      { label: "Cancel print…", danger: true, onSelect: () => setCancelOpen(true) },
                     ]
                   : []),
                 ...(printer.primary_url
@@ -395,13 +398,10 @@ export default function Printer() {
           )
         ) : (
         <div className="printer-header__actions">
-            {isPrinting && (
+            {isPrinting && can?.printControl && (
               <>
-                {noControl && <span className="printer-header__nocontrol">{noControl}</span>}
                 <Button
                   variant="secondary"
-                  disabled={!!noControl}
-                  title={noControl ?? undefined}
                   onClick={() =>
                     cmd(state === "paused" ? "resume" : "pause")
                   }
@@ -410,8 +410,6 @@ export default function Printer() {
                 </Button>
                 <Button
                   variant="secondary"
-                  disabled={!!noControl}
-                  title={noControl ?? undefined}
                   onClick={() => setCancelOpen(true)}
                   style={{ borderColor: "var(--fw-danger)", color: "var(--fw-danger)" }}
                 >
@@ -446,7 +444,7 @@ export default function Printer() {
             <section aria-label="Webcams" style={{ border: "var(--fw-border-width) solid var(--fw-border)", background: "var(--fw-raised)" }}>
               <div className="webcam-bar">
                 <div role="tablist" aria-label="Choose webcam" style={{ display: "flex", flexWrap: "wrap" }}>
-                  {webcams.map((wc, i) => (
+                  {can?.webcam && webcams.map((wc, i) => (
                     <button
                       key={wc.name}
                       role="tab"
@@ -457,14 +455,14 @@ export default function Printer() {
                       {wc.name}
                     </button>
                   ))}
-                  {webcams.length === 0 && (
-                    <span style={{ padding: "0 14px", lineHeight: "40px", color: "var(--fw-muted)", fontSize: 13 }}>
-                      No webcams
-                    </span>
+                  {!can?.webcam && (
+                    <span className="webcam-bar__none">Camera</span>
                   )}
                 </div>
                 <div className="webcam-bar__spacer" />
+                {(can?.console || can?.macros) && (
                 <div className="webcam-bar__tools">
+                  {can.console && (
                   <button
                     type="button"
                     className="webcam-bar__toggle"
@@ -473,6 +471,8 @@ export default function Printer() {
                   >
                     Console
                   </button>
+                  )}
+                  {can.macros && (
                   <button
                     type="button"
                     className="webcam-bar__toggle"
@@ -481,20 +481,22 @@ export default function Printer() {
                   >
                     Macros
                   </button>
+                  )}
                 </div>
+                )}
               </div>
               <div className="webcam-view">
-                {webcams.length > 0 ? (
+                {can?.webcam && webcams.length > 0 ? (
                   <img
                     src={camSrc ?? undefined}
                     alt={`${webcams[activeCam]?.name ?? "Webcam"} live view`}
                   />
                 ) : (
-                  <span style={{ color: "var(--fw-muted)" }}>No camera configured</span>
+                  <span className="webcam-view__none">{noCameraText(printer)}</span>
                 )}
 
                 <div className="cam-ov-stack" style={{ "--cam-ov-alpha": `${Math.round(overlayAlpha * 100)}%` } as CSSProperties}>
-          {consoleOpen && (
+          {consoleOpen && can?.console && (
           <CamOverlay label="Console" onClose={() => setConsoleOpen(() => false)} width={340}>
               <div className="console-output" ref={consoleRef}>
                 {consoleLines.length === 0
@@ -538,7 +540,7 @@ export default function Printer() {
           </CamOverlay>
           )}
 
-          {macrosOpen && (
+          {macrosOpen && can?.macros && (
           <CamOverlay
             label={`Macros${showAllMacros ? "" : " · favourites"}`}
             onClose={() => setMacrosOpen(() => false)}
@@ -580,17 +582,38 @@ export default function Printer() {
                 {nozzleTarget > 0 ? ` → ${nozzleTarget.toFixed(0)}°` : ""} · Bed <b>{bedActual.toFixed(0)}°</b>
                 {bedTarget > 0 ? ` → ${bedTarget.toFixed(0)}°` : ""}
               </span>
+              {can?.controlsSheet && (
               <button type="button" className="live-compact__btn" aria-haspopup="dialog" aria-expanded={controlsOpen} onClick={() => setControlsOpen(true)}>
                 Controls
               </button>
+              )}
             </div>
           )}
+          {/* Watch-only printers: on phone the status panel sits in the page, not in a sheet. */}
+          {phone && can?.watch && <LiveWatch status={liveStatus} reason={noControl} />}
 
-          {/* RIGHT COLUMN: temps, toolhead, extruder */}
+          {/* RIGHT COLUMN: temps, toolhead, extruder — each only if the printer offers it */}
+          {(!phone || can?.controlsSheet) && (
           <PhoneSheet open={controlsOpen} onClose={() => setControlsOpen(false)} label="Controls">
           <div className="printer-live__right">
+            {!phone && can?.watch && <LiveWatch status={liveStatus} reason={noControl} />}
 
-            {/* Temperatures */}
+            {/* Temperatures: read-outs only when targets can't be set */}
+            {!can?.setTemps ? (
+              <section className="live-panel" aria-label="Temperatures">
+                <SectionLabel as="h2">Temps</SectionLabel>
+                <div className="heater-row">
+                  <span className="heater-row__name">Nozzle</span>
+                  <span className="heater-row__now">{nozzleActual.toFixed(0)}°</span>
+                  {nozzleTarget > 0 && <span className="heater-row__target">→ {nozzleTarget.toFixed(0)}°</span>}
+                </div>
+                <div className="heater-row">
+                  <span className="heater-row__name">Bed</span>
+                  <span className="heater-row__now">{bedActual.toFixed(0)}°</span>
+                  {bedTarget > 0 && <span className="heater-row__target">→ {bedTarget.toFixed(0)}°</span>}
+                </div>
+              </section>
+            ) : (
             <section className="live-panel" aria-label="Temperatures">
               <div className="preset-bar">
                 <SectionLabel as="h2" style={{ flex: 1 }}>Temps</SectionLabel>
@@ -693,8 +716,10 @@ export default function Printer() {
                 </button>
               </div>
             </section>
+            )}
 
             {/* Toolhead */}
+            {can?.toolhead && (
             <section className="live-panel live-panel--gap" aria-label="Toolhead">
               <SectionLabel as="h2">Toolhead</SectionLabel>
               {isPrinting && (
@@ -704,6 +729,7 @@ export default function Printer() {
               )}
 
               {/* Jog pad + Z column + Home column */}
+              {can.jog && (
               <div className="jog-layout">
                 {/* XY pad */}
                 <div className="jog-pad" role="group" aria-label="Move X and Y">
@@ -737,13 +763,17 @@ export default function Printer() {
                     <button className="jog-btn" disabled={isPrinting} onClick={() => cmd("home", { axes: ["X"] })} style={{ width: "100%", height: "var(--fw-control-h)" }}>⌂ X</button>
                     <button className="jog-btn" disabled={isPrinting} onClick={() => cmd("home", { axes: ["Y"] })} style={{ width: "100%", height: "var(--fw-control-h)" }}>⌂ Y</button>
                   </div>
+                  {can.motorsOff && (
                   <button className="jog-btn" disabled={isPrinting} onClick={() => cmd("motors_off")} style={{ width: "100%", height: "var(--fw-control-h)", fontSize: 11 }}>
                     Motors off
                   </button>
+                  )}
                 </div>
               </div>
+              )}
 
               {/* Step selector */}
+              {can.jog && (
               <div className="step-bar" role="group" aria-label="Move distance in millimetres">
                 {STEPS.map((s) => (
                   <button
@@ -756,8 +786,10 @@ export default function Printer() {
                   </button>
                 ))}
               </div>
+              )}
 
               {/* Babystep row */}
+              {can.babystep && (
               <div className="babystep-row" role="group" aria-label="Z offset">
                 <span className="babystep-row__label">ΔZ</span>
                 {BABY_STEPS.map((b) => (
@@ -770,9 +802,12 @@ export default function Printer() {
                   </button>
                 ))}
               </div>
+              )}
             </section>
+            )}
 
             {/* Extruder */}
+            {can?.extruder && (
             <section className="live-panel live-panel--gap-sm" aria-label="Extruder">
               <SectionLabel as="h2">Extruder</SectionLabel>
 
@@ -832,8 +867,10 @@ export default function Printer() {
                 </button>
               </div>
             </section>
+            )}
           </div>
           </PhoneSheet>
+          )}
         </div>
       ) : activeTab === "Files" || activeTab === "Terminal" ? null : activeTab === "Spools" ? (
         <PrinterSpoolsTab printerId={printerId} />

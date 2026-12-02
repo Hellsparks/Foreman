@@ -33,6 +33,8 @@ pub struct PrinterWithStatus {
     pub control_unsupported: Option<&'static str>,
     /// Kind of the active connection path ("lan" | "cloud").
     pub reach: foreman_core::compat::Reach,
+    /// What the UI may offer here (driver + active path).
+    pub capabilities: foreman_core::compat::PrinterFeatures,
 }
 
 /// `GET /api/printers`
@@ -49,6 +51,8 @@ pub async fn list_printers(State(state): State<AppState>) -> impl IntoResponse {
                 let active_path_name = active.map(|(_, path)| path.name);
                 let reach = state.driver_manager.reach(p.id).await;
                 let control_unsupported = foreman_core::compat::control_unsupported(&p, reach);
+                let has_webcam = state.driver_manager.get_snapshot_url(p.id).await.is_some();
+                let capabilities = foreman_core::compat::printer_features(&p, reach, has_webcam);
                 result.push(PrinterWithStatus {
                     printer: p,
                     status,
@@ -56,6 +60,7 @@ pub async fn list_printers(State(state): State<AppState>) -> impl IntoResponse {
                     active_path_name,
                     control_unsupported,
                     reach,
+                    capabilities,
                 });
             }
             (
