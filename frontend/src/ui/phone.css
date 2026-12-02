@@ -308,6 +308,13 @@
   .edge-panel,
   .edge-tab { transition: none; }
 }
+/* Keep the closed tab off the content: a page that shows an edge tab gives up a
+   narrow gutter on that side, and the closed tab (grip + tap area) fits in it.
+   Margin on the work area itself, so pages that bleed edge to edge with negative
+   margins stay inside the gutter too. The open tab rides on the panel as before. */
+.shell__work:has(.edge-tab--left) { margin-left: var(--edge-gutter, 24px); }
+.shell__work:has(.edge-tab--right) { margin-right: var(--edge-gutter, 24px); }
+.edge-tab[data-open="false"] { width: var(--edge-gutter, 24px); }
 
 /* ── Phone header pieces + filter chip (doc 06 §1, §4) ─────────────────── */
 @media (max-width: 759px) {
