@@ -76,6 +76,7 @@ These apply at every width, phone and desktop.
 - The work area is a flex column and the page fills it, but a page's content region (`.page-fill`: the list, grid, table frame or panel) takes only the height its content needs. No container stretches to full height when it has little inside.
 - Lists fill the width, not the height. An empty list or panel is one `EmptyState` line (plus an optional action) inside the container, never a full-height empty box.
 - Pages end on the shell's bottom gutter (32 px desktop). No extra bottom padding goes under the content region.
+- **Exception (2026-12-03): viewport-filling panels** — the terminal, the webcam and the calibration diagram — take the remaining height under the page header/tabs, with a sensible minimum. Their height comes from the layout (`flex: 1; min-height: 0` in a height-constrained parent), never from their content; anything that measures its own box to size itself (xterm's fit addon) must sit in such a panel, or it grows without end. Everything else sizes to content. `scripts/terminal-growth.cjs` guards the terminal.
 - (Replaces the earlier "content regions fill the remaining height" rule from session 34e: the 2026-12-02 audit showed it produced tall empty panels.)
 
 ## 10. Desktop fills the width
