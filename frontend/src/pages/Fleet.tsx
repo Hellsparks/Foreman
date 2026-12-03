@@ -31,6 +31,7 @@ import {
   tempsLine,
 } from "../fleet/cardParts";
 import FleetCockpit from "../fleet/FleetCockpit";
+import FleetCockpitPhone from "../fleet/FleetCockpitPhone";
 import "./Fleet.css";
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -234,12 +235,30 @@ export default function Fleet() {
       <AddPrinterForm onSubmit={handleAdd} />
     </div>
   );
-  // Desktop with printers: the cockpit (plan 09 phase C). Phone keeps the grid below.
+  // Desktop with printers: the cockpit (plan 09 phase C). Phone: the phone
+  // cockpit, also with no printers (its empty state carries Add printer).
   const cockpit = !phone && !loading && printers.length > 0;
+  const phoneCockpit = phone && !loading;
 
   return (
     <div className="fleet">
-      {cockpit ? (
+      {phoneCockpit ? (
+        <FleetCockpitPhone
+          printers={printers}
+          statusOf={liveStatus}
+          slots={slots}
+          snapTs={snapTs}
+          selectedId={selectedId}
+          menuFor={menuFor}
+          addAction={addAction}
+          addPanel={addPanel}
+          gettingStarted={<FleetGettingStarted onAdded={() => void loadPrinters()} />}
+          onSelect={selectPrinter}
+          onMenuToggle={(id) => setMenuFor((prev) => (prev === id ? null : id))}
+          onOpenPage={(id) => navigate(`/printer/${id}`)}
+          onLoadSpool={startLoad}
+        />
+      ) : cockpit ? (
         <FleetCockpit
           printers={printers}
           statusOf={liveStatus}

@@ -1,0 +1,187 @@
+/* Fleet cockpit, phone (< 760 px; plan 09 phase C part 2, doc 06).
+   Builds on FleetCockpit.css; only the phone differences live here. */
+
+.cockpit--phone {
+  gap: var(--fw-space-3);
+  /* No container query on phone: one column always. */
+  container-type: normal;
+}
+
+/* ── Filter chips: one horizontally scrolling row ───────────────────────── */
+
+.cockpit-pchips {
+  display: flex;
+  gap: var(--fw-space-2);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  /* Room for the focus outline inside the scroller. */
+  padding: 2px;
+  margin: -2px;
+}
+.cockpit-pchips::-webkit-scrollbar { display: none; }
+
+.cockpit-pchips__chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--fw-control-h);
+  padding: 0 14px;
+  border: var(--fw-border-width) solid var(--fw-muted);
+  border-radius: var(--fw-radius-control);
+  background: var(--fw-raised);
+  color: var(--fw-text);
+  font: 14px var(--fw-sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.cockpit-pchips__chip[aria-pressed="true"] {
+  border-color: var(--fw-accent-hover);
+  background: var(--fw-accent-hover);
+  color: var(--fw-on-accent);
+}
+.cockpit-pchips__chip:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: 1px; }
+
+/* ── Needs you: stacked rows, full-width action ─────────────────────────── */
+
+.cockpit-pneeds { padding: var(--fw-space-3); }
+
+.cockpit-pneeds__list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cockpit-pneeds__row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fw-space-2);
+  padding: var(--fw-space-2) 0;
+}
+.cockpit-pneeds__row + .cockpit-pneeds__row { border-top: var(--fw-border-width) solid var(--fw-border); }
+
+.cockpit-pneeds__head {
+  display: flex;
+  align-items: center;
+  gap: var(--fw-space-2);
+  min-width: 0;
+}
+
+.cockpit-pneeds__meta {
+  min-width: 0;
+  font-size: 12px;
+  color: var(--fw-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cockpit-pneeds__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Full-width 48 px action buttons (needs rows and cards). */
+.cockpit-pbtn {
+  width: 100%;
+  min-height: 48px;
+}
+
+/* ── Cards: one per row ─────────────────────────────────────────────────── */
+
+.cockpit-plist {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fw-space-3);
+}
+
+.cockpit-pcard { max-width: none; }
+
+/* 16:9, but never taller than 160 px. */
+.cockpit-pcard__cam { max-height: 160px; }
+
+.cockpit-pcard__body {
+  gap: var(--fw-space-1);
+  padding: var(--fw-space-2) var(--fw-space-3) var(--fw-space-3);
+}
+
+/* The name opens the printer panel: a full 44 px tap target. */
+.cockpit-pcard__name {
+  min-height: var(--fw-control-h);
+  margin: calc(-1 * var(--fw-space-2)) 0;
+  font-size: 16px;
+}
+
+.cockpit-pcard__menu {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: var(--fw-control-h);
+  min-height: var(--fw-control-h);
+  margin: calc(-1 * var(--fw-space-2)) calc(-1 * var(--fw-space-2)) calc(-1 * var(--fw-space-2)) 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fw-muted);
+  cursor: pointer;
+}
+.cockpit-pcard__menu:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: -2px; }
+
+.cockpit-pcard__note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cockpit-pcard__foot { padding: 0 var(--fw-space-3) var(--fw-space-3); }
+
+/* ── Up next / Just finished: collapsed sections ────────────────────────── */
+
+.cockpit-pfold { padding: 0 var(--fw-space-3); gap: 0; }
+.cockpit-pfold[aria-label] > :last-child:not(.cockpit-pfold__head) { padding-bottom: var(--fw-space-2); }
+
+.cockpit-pfold__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--fw-space-2);
+}
+
+.cockpit-pfold__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--fw-space-2);
+  flex: 1;
+  min-height: var(--fw-control-h);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fw-text);
+  text-align: left;
+  cursor: pointer;
+}
+.cockpit-pfold__toggle:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: 2px; }
+
+.cockpit-pfold__chev { flex: none; color: var(--fw-muted); transition: transform var(--fw-duration-fast); }
+.cockpit-pfold__toggle[aria-expanded="true"] .cockpit-pfold__chev { transform: rotate(90deg); }
+
+.cockpit-pfold__link a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--fw-control-h);
+  color: var(--fw-info);
+}
+
+/* Rating buttons keep a 44 px tap target on phone. */
+.cockpit--phone .cockpit-rate__btn { min-height: var(--fw-control-h); padding: 0 var(--fw-space-3); }
+
+.cockpit-pempty { padding-left: 0; padding-right: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  .cockpit-pfold__chev { transition: none; }
+}

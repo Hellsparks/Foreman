@@ -86,7 +86,12 @@ with the next action as a big button.
   `maintenance:*` → Mark done. The brief's "Add to shopping list" example has no
   Attention item behind it (out-of-stock lives only in Inventory), so it is not shown;
   adding it means a new Attention kind, not a second source.
-- [ ] C2 phone.
+- [x] **C2 phone** (`ui-phase-c2`): `FleetCockpitPhone` below 760 px, same `useCockpit`
+  hook as desktop (data + actions; cockpitLogic decides). Header "Fleet" + stats line
+  (`PageHeader phoneStats`), Add printer in "⋯" and in the empty state; scrolling filter
+  chips; stacked Needs-you rows; one card per row (camera max 160 px, 48 px action);
+  Up next / Just finished collapsed with counts. The old phone grid now only shows
+  while loading.
 
 ### D. One Send flow — mock first, then 1–2 sessions
 One flow from every door (top-bar Send, phone Start print, Library file, Projects): pick
