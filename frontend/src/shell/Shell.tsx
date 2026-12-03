@@ -8,6 +8,7 @@ import { IS_TAURI } from "./window";
 import DesktopNotices from "../desktop/DesktopNotices";
 import Inspector from "./Inspector";
 import PhoneNav from "./PhoneNav";
+import SendProvider from "../send/SendProvider";
 import { useEventStream } from "../hooks/useEventStream";
 import type { PrinterStatus } from "../api/types/PrinterStatus";
 import "./Shell.css";
@@ -92,8 +93,11 @@ export default function Shell() {
     inspectorBodyId: INSPECTOR_BODY_ID,
   };
 
+  const stateOf = useCallback((id: number) => statuses[id]?.state ?? null, [statuses]);
+
   return (
     <FilamentProvider>
+    <SendProvider stateOf={stateOf}>
     <div className="shell">
       <Rail
         collapsed={railCollapsed}
@@ -121,6 +125,7 @@ export default function Shell() {
         <PhoneNav />
       </div>
     </div>
+    </SendProvider>
     </FilamentProvider>
   );
 }

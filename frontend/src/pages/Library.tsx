@@ -8,10 +8,8 @@ import { signedUrl } from "../api/conn";
 import { api } from "../api/client";
 import {
   lib,
-  send,
   storage,
   transfers,
-  type CompatResult,
   type ConflictInfo,
   type LibraryEntry,
   type LibraryFileDetails,
@@ -21,10 +19,10 @@ import {
   type StorageEntry,
   type TransferInfo,
 } from "../api/library";
-import { isManualSwaps, kindLabel } from "../api/projects";
+import { kindLabel } from "../api/projects";
 import { EdgePanel, HeaderActions, HeaderSearch, OverflowMenu } from "../ui";
 import { OVERLAY_INSPECTOR_QUERY, usePhone } from "../hooks/useMediaQuery";
-import SendRow from "./SendRow";
+import { useSend } from "../send/SendProvider";
 import "./Library.css";
 
 /** Library page — one browser for the Library and each Klipper printer's G-code storage. */
@@ -242,8 +240,7 @@ export default function Library() {
   const [rname, setRname] = useState("");
   const [xfers, setXfers] = useState<TransferInfo[]>([]);
   const [notice, setNotice] = useState("");
-  /** Send / queue refused because the file swaps filament by hand: message + retry. */
-  const [swapAsk, setSwapAsk] = useState<{ msg: string; retry: () => void } | null>(null);
+  const { openSend } = useSend();
   const [undoIds, setUndoIds] = useState<number[]>([]);
   const [bulkArm, setBulkArm] = useState(false);
   const [delArm, setDelArm] = useState(false);
@@ -363,19 +360,9 @@ export default function Library() {
   const isTrash = where.kind === "trash";
   const selLibId = sel && !sel.isDir && !isTrash ? sel.libId : undefined;
 
-  const [compat, setCompat] = useState<CompatResult[]>([]);
-  const [compatErr, setCompatErr] = useState<string | null>(null);
-  const [compatLoading, setCompatLoading] = useState(false);
-  const [sendBusy, setSendBusy] = useState(false);
-  const [plateConfirm, setPlateConfirm] = useState(false);
-
   useEffect(() => {
     setDetails(null);
-    setCompat([]);
-    setCompatErr(null);
-    setCompatLoading(false);
     setDelArm(false);
-    setPlateConfirm(false);
     if (sel) setRname(sel.name);
   }, [sel?.key]);
 
@@ -383,70 +370,13 @@ export default function Library() {
     if (selLibId == null) return;
     let live = true;
     lib.details(selLibId).then((d) => live && setDetails(d)).catch(() => {});
-    setCompatLoading(true);
-    setCompatErr(null);
-    send
-      .check(selLibId)
-      .then((r) => {
-        if (live) {
-          setCompat(r);
-          setCompatLoading(false);
-        }
-      })
-      .catch((e) => {
-        if (live) {
-          setCompat([]);
-          setCompatErr(errText(e));
-          setCompatLoading(false);
-        }
-      });
     return () => {
       live = false;
     };
   }, [selLibId]);
 
-  const selIsPrintable = sel && !sel.isDir && sel.kind !== "STL" && sel.kind !== "folder";
-
-  const doPrintNow = async (printerId: number, acceptSwaps = false) => {
-    if (!sel?.libId || sendBusy) return;
-    setSwapAsk(null);
-    setSendBusy(true);
-    try {
-      const r = await send.send({
-        file_id: sel.libId,
-        printer_id: printerId,
-        mode: "print_now",
-        plate_confirm: plateConfirm,
-        accept_manual_swaps: acceptSwaps,
-      });
-      setNotice(r.message);
-    } catch (e) {
-      if (isManualSwaps(e)) setSwapAsk({ msg: e.message, retry: () => void doPrintNow(printerId, true) });
-      setNotice(errText(e));
-    } finally {
-      setSendBusy(false);
-    }
-  };
-
-  const doQueue = async (printerId: number | null, acceptSwaps = false) => {
-    setSwapAsk(null);
-    if (!sel?.libId || sendBusy) return;
-    setSendBusy(true);
-    try {
-      const r = await send.send({
-        file_id: sel.libId,
-        mode: printerId == null ? "fleet_queue" : "queue",
-        ...(printerId == null ? {} : { printer_id: printerId }),
-        accept_manual_swaps: acceptSwaps,
-      });
-      setNotice(r.message);
-    } catch (e) {
-      if (isManualSwaps(e)) setSwapAsk({ msg: e.message, retry: () => void doQueue(printerId, true) });
-      setNotice(errText(e));
-    } finally {
-      setSendBusy(false);
-    }
-  };
+  /** A sliced Library file (not a folder, not an STL, not on a printer): Send… opens the dialog. */
+  const selSendable = sel && !sel.isDir && sel.libId != null && !isTrash && sel.kind !== "STL" && sel.kind !== "folder";
 
   // ── navigation ───────────────────────────────────────────────────────────
 
@@ -1329,6 +1259,16 @@ export default function Library() {
                   </button>
                 ) : (
                   <>
+                    {selSendable && (
+                      <button
+                        type="button"
+                        className="fb-button fb-primary"
+                        aria-haspopup="dialog"
+                        onClick={() => openSend(sel.libId as number)}
+                      >
+                        Send…
+                      </button>
+                    )}
                     {!sel.isDir && sel.kind === "STL" && (
                       <button type="button" className="fb-button" disabled title="STL files must be sliced first">
                         Slice first to print
@@ -1369,49 +1309,6 @@ export default function Library() {
                   </>
                 )}
               </div>
-              {selIsPrintable && (
-                <div className="fw-send-panel">
-                  <span className="fw-inspector-eyebrow">SEND TO PRINTER</span>
-                  {compatLoading && <span className="fw-send-loading">Checking printers…</span>}
-                  {compatErr && <span className="fw-send-err">{compatErr}</span>}
-                  {!compatLoading && !compatErr && compat.length === 0 && (
-                    <span className="fw-send-empty">No printers configured</span>
-                  )}
-                  <div className="fw-send-list">
-                    {compat.map((c) => (
-                      <SendRow
-                        key={Number(c.printer_id)}
-                        result={c}
-                        busy={sendBusy}
-                        plateConfirmed={plateConfirm}
-                        onPrintNow={() => void doPrintNow(Number(c.printer_id))}
-                        onQueue={() => void doQueue(Number(c.printer_id))}
-                      />
-                    ))}
-                  </div>
-                  {compat.some((c) => c.actions.needs_plate_confirm) && (
-                    <label className="fw-send-plate">
-                      <input
-                        type="checkbox"
-                        checked={plateConfirm}
-                        onChange={(e) => setPlateConfirm(e.target.checked)}
-                      />
-                      Plate is clear — I removed the last print
-                    </label>
-                  )}
-                  <div className="fw-browser-actions">
-                    <button
-                      type="button"
-                      className="fb-button"
-                      disabled={sendBusy}
-                      title="Add to the fleet queue: the next compatible free printer takes it"
-                      onClick={() => void doQueue(null)}
-                    >
-                      Fleet queue
-                    </button>
-                  </div>
-                </div>
-              )}
               {!isTrash && (
                 <div className="fw-browser-form" style={{ padding: 0, border: 0 }}>
                   <label>
@@ -1487,17 +1384,6 @@ export default function Library() {
           <span>{footCount}</span>
           <span role="status">
             {notice}
-            {swapAsk && (
-              <>
-                {" "}
-                <button type="button" className="fb-button fb-tiny" onClick={swapAsk.retry}>
-                  Send anyway
-                </button>
-                <button type="button" className="fb-button fb-tiny" onClick={() => setSwapAsk(null)}>
-                  Cancel
-                </button>
-              </>
-            )}
             {undoIds.length > 0 && (
               <button type="button" className="fb-button fb-tiny" onClick={() => void restore(undoIds, "Restored.")}>
                 Undo

@@ -368,6 +368,52 @@ async fn unlinked_printers_keep_their_paths_unchanged() {
 }
 
 #[tokio::test]
+async fn send_files_lists_print_files_with_a_compat_summary() {
+    let r = rig(PrinterState::Idle).await;
+    // A second print file and an STL (a model, never listed).
+    for name in ["bracket_left.gcode", "model.stl"] {
+        let tmp = r.state.library.tmp_dir().join(name);
+        std::fs::write(&tmp, "; filament_type = PLA\nG1 X1 E1\n").expect("seed");
+        r.state.library.add_file("", name, &tmp).await.expect("add");
+    }
+    let names = |v: &Value| -> Vec<String> {
+        v.as_array()
+            .map(|a| {
+                a.iter()
+                    .map(|f| f["entry"]["name"].as_str().unwrap_or("").to_owned())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+
+    // Only the Bambu (watch-only) printer: nobody can take it.
+    let (s, v) = call(&r.app, "GET", "/api/send/files", &r.auth, None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(names(&v), ["bracket_left.gcode", "cube.gcode"], "{v}");
+    assert_eq!(v[1]["now"], 0, "{v}");
+    assert_eq!(v[1]["fix"], 0, "{v}");
+
+    // An idle Klipper printer can.
+    let klipper = add_printer(&r.state, "HellV0", FirmwareKind::Moonraker).await;
+    r.state
+        .driver_manager
+        .insert_test_driver(
+            klipper,
+            MockKlipper::new(None),
+            PrinterCapabilities::default(),
+            Some(idle()),
+        )
+        .await;
+    let (_, v) = call(&r.app, "GET", "/api/send/files?q=CUBE", &r.auth, None).await;
+    assert_eq!(names(&v), ["cube.gcode"], "{v}");
+    assert_eq!(v[0]["now"], 1, "{v}");
+
+    // The limit caps the rows (and the compat work).
+    let (_, v) = call(&r.app, "GET", "/api/send/files?limit=1", &r.auth, None).await;
+    assert_eq!(names(&v), ["bracket_left.gcode"], "{v}");
+}
+
+#[tokio::test]
 async fn cloud_only_printer_gets_the_cloud_only_verdict_from_compat() {
     let r = rig(PrinterState::Idle).await;
     link_cloud(&r, false).await;

@@ -99,6 +99,20 @@ file → printer list with verdicts and full reasons → Print now / Queue / Fle
 with actions only where the verdict allows. Retire the `/start` page. Library inspector
 keeps a "Send…" button that opens the same flow.
 
+- [x] **D** (`ui-phase-d`): `frontend/src/send/`. One `SendDialog`, held by `SendProvider`
+  in the Shell. All doors call `useSend().openSend(fileId?)`: top-bar Send, phone Start print,
+  Library "Send…" (replaces the inspector's send section), and a project plate's "Send…".
+  `/start` redirects to Fleet and opens the dialog. The groups come from the server:
+  `Verdict::group()` in `compat.rs` (Ready/Plate/Busy → now, Material/NoSpool → fix,
+  the rest → cannot), returned as `CompatResult.group`. Buttons come from `result.actions`
+  (`Verdict::actions()`). The cannot group shows its reason only, so Offline and cloud-only
+  printers get no Queue button there even though their actions allow a queue; the Jobs board
+  still takes them. The file step uses `GET /api/send/files?q=&limit=` (≤ 20 rows, newest
+  first), which runs compat only on the rows it returns. Inline spool fix: the
+  FilamentPicker lists spools of the file's material (blocked ones left out), loads through
+  `POST /api/printers/{id}/spools/load`, then runs the check again. N copies = N `/api/send`
+  calls: Print now starts the first and queues the rest on the same printer.
+
 ### E. Printer page — 1–2 sessions
 Live tab laid out per capability (Klipper full controls; Bambu LAN reduced; cloud-only
 watch-only with a clear "watch-only" state). Queue/Files/Spools tabs use the shared

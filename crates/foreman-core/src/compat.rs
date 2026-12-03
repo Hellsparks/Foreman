@@ -75,6 +75,35 @@ impl Verdict {
             ),
         }
     }
+
+    /// The one place that maps a verdict to where Send lists the printer.
+    pub fn group(&self) -> SendGroup {
+        match self {
+            Verdict::Ready | Verdict::Plate | Verdict::Busy => SendGroup::Now,
+            Verdict::Material | Verdict::NoSpool => SendGroup::Fix,
+            Verdict::TooBig
+            | Verdict::Nozzle
+            | Verdict::Offline
+            | Verdict::Unsupported
+            | Verdict::CloudOnly => SendGroup::Cannot,
+        }
+    }
+}
+
+/// Where Send lists a printer for one file, decided from its verdict alone
+/// ([`Verdict::group`]). Buttons still come from [`Verdict::actions`]; the
+/// `cannot` group shows its reason only.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum SendGroup {
+    /// Can print now, or wait in this printer's queue while it is busy.
+    Now,
+    /// Needs a spool loaded or swapped first.
+    Fix,
+    /// Can't print this file from here: too big, wrong nozzle, watch-only, offline.
+    #[default]
+    Cannot,
 }
 
 /// Reason shown wherever a cloud-mode printer's print controls are refused.
@@ -217,6 +246,9 @@ pub struct CompatResult {
     /// What Send may offer here: always `verdict.actions()`.
     #[serde(default)]
     pub actions: SendActions,
+    /// Where Send lists this printer: always `verdict.group()`.
+    #[serde(default)]
+    pub group: SendGroup,
 }
 
 // ---------------------------------------------------------------------------
@@ -386,6 +418,7 @@ pub fn check(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
     let view = snap.for_mode();
     let mut r = check_view(file, &view);
     r.actions = r.verdict.actions();
+    r.group = r.verdict.group();
     debug_assert!(
         snap.mode.allows(&r.verdict),
         "{:?} in {:?}",
@@ -416,6 +449,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
             quick_fix: None,
             filament: fil,
             actions: SendActions::default(),
+            group: SendGroup::Cannot,
         };
     }
     if *state == PrinterState::Offline {
@@ -427,6 +461,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
             quick_fix: None,
             filament: fil,
             actions: SendActions::default(),
+            group: SendGroup::Cannot,
         };
     }
 
@@ -443,6 +478,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
                         quick_fix: None,
                         filament: fil,
                         actions: SendActions::default(),
+                        group: SendGroup::Cannot,
                     };
                 }
             }
@@ -465,6 +501,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
             quick_fix: None,
             filament: fil,
             actions: SendActions::default(),
+            group: SendGroup::Cannot,
         };
     }
 
@@ -483,6 +520,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
                         quick_fix: None,
                         filament: fil,
                         actions: SendActions::default(),
+            group: SendGroup::Cannot,
                     };
                 }
             }
@@ -499,6 +537,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
             quick_fix: Some("Plate cleared".into()),
             filament: fil,
             actions: SendActions::default(),
+            group: SendGroup::Cannot,
         };
     }
 
@@ -525,6 +564,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
             quick_fix: None,
             filament: fil,
             actions: SendActions::default(),
+            group: SendGroup::Cannot,
         };
     }
 
@@ -551,6 +591,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
                 quick_fix: Some("Load matching spool".into()),
                 filament: fil,
                 actions: SendActions::default(),
+                group: SendGroup::Cannot,
             };
         }
         FilamentMatch::Empty if snap.mode.allows(&Verdict::NoSpool) => {
@@ -562,6 +603,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
                 quick_fix: Some("Load spool".into()),
                 filament: fil,
                 actions: SendActions::default(),
+                group: SendGroup::Cannot,
             };
         }
         _ => {}
@@ -615,6 +657,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
         quick_fix,
         filament: fil,
         actions: SendActions::default(),
+        group: SendGroup::Cannot,
     }
 }
 
@@ -1086,6 +1129,35 @@ mod tests {
         assert!(!r.actions.print_now && r.actions.queue);
         let r = check(&meta, &idle_klipper(vec![]));
         assert!(r.actions.print_now);
+    }
+
+    #[test]
+    fn verdict_decides_send_group() {
+        for v in [Verdict::Ready, Verdict::Plate, Verdict::Busy] {
+            assert_eq!(v.group(), SendGroup::Now, "{v:?}");
+        }
+        for v in [Verdict::Material, Verdict::NoSpool] {
+            assert_eq!(v.group(), SendGroup::Fix, "{v:?}");
+            // A spool fix never offers Print now; the file can still wait in the queue.
+            assert!(!v.actions().print_now && v.actions().queue, "{v:?}");
+        }
+        for v in [
+            Verdict::TooBig,
+            Verdict::Nozzle,
+            Verdict::Offline,
+            Verdict::Unsupported,
+            Verdict::CloudOnly,
+        ] {
+            assert_eq!(v.group(), SendGroup::Cannot, "{v:?}");
+            assert!(!v.actions().print_now, "{v:?}");
+        }
+        // check() always fills the group from its verdict.
+        let meta = make_meta();
+        let r = check(&meta, &idle_klipper(vec![]));
+        assert_eq!(r.group, r.verdict.group());
+        let mut bambu = idle_klipper(vec![]);
+        bambu.printer.firmware = FirmwareKind::Bambu;
+        assert_eq!(check(&meta, &bambu).group, SendGroup::Cannot);
     }
 
     #[test]

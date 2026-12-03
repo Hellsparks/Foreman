@@ -11,13 +11,13 @@
 
 use axum::Extension;
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     Json,
 };
 use foreman_core::{
-    compat::{self, CompatResult, PrinterSnapshot},
-    domain::{FileMeta, QueueSource},
+    compat::{self, CompatResult, PrinterSnapshot, SendGroup},
+    domain::{FileMeta, LibraryEntry, QueueSource},
     error::AppError,
     repo,
 };
@@ -74,9 +74,72 @@ pub struct SendResult {
     pub queue: Option<QueuePositions>,
 }
 
+/// One row of Send's file step: a print file and how many printers could take it.
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct SendFile {
+    pub entry: LibraryEntry,
+    /// Printers in the `now` group (print now, or queue while busy).
+    pub now: u32,
+    /// Printers in the `fix` group (a spool load or swap first).
+    pub fix: u32,
+    /// Slicer printer profile the file was sliced for, else the printer model.
+    pub sliced_for: Option<String>,
+}
+
+/// `GET /api/send/files` query.
+#[derive(Debug, Deserialize)]
+pub struct FilesQuery {
+    /// Words that must all appear in the file name; empty = most recent files.
+    #[serde(default)]
+    pub q: String,
+    /// Rows to return (default 12, at most 20).
+    pub limit: Option<usize>,
+}
+
+/// Most rows the file step asks compat about in one call.
+const FILES_MAX: usize = 20;
+
 // ---------------------------------------------------------------------------
 // Handlers
 // ---------------------------------------------------------------------------
+
+/// `GET /api/send/files?q=&limit=` — recent / matching print files, each with a
+/// compat summary. Only the rows returned are checked, never the whole Library.
+pub async fn files(
+    State(state): State<AppState>,
+    Query(q): Query<FilesQuery>,
+) -> Result<Json<Vec<SendFile>>, (StatusCode, Json<serde_json::Value>)> {
+    let limit = q.limit.unwrap_or(12).clamp(1, FILES_MAX);
+    let entries = state
+        .library
+        .printable(&q.q, limit)
+        .await
+        .map_err(api_err)?;
+    let snapshots = build_snapshots(&state).await;
+    let mut out = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let meta = state.library.meta(entry.id).await.map_err(api_err)?;
+        let (mut now, mut fix) = (0, 0);
+        if let Some(m) = &meta {
+            for r in compat::check_all(m, &snapshots) {
+                match r.group {
+                    SendGroup::Now => now += 1,
+                    SendGroup::Fix => fix += 1,
+                    SendGroup::Cannot => {}
+                }
+            }
+        }
+        let sliced_for = meta.and_then(|m| m.printer_settings_id.or(m.printer_model));
+        out.push(SendFile {
+            entry,
+            now,
+            fix,
+            sliced_for,
+        });
+    }
+    Ok(Json(out))
+}
 
 /// `GET /api/send/check/{file_id}` — compatibility check for every printer.
 pub async fn check_file(

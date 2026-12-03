@@ -443,59 +443,9 @@
 
 .fw-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 
-/* ── Send panel ─────────────────────────────────────────────────────────── */
-
-.fw-send-panel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--fw-space-2);
-  border-top: var(--fw-border-width) solid var(--fw-border);
-  padding-top: var(--fw-space-3);
-}
-.fw-send-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--fw-space-1);
-}
-.fw-send-row {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  grid-template-areas:
-    "dot name"
-    ".   reason"
-    ".   actions";
-  column-gap: var(--fw-space-2);
-  row-gap: var(--fw-space-1);
-  align-items: baseline;
-  padding: var(--fw-space-2) 0;
-  font: var(--fw-type-label) var(--fw-mono);
-}
-.fw-send-row + .fw-send-row { border-top: var(--fw-border-width) solid var(--fw-border); }
-.fw-send-dot { grid-area: dot; }
-/* Names and reasons are never cut: they wrap. */
-.fw-send-name { grid-area: name; font-weight: 600; overflow-wrap: anywhere; }
-.fw-send-reason { grid-area: reason; color: var(--fw-muted); overflow-wrap: anywhere; }
-.fw-send-fix { font-style: italic; }
-.fw-send-actions { grid-area: actions; display: flex; flex-wrap: wrap; gap: var(--fw-space-2); }
-.fw-send-loading,
-.fw-send-err,
-.fw-send-empty {
-  font: var(--fw-type-label) var(--fw-mono);
-  color: var(--fw-muted);
-}
-.fw-send-err { color: var(--fw-danger); }
-.fw-send-plate {
-  display: flex;
-  align-items: center;
-  gap: var(--fw-space-2);
-  font: var(--fw-type-label) var(--fw-mono);
-  color: var(--fw-warning);
-  padding: var(--fw-space-1) 0;
-}
-
 /* Phone (below 760 px, doc 06 §2, §4): the header holds search + "⋯"
    (Upload / New folder / Paste); locations are the left edge panel, the file
-   inspector (with Send) the right one; breadcrumbs collapse to back + current
+   inspector (with Send…) the right one; breadcrumbs collapse to back + current
    folder; the grid starts under the header; selection actions are a bar at
    the bottom, only while something is picked. */
 @media (max-width: 759px) {

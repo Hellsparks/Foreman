@@ -41,7 +41,7 @@ Secondary surfaces become edge panels with a visible grab tab:
 ## 5. Bottom bar
 **Fleet · Jobs · Start print · Filament · More**
 
-The middle slot was Scan; it becomes Start print (pick file → pick printer → confirm plate clear → go), the most common phone action. Scan returns under Filament when the devices exist.
+The middle slot was Scan; it becomes Start print (pick file → pick printer → confirm plate clear → go), the most common phone action. Since UI phase D it opens the shared Send dialog as a full-screen sheet (doc 09 §D); there is no `/start` page any more. Scan returns under Filament when the devices exist.
 
 ## 6. Text
 - Names truncate to one line with an ellipsis; two lines only for the primary item on a detail page.

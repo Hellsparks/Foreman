@@ -1,9 +1,12 @@
 import { useState, useCallback } from "react";
+import { Link } from "react-router-dom";
 
 export interface ToastItem {
   id: number;
   text: string;
   onUndo?: () => void;
+  /** In-app link after the text (e.g. "Open HellV0"); needs a router above the stack. */
+  link?: { to: string; label: string };
 }
 
 interface ToastStackProps {
@@ -19,6 +22,11 @@ export function ToastStack({ toasts, onDismiss }: ToastStackProps) {
       {toasts.map((t) => (
         <div key={t.id} className="ui-toast">
           <span className="ui-toast__text">{t.text}</span>
+          {t.link && (
+            <Link className="ui-toast__link" to={t.link.to} onClick={() => onDismiss(t.id)}>
+              {t.link.label}
+            </Link>
+          )}
           {t.onUndo && (
             <button
               type="button"
@@ -51,9 +59,9 @@ let _nextId = 0;
 export function useToasts() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
-  const addToast = useCallback((text: string, onUndo?: () => void) => {
+  const addToast = useCallback((text: string, onUndo?: () => void, link?: ToastItem["link"]) => {
     const id = ++_nextId;
-    setToasts((prev) => [...prev, { id, text, onUndo }].slice(-3));
+    setToasts((prev) => [...prev, { id, text, onUndo, link }].slice(-3));
   }, []);
 
   const removeToast = useCallback((id: number) => {

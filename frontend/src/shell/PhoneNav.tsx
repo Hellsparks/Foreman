@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { OverlayPortal } from "../ui/Popover";
 import { useFilament } from "../filament/policy";
+import { useSend } from "../send/SendProvider";
 
 // Icons from PhoneFleet.dc.html (viewBox 24, stroke 1.8).
 const ICONS: Record<string, string> = {
@@ -34,13 +35,14 @@ const MORE_ITEMS = [
 
 /**
  * Bottom tab bar for phone (below 760 px), after PhoneFleet.dc.html and doc 06 §5:
- * Fleet · Jobs · Start print (accent, centre) · Filament · More.
+ * Fleet · Jobs · Start print (accent, centre: opens the Send dialog) · Filament · More.
  * Start print was Scan; Scan comes back under Filament when the devices exist.
  * "More" opens a sheet with the remaining sections. Hidden on desktop by CSS.
  */
 export default function PhoneNav() {
   const [moreOpen, setMoreOpen] = useState(false);
   const { pathname } = useLocation();
+  const { openSend } = useSend();
   const sheetId = useId();
   const moreRef = useRef<HTMLButtonElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -76,9 +78,9 @@ export default function PhoneNav() {
         <NavLink to="/jobs" className="phone-nav__btn">
           <Icon name="Jobs" />Jobs
         </NavLink>
-        <NavLink to="/start" className="phone-nav__btn phone-nav__btn--start">
+        <button type="button" className="phone-nav__btn phone-nav__btn--start" aria-haspopup="dialog" onClick={() => openSend()}>
           <Icon name="Start" size={24} sw={2} />Start print
-        </NavLink>
+        </button>
         <NavLink to={fourth.to} className="phone-nav__btn">
           <Icon name={fourth.label} />{fourth.label}
         </NavLink>

@@ -107,6 +107,7 @@ textarea.prj-input { min-height: 72px; padding: var(--fw-space-2) var(--fw-space
 .pd-plate { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: var(--fw-space-2) 0; border-top: var(--fw-border-width) solid var(--fw-border); }
 .pd-plate:first-of-type { border-top: 0; }
 .pd-plate__slots { display: flex; flex-wrap: wrap; gap: var(--fw-space-1); }
+.pd-plate__acts { display: flex; flex-wrap: wrap; gap: var(--fw-space-1); justify-content: flex-end; }
 .pd-plate__status { grid-column: 3 / -1; font-size: 12px; }
 .pd-slotchip { display: inline-flex; align-items: center; gap: var(--fw-space-1); font: 11px var(--fw-mono); padding: 2px 6px; border: var(--fw-border-width) solid var(--fw-border); }
 .pd-mat { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: var(--fw-border-width) solid var(--fw-border); }
