@@ -636,7 +636,11 @@ impl PrinterDriver for PrusaLinkDriver {
     }
 
     async fn send_command(&self, cmd: PrinterCommand) -> Result<(), AppError> {
-        let job_id = self.shared.state.read().await.job_id;
+        // Only the running print: an ended job's id is kept for display only.
+        let job_id = {
+            let s = self.shared.state.read().await;
+            s.job_id.filter(|_| s.running)
+        };
         let Some(req) = command_request(&cmd, job_id) else {
             return Err(AppError::NotImplemented(
                 "PrusaLink's API only pauses, resumes and cancels prints".into(),
