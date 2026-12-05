@@ -213,18 +213,18 @@ foreman-server restore ~/foreman-backups/foreman-backup-20261112-002400Z.zip
 
 ## Linux + NVIDIA notes
 
-WebKitGTK's DMA-BUF renderer can deadlock or freeze on NVIDIA drivers under
-Wayland.  The desktop binary sets `WEBKIT_DISABLE_DMABUF_RENDERER=1`
-automatically at startup when the variable is not already set.
-
-If you still see a black window or the app hangs after setting that variable,
-try these additional environment variables before launching:
+The desktop app draws with WebKitGTK's GPU (DMA-BUF) renderer; with it off,
+busy pages such as Mainsail in the native-UI window stutter. Older NVIDIA
+driver stacks could deadlock or show a black window with it under Wayland. If
+yours does, turn it off for Foreman, and if that is not enough add the other two:
 
 ```fish
+set -x WEBKIT_DISABLE_DMABUF_RENDERER 1
 set -x WEBKIT_DISABLE_COMPOSITING_MODE 1
 set -x __NV_DISABLE_EXPLICIT_SYNC 1
-cargo tauri-dev
 ```
+
+Then start Foreman from that shell (Windows is not affected).
 
 ## Credits
 

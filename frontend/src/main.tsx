@@ -7,6 +7,7 @@ import "./ui/phone.css";
 import "./ui/layout.css";
 import "./ui/page.css";
 import App from "./App";
+import NativeUiWindow, { nativeUiParams } from "./nativeUi/NativeUiWindow";
 import { initUserTheme } from "./theme/userTheme";
 
 // Apply appearance from localStorage synchronously before React renders to
@@ -28,8 +29,11 @@ initUserTheme();
 const container = document.getElementById("root");
 if (!container) throw new Error("Root element #root not found");
 
+// A desktop native-UI popup window loads this same page with ?window=native-ui.
+const nativeUi = nativeUiParams(window.location.search);
+
 createRoot(container).render(
   <StrictMode>
-    <App />
+    {nativeUi ? <NativeUiWindow params={nativeUi} /> : <App />}
   </StrictMode>
 );

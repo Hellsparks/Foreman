@@ -145,11 +145,83 @@ pub struct PrinterFeatures {
     pub terminal: bool,
     /// Files can be sent and started here.
     pub send: bool,
+    /// The printer's own web UI (Mainsail / Fluidd) can be opened in a Foreman
+    /// window; `PrinterWithStatus.native_ui` says which and where.
+    pub native_ui: bool,
+}
+
+/// A Klipper printer's own web UI, for "Open Mainsail" / "Open Fluidd".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct NativeUi {
+    /// "Mainsail" or "Fluidd" (from the page title).
+    pub kind: String,
+    /// Where the web UI answers, e.g. `http://10.0.0.11/`.
+    pub url: String,
+}
+
+/// Moonraker's own port: it serves the API only, never the web UI.
+const MOONRAKER_PORT: u16 = 7125;
+
+/// Where a printer's web UI should be, from the URL Foreman connects to it with:
+/// same scheme and host, root path; Moonraker's own port (7125) maps to the web
+/// port (80), any other port is kept (nginx serving both on 80, or a custom port).
+/// None for anything but Klipper over LAN (Bambu has no web UI).
+pub fn native_ui_candidate(
+    firmware: &FirmwareKind,
+    conn_url: &str,
+    reach: Reach,
+) -> Option<String> {
+    if *firmware != FirmwareKind::Moonraker || !reach.can_send() {
+        return None;
+    }
+    let raw = conn_url.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let with_scheme = if raw.contains("://") {
+        raw.to_owned()
+    } else {
+        format!("http://{raw}")
+    };
+    let mut u = url::Url::parse(&with_scheme).ok()?;
+    if !matches!(u.scheme(), "http" | "https") || u.host_str().is_none() {
+        return None;
+    }
+    if u.port() == Some(MOONRAKER_PORT) {
+        u.set_port(None).ok()?;
+    }
+    u.set_path("/");
+    u.set_query(None);
+    u.set_fragment(None);
+    Some(u.to_string())
+}
+
+/// "Mainsail" / "Fluidd" when `html` is that web UI's index page (by its title).
+pub fn web_ui_kind(html: &str) -> Option<&'static str> {
+    let lower = html.to_ascii_lowercase();
+    let start = lower.find("<title")?;
+    let open_end = lower[start..].find('>')? + start + 1;
+    let close = lower[open_end..].find("</title>")? + open_end;
+    let title = &lower[open_end..close];
+    if title.contains("mainsail") {
+        Some("Mainsail")
+    } else if title.contains("fluidd") {
+        Some("Fluidd")
+    } else {
+        None
+    }
 }
 
 /// The one place that decides [`PrinterFeatures`]. `has_webcam`: the driver
-/// reported a camera with a snapshot URL.
-pub fn printer_features(p: &Printer, reach: Reach, has_webcam: bool) -> PrinterFeatures {
+/// reported a camera with a snapshot URL. `has_native_ui`: a Mainsail/Fluidd page
+/// answered at [`native_ui_candidate`].
+pub fn printer_features(
+    p: &Printer,
+    reach: Reach,
+    has_webcam: bool,
+    has_native_ui: bool,
+) -> PrinterFeatures {
     let refused = control_refusal(p, reach).is_some();
     let lan = reach.can_send();
     // Commands go through the driver; the server refuses them all while
@@ -172,6 +244,8 @@ pub fn printer_features(p: &Printer, reach: Reach, has_webcam: bool) -> PrinterF
         files: ssh,
         terminal: ssh,
         send: !refused,
+        // Klipper's web UI over LAN only, and only where one answered.
+        native_ui: klipper && lan && has_native_ui,
     }
 }
 
@@ -999,7 +1073,7 @@ mod tests {
     fn printer_features_per_driver_and_path() {
         let mut p = idle_klipper(vec![]).printer;
         // Klipper over LAN: everything (camera only when it reports one).
-        let k = printer_features(&p, Reach::Lan, true);
+        let k = printer_features(&p, Reach::Lan, true, true);
         assert_eq!(
             k,
             PrinterFeatures {
@@ -1016,14 +1090,18 @@ mod tests {
                 files: true,
                 terminal: true,
                 send: true,
+                native_ui: true,
             }
         );
-        assert!(!printer_features(&p, Reach::Lan, false).webcam);
+        assert!(!printer_features(&p, Reach::Lan, false, true).webcam);
+        // No web UI answered: no button.
+        assert!(!printer_features(&p, Reach::Lan, true, false).native_ui);
 
         // Bambu over LAN: the server refuses every command (control_refusal) and the
-        // driver implements none, so only what is watched; no SSH; camera if reported.
+        // driver implements none, so only what is watched; no SSH; camera if reported;
+        // never a native web UI, whatever the probe said.
         p.firmware = FirmwareKind::Bambu;
-        let b = printer_features(&p, Reach::Lan, false);
+        let b = printer_features(&p, Reach::Lan, false, true);
         assert_eq!(
             b,
             PrinterFeatures {
@@ -1031,10 +1109,10 @@ mod tests {
                 ..PrinterFeatures::default()
             }
         );
-        assert!(printer_features(&p, Reach::Lan, true).webcam);
+        assert!(printer_features(&p, Reach::Lan, true, true).webcam);
 
         // Cloud only: watch-only, and no camera even if one is known.
-        let c = printer_features(&p, Reach::Cloud, true);
+        let c = printer_features(&p, Reach::Cloud, true, true);
         assert_eq!(
             c,
             PrinterFeatures {
@@ -1049,10 +1127,61 @@ mod tests {
             (FirmwareKind::Bambu, Reach::Cloud),
         ] {
             p.firmware = fw;
-            let f = printer_features(&p, reach, true);
+            let f = printer_features(&p, reach, true, true);
             assert_eq!(f.watch_only, control_refusal(&p, reach).is_some());
             assert_eq!(f.send, !f.watch_only);
         }
+    }
+
+    #[test]
+    fn native_ui_only_for_klipper_over_lan() {
+        let m = FirmwareKind::Moonraker;
+        // Moonraker's own port maps to the web port; path and query are dropped.
+        assert_eq!(
+            native_ui_candidate(&m, "http://10.0.0.11:7125", Reach::Lan).as_deref(),
+            Some("http://10.0.0.11/")
+        );
+        assert_eq!(
+            native_ui_candidate(&m, "http://10.0.0.177", Reach::Lan).as_deref(),
+            Some("http://10.0.0.177/")
+        );
+        assert_eq!(
+            native_ui_candidate(&m, "10.0.0.5:7125", Reach::Lan).as_deref(),
+            Some("http://10.0.0.5/")
+        );
+        assert_eq!(
+            native_ui_candidate(&m, "https://voron.local:8443/api?x=1", Reach::Lan).as_deref(),
+            Some("https://voron.local:8443/")
+        );
+        // Nothing to open: no address, cloud path, Bambu, other firmware, junk.
+        assert_eq!(native_ui_candidate(&m, "  ", Reach::Lan), None);
+        assert_eq!(
+            native_ui_candidate(&m, "http://10.0.0.11", Reach::Cloud),
+            None
+        );
+        assert_eq!(
+            native_ui_candidate(&FirmwareKind::Bambu, "10.0.0.249", Reach::Lan),
+            None
+        );
+        assert_eq!(
+            native_ui_candidate(&FirmwareKind::Octoprint, "http://op", Reach::Lan),
+            None
+        );
+        assert_eq!(native_ui_candidate(&m, "ftp://x", Reach::Lan), None);
+    }
+
+    #[test]
+    fn web_ui_kind_from_title() {
+        assert_eq!(
+            web_ui_kind("<html><head><title>Mainsail</title></head>"),
+            Some("Mainsail")
+        );
+        assert_eq!(
+            web_ui_kind("<TITLE lang=en>Voron · Fluidd</TITLE>"),
+            Some("Fluidd")
+        );
+        assert_eq!(web_ui_kind("<title>nginx</title> mainsail"), None);
+        assert_eq!(web_ui_kind("{\"result\":{}}"), None);
     }
 
     #[test]

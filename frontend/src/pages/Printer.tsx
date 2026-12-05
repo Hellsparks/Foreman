@@ -22,6 +22,7 @@ import { usePhone } from "../hooks/useMediaQuery";
 import "./Printer.css";
 import { liveSections, noCameraText } from "./liveSections";
 import LiveWatch from "./LiveWatch";
+import { nativeUiTarget, useOpenNativeUi } from "../nativeUi/NativeUiHost";
 
 // ---------------------------------------------------------------------------
 // Status helpers (shared with Fleet)
@@ -165,6 +166,9 @@ export default function Printer() {
   const noControl = printer?.control_unsupported ?? null;
   // What this printer offers (driver + active path, decided by the server). The Live tab renders from this only.
   const can = printer ? liveSections(printer.capabilities) : null;
+  // The printer's own web UI (Mainsail / Fluidd), only where the server offers one.
+  const webUi = printer ? nativeUiTarget(printer) : null;
+  const openNativeUi = useOpenNativeUi();
 
   // Temp input draft state (avoids WS overwriting while typing)
   const [nozzleDraft, setNozzleDraft] = useState("");
@@ -296,10 +300,6 @@ export default function Printer() {
     if (!bedFocused) setBedDraft(String(bedTarget));
   }, [bedTarget, bedFocused]);
 
-  /** Ensure a URL has a protocol prefix (bare IPs become http://). */
-  const ensureProtocol = (url: string) =>
-    /^https?:\/\//i.test(url) ? url : `http://${url}`;
-
   if (!printer) {
     return <div className="printer-placeholder">Loading...</div>;
   }
@@ -359,7 +359,7 @@ export default function Printer() {
         </EdgePanel>
         <div className="printer-header__spacer" />
         {phone ? (
-          ((isPrinting && can?.printControl) || printer.primary_url) && (
+          ((isPrinting && can?.printControl) || webUi) && (
             <HeaderActions>
             <Menu
               label="Printer actions"
@@ -370,21 +370,7 @@ export default function Printer() {
                       { label: "Cancel print…", danger: true, onSelect: () => setCancelOpen(true) },
                     ]
                   : []),
-                ...(printer.primary_url
-                  ? [
-                      {
-                        label: (
-                          <>
-                            Native UI
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="square" aria-hidden="true">
-                              <path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6" />
-                            </svg>
-                          </>
-                        ),
-                        href: ensureProtocol(printer.primary_url),
-                      },
-                    ]
-                  : []),
+                ...(webUi ? [{ label: `Open ${webUi.kind}`, onSelect: () => openNativeUi(webUi) }] : []),
               ]}
               trigger={(t) => (
                 <button {...t} type="button" className="printer-menu__btn" aria-label="More actions">
@@ -417,19 +403,10 @@ export default function Printer() {
                 </Button>
               </>
             )}
-            {printer.primary_url && (
-              <a
-                href={ensureProtocol(printer.primary_url)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="ui-btn ui-btn--secondary"
-                style={{ display: "inline-flex", alignItems: "center", gap: 6, textDecoration: "none" }}
-              >
-                Native UI
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="square" aria-hidden="true">
-                  <path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6" />
-                </svg>
-              </a>
+            {webUi && (
+              <Button variant="secondary" onClick={() => openNativeUi(webUi)}>
+                Open {webUi.kind}
+              </Button>
             )}
         </div>
         )}

@@ -47,4 +47,6 @@ pub struct AppState {
     pub drivers_enabled: bool,
     /// Bambu Cloud sign-ins held per account, and the cloud HTTP client (doc 07 §B).
     pub bambu: Arc<crate::api::bambu_accounts::BambuSignins>,
+    /// Which Klipper printers have a Mainsail/Fluidd web UI, and where.
+    pub native_ui: Arc<crate::native_ui::NativeUiCache>,
 }

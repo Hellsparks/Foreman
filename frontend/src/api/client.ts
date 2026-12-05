@@ -10,6 +10,7 @@ import type { CreateShellMacro } from "./types/CreateShellMacro";
 import type { UpdateShellMacro } from "./types/UpdateShellMacro";
 import type { ApiKey } from "./types/ApiKey";
 import type { PrinterFeatures } from "./types/PrinterFeatures";
+import type { NativeUi } from "./types/NativeUi";
 import { apiUrl, authHeaders, wsUrl } from "./conn";
 
 export type { PrinterSsh, UpsertPrinterSsh, SftpEntry, ShellMacro, CreateShellMacro, UpdateShellMacro, PrinterFeatures };
@@ -140,6 +141,8 @@ export interface PrinterWithStatus {
   bambu_account_id?: number | null;
   /** What the UI may offer here, from driver + active path (server decides). */
   capabilities: PrinterFeatures;
+  /** The printer's own web UI (Mainsail / Fluidd); set exactly when capabilities.native_ui is. */
+  native_ui?: NativeUi | null;
   /** The plate gate: false after a print until someone confirms "Plate cleared". */
   plate_clear?: boolean;
   /** The scheduler starts queued jobs here by itself. */

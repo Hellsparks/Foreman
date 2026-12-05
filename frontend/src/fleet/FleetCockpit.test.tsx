@@ -23,6 +23,7 @@ import FleetCockpitPhone from "./FleetCockpitPhone";
 (globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
 const FULL: PrinterFeatures = {
+  native_ui: false,
   watch_only: false,
   console: true,
   macros: true,

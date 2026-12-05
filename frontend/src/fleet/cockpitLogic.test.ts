@@ -16,6 +16,7 @@ import {
 } from "./cockpitLogic";
 
 const FULL: PrinterFeatures = {
+  native_ui: true,
   watch_only: false,
   console: true,
   macros: true,

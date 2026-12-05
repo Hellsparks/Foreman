@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "identifier": "default",
-  "description": "Default capabilities for the main window",
-  "windows": ["main"],
+  "description": "Default capabilities for the main window and the native printer UI windows",
+  "windows": ["main", "native-ui-*"],
   "permissions": [
     "core:window:default",
     "core:window:allow-start-dragging",

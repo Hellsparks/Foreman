@@ -16,6 +16,7 @@ import { attentionSymbol, attentionTone, attentionWord } from "../attention/atte
 import { useSignedUrl } from "../hooks/useSignedUrl";
 import { EmptyState, Menu, PageHeader, ProgressBar, StatusChip, Swatch, ToastStack, relTime } from "../ui";
 import { amsChips, MenuDots, printerMenuItems, statusSymbol, statusTone, statusWord } from "./cardParts";
+import { useOpenNativeUi } from "../nativeUi/NativeUiHost";
 import { progressLine, type CardActionKind, type CardVerdict, type FleetFilter } from "./cockpitLogic";
 import { Camera, JustFinished, UpNext } from "./cockpitParts";
 import type { CockpitProps } from "./FleetCockpit";
@@ -197,7 +198,8 @@ function PhoneCard({
   const pct = status?.progress != null ? Math.round(status.progress * 100) : 0;
   const active = state === "printing" || state === "paused";
   const chips = amsChips(status, printer.firmware, slots);
-  const menuItems = printerMenuItems(printer, state, slots, onOpenPage, onLoadSpool);
+  const openNativeUi = useOpenNativeUi();
+  const menuItems = printerMenuItems(printer, state, slots, onOpenPage, onLoadSpool, openNativeUi);
   const snapshotUrl = useSignedUrl(offline || !f.webcam ? null : api.snapshotPath(Number(printer.id), snapshotTs));
   const noCamera = printer.reach === "cloud" ? "No camera over Bambu Cloud" : "No camera";
   const via = viaPath(printer);
