@@ -324,7 +324,9 @@ function JobInspector({
     "Spool deduction",
     j.usage_reporter === "moonraker"
       ? "reported by Moonraker"
-      : j.grams_deducted > 0
+      : j.usage_reporter === "octoprint"
+        ? "reported by OctoPrint-Spoolman"
+        : j.grams_deducted > 0
         ? `${fmtGrams(j.grams_deducted)} by Foreman`
         : j.end === "running"
           ? "when it ends"

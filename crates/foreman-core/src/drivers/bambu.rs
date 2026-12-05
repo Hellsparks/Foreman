@@ -226,6 +226,8 @@ impl CachedStatus {
             print_end: self.print_end,
             print_message: self.print_error.map(|c| format!("print_error {c:#010X}")),
             filament_used_mm: None,
+            tool_estimates_mm: Vec::new(),
+            print_end_guessed: false,
         }
     }
 

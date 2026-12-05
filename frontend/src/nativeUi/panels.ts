@@ -7,9 +7,11 @@
 export interface NativeUiTarget {
   printerId: number;
   printerName: string;
-  /** "Mainsail" / "Fluidd". */
+  /** "Mainsail" / "Fluidd" / "OctoPrint". */
   kind: string;
   url: string;
+  /** The web UI allows framing (OctoPrint doesn't by default). */
+  frameable?: boolean;
 }
 
 export interface Rect {

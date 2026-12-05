@@ -39,6 +39,8 @@ struct Mock {
     /// Printers whose Moonraker active spool was released.
     released: Vec<i64>,
     mode: FilamentMode,
+    /// The host's spool plugin per printer (OctoPrint-Spoolman).
+    host: HashMap<i64, foreman_core::host_spool::HostSpoolState>,
 }
 
 struct MockEnv {
@@ -132,6 +134,12 @@ impl SchedEnv for MockEnv {
     async fn release_active_spool(&self, printer_id: i64) -> Result<(), AppError> {
         self.lock().released.push(printer_id);
         Ok(())
+    }
+    async fn host_spool(
+        &self,
+        printer_id: i64,
+    ) -> Option<foreman_core::host_spool::HostSpoolState> {
+        self.lock().host.get(&printer_id).cloned()
     }
 }
 
@@ -952,6 +960,97 @@ mod jobs {
         r.push(1, st(PrinterState::Idle, Some(PrintEnd::Error)))
             .await;
         assert_eq!(r.jobs().await[0].outcome, Some(JobOutcome::Failed));
+    }
+
+    async fn make_octoprint(r: &Rig, pid: i64, link: foreman_core::host_spool::HostSpoolLink) {
+        sqlx::query("UPDATE printer SET firmware = 'octoprint' WHERE id = ?")
+            .bind(pid)
+            .execute(&r.pool)
+            .await
+            .expect("octoprint");
+        r.env.lock().host.insert(
+            pid,
+            foreman_core::host_spool::HostSpoolState {
+                link,
+                legacy: vec![],
+            },
+        );
+    }
+
+    fn progress(p: f64) -> PrinterStatus {
+        PrinterStatus {
+            progress: Some(p),
+            tool_estimates_mm: vec![4100.0],
+            ..st(PrinterState::Printing, None)
+        }
+    }
+
+    /// OctoPrint-Spoolman reports to this Foreman: the job records it, Foreman never
+    /// deducts, and the evidence (estimate, progress, confirmed end) is kept.
+    #[tokio::test]
+    async fn octoprint_plugin_reports_and_foreman_never_deducts() {
+        use foreman_core::domain::OutcomeConfirmed;
+        let r = rig(None).await;
+        make_octoprint(&r, 1, foreman_core::host_spool::HostSpoolLink::Foreman).await;
+        r.start_one().await;
+        r.push(1, progress(0.1)).await;
+        r.push(1, progress(0.4)).await;
+        let j = &r.jobs().await[0];
+        assert_eq!(j.usage_reporter, job_engine::OCTOPRINT_REPORTER);
+        assert_eq!(j.usage_source.as_deref(), Some("host_live"));
+        assert_eq!(j.progress_confirmed, Some(0.4));
+        assert_eq!(j.tools[0].mm_estimate, Some(4100.0));
+        r.push(1, st(PrinterState::Idle, Some(PrintEnd::Complete)))
+            .await;
+        let j = &r.jobs().await[0];
+        assert_eq!(j.end, JobEnd::Complete);
+        assert_eq!(j.grams_deducted, 0.0);
+        assert!(
+            r.deductions().is_empty(),
+            "exactly once: OctoPrint reported"
+        );
+        assert_eq!(j.outcome_confirmed, Some(OutcomeConfirmed::Finished));
+        assert_eq!(
+            repo::job::deduct_state(&r.pool, j.id).await.expect("state"),
+            "skipped"
+        );
+    }
+
+    /// No plugin (or one pointed at another Spoolman): Foreman deducts the estimate
+    /// × progress; an end OctoPrint never reported is recorded as unknown.
+    #[tokio::test]
+    async fn octoprint_without_plugin_foreman_deducts() {
+        use foreman_core::domain::OutcomeConfirmed;
+        for link in [
+            foreman_core::host_spool::HostSpoolLink::NoPlugin,
+            foreman_core::host_spool::HostSpoolLink::Elsewhere {
+                url: "http://10.0.0.9:7912".into(),
+            },
+        ] {
+            let r = rig(None).await;
+            make_octoprint(&r, 1, link).await;
+            r.start_one().await;
+            r.push(1, progress(0.5)).await;
+            let j = &r.jobs().await[0];
+            assert_eq!(j.usage_reporter, "foreman");
+            assert_eq!(j.usage_source.as_deref(), Some("foreman_progress"));
+            // The driver gave up waiting for the end event and guessed "cancelled".
+            r.push(
+                1,
+                PrinterStatus {
+                    progress: Some(0.5),
+                    print_end_guessed: true,
+                    ..st(PrinterState::Idle, Some(PrintEnd::Cancelled))
+                },
+            )
+            .await;
+            let j = &r.jobs().await[0];
+            assert_eq!(j.end, JobEnd::Cancelled);
+            assert_eq!(j.grams_deducted, 6.25);
+            assert_eq!(r.deductions(), vec![(7, 6.25)]);
+            assert_eq!(j.outcome_confirmed, Some(OutcomeConfirmed::Unknown));
+            assert_eq!(j.progress_confirmed, Some(0.5));
+        }
     }
 
     #[tokio::test]

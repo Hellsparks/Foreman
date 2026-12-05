@@ -57,6 +57,8 @@ const status = (state: PrinterStatus["state"], extra: Partial<PrinterStatus> = {
   print_end: null,
   print_message: null,
   filament_used_mm: null,
+  tool_estimates_mm: [],
+  print_end_guessed: false,
   ...extra,
 });
 

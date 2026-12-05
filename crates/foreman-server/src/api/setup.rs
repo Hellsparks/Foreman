@@ -608,6 +608,13 @@ pub fn validate_add(b: &AddPrinterRequest, existing: &[Printer]) -> Result<(), A
     }
     match b.firmware {
         FirmwareKind::Moonraker => {}
+        FirmwareKind::Octoprint => {
+            if opt(&b.api_key).is_none() {
+                return Err(bad(
+                    "Enter OctoPrint's API key (OctoPrint → Settings → Application Keys).",
+                ));
+            }
+        }
         FirmwareKind::Bambu => {
             let serial = opt(&b.serial).unwrap_or_default();
             if !discovery::valid_bambu_serial(&serial) {
@@ -622,7 +629,11 @@ pub fn validate_add(b: &AddPrinterRequest, existing: &[Printer]) -> Result<(), A
                 ));
             }
         }
-        _ => return Err(bad("Setup adds Klipper (Moonraker) and Bambu printers.")),
+        _ => {
+            return Err(bad(
+                "Setup adds Klipper (Moonraker), OctoPrint and Bambu printers.",
+            ))
+        }
     }
     Ok(())
 }
@@ -690,7 +701,7 @@ pub async fn add_printer(
         }
     }
     let url = match b.firmware {
-        FirmwareKind::Moonraker => probe.printer.url.clone(),
+        FirmwareKind::Moonraker | FirmwareKind::Octoprint => probe.printer.url.clone(),
         _ => discovery::split_host(&b.host)
             .map(|(h, _, _)| h)
             .unwrap_or_else(|| b.host.trim().to_owned()),

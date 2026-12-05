@@ -9,7 +9,9 @@ use chrono::Utc;
 use sqlx::{FromRow, QueryBuilder, Sqlite, SqlitePool};
 
 use crate::{
-    domain::{Job, JobEnd, JobOutcome, JobStats, JobTool, PrinterStats, UsageStat},
+    domain::{
+        Job, JobEnd, JobOutcome, JobStats, JobTool, OutcomeConfirmed, PrinterStats, UsageStat,
+    },
     error::AppError,
 };
 
@@ -36,6 +38,9 @@ struct JobRow {
     tools_json: String,
     thumb_url: Option<String>,
     swatch_filament_id: Option<i64>,
+    usage_source: Option<String>,
+    progress_confirmed: Option<f64>,
+    outcome_confirmed: Option<String>,
 }
 
 impl JobRow {
@@ -62,6 +67,12 @@ impl JobRow {
             tools: serde_json::from_str(&self.tools_json).unwrap_or_default(),
             thumb_url: self.thumb_url,
             swatch_filament_id: self.swatch_filament_id,
+            usage_source: self.usage_source,
+            progress_confirmed: self.progress_confirmed,
+            outcome_confirmed: self
+                .outcome_confirmed
+                .as_deref()
+                .and_then(OutcomeConfirmed::parse),
         }
     }
 }
@@ -69,7 +80,7 @@ impl JobRow {
 const COLS: &str = "id, printer_id, printer_name, file_id, file_name, queue_item_id, started_at, \
      ended_at, duration_secs, end_state, outcome, fail_reason, error, usage_reporter, \
      grams_planned, grams_used, grams_deducted, material, tools_json, thumb_url, \
-     swatch_filament_id";
+     swatch_filament_id, usage_source, progress_confirmed, outcome_confirmed";
 
 fn db(e: sqlx::Error) -> AppError {
     AppError::Database(e.to_string())
@@ -92,6 +103,8 @@ pub struct NewJob {
     pub thumb_url: Option<String>,
     /// The filament this print is a swatch of.
     pub swatch_filament_id: Option<i64>,
+    /// `filament.usage` at start (doc 11).
+    pub usage_source: Option<String>,
 }
 
 /// Open a running job, or attach to the printer's existing one.
@@ -110,7 +123,7 @@ pub async fn open_exclusive(pool: &SqlitePool, j: &NewJob) -> Result<(Job, bool)
     let res = sqlx::query(
         "INSERT INTO job (printer_id, printer_name, file_id, file_name, queue_item_id, \
          started_at, usage_reporter, grams_planned, material, tools_json, thumb_url, \
-         swatch_filament_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         swatch_filament_id, usage_source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(j.printer_id)
     .bind(&j.printer_name)
@@ -124,6 +137,7 @@ pub async fn open_exclusive(pool: &SqlitePool, j: &NewJob) -> Result<(Job, bool)
     .bind(tools_json(&j.tools))
     .bind(&j.thumb_url)
     .bind(j.swatch_filament_id)
+    .bind(&j.usage_source)
     .execute(pool)
     .await;
     match res {
@@ -245,6 +259,10 @@ pub struct JobClose {
     pub outcome: Option<JobOutcome>,
     /// Per-tool `grams_used` filled in.
     pub tools: Vec<JobTool>,
+    /// The last progress (0–1) the printer confirmed.
+    pub progress_confirmed: Option<f64>,
+    /// Whether the printer confirmed how it ended.
+    pub outcome_confirmed: Option<OutcomeConfirmed>,
 }
 
 /// Close a running job. Returns false when it was already closed.
@@ -255,7 +273,8 @@ pub async fn close(pool: &SqlitePool, id: i64, c: &JobClose) -> Result<bool, App
     };
     let n = sqlx::query(
         "UPDATE job SET end_state = ?, ended_at = ?, duration_secs = ?, error = ?, \
-         outcome = COALESCE(outcome, ?), grams_used = ?, tools_json = ? \
+         outcome = COALESCE(outcome, ?), grams_used = ?, tools_json = ?, \
+         progress_confirmed = COALESCE(?, progress_confirmed), outcome_confirmed = ? \
          WHERE id = ? AND end_state = 'running'",
     )
     .bind(c.end.as_str())
@@ -265,12 +284,68 @@ pub async fn close(pool: &SqlitePool, id: i64, c: &JobClose) -> Result<bool, App
     .bind(c.outcome.map(JobOutcome::as_str))
     .bind(used)
     .bind(tools_json(&c.tools))
+    .bind(c.progress_confirmed)
+    .bind(c.outcome_confirmed.map(OutcomeConfirmed::as_str))
     .bind(id)
     .execute(pool)
     .await
     .map_err(db)?
     .rows_affected();
     Ok(n == 1)
+}
+
+/// Record the progress the printer confirmed for its running job (never lowered).
+pub async fn record_progress(
+    pool: &SqlitePool,
+    printer_id: i64,
+    progress: f64,
+) -> Result<(), AppError> {
+    sqlx::query(
+        "UPDATE job SET progress_confirmed = ? WHERE printer_id = ? AND end_state = 'running' \
+         AND (progress_confirmed IS NULL OR progress_confirmed < ?)",
+    )
+    .bind(progress)
+    .bind(printer_id)
+    .bind(progress)
+    .execute(pool)
+    .await
+    .map_err(db)?;
+    Ok(())
+}
+
+/// Store the host's per-tool estimate (mm) on the printer's running job's tools,
+/// adding tools the file plan didn't list. Returns whether anything changed.
+pub async fn record_tool_estimates(
+    pool: &SqlitePool,
+    printer_id: i64,
+    mm: &[f64],
+) -> Result<bool, AppError> {
+    let Some(job) = running_for_printer(pool, printer_id).await? else {
+        return Ok(false);
+    };
+    let mut tools = job.tools.clone();
+    for (i, &v) in mm.iter().enumerate() {
+        let index = i as u32;
+        match tools.iter_mut().find(|t| t.index == index) {
+            Some(t) => t.mm_estimate = Some(v),
+            None if v > 0.0 => tools.push(JobTool {
+                index,
+                mm_estimate: Some(v),
+                ..Default::default()
+            }),
+            None => {}
+        }
+    }
+    if tools == job.tools {
+        return Ok(false);
+    }
+    sqlx::query("UPDATE job SET tools_json = ? WHERE id = ? AND end_state = 'running'")
+        .bind(tools_json(&tools))
+        .bind(job.id)
+        .execute(pool)
+        .await
+        .map_err(db)?;
+    Ok(true)
 }
 
 /// Claim the job's deduction (`none → pending`). Only the caller that gets `true`
@@ -672,6 +747,8 @@ mod tests {
                 error: None,
                 outcome,
                 tools: used,
+                progress_confirmed: None,
+                outcome_confirmed: None,
             },
         )
         .await
@@ -1043,6 +1120,8 @@ mod tests {
                 error: None,
                 outcome: None,
                 tools: vec![],
+                progress_confirmed: None,
+                outcome_confirmed: None,
             },
         )
         .await
@@ -1077,6 +1156,8 @@ mod tests {
             error: None,
             outcome: None,
             tools: vec![],
+            progress_confirmed: Some(1.0),
+            outcome_confirmed: Some(OutcomeConfirmed::Finished),
         };
         assert!(close(p, j.id, &c).await.expect("close"));
         assert!(!close(p, j.id, &c).await.expect("close again"));

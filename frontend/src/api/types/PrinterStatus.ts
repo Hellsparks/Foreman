@@ -71,4 +71,14 @@ print_message: string | null,
 /**
  * Filament extruded by the current/last print, mm (Klipper `print_stats.filament_used`).
  */
-filament_used_mm: number | null, };
+filament_used_mm: number | null, 
+/**
+ * The host's per-tool filament estimate for the current/last job, mm (OctoPrint
+ * `/api/job` `filament.toolN.length`). Empty when the host doesn't report one.
+ */
+tool_estimates_mm: Array<number>, 
+/**
+ * `print_end` is the driver's guess, not the printer's report (e.g. OctoPrint
+ * went idle without an end event). The job records its outcome as unknown.
+ */
+print_end_guessed: boolean, };

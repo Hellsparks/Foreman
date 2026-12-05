@@ -51,6 +51,10 @@ pub struct PrinterCapabilities {
     /// Enclosed build chamber: Some(false) for known open-frame printers, None = unknown.
     #[serde(default)]
     pub enclosed: Option<bool>,
+    /// Spool plugins on the printer host (OctoPrint), as the driver read them.
+    /// The server classifies them with `host_spool::classify`.
+    #[serde(default)]
+    pub host_spool_plugins: Vec<crate::host_spool::HostSpoolPlugin>,
 }
 
 /// A webcam discovered via the firmware API.

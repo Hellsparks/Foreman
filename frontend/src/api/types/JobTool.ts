@@ -16,4 +16,8 @@ grams_used: number | null,
 /**
  * Grams Foreman took off the spool (0 when Moonraker reports, or no spool).
  */
-grams_deducted: number, spool_id: number | null, };
+grams_deducted: number, spool_id: number | null, 
+/**
+ * The printer host's own estimate for this tool, mm (OctoPrint `/api/job`).
+ */
+mm_estimate?: number, };

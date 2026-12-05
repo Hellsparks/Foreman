@@ -252,7 +252,10 @@ pub struct Migration {
 /// Migrations added after tracking began (0022 onward), applied in order.
 /// Append only, e.g.
 /// `Migration { id: "0022_x", sql: include_str!("../migrations/0022_x.sql") }`.
-pub const MIGRATIONS: &[Migration] = &[];
+pub const MIGRATIONS: &[Migration] = &[Migration {
+    id: "0023_octoprint_filament",
+    sql: include_str!("../migrations/0023_octoprint_filament.sql"),
+}];
 
 /// Schema level of this build: the legacy level plus one per [`MIGRATIONS`] entry.
 /// Written to `PRAGMA user_version` on connect (never lowered), so a backup can tell
@@ -455,8 +458,23 @@ impl ForemanDb {
 
 /// Test helper: make a database look like one last opened by a build from before
 /// migration tracking, at `user_version` `version`.
+/// Tracked migrations are undone too (a pre-tracking database never had them), so
+/// each [`MIGRATIONS`] entry adds its undo statements here.
 #[cfg(test)]
 pub(crate) async fn reset_to_pre_tracking(pool: &SqlitePool, version: u32) {
+    const UNDO_TRACKED: &[&str] = &[
+        // 0023_octoprint_filament
+        "DROP TABLE printer_spool",
+        "ALTER TABLE job DROP COLUMN usage_source",
+        "ALTER TABLE job DROP COLUMN progress_confirmed",
+        "ALTER TABLE job DROP COLUMN outcome_confirmed",
+    ];
+    for sql in UNDO_TRACKED {
+        sqlx::query(sqlx::AssertSqlSafe(*sql))
+            .execute(pool)
+            .await
+            .expect("undo tracked migration");
+    }
     sqlx::query("DROP TABLE schema_migrations")
         .execute(pool)
         .await
@@ -721,7 +739,10 @@ mod tests {
         db.pool.close().await;
 
         let db = ForemanDb::connect(&path).await.expect("reconnect");
-        assert_eq!(applied_ids(&db.pool).await, legacy_ids());
+        // Legacy recorded, not re-run; tracked migrations run once.
+        let mut want = legacy_ids();
+        want.extend(MIGRATIONS.iter().map(|m| m.id.to_owned()));
+        assert_eq!(applied_ids(&db.pool).await, want);
         let running: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM job WHERE end_state = 'running'")
                 .fetch_one(&db.pool)
@@ -735,7 +756,7 @@ mod tests {
         .await
         .expect("index");
         assert_eq!(index, 0, "0018's CREATE INDEX must not re-run");
-        assert_eq!(schema_version(&db.pool).await.expect("v"), 51);
+        assert_eq!(schema_version(&db.pool).await.expect("v"), SCHEMA_VERSION);
     }
 
     /// A data migration runs exactly once across three restarts.

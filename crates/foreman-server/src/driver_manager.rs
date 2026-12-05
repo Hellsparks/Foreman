@@ -904,6 +904,22 @@ impl DriverManager {
                 info!(printer_id = printer.id, name = %printer.name, "starting moonraker driver");
                 Arc::new(MoonrakerDriver::new(config, Arc::clone(&self.bus_tx)))
             }
+            FirmwareKind::Octoprint => {
+                let url = match effective_url {
+                    Some(u) if !u.is_empty() => u,
+                    _ => return Err("octoprint printer has no primary_url".into()),
+                };
+                let config = foreman_core::drivers::octoprint::OctoPrintConfig {
+                    printer_id: printer.id,
+                    url,
+                    api_key: printer.api_key.clone(),
+                };
+                info!(printer_id = printer.id, name = %printer.name, "starting octoprint driver");
+                Arc::new(foreman_core::drivers::octoprint::OctoPrintDriver::new(
+                    config,
+                    Arc::clone(&self.bus_tx),
+                ))
+            }
             FirmwareKind::Bambu => {
                 let host = match effective_url {
                     Some(u) if !u.is_empty() => u,
@@ -1069,6 +1085,11 @@ impl DriverManager {
         self.status_cache.read().await.clone()
     }
 
+    /// The Foreman database (spools assigned per tool live there).
+    pub fn pool(&self) -> &SqlitePool {
+        &self.pool
+    }
+
     /// Get cached capabilities for a printer.
     pub async fn get_capabilities(&self, printer_id: i64) -> Option<PrinterCapabilities> {
         let mut caps = self
@@ -1086,6 +1107,16 @@ impl DriverManager {
                 caps.spoolman_spool_id = live.spoolman_spool_id;
                 // Bambu learns its AMS size from the first full report.
                 caps.ams_slot_count = live.ams_slot_count.or(caps.ams_slot_count);
+                // OctoPrint: its spool plugin settings change at runtime, and the
+                // printer profile is read once the socket is up (after connect).
+                caps.host_spool_plugins = live.host_spool_plugins;
+                if live.firmware_version.is_some() && live.bed_size.is_some() {
+                    caps.bed_size = live.bed_size;
+                    caps.extruder_count = live.extruder_count;
+                    caps.nozzle_diameter = live.nozzle_diameter.or(caps.nozzle_diameter);
+                    caps.firmware_version = live.firmware_version;
+                    caps.printer_model = live.printer_model.or(caps.printer_model);
+                }
                 // Webcam URLs are resolved against the address the driver uses now (active path).
                 if !live.webcams.is_empty() {
                     caps.webcams = live.webcams;

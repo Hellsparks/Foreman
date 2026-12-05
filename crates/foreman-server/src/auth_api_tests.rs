@@ -880,6 +880,8 @@ async fn jobs_history_and_stats_rest() {
             error: None,
             outcome: None,
             tools: vec![tool],
+            progress_confirmed: None,
+            outcome_confirmed: None,
         },
     )
     .await

@@ -359,7 +359,7 @@ pub async fn load(
     // One spool, one slot: unload it wherever else Foreman can.
     let mut unloaded_from = Vec::new();
     for other in plan.elsewhere.iter().filter(|s| s.writable) {
-        match spools::set_slot(drivers, other.printer_id, other.tool, None).await {
+        match spools::set_slot(drivers, Some(sm), other.printer_id, other.tool, None).await {
             Ok(()) => {
                 audit(
                     &state,
@@ -384,7 +384,7 @@ pub async fn load(
         }
     }
 
-    spools::set_slot(drivers, id, req.tool, Some(req.spool_id))
+    spools::set_slot(drivers, Some(sm), id, req.tool, Some(req.spool_id))
         .await
         .map_err(err)?;
 
@@ -450,7 +450,7 @@ pub async fn unload(
             Json(json!({ "error": slot.read_only_reason, "read_only": true })),
         ));
     }
-    spools::set_slot(drivers, id, req.tool, None)
+    spools::set_slot(drivers, sm, id, req.tool, None)
         .await
         .map_err(err)?;
     let what = slot

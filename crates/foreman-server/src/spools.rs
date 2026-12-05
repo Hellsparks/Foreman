@@ -214,7 +214,76 @@ pub async fn slots_for(
             }
             slots
         }
+        FirmwareKind::Octoprint => {
+            let caps = drivers.get_capabilities(printer.id).await;
+            let tools = caps.as_ref().map(|c| c.extruder_count).unwrap_or(1).max(1);
+            let linked = octoprint_linked(sm, caps.as_ref());
+            // Linked: what OctoPrint-Spoolman has selected; else assigned in Foreman.
+            let assigned: Vec<(u32, i64)> = if linked {
+                caps.iter()
+                    .flat_map(|c| c.host_spool_plugins.iter())
+                    .flat_map(|p| p.selected.iter())
+                    .map(|t| (t.tool, t.spool_id))
+                    .collect()
+            } else {
+                repo::printer_spool::list(drivers.pool(), printer.id)
+                    .await
+                    .unwrap_or_else(|e| {
+                        warn!(printer_id = printer.id, "assigned spools: {e}");
+                        Vec::new()
+                    })
+            };
+            let online = drivers
+                .get_status(printer.id)
+                .await
+                .is_some_and(|s| s.state != PrinterState::Offline);
+            let mut out = Vec::new();
+            for tool in 0..tools {
+                let spool_id = assigned.iter().find(|(t, _)| *t == tool).map(|(_, s)| *s);
+                let spool = match (sm, spool_id) {
+                    (Some(sm), Some(id)) => spool(sm, id)
+                        .await
+                        .map_err(|e| warn!(printer_id = printer.id, "spool #{id}: {e}"))
+                        .ok(),
+                    _ => None,
+                };
+                // The plugin's selection changes through OctoPrint; Foreman's own
+                // assignment can change any time.
+                let (writable, reason) = if linked && !online {
+                    (false, Some("Printer is offline.".to_owned()))
+                } else {
+                    (true, None)
+                };
+                out.push(LoadedSlot {
+                    printer_id: printer.id,
+                    printer_name: printer.name.clone(),
+                    tool,
+                    label: format!("T{tool}"),
+                    spool_id,
+                    spool,
+                    tray: None,
+                    writable,
+                    read_only_reason: reason,
+                });
+            }
+            out
+        }
         _ => vec![],
+    }
+}
+
+/// OctoPrint-Spoolman on this printer reports to this Foreman's Spoolman.
+fn octoprint_linked(
+    sm: Option<&Spoolman>,
+    caps: Option<&foreman_core::driver::PrinterCapabilities>,
+) -> bool {
+    match (sm, caps) {
+        (Some(sm), Some(c)) => foreman_core::host_spool::classify(
+            &c.host_spool_plugins,
+            &crate::host_link::own_from(sm),
+        )
+        .reports_to_foreman(),
+        _ => false,
     }
 }
 
@@ -393,10 +462,23 @@ pub async fn plan(
 /// Set (or clear) the spool in a slot through the printer's driver.
 pub async fn set_slot(
     drivers: &DriverManager,
+    sm: Option<&Spoolman>,
     printer_id: i64,
     tool: u32,
     spool_id: Option<i64>,
 ) -> Result<(), AppError> {
+    let firmware = repo::printer::get(drivers.pool(), printer_id)
+        .await?
+        .firmware;
+    if firmware == FirmwareKind::Octoprint {
+        let caps = drivers.get_capabilities(printer_id).await;
+        if !octoprint_linked(sm, caps.as_ref()) {
+            // No plugin reporting to Foreman: the spool is assigned in Foreman.
+            repo::printer_spool::set(drivers.pool(), printer_id, tool, spool_id).await?;
+            info!(printer_id, tool, ?spool_id, "spool assigned in Foreman");
+            return Ok(());
+        }
+    }
     let driver = drivers
         .get_driver(printer_id)
         .await

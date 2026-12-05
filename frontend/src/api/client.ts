@@ -11,6 +11,7 @@ import type { UpdateShellMacro } from "./types/UpdateShellMacro";
 import type { ApiKey } from "./types/ApiKey";
 import type { PrinterFeatures } from "./types/PrinterFeatures";
 import type { NativeUi } from "./types/NativeUi";
+import type { FilamentCaps } from "./types/FilamentCaps";
 import { apiUrl, authHeaders, wsUrl } from "./conn";
 
 export type { PrinterSsh, UpsertPrinterSsh, SftpEntry, ShellMacro, CreateShellMacro, UpdateShellMacro, PrinterFeatures };
@@ -143,6 +144,8 @@ export interface PrinterWithStatus {
   capabilities: PrinterFeatures;
   /** The printer's own web UI (Mainsail / Fluidd); set exactly when capabilities.native_ui is. */
   native_ui?: NativeUi | null;
+  /** What's loaded and who reports filament use (doc 11). */
+  filament?: FilamentCaps;
   /** The plate gate: false after a print until someone confirms "Plate cleared". */
   plate_clear?: boolean;
   /** The scheduler starts queued jobs here by itself. */
