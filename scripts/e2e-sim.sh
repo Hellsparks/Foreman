@@ -109,6 +109,12 @@ status() { api GET "/api/printers/$pid/status"; }
 # The printer is printing the file Foreman sent for our queued job (Foreman reports
 # the full path on Klipper, Klipper the path under gcodes/; OctoPrint its own path).
 ours_printing() { [[ -n "$our_file" && "$(host_state)" == "printing ${our_file##*/gcodes/}" ]]; }
+# Our job is on the printer, running or stopped mid-print (paused, or PrusaLink's
+# ATTENTION: a dialog on the printer's screen). For cleanup only.
+ours_running() {
+  local s; s="$(host_state)"
+  [[ -n "$our_file" && "${s#* }" == "${our_file##*/gcodes/}" && "${s%% *}" =~ ^(printing|paused|attention)$ ]]
+}
 queue_item() { api GET /api/queue | jq -c --argjson i "$1" '[.lanes[].items[].item | select(.id == $i)][0]'; }
 
 # wait_for SECONDS CMD... : run CMD every 3 s until it succeeds or time runs out.
@@ -120,7 +126,7 @@ wait_for() {
 finish() {
   # Our own queued job still printing on Sim (a step failed mid-print): cancel it, and
   # only if Klipper is printing the file Foreman sent for it.
-  if (( ours_active )) && ours_printing; then
+  if (( ours_active )) && ours_running; then
     echo "cleanup: cancelling our own job ($our_file)"
     local t; t="$(api POST "/api/printers/$pid/confirm-cancel" | jq -r '.confirm_token // empty')"
     api POST "/api/printers/$pid/commands/cancel" "{\"confirm_token\":\"$t\"}" >/dev/null
@@ -305,7 +311,10 @@ else fail check-ready "$row"; fi
 
 # --- Print now + queue a second job ----------------------------------------------------
 r="$(api POST /api/send "{\"file_id\":$file_id,\"printer_id\":$pid,\"mode\":\"print_now\",\"plate_confirm\":true,\"accept_manual_swaps\":false}")"
-if [[ "$(code)" == 2* ]] && jq -e '.ok' <<<"$r" >/dev/null; then pass send-print-now "$(jq -r '.message' <<<"$r")"
+if [[ "$(code)" == 2* ]] && jq -e '.ok' <<<"$r" >/dev/null; then
+  pass send-print-now "$(jq -r '.message' <<<"$r")"
+  # Our job too: cleanup cancels it if a later step fails while it is on the printer.
+  ours_active=1; our_file="$(jq -r '.file' <<<"$r")"
 else fail send-print-now "HTTP $(code): $(head -c 300 <<<"$r")"; exit 1; fi
 
 r="$(api POST /api/send "{\"file_id\":$file_id,\"printer_id\":$pid,\"mode\":\"queue\",\"accept_manual_swaps\":false}")"
@@ -317,7 +326,7 @@ printing() { [[ "$(status | jq -r '.state')" == printing ]]; }
 if wait_for $((180 * SLOW)) printing; then
   first_file="$(status | jq -r '.filename')"
   pass printing "$first_file; printer: $(host_state)"
-else fail printing "$(status | jq -c '{state, print_end, print_message}')"; exit 1; fi
+else fail printing "$(status | jq -c '{state, print_end, print_message, display_message}'); printer: $(host_state)"; exit 1; fi
 
 p1="$(status | jq -r '.progress // 0')"
 moved() { local p; p="$(status | jq -r '.progress // 0')"; awk -v a="$p1" -v b="$p" 'BEGIN{exit !(b > a)}'; }

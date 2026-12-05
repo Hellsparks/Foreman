@@ -8,6 +8,7 @@
 #   bash scripts/prusalink-try.sh watch SECONDS         status + job every 3 s
 #   bash scripts/prusalink-try.sh cancel                cancel the job `print` started, only
 #                                                       if that job is still the current one
+#   bash scripts/prusalink-try.sh resume                resume that job, same check
 #   bash scripts/prusalink-try.sh rm NAME               delete /usb/NAME
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -31,7 +32,7 @@ job_id() { pl "$URL/api/v1/job" | head -n -1 | jq -r '.id // empty' 2>/dev/null;
 case "${1:-}" in
   put)
     [ -f "${2:-}" ] && [ -n "${3:-}" ] || { echo "put LOCAL_FILE NAME"; exit 2; }
-    pl -X PUT -H 'Overwrite: ?1' -H 'Content-Type: application/octet-stream' \
+    pl -D - -X PUT -H 'Overwrite: ?1' -H 'Content-Type: application/octet-stream' \
       --data-binary "@$2" "$URL/api/v1/files/usb/$3" ;;
   print)
     s="$(state)"
@@ -51,6 +52,11 @@ case "${1:-}" in
     ours="$(cat "$STATE")"; now="$(job_id)"
     [ -n "$now" ] && [ "$now" = "$ours" ] || { echo "current job '$now' is not ours ($ours): not touching it"; exit 1; }
     pl -X DELETE "$URL/api/v1/job/$ours" ;;
+  resume)
+    [ -f "$STATE" ] || { echo "no job started by this script"; exit 1; }
+    ours="$(cat "$STATE")"; now="$(job_id)"
+    [ -n "$now" ] && [ "$now" = "$ours" ] || { echo "current job '$now' is not ours ($ours): not touching it"; exit 1; }
+    pl -X PUT "$URL/api/v1/job/$ours/resume" ;;
   rm) pl -X DELETE "$URL/api/v1/files/usb/${2:?NAME}" ;;
   *) sed -n '2,12p' "$0"; exit 2 ;;
 esac
