@@ -7,8 +7,8 @@ describe("groupRows", () => {
   it("puts each printer in the group the server gave it", () => {
     const g = groupRows(ALL.map((v, i) => result(i + 1, v)));
     expect(g.now.map((r) => r.verdict)).toEqual(["ready", "plate", "busy"]);
-    expect(g.fix.map((r) => r.verdict)).toEqual(["material", "no_spool"]);
-    expect(g.cannot.map((r) => r.verdict)).toEqual(["too_big", "nozzle", "offline", "unsupported", "cloud_only"]);
+    expect(g.fix.map((r) => r.verdict)).toEqual(["material", "no_spool", "offline"]);
+    expect(g.cannot.map((r) => r.verdict)).toEqual(["too_big", "nozzle", "unsupported", "cloud_only"]);
   });
 
   it("reads result.group, not the verdict", () => {
@@ -33,7 +33,7 @@ describe("rowButtons", () => {
     expect(rowButtons(result(1, "ready", { actions: none }))).toEqual([]);
   });
 
-  it("shows reason only in the cannot group (offline / cloud-only queue stays on the Jobs board)", () => {
+  it("shows reason only in the cannot group (too big, wrong nozzle, watch-only)", () => {
     for (const v of ALL.filter((x) => GROUP[x] === "cannot")) expect(rowButtons(result(1, v)), v).toEqual([]);
   });
 

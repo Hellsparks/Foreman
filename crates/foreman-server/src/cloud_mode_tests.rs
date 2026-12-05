@@ -465,3 +465,140 @@ async fn cloud_only_printer_gets_the_cloud_only_verdict_from_compat() {
     assert!(v.to_string().contains(CLOUD_ONLY), "{v}");
     assert_eq!(r.driver_calls(), 0);
 }
+
+// ---------------------------------------------------------------------------
+// Watch-only printers never take a queued job: Send, Jobs board, API
+// ---------------------------------------------------------------------------
+
+/// Every way a job can land in a printer's lane: Send (queue mode), the Jobs
+/// board's add and its drag (move) from the fleet queue, and the plain API add.
+async fn assert_no_path_queues_to(r: &Rig, reason: &str) {
+    let pool = &r.state.foreman_db.pool;
+    let refused = |s: StatusCode, v: &Value, what: &str| {
+        assert_eq!(s, StatusCode::CONFLICT, "{what}: {v}");
+        assert!(
+            v.to_string().contains(reason),
+            "{what}: reason missing from {v}"
+        );
+    };
+
+    let (s, v) = call(
+        &r.app,
+        "POST",
+        "/api/send",
+        &r.auth,
+        Some(json!({ "file_id": r.file, "printer_id": r.bambu, "mode": "queue" })),
+    )
+    .await;
+    refused(s, &v, "send queue");
+
+    let (s, v) = call(
+        &r.app,
+        "POST",
+        "/api/queue",
+        &r.auth,
+        Some(json!({ "file_id": r.file, "printer_id": r.bambu })),
+    )
+    .await;
+    refused(s, &v, "queue add");
+
+    let item = repo::queue::add(
+        pool,
+        r.file,
+        "cube.gcode",
+        None,
+        QueueSource::Manual,
+        "admin",
+    )
+    .await
+    .expect("fleet item");
+    let (s, v) = call(
+        &r.app,
+        "POST",
+        &format!("/api/queue/{}/move", item.id),
+        &r.auth,
+        Some(json!({ "printer_id": r.bambu, "index": 0 })),
+    )
+    .await;
+    refused(s, &v, "queue move");
+    assert_eq!(
+        repo::queue::get(pool, item.id)
+            .await
+            .expect("item")
+            .printer_id,
+        None
+    );
+
+    assert!(repo::queue::list_waiting(pool, Some(r.bambu))
+        .await
+        .expect("list")
+        .is_empty());
+    assert_eq!(r.driver_calls(), 0);
+}
+
+#[tokio::test]
+async fn cloud_mode_printer_takes_no_queued_job_from_any_path() {
+    let r = rig(PrinterState::Idle).await;
+    assert_no_path_queues_to(&r, CLOUD_MODE).await;
+}
+
+#[tokio::test]
+async fn cloud_only_printer_takes_no_queued_job_from_any_path() {
+    let r = rig(PrinterState::Idle).await;
+    link_cloud(&r, false).await;
+    assert_eq!(r.state.driver_manager.reach(r.bambu).await, Reach::Cloud);
+    assert_no_path_queues_to(&r, CLOUD_ONLY).await;
+}
+
+#[tokio::test]
+async fn offline_watch_only_printer_still_takes_no_queued_job() {
+    let r = rig(PrinterState::Offline).await;
+    assert_no_path_queues_to(&r, CLOUD_MODE).await;
+}
+
+/// An offline printer that can print is "needs something first": queueing works.
+#[tokio::test]
+async fn offline_klipper_is_in_the_fix_group_and_takes_a_queued_job() {
+    let r = rig(PrinterState::Idle).await;
+    let klipper = add_printer(&r.state, "HellV0", FirmwareKind::Moonraker).await;
+    r.state
+        .driver_manager
+        .insert_test_driver(
+            klipper,
+            MockKlipper::new(None),
+            PrinterCapabilities::default(),
+            Some(PrinterStatus {
+                state: PrinterState::Offline,
+                ..Default::default()
+            }),
+        )
+        .await;
+    let (s, v) = call(
+        &r.app,
+        "GET",
+        &format!("/api/send/check/{}", r.file),
+        &r.auth,
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let row = v
+        .as_array()
+        .and_then(|a| a.iter().find(|c| c["printer_id"] == klipper))
+        .expect("klipper row");
+    assert_eq!(row["verdict"], "offline", "{v}");
+    assert_eq!(row["group"], "fix", "{v}");
+    assert_eq!(row["actions"]["queue"], true, "{v}");
+    assert_eq!(row["actions"]["print_now"], false, "{v}");
+
+    let (s, v) = call(
+        &r.app,
+        "POST",
+        "/api/send",
+        &r.auth,
+        Some(json!({ "file_id": r.file, "printer_id": klipper, "mode": "queue" })),
+    )
+    .await;
+    assert!(s.is_success(), "{v}");
+    assert_eq!(v["queue"]["printer_id"], klipper, "{v}");
+}
