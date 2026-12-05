@@ -18,6 +18,9 @@
 #   bash scripts/e2e-sim.sh mk4-emu                 MK4-emu (PrusaLink, Prusa firmware in an
 #                                                   emulator): Foreman deducts the file's
 #                                                   estimate; slow, so longer waits
+#   bash scripts/e2e-sim.sh ender3-sim              Ender3-sim (Marlin over TCP, real time):
+#                                                   Foreman streams the file and deducts what
+#                                                   it counted (foreman_stream)
 # OctoPrint-sim's plugin state is put back as it was when the run ends.
 # Env: E2E_PORT (9191), E2E_SIM_WAIT (seconds to wait for a busy printer, 1800).
 set -u
@@ -27,8 +30,8 @@ GCODE="$HERE/sim/Foreman_sim_short_square.gcode"
 PRINTER="${1:-sim}"
 PLUGIN=0; [[ "${2:-}" == --plugin ]] && PLUGIN=1
 case "$PRINTER" in
-  sim | octoprint-sim | mk4-emu) ;;
-  *) echo "usage: $0 [sim | octoprint-sim [--plugin] | mk4-emu]" >&2; exit 2 ;;
+  sim | octoprint-sim | mk4-emu | ender3-sim) ;;
+  *) echo "usage: $0 [sim | octoprint-sim [--plugin] | mk4-emu | ender3-sim]" >&2; exit 2 ;;
 esac
 (( PLUGIN )) && [[ "$PRINTER" != octoprint-sim ]] && { echo "--plugin is for octoprint-sim" >&2; exit 2; }
 # OctoPrint's virtual printer runs moves almost instantly: its file dwells per layer.
@@ -36,6 +39,8 @@ esac
 # The emulated MK4 is slow: the smallest file, and every wait SLOW times longer.
 SLOW=1
 [[ "$PRINTER" == mk4-emu ]] && { GCODE="$HERE/sim/Foreman_mk4_tiny.gcode"; SLOW=4; }
+# Ender3-sim runs Marlin in real time, heating included: the smallest file, longer waits.
+[[ "$PRINTER" == ender3-sim ]] && { GCODE="$HERE/sim/Foreman_ender3_tiny.gcode"; SLOW=3; }
 GNAME="$(basename "$GCODE" .gcode)"
 PORT="${E2E_PORT:-9191}"
 SM_PORT=$((PORT + 1))   # its built-in Spoolman
@@ -66,6 +71,10 @@ fi
 MK4="$(val mk4-emu url)"
 if [[ "$PRINTER" == mk4-emu && ( -z "$MK4" || -z "$(val mk4-emu password)" ) ]]; then
   echo "no [mk4-emu] url/password in test-printers.local.toml" >&2; exit 2
+fi
+ENDER="$(val ender3-sim host):$(val ender3-sim port)"
+if [[ "$PRINTER" == ender3-sim && "$ENDER" == ":" ]]; then
+  echo "no [ender3-sim] host/port in test-printers.local.toml" >&2; exit 2
 fi
 
 fails=0; server_pid=""; token=""; pid=""; our_file=""; our_item=""; ours_active=0; spool_loaded=0
@@ -101,6 +110,18 @@ host_state() {
     job="$(prusa /api/v1/job)"
     file="$(jq -r '.file.display_path // ((.file.path // "") + "/" + (.file.display_name // "")) | sub("^/usb/"; "")' <<<"${job:-null}" 2>/dev/null)"
     echo "$st ${file:-null}"
+  elif [[ "$PRINTER" == ender3-sim ]]; then
+    # Marlin over TCP has no job of its own: whoever streams it is the job. Once this
+    # run's Foreman holds the link, its status is the printer's; before that, a heater
+    # with a target means someone else is using the printer.
+    if [[ -n "$pid" ]]; then
+      status | jq -r '"\(.state) \(.filename)"'
+    else
+      local t; t="$(bash "$HERE/marlin-tcp-send.sh" --wait 1 M105 | grep -oE '(T|B):[0-9.]+ /[0-9.]+' | tr '\n' ' ')"
+      if [[ -z "$t" ]]; then echo "null"
+      elif grep -qE '/[1-9]' <<<"$t"; then echo "busy heaters on: $t"
+      else echo "idle $t"; fi
+    fi
   else
     octo /api/job | jq -r '"\(.state | ascii_downcase) \(.job.file.path)"'
   fi
@@ -247,6 +268,15 @@ elif [[ "$PRINTER" == mk4-emu ]]; then
   pid="$(jq -r '.printer.id // empty' "$RUN/body")"
   checks="$(jq -c '[.probe.checks[]? | "\(.label): \(.detail)"]' "$RUN/body" | redact)"
   [[ -n "$pid" ]] && pass add-prusalink "$checks" || fail add-prusalink "HTTP $(code): $(redact <"$RUN/body" | head -c 300)"
+elif [[ "$PRINTER" == ender3-sim ]]; then
+  # Through the add-printer path (probe = M115), with the Ender-3 preset, streamed.
+  jq -nc --arg h "$ENDER" '{name: "Ender3-sim", firmware: "marlin_tcp", host: $h,
+    marlin: {model: "ender3", bed_x: 220, bed_y: 220, bed_z: 250, nozzle_diameter: 0.4, print_mode: "stream"}}' |
+    curl -s -m 60 -o "$RUN/body" -w '%{http_code}' -X POST -H "Authorization: Bearer $token" \
+      -H 'Content-Type: application/json' --data @- "$BASE/api/setup/printers" >"$RUN/code"
+  pid="$(jq -r '.printer.id // empty' "$RUN/body")"
+  checks="$(jq -c '[.probe.checks[]? | "\(.label): \(.detail)"]' "$RUN/body")"
+  [[ -n "$pid" ]] && pass add-marlin "$checks" || fail add-marlin "HTTP $(code): $(head -c 300 "$RUN/body")"
 else
   # Through the add-printer path (probe + Test), with the key on stdin, not argv.
   printf '{"name":"OctoPrint-sim","firmware":"octoprint","host":"%s","api_key":"%s"}' "$OCTO" "$OCTO_KEY" |
@@ -288,6 +318,16 @@ elif [[ "$PRINTER" == mk4-emu ]]; then
   else fail filament-caps "$(fil_caps), want assigned / foreman_progress"; fi
   feats="$(api GET /api/printers | jq -c --argjson p "$pid" '.[] | select(.id == $p) | .capabilities')"
   if jq -e '.send and .print_control and (.console | not) and (.jog | not) and (.set_temps | not) and (.webcam | not)' <<<"$feats" >/dev/null; then
+    pass capabilities "$feats"
+  else fail capabilities "$feats"; fi
+elif [[ "$PRINTER" == ender3-sim ]]; then
+  # Marlin knows nothing about spools: assigned in Foreman, Foreman counts what it streams.
+  fil_caps() { api GET /api/printers | jq -c --argjson p "$pid" '.[] | select(.id == $p) | .filament'; }
+  if jq -e '.identity == "assigned" and .usage == "foreman_stream"' <<<"$(fil_caps)" >/dev/null; then
+    pass filament-caps "$(fil_caps)"
+  else fail filament-caps "$(fil_caps), want assigned / foreman_stream"; fi
+  feats="$(api GET /api/printers | jq -c --argjson p "$pid" '.[] | select(.id == $p) | .capabilities')"
+  if jq -e '.send and .print_control and .console and .jog and .set_temps and (.webcam | not) and (.files | not)' <<<"$feats" >/dev/null; then
     pass capabilities "$feats"
   else fail capabilities "$feats"; fi
 else
@@ -347,6 +387,10 @@ our_item="$(jq -r '.queue.item_id // empty' <<<"$r")"
 printing() { [[ "$(status | jq -r '.state')" == printing ]]; }
 if wait_start printing; then
   first_file="$(status | jq -r '.filename')"
+  # Marlin: the printer has no job name of its own; the run knows it from Foreman.
+  [[ "$PRINTER" == ender3-sim ]] && our_file="$first_file"
+  streamed="$(status | jq -r '.streamed_by_foreman // false')"
+  [[ "$PRINTER" != ender3-sim || "$streamed" == true ]] && : || fail streamed-notice "streamed_by_foreman $streamed"
   pass printing "$first_file; printer: $(host_state)"
 else fail printing "$stuck"; exit 1; fi
 
@@ -398,8 +442,8 @@ else fail cancel "${stuck:-printer: $(status | jq -c '{state, print_end}')}, job
 jobs="$(api GET "/api/jobs?printer_id=$pid&outcome=all&limit=20" | jq -c '[.jobs[] | .end] | sort')"
 [[ "$jobs" == '["cancelled","complete"]' ]] && pass job-history "$jobs" || fail job-history "$jobs"
 
-# --- Filament: exactly one reporter per job (OctoPrint, PrusaLink) ---------------------
-if [[ "$PRINTER" == octoprint-sim || "$PRINTER" == mk4-emu ]]; then
+# --- Filament: exactly one reporter per job (OctoPrint, PrusaLink, Marlin) --------------
+if [[ "$PRINTER" == octoprint-sim || "$PRINTER" == mk4-emu || "$PRINTER" == ender3-sim ]]; then
   job_facts() {
     api GET "/api/jobs?printer_id=$pid&outcome=all&limit=20" | jq -c '[.jobs[] | {id, end, usage_reporter, usage_source,
       outcome_confirmed, progress_confirmed, grams_used, grams_deducted, mm: [.tools[].mm_estimate]}]'
@@ -423,13 +467,23 @@ if [[ "$PRINTER" == octoprint-sim || "$PRINTER" == mk4-emu ]]; then
       pass spool-down-by-octoprint "spool $spool used $(used_g) g as OctoPrint measured (Foreman's own estimate: $(jq -r '[.[].grams_used // 0] | add' <<<"$jf") g)"
     else fail spool-down-by-octoprint "spool $spool used $(used_g) g"; fi
   else
-    # No plugin: Foreman deducts the file's estimate × progress, once per job.
-    if jq -e 'all(.[]; .usage_reporter == "foreman" and .usage_source == "foreman_progress")' <<<"$jf" >/dev/null \
+    # No plugin: Foreman deducts the file's estimate × progress, once per job; on
+    # Marlin what it counted while streaming (foreman_stream).
+    want_src=$([[ "$PRINTER" == ender3-sim ]] && echo foreman_stream || echo foreman_progress)
+    if jq -e --arg s "$want_src" 'all(.[]; .usage_reporter == "foreman" and .usage_source == $s)' <<<"$jf" >/dev/null \
         && awk -v d="$deducted" 'BEGIN{exit !(d > 0)}'; then
       pass foreman-deducts "$(jq -c '[.[] | {end, grams_used, grams_deducted}]' <<<"$jf")"
     else fail foreman-deducts "$jf"; fi
     if awk -v u="$(used_g)" -v d="$deducted" 'BEGIN{x=u-d; exit !(x < 0.05 && x > -0.05)}'; then
       pass spool-down-by-foreman "spool $spool used $(used_g) g = deducted $deducted g"
     else fail spool-down-by-foreman "spool used $(used_g) g, Foreman deducted $deducted g"; fi
+    if [[ "$PRINTER" == ender3-sim ]]; then
+      # The finished job: 78.0 mm counted (80 mm extruded, 2 mm retracted at the end)
+      # = 0.23 g of 1.75 mm PLA; the file's estimate (80 mm) would be 0.24 g.
+      done_g="$(jq -r '[.[] | select(.end == "complete") | .grams_deducted][0] // 0' <<<"$jf")"
+      if awk -v g="$done_g" 'BEGIN{exit !(g >= 0.225 && g <= 0.235)}'; then
+        pass exact-count "finished job deducted $done_g g (78.0 mm counted)"
+      else fail exact-count "finished job deducted $done_g g, want 0.23 (78.0 mm)"; fi
+    fi
   fi
 fi
