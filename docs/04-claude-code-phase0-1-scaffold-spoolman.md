@@ -162,7 +162,7 @@ This corrects the PrusaLink entry below ("no G-code console, jog, temperatures�
 
 **Pairing.** The printer's Connect hostname is read-only in its menu; only `prusa_printer_settings.ini` (`[service::connect]` hostname, port, tls, token) on its USB drive sets it, via Load Settings. So Settings → Printers → Foreman Connect saves that file with Foreman's LAN address (the local address of the route to the printer) and a fresh token. Pairing by code (Add Printer to Connect) works for a printer already pointed at Foreman. Plain HTTP only: no TLS (`tls = false`); Foreman's port is in the file.
 
-**Checked** against a protocol mock written from the firmware source (core and router tests: websocket and HTTP mode, pairing, refusals, disconnects). In the real UI, a fake HTTP-mode printer stood in for MK4-emu: Move X+ arrived as `G91 / G1 X10 / G90`, and Continue on the dialog arrived as `DIALOG_ACTION`. **Not yet checked live on MK4-emu:** loading the settings file is a menu action on the emulator's screen (`bash scripts/connect-mk4-emu.sh` puts the file on its USB drive).
+**Checked** against a protocol mock written from the firmware source (core and router tests: websocket and HTTP mode, pairing, refusals, disconnects). In the real UI, a fake HTTP-mode printer stood in for MK4-emu: Move X+ arrived as `G91 / G1 X10 / G90`, and Continue on the dialog arrived as `DIALOG_ACTION`. **Not yet checked live on MK4-emu.** The settings file has to be put on the emulator's USB drive and loaded from its screen. PrusaLink's upload can't carry it: it takes printable files only (`415 Not a GCODE`, Buddy `gcode_upload.cpp`). `bash scripts/connect-mk4-emu.sh` shows the link state once that is done.
 
 ### Camera set by hand — 2026-12-05
 
