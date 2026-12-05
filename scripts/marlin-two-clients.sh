@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Does the Marlin-over-TCP printer take a second client while one is connected?
-# Opens client A (idle), then B sends M105; prints what each one received.
+# Does the Marlin-over-TCP printer keep client A when client B connects?
+# Opens A, then B, then both send M105; prints what each one received. A bridge that
+# takes one client drops A (A gets nothing after B connected).
 #   bash scripts/marlin-two-clients.sh
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -12,21 +13,13 @@ exec 3<>"/dev/tcp/$HOST/$PORT" || { echo "A: connect failed"; exit 1; }
 timeout 8 cat <&3 >"$OUT/client-a.txt" &
 A=$!
 sleep 1
-printf 'M105\n' >&3
+if ! exec 4<>"/dev/tcp/$HOST/$PORT"; then echo "B: connect refused"; exit 0; fi
+timeout 6 cat <&4 >"$OUT/client-b.txt" &
+B=$!
 sleep 1
-if exec 4<>"/dev/tcp/$HOST/$PORT"; then
-  timeout 5 cat <&4 >"$OUT/client-b.txt" &
-  B=$!
-  sleep 1
-  printf 'M105\n' >&4
-  sleep 3
-  kill "$B" 2>/dev/null
-  exec 4<&- 4>&-
-  echo "B connected; B got: $(tr '\n' ' ' <"$OUT/client-b.txt")"
-else
-  echo "B: connect refused"
-fi
-sleep 1
-kill "$A" 2>/dev/null
-exec 3<&- 3>&-
-echo "A got: $(tr '\n' ' ' <"$OUT/client-a.txt")"
+printf 'M105\n' >&3 2>/dev/null || echo "A: write failed (closed)"
+printf 'M105\n' >&4
+sleep 3
+kill "$A" "$B" 2>/dev/null
+exec 3<&- 3>&- 4<&- 4>&-
+echo "A got: $(grep -c 'T:' "$OUT/client-a.txt") temperature line(s); B got: $(grep -c 'T:' "$OUT/client-b.txt")"

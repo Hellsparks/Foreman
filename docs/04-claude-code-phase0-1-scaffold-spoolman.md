@@ -151,7 +151,7 @@ Checked live against Ender3-sim (Marlin bugfix-2.1.x in the Marlin Simulator, `M
 
 **No emergency parser: cancel waits for heating.** M108/M410/M524 can't break into an M109/M190 wait, so a cancel during heat-up takes effect after the wait ends. The cancel G-code (heaters off, fan off, Z+10, home X Y, motors off) is queued next. In the e2e cancel step this arrived within the 270 s window.
 
-**Several TCP clients at once.** The simulator accepts a second client while Foreman holds the link, and both get answers. Autoreports (M155) go to every client. So setup's Test (M115) works while the driver is connected. A real serial-to-TCP bridge (ser2net, ESP3D) may allow only one client; there, Test can fail while the printer is added.
+**One TCP client at a time.** A new connection to the simulator closes the previous one (the last client wins), like most serial-to-TCP bridges. A first check looked like both stayed connected, but only because the first client got its answer before the second one connected. Two Foreman printers on one address knocked each other offline every second (seen live). So an address can now belong to one Marlin printer only: create and update refuse a second one with "already added as …". A link that drops within 30 s of connecting backs off (up to 15 s) instead of reconnecting every second. Setup's Test (M115) on an address Foreman already drives briefly takes the link; the driver reconnects.
 
 **Real time.** The simulator heats at about 4 °C/s (nozzle) and 0.4 °C/s (bed), and moves at real speed. The e2e file `scripts/sim/Foreman_ender3_tiny.gcode` (175/40 °C, two 40 mm squares) runs in about 1.5 min. After the run Marlin's own `E:78.00` matched Foreman's count (80 mm extruded, net retractions, 2 mm final retract) exactly.
 

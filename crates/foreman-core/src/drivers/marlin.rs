@@ -64,6 +64,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// A `start` line this soon after connecting is the board booting because we
 /// connected (serial bridges that reset on connect), not a restart mid-session.
 const BOOT_GRACE: Duration = Duration::from_secs(10);
+/// A link that lasted this long was stable: the next reconnect starts quickly again.
+const STABLE_LINK: Duration = Duration::from_secs(30);
 /// How often the SD card's presence is re-read while idle.
 const MEDIA_REFRESH: Duration = Duration::from_secs(60);
 /// `start_print` path prefix of a file staged for streaming.
@@ -682,7 +684,7 @@ impl Shared {
                         info!(printer_id = id, "marlin: connected to {addr}");
                         self.connection(ConnectionEventKind::Online);
                         was_online = true;
-                        wait = Duration::from_secs(1);
+                        let connected_at = Instant::now();
                         self.publish(true).await;
                         let mut media_at = Instant::now();
                         let mut tick = tokio::time::interval(POLL);
@@ -706,6 +708,14 @@ impl Shared {
                             break;
                         }
                         warn!(printer_id = id, "marlin: link ended: {end}");
+                        // A link that drops soon after connecting (a Marlin bridge takes one
+                        // client: another program, or a second printer on this address,
+                        // connected) keeps backing off instead of reconnecting every second.
+                        if connected_at.elapsed() >= STABLE_LINK {
+                            wait = Duration::from_secs(1);
+                        } else {
+                            warn!(printer_id = id, "marlin: {addr} dropped us soon after connecting; is another client connected to it? retrying in {wait:?}");
+                        }
                         self.link_lost(&end).await;
                         self.connection(ConnectionEventKind::Offline);
                     }

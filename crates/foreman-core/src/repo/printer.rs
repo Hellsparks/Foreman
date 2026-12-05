@@ -86,6 +86,41 @@ fn check_marlin(s: Option<&MarlinSettings>) -> Result<(), AppError> {
     }
 }
 
+/// A Marlin board over TCP takes one client: a second connection drops the first.
+/// Two Foreman printers on one address would knock each other offline every
+/// reconnect, so an address can belong to one Marlin printer only.
+async fn check_marlin_address(
+    pool: &SqlitePool,
+    firmware: &str,
+    url: Option<&str>,
+    except_id: Option<i64>,
+) -> Result<(), AppError> {
+    if firmware != "marlin_tcp" {
+        return Ok(());
+    }
+    let Some(want) = url.and_then(crate::drivers::marlin::parse_addr) else {
+        return Ok(());
+    };
+    let rows: Vec<(i64, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, name, primary_url FROM printer WHERE firmware = 'marlin_tcp' AND id != ?",
+    )
+    .bind(except_id.unwrap_or(-1))
+    .fetch_all(pool)
+    .await
+    .map_err(|e| AppError::Database(e.to_string()))?;
+    let same = |u: &str| {
+        crate::drivers::marlin::parse_addr(u)
+            .is_some_and(|(h, p)| p == want.1 && h.eq_ignore_ascii_case(&want.0))
+    };
+    match rows.iter().find(|(_, _, u)| u.as_deref().is_some_and(same)) {
+        Some((_, name, _)) => Err(AppError::InvalidInput(format!(
+            "{}:{} is already added as \"{name}\": a Marlin printer takes one connection, so it can be added once",
+            want.0, want.1
+        ))),
+        None => Ok(()),
+    }
+}
+
 fn parse_tags(json: &str) -> Vec<String> {
     serde_json::from_str(json).unwrap_or_default()
 }
@@ -180,6 +215,7 @@ pub async fn create(pool: &SqlitePool, req: CreatePrinter) -> Result<Printer, Ap
     let fail_after_checks = req.fail_after_checks.unwrap_or(3);
     let return_after_secs = req.return_after_secs.unwrap_or(60);
     check_marlin(req.marlin.as_ref())?;
+    check_marlin_address(pool, &firmware, req.primary_url.as_deref(), None).await?;
 
     let id = sqlx::query(
         "INSERT INTO printer \
@@ -216,6 +252,8 @@ pub async fn create(pool: &SqlitePool, req: CreatePrinter) -> Result<Printer, Ap
 /// Update fields on an existing printer.  `None` fields are left unchanged.
 pub async fn update(pool: &SqlitePool, id: i64, req: UpdatePrinter) -> Result<Printer, AppError> {
     let current = get(pool, id).await?;
+    // Only a changed address or type is checked: other edits never fail on it.
+    let addr_changed = req.primary_url.is_some() || req.firmware.is_some();
 
     let name = req.name.unwrap_or(current.name);
     let firmware = firmware_str(&req.firmware.unwrap_or(current.firmware)).to_owned();
@@ -229,6 +267,9 @@ pub async fn update(pool: &SqlitePool, id: i64, req: UpdatePrinter) -> Result<Pr
         .or(current.access_code);
     let username = req.username.or(current.username);
     check_marlin(req.marlin.as_ref())?;
+    if addr_changed {
+        check_marlin_address(pool, &firmware, primary_url.as_deref(), Some(id)).await?;
+    }
     let marlin = marlin_json(req.marlin.or(current.marlin).as_ref());
     let tags = tags_json(&req.tags.unwrap_or(current.tags));
     let hardened: i64 = req.hardened_nozzle.unwrap_or(current.hardened_nozzle) as i64;
@@ -407,6 +448,45 @@ mod tests {
         let fetched = get(&db.pool, p.id).await.expect("get");
         assert_eq!(fetched.id, p.id);
         assert_eq!(fetched.name, "HellV0");
+    }
+
+    /// A Marlin address can belong to one printer: a second connection would knock
+    /// the first offline. Other printers and unrelated edits are unaffected.
+    #[tokio::test]
+    async fn marlin_address_only_once() {
+        let (db, _dir) = db().await;
+        let marlin = |name: &str, url: &str| CreatePrinter {
+            name: name.to_owned(),
+            firmware: FirmwareKind::MarlinTcp,
+            primary_url: Some(url.to_owned()),
+            ..sample_create()
+        };
+        let a = create(&db.pool, marlin("A", "10.0.0.11:8099"))
+            .await
+            .expect("a");
+        let err = create(&db.pool, marlin("B", "tcp://10.0.0.11:8099"))
+            .await
+            .expect_err("same address");
+        assert!(err.to_string().contains("already added as \"A\""), "{err}");
+        let b = create(&db.pool, marlin("B", "10.0.0.11:8100"))
+            .await
+            .expect("other port");
+        create(&db.pool, sample_create()).await.expect("klipper");
+        let upd = |v: serde_json::Value| serde_json::from_value::<UpdatePrinter>(v).expect("upd");
+        assert!(update(
+            &db.pool,
+            b.id,
+            upd(serde_json::json!({"primary_url": "10.0.0.11:8099"}))
+        )
+        .await
+        .is_err());
+        update(
+            &db.pool,
+            a.id,
+            upd(serde_json::json!({"primary_url": "10.0.0.11:8099", "name": "A2"})),
+        )
+        .await
+        .expect("own address");
     }
 
     #[tokio::test]

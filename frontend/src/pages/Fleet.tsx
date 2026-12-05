@@ -191,7 +191,8 @@ export default function Fleet() {
     return parts.join(" · ");
   };
 
-  const handleAdd = async (data: AddPrinterData) => {
+  /** Adds the printer; the error to show in the form, or null. */
+  const handleAdd = async (data: AddPrinterData): Promise<string | null> => {
     try {
       const created = await api.createPrinter({
         name: data.name,
@@ -219,8 +220,9 @@ export default function Fleet() {
       }
       setShowAddPanel(false);
       loadPrinters();
+      return null;
     } catch (e) {
-      console.error("Failed to add printer:", e);
+      return e instanceof Error ? e.message : String(e);
     }
   };
 
@@ -641,7 +643,7 @@ interface AddPrinterData {
   templates: string[];
 }
 
-function AddPrinterForm({ onSubmit }: { onSubmit: (data: AddPrinterData) => void }) {
+function AddPrinterForm({ onSubmit }: { onSubmit: (data: AddPrinterData) => Promise<string | null> }) {
   const [name, setName] = useState("");
   const [firmware, setFirmware] = useState<FirmwareKind>("moonraker");
   const [url, setUrl] = useState("");
@@ -688,9 +690,10 @@ function AddPrinterForm({ onSubmit }: { onSubmit: (data: AddPrinterData) => void
     );
   }, []);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const [saving, setSaving] = useState(false);
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (saving || !name.trim()) return;
     if (isBambu ? (!url.trim() || !serial.trim() || !accessCode.trim()) : !url.trim()) return;
     if (isOcto && !apiKey.trim()) return;
     if (isPrusa && !password && !apiKey.trim()) return;
@@ -699,7 +702,8 @@ function AddPrinterForm({ onSubmit }: { onSubmit: (data: AddPrinterData) => void
       if (typeof marlinOk === "string") return setFormErr(marlinOk);
     }
     setFormErr(null);
-    onSubmit({
+    setSaving(true);
+    const err = await onSubmit({
       name: name.trim(),
       firmware,
       url: url.trim(),
@@ -710,6 +714,8 @@ function AddPrinterForm({ onSubmit }: { onSubmit: (data: AddPrinterData) => void
       marlin: isMarlin && marlinOk && typeof marlinOk !== "string" ? marlinOk : undefined,
       templates: [...picked],
     });
+    setSaving(false);
+    if (err) setFormErr(err);
   };
 
   return (
@@ -810,7 +816,7 @@ function AddPrinterForm({ onSubmit }: { onSubmit: (data: AddPrinterData) => void
             </div>
           </>
         )}
-        <button className="fleet__form-submit" type="submit">Add</button>
+        <button className="fleet__form-submit" type="submit" disabled={saving}>{saving ? "Adding…" : "Add"}</button>
       </div>
       {isMarlin && (
         <div className="fleet__form-row">
