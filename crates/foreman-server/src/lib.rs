@@ -31,6 +31,7 @@ mod maintenance_tests;
 mod mcp;
 #[cfg(test)]
 mod mcp_tests;
+mod native_ui;
 mod net;
 mod projects;
 #[cfg(test)]
@@ -376,6 +377,7 @@ pub async fn serve_with(
         data_dir: cfg.data_dir.clone(),
         drivers_enabled: cfg.drivers_enabled,
         bambu: Arc::new(api::bambu_accounts::BambuSignins::new()?),
+        native_ui: Arc::default(),
     };
 
     // Library: catch up with files added/removed on disk, then purge old trash daily.

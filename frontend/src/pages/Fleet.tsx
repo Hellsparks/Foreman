@@ -22,7 +22,6 @@ import { everyText, maintenanceApi, type TaskTemplate } from "../api/maintenance
 import FleetGettingStarted from "../setup/FleetGettingStarted";
 import {
   amsChips,
-  ensureProtocol,
   fwLabel,
   printerMenuItems,
   statusSymbol,
@@ -31,6 +30,7 @@ import {
   tempsLine,
 } from "../fleet/cardParts";
 import FleetCockpit from "../fleet/FleetCockpit";
+import { nativeUiTarget, useOpenNativeUi } from "../nativeUi/NativeUiHost";
 import FleetCockpitPhone from "../fleet/FleetCockpitPhone";
 import "./Fleet.css";
 
@@ -377,7 +377,8 @@ export function PrinterCard({
     status?.progress != null ? Math.round(status.progress * 100) : 0;
   const hasProgress = pct > 0 && pct < 100;
   const chips = amsChips(status, printer.firmware, slots);
-  const menuItems = printerMenuItems(printer, state, slots, onOpenPage, onLoadSpool);
+  const openNativeUi = useOpenNativeUi();
+  const menuItems = printerMenuItems(printer, state, slots, onOpenPage, onLoadSpool, openNativeUi);
   const jobName = status?.filename ?? (state === "offline" ? "Not reachable" : "Ready for next job");
   const sub = jobSubLine(status);
   const isOffline = state === "offline";
@@ -517,6 +518,8 @@ function PrinterInspector({
   const chips = amsChips(status, printer.firmware, slots);
   const canLoad = slots.some((s) => s.writable);
   const readOnly = slots.find((s) => !s.writable)?.read_only_reason;
+  const webUi = nativeUiTarget(printer);
+  const openNativeUi = useOpenNativeUi();
 
   return (
     <div className="fleet-insp">
@@ -600,18 +603,9 @@ function PrinterInspector({
         >
           Open printer page
         </button>
-        {printer.primary_url && (
-          <button
-            type="button"
-            className="fleet-insp__btn"
-            onClick={() => {
-              window.open(ensureProtocol(printer.primary_url!), "_blank", "noopener,noreferrer");
-            }}
-          >
-            Native UI
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true" style={{ verticalAlign: "-2px", marginLeft: 6 }}>
-              <path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6" />
-            </svg>
+        {webUi && (
+          <button type="button" className="fleet-insp__btn" onClick={() => openNativeUi(webUi)}>
+            Open {webUi.kind}
           </button>
         )}
       </div>

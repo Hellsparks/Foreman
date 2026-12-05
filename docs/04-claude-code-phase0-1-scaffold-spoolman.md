@@ -259,3 +259,11 @@ After that, `cargo` and `rustc` resolve to the working toolchain.
 **`swatch` already meant "printed".** The Foreman default extra field `swatch` (boolean, "Has printed swatch", also used by the old app) is reused as the flag; no `swatch_printed` field was added. The date is a new datetime field `swatch_printed_at`.
 
 **Migration renumbered on rebase (2026-12-02).** The swatch column was `0018_swatch_job` on its branch; main already had 0018–0020, so it is `0021_swatch_job`. A database that ran the branch's 0018 already has the column: the runner skips the "duplicate column" error and `user_version` moves to the new `SCHEMA_VERSION`.
+
+### Native printer UI window — 2026-12-05
+
+**Doc 02 said "Native UI = link out (new window / Tauri window)".** The link was a `target="_blank"` anchor, which the desktop webview drops (nothing opened, nothing logged), and for a printer added by its Moonraker port it pointed at Moonraker (`:7125`), not Mainsail. At the owner's request it is now: desktop, one frameless Foreman window per printer (thin bar from the window-chrome module + iframe of the web UI, size remembered in `native-ui.json`); browser, an in-app panel per printer (drag, resize, double-click maximize, place remembered in localStorage). The server decides it: capability `native_ui` (Klipper over LAN where a Mainsail/Fluidd page answers on the connection host; port 7125 maps to 80) plus `native_ui {kind, url}` on the printer list. Bambu never has one.
+
+**No relay.** Neither Mainsail (HellV0, Sim) sends X-Frame-Options or CSP frame-ancestors, the clients reach the printers, and a release-style build (`tauri build --debug --no-bundle`, page on `tauri://`) frames `http://` LAN pages and fetches them without mixed-content blocking. So the window loads the printer's URL directly. A client that can't reach the printer (remote over a tunnel, or an https-served browser page) would need the relay; not built.
+
+**DMA-BUF renderer back on (Linux).** The desktop binary used to force `WEBKIT_DISABLE_DMABUF_RENDERER=1` (an NVIDIA explicit-sync hang workaround). With it, Mainsail in the window stuttered badly (every frame a CPU copy); with it off the owner saw smooth popups on NVIDIA 620 + WebKitGTK 2.54 + KDE Wayland and no hang. The default is now on; README says how to turn it off where it still hangs.

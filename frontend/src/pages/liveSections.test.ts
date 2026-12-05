@@ -6,10 +6,12 @@ import { liveSections, noCameraText } from "./liveSections";
 const none: PrinterFeatures = {
   watch_only: false, console: false, macros: false, jog: false, z_babystep: false, motors_off: false,
   extruder: false, set_temps: false, print_control: false, webcam: false, files: false, terminal: false, send: false,
+  native_ui: false,
 };
 const klipper: PrinterFeatures = {
   watch_only: false, console: true, macros: true, jog: true, z_babystep: true, motors_off: true,
   extruder: true, set_temps: true, print_control: true, webcam: true, files: true, terminal: true, send: true,
+  native_ui: true,
 };
 const bambuLan: PrinterFeatures = { ...none, watch_only: true };
 const cloudOnly: PrinterFeatures = { ...none, watch_only: true };

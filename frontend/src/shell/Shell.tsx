@@ -7,6 +7,7 @@ import TopBar from "./TopBar";
 import { IS_TAURI } from "./window";
 import DesktopNotices from "../desktop/DesktopNotices";
 import Inspector from "./Inspector";
+import NativeUiHost from "../nativeUi/NativeUiHost";
 import PhoneNav from "./PhoneNav";
 import SendProvider from "../send/SendProvider";
 import { useEventStream } from "../hooks/useEventStream";
@@ -98,6 +99,7 @@ export default function Shell() {
   return (
     <FilamentProvider>
     <SendProvider stateOf={stateOf}>
+    <NativeUiHost>
     <div className="shell">
       <Rail
         collapsed={railCollapsed}
@@ -125,6 +127,7 @@ export default function Shell() {
         <PhoneNav />
       </div>
     </div>
+    </NativeUiHost>
     </SendProvider>
     </FilamentProvider>
   );

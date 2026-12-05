@@ -35,6 +35,9 @@ pub struct PrinterWithStatus {
     pub reach: foreman_core::compat::Reach,
     /// What the UI may offer here (driver + active path).
     pub capabilities: foreman_core::compat::PrinterFeatures,
+    /// The printer's own web UI (Mainsail / Fluidd); set exactly when
+    /// `capabilities.native_ui` is.
+    pub native_ui: Option<foreman_core::compat::NativeUi>,
 }
 
 /// `GET /api/printers`
@@ -48,11 +51,29 @@ pub async fn list_printers(State(state): State<AppState>) -> impl IntoResponse {
                 let status = statuses.get(&p.id).cloned();
                 let active = state.driver_manager.get_active_path(p.id).await;
                 let active_path_index = active.as_ref().map(|(i, _)| *i as i64);
+                let active_url = active.as_ref().map(|(_, path)| path.url.clone());
                 let active_path_name = active.map(|(_, path)| path.name);
                 let reach = state.driver_manager.reach(p.id).await;
                 let control_unsupported = foreman_core::compat::control_unsupported(&p, reach);
                 let has_webcam = state.driver_manager.get_snapshot_url(p.id).await.is_some();
-                let capabilities = foreman_core::compat::printer_features(&p, reach, has_webcam);
+                // The web UI sits on the address Foreman reaches the printer at now.
+                let conn_url = active_url
+                    .or_else(|| p.primary_url.clone())
+                    .unwrap_or_default();
+                let native_ui = match foreman_core::compat::native_ui_candidate(
+                    &p.firmware,
+                    &conn_url,
+                    reach,
+                ) {
+                    Some(c) => state.native_ui.lookup(&state.http_client, &c).await,
+                    None => None,
+                };
+                let capabilities = foreman_core::compat::printer_features(
+                    &p,
+                    reach,
+                    has_webcam,
+                    native_ui.is_some(),
+                );
                 result.push(PrinterWithStatus {
                     printer: p,
                     status,
@@ -60,6 +81,8 @@ pub async fn list_printers(State(state): State<AppState>) -> impl IntoResponse {
                     active_path_name,
                     control_unsupported,
                     reach,
+                    // Only what the capability allows (a Bambu never gets one).
+                    native_ui: native_ui.filter(|_| capabilities.native_ui),
                     capabilities,
                 });
             }

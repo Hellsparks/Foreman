@@ -57,4 +57,9 @@ terminal: boolean,
 /**
  * Files can be sent and started here.
  */
-send: boolean, };
+send: boolean, 
+/**
+ * The printer's own web UI (Mainsail / Fluidd) can be opened in a Foreman
+ * window; `PrinterWithStatus.native_ui` says which and where.
+ */
+native_ui: boolean, };

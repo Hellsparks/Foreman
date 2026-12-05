@@ -34,9 +34,14 @@
 - `user_version` follows automatically, never lowered; don't touch Spoolman's `alembic_version`.
 
 ## Machines and shell
-- Dev: CachyOS, fish, Wayland, NVIDIA. Second: Windows 11. Test printer: HellV0.
+- Dev: CachyOS, fish, Wayland, NVIDIA. Second: Windows 11. Printers: Sim (test), HellV0 and the Bambus (real, read-only).
 - Commands in docs/README must work in fish and on Windows: cargo aliases and npm scripts, no bash-only scripts, no `export VAR=…`.
 - rust-analyzer (LSP) is installed: prefer it for types, definitions and references.
+
+## Testing
+- Testing is automatic and runs against Sim (Klipper simulator, 10.0.0.11). Sessions run print flows on Sim themselves - send, progress, finish, plate cleared, start next, cancel - and verify with assertions and screenshots, never by asking the owner to check.
+- Ask the owner only about real hardware (HellV0 and the Bambus stay read-only) and how a desktop window feels to drag/resize on KDE Wayland.
+- Sim's SSH login lives only in `test-printers.local.toml` (gitignored) under `[sim]`; never in code, commits or logs.
 
 ## Layout
 - `crates/`: `foreman-core` (domain, AppError, events), `spoolman-rs` (Spoolman API), `foreman-server` (axum REST, `/ws/events`, static frontend), `foreman-desktop` (Tauri 2), `foreman-bambu-helper` (planned).
@@ -53,7 +58,7 @@
 - Before server tests: free the port, rebuild, start in the background with a log, wait for `/api/health`; its `commit` must match HEAD.
 - Desktop dev: from `crates/foreman-desktop/` run `../../frontend/node_modules/.bin/tauri dev` (Windows: `..\..\frontend\node_modules\.bin\tauri dev`); `cargo tauri-dev` doesn't work.
 - Auth token: `cargo server -- dev-token` (30 min admin, `Authorization: Bearer <token>`); never hand-edit the DB.
-- Test Send with `POST /api/send` and `"dry_run": true`; never start a real print.
+- On HellV0 and the Bambus test Send only with `POST /api/send` and `"dry_run": true`; never start a real print there.
 - Only ask the owner for physical actions; decide everything else and say what you chose.
 - Finish the task before reporting; report with real command output.
 - Never `tail -N` build/test output; use `grep -E "test result|FAILED|panicked|^error"`.

@@ -27,6 +27,7 @@ import {
   type PageAction,
 } from "../ui";
 import { amsChips, fwLabel, MenuDots, printerMenuItems, statusSymbol, statusTone, statusWord, tempsLine } from "./cardParts";
+import { useOpenNativeUi } from "../nativeUi/NativeUiHost";
 import { progressLine, type CardActionKind, type CardVerdict, type FleetFilter } from "./cockpitLogic";
 import { Camera, JustFinished, UpNext } from "./cockpitParts";
 import { useCockpit } from "./useCockpit";
@@ -210,7 +211,8 @@ function CockpitCard({
   const pct = status?.progress != null ? Math.round(status.progress * 100) : 0;
   const active = state === "printing" || state === "paused";
   const chips = amsChips(status, printer.firmware, slots);
-  const menuItems = printerMenuItems(printer, state, slots, onOpenPage, onLoadSpool);
+  const openNativeUi = useOpenNativeUi();
+  const menuItems = printerMenuItems(printer, state, slots, onOpenPage, onLoadSpool, openNativeUi);
   const snapshotUrl = useSignedUrl(offline || !f.webcam ? null : api.snapshotPath(Number(printer.id), snapshotTs));
   const noCamera = printer.reach === "cloud" ? "No camera over Bambu Cloud" : "No camera";
   const via = viaPath(printer);
