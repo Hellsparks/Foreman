@@ -1,6 +1,7 @@
 /** Settings → Printers: connection paths, failover, auth, remove. */
 import { useEffect, useState } from "react";
 import { api, viaPath } from "../api/client";
+import { setupApi } from "../api/setup";
 import type { PrinterWithStatus, PrinterPath, PathTestResult } from "../api/client";
 import { useFilament } from "../filament/policy";
 
@@ -196,6 +197,17 @@ function RemovePrinter({ printer, onRemoved }: { printer: PrinterWithStatus; onR
 // Settings inline printer config form
 // ---------------------------------------------------------------------------
 
+const fieldCol = { display: "flex", flexDirection: "column", gap: "var(--fw-space-1)" } as const;
+const fieldLabel = { fontSize: 12, fontWeight: "bold" } as const;
+const inputStyle = {
+  minHeight: "var(--fw-control-h-sm)",
+  border: "var(--fw-border-width) solid var(--fw-muted)",
+  background: "var(--fw-raised)",
+  padding: "0 10px",
+  borderRadius: "var(--fw-radius)",
+  minWidth: 0,
+} as const;
+
 interface LocalPathS {
   id?: number;
   name: string;
@@ -215,6 +227,15 @@ function SettingsPrinterConfigForm({ printer }: { printer: PrinterWithStatus }) 
   const [authValue, setAuthValue] = useState(
     printer.firmware === "bambu" ? (printer.access_code ?? "") : (printer.api_key ?? "")
   );
+  const isPrusa = printer.firmware === "prusalink";
+  // PrusaLink: Digest user + password next to the API key. The saved password comes
+  // back masked only; the field starts empty and an empty field keeps it.
+  const [user, setUser] = useState(printer.username || "maker");
+  const [password, setPassword] = useState("");
+  const [savedPw, setSavedPw] = useState(printer.access_code ?? "");
+  const [forgetPw, setForgetPw] = useState(false);
+  const [loginMsg, setLoginMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [loginTesting, setLoginTesting] = useState(false);
   const [testMsg, setTestMsg] = useState("");
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -279,18 +300,58 @@ function SettingsPrinterConfigForm({ printer }: { printer: PrinterWithStatus }) 
     }
   };
 
+  /** Test the PrusaLink login with whichever is filled in: user + password, else the
+   *  API key, else the saved login. */
+  const testLogin = async () => {
+    setLoginTesting(true);
+    setLoginMsg(null);
+    try {
+      const r = await setupApi.probe({
+        firmware: "prusalink",
+        host: printer.primary_url ?? "",
+        username: user.trim() || "maker",
+        access_code: password || undefined,
+        api_key: password ? undefined : authValue.trim() || undefined,
+        printer_id: printer.id,
+      });
+      const bad = r.printer.checks.find((c) => !c.ok);
+      const how = password ? "user + password" : authValue.trim() ? "API key" : "saved login";
+      setLoginMsg(
+        r.ok
+          ? { ok: true, text: `Login works (${how}): ${[r.printer.model, r.printer.version].filter(Boolean).join(" ")}` }
+          : { ok: false, text: bad ? `${bad.label}: ${bad.detail}` : "Login failed" },
+      );
+    } catch (e: unknown) {
+      setLoginMsg({ ok: false, text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setLoginTesting(false);
+    }
+  };
+
   const save = async () => {
     setSaving(true);
     setSavedMsg("");
     try {
-      await api.updatePrinter(printer.id, {
+      const saved = await api.updatePrinter(printer.id, {
         fail_after_checks: failAfter,
         return_after_secs: returnAfter,
         usage_reporter: reporter,
         ...(printer.firmware === "bambu"
           ? { access_code: authValue }
           : { api_key: authValue }),
+        ...(isPrusa
+          ? {
+              username: user.trim() || "maker",
+              // Empty keeps the saved password; "" with "forget" removes it.
+              ...(password ? { access_code: password } : forgetPw ? { access_code: "" } : {}),
+            }
+          : {}),
       });
+      if (isPrusa) {
+        setSavedPw(saved.access_code ?? "");
+        setPassword("");
+        setForgetPw(false);
+      }
 
       for (const p of paths) {
         if (p.deleted && p.id != null) {
@@ -536,21 +597,101 @@ function SettingsPrinterConfigForm({ printer }: { printer: PrinterWithStatus }) 
       </div>
 
       {/* Auth */}
-      <label style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        <span style={{ fontSize: 13, fontWeight: "bold" }}>{authLabel}</span>
-        <input
-          type="password"
-          value={authValue}
-          onChange={(e) => setAuthValue(e.target.value)}
-          style={{
-            minHeight: "var(--fw-control-h-sm)",
-            border: "var(--fw-border-width) solid var(--fw-muted)",
-            background: "var(--fw-raised)",
-            padding: "0 10px",
-            borderRadius: "var(--fw-radius)",
-          }}
-        />
-      </label>
+      {isPrusa ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: "var(--fw-space-2)" }}>
+          <span style={{ fontSize: 13, fontWeight: "bold" }}>
+            PrusaLink login
+            <span style={{ fontWeight: "normal", color: "var(--fw-muted)" }}>
+              {" "}· user + password (Digest, on the printer's screen under Settings → Network → PrusaLink), or an API key
+            </span>
+          </span>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))",
+              gap: "var(--fw-space-2)",
+            }}
+          >
+            <label style={fieldCol}>
+              <span style={fieldLabel}>User</span>
+              <input
+                type="text"
+                autoComplete="off"
+                value={user}
+                onChange={(e) => setUser(e.target.value)}
+                placeholder="maker"
+                style={inputStyle}
+              />
+            </label>
+            <label style={fieldCol}>
+              <span style={fieldLabel}>Password</span>
+              <input
+                type="password"
+                autoComplete="new-password"
+                value={password}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  if (e.target.value) setForgetPw(false);
+                }}
+                placeholder={savedPw && !forgetPw ? `saved (${savedPw}) · empty keeps it` : "not set"}
+                style={inputStyle}
+              />
+            </label>
+            <label style={fieldCol}>
+              <span style={fieldLabel}>API key (optional)</span>
+              <input
+                type="password"
+                autoComplete="off"
+                value={authValue}
+                onChange={(e) => setAuthValue(e.target.value)}
+                style={inputStyle}
+              />
+            </label>
+          </div>
+          <div style={{ display: "flex", gap: "var(--fw-space-2)", flexWrap: "wrap", alignItems: "center" }}>
+            <button
+              type="button"
+              onClick={() => void testLogin()}
+              disabled={loginTesting || !printer.primary_url}
+              style={{
+                minHeight: 32,
+                padding: "0 10px",
+                border: "var(--fw-border-width) solid var(--fw-muted)",
+                background: "transparent",
+                borderRadius: "var(--fw-radius)",
+                fontSize: 13,
+                cursor: "pointer",
+              }}
+            >
+              {loginTesting ? "Testing…" : "Test login"}
+            </button>
+            {savedPw && !password && (
+              <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12, color: "var(--fw-muted)" }}>
+                <input type="checkbox" checked={forgetPw} onChange={(e) => setForgetPw(e.target.checked)} />
+                Remove the saved password on save (use the API key)
+              </label>
+            )}
+            {loginMsg && (
+              <span
+                role="status"
+                style={{ fontSize: 12, color: loginMsg.ok ? "var(--fw-success)" : "var(--fw-danger)" }}
+              >
+                {loginMsg.text}
+              </span>
+            )}
+          </div>
+        </div>
+      ) : (
+        <label style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <span style={{ fontSize: 13, fontWeight: "bold" }}>{authLabel}</span>
+          <input
+            type="password"
+            value={authValue}
+            onChange={(e) => setAuthValue(e.target.value)}
+            style={inputStyle}
+          />
+        </label>
+      )}
 
       {/* Save */}
       <div style={{ display: "flex", alignItems: "center", gap: "var(--fw-space-3)" }}>

@@ -73,6 +73,38 @@ pub struct Printer {
     pub updated_at: DateTime<Utc>,
 }
 
+/// How a stored password is shown back: never in full.
+pub const SECRET_MASK: &str = "••••";
+
+/// `••••` and the last two characters (all masked when it is short).
+pub fn mask_secret(s: &str) -> String {
+    let n = s.chars().count();
+    if n < 8 {
+        return SECRET_MASK.to_owned();
+    }
+    let tail: String = s.chars().skip(n - 2).collect();
+    format!("{SECRET_MASK}{tail}")
+}
+
+/// A value the UI got from [`mask_secret`] and sent back unchanged.
+pub fn is_masked(s: &str) -> bool {
+    s.starts_with(SECRET_MASK)
+}
+
+impl Printer {
+    /// For API answers: a PrusaLink password (in `access_code`) is masked. A Bambu
+    /// access code is also shown on the printer's own screen and stays as it is.
+    pub fn redacted(mut self) -> Self {
+        if self.firmware == FirmwareKind::Prusalink {
+            self.access_code = self
+                .access_code
+                .filter(|c| !c.is_empty())
+                .map(|c| mask_secret(&c));
+        }
+        self
+    }
+}
+
 /// A printer record enriched with active path info (from the driver manager).
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]

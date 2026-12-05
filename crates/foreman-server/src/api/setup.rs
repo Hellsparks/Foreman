@@ -542,6 +542,13 @@ pub async fn probe(
     State(s): State<AppState>,
     Json(b): Json<ProbeRequest>,
 ) -> ApiResult<Json<ProbeResult>> {
+    let b = match b.printer_id {
+        Some(id) => {
+            let saved = repo::printer::get(&s.foreman_db.pool, id).await?;
+            b.with_saved_login(&saved)
+        }
+        None => b,
+    };
     let mut r = if s.drivers_enabled {
         discovery::probe(&s.http_client, &b).await.map_err(bad)?
     } else {
@@ -663,6 +670,7 @@ pub async fn add_printer(
         serial: opt(&b.serial),
         access_code: opt(&b.access_code),
         username: opt(&b.username),
+        printer_id: None,
     };
     let mut probe = if s.drivers_enabled {
         discovery::probe(&s.http_client, &req).await.map_err(bad)?
@@ -758,7 +766,7 @@ pub async fn add_printer(
     Ok((
         StatusCode::CREATED,
         Json(AddPrinterResult {
-            printer,
+            printer: printer.redacted(),
             probe: probe.printer,
         }),
     ))

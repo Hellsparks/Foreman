@@ -97,7 +97,7 @@ pub async fn list_printers(State(state): State<AppState>) -> impl IntoResponse {
                 );
                 result.push(PrinterWithStatus {
                     filament,
-                    printer: p,
+                    printer: p.redacted(),
                     status,
                     active_path_index,
                     active_path_name,
@@ -144,7 +144,7 @@ pub async fn create_printer(
             }
             (
                 StatusCode::CREATED,
-                Json(serde_json::to_value(&printer).unwrap_or_default()),
+                Json(serde_json::to_value(printer.redacted()).unwrap_or_default()),
             )
                 .into_response()
         }

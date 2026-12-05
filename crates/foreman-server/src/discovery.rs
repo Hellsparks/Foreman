@@ -128,6 +128,37 @@ pub struct ProbeRequest {
     #[serde(default)]
     #[ts(optional)]
     pub username: Option<String>,
+    /// Testing a saved printer: when no credential was typed, its stored login is
+    /// used (a typed one is used as typed).
+    #[serde(default)]
+    #[ts(optional, type = "number")]
+    pub printer_id: Option<i64>,
+}
+
+impl ProbeRequest {
+    /// Fill in the stored login of `saved` when none was typed. A typed password or
+    /// key is tested as typed (PrusaLink: the password wins over a key, so a typed
+    /// key alone must not pick up the stored password).
+    pub fn with_saved_login(mut self, saved: &foreman_core::domain::Printer) -> Self {
+        let typed = |s: &Option<String>| {
+            s.as_deref()
+                .is_some_and(|v| !v.trim().is_empty() && !foreman_core::domain::is_masked(v))
+        };
+        if !typed(&self.access_code) && !typed(&self.api_key) {
+            self.access_code = saved.access_code.clone();
+            self.api_key = saved.api_key.clone();
+            if !self
+                .username
+                .as_deref()
+                .is_some_and(|u| !u.trim().is_empty())
+            {
+                self.username = saved.username.clone();
+            }
+        } else if !typed(&self.access_code) {
+            self.access_code = None;
+        }
+        self
+    }
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -1390,6 +1421,55 @@ mod tests {
         assert_eq!(other.bambu_serial(), None);
     }
 
+    /// Settings → Test on a saved PrusaLink printer: whichever login is filled in.
+    #[test]
+    fn test_uses_whichever_login_is_filled_in() {
+        let saved: foreman_core::domain::Printer = serde_json::from_value(serde_json::json!({
+            "id": 4, "name": "MK4", "firmware": "prusalink", "primary_url": "http://192.0.2.30",
+            "api_key": null, "serial_number": null, "access_code": "storedPass1",
+            "username": "maker", "tls_fingerprint": null, "tags": [], "hardened_nozzle": false,
+            "slicer_profiles": [], "sort_order": 0, "fail_after_checks": 3,
+            "return_after_secs": 60, "plate_clear": true, "auto_start_from_queue": true,
+            "usage_reporter": "auto", "bambu_account_id": null,
+            "created_at": "2026-12-05T00:00:00Z", "updated_at": "2026-12-05T00:00:00Z"
+        }))
+        .expect("printer");
+        let req = |user: Option<&str>, pw: Option<&str>, key: Option<&str>| ProbeRequest {
+            firmware: FirmwareKind::Prusalink,
+            host: "192.0.2.30".into(),
+            api_key: key.map(Into::into),
+            serial: None,
+            access_code: pw.map(Into::into),
+            username: user.map(Into::into),
+            printer_id: Some(4),
+        };
+        let login = |r: ProbeRequest| {
+            let r = r.with_saved_login(&saved);
+            (r.username, r.access_code, r.api_key)
+        };
+        let s = |v: &str| Some(v.to_owned());
+        // Nothing typed (the masked password left as shown): the saved login.
+        assert_eq!(
+            login(req(None, Some("••••s1"), None)),
+            (s("maker"), s("storedPass1"), None)
+        );
+        // A typed password, with its user.
+        assert_eq!(
+            login(req(Some("other"), Some("typedPw"), None)),
+            (s("other"), s("typedPw"), None)
+        );
+        // Only a key typed: the key, not the saved password.
+        assert_eq!(
+            login(req(Some("maker"), Some(""), Some("KEY123"))),
+            (s("maker"), None, s("KEY123"))
+        );
+        // And the masked form of that password, as the API shows it.
+        let shown = saved.clone().redacted().access_code;
+        assert_eq!(shown, s("••••s1"));
+        assert!(foreman_core::domain::is_masked("••••s1"));
+        assert_eq!(foreman_core::domain::mask_secret("short"), "••••");
+    }
+
     #[test]
     fn mock_probe_rules() {
         let key = ProbeRequest {
@@ -1399,6 +1479,7 @@ mod tests {
             serial: None,
             access_code: None,
             username: None,
+            printer_id: None,
         };
         assert!(!mock_probe(&key).ok);
         let key = ProbeRequest {
@@ -1413,6 +1494,7 @@ mod tests {
             username: None,
             api_key: None,
             serial: None,
+            printer_id: None,
         };
         assert!(!mock_probe(&bambu).ok);
         let bambu = ProbeRequest {

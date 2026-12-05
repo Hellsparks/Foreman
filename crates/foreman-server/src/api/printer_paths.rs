@@ -229,22 +229,30 @@ pub async fn update_printer(
     Json(req): Json<UpdatePrinter>,
 ) -> impl IntoResponse {
     let pool = &state.foreman_db.pool;
-    let url_before = foreman_core::repo::printer::get(pool, id)
+    // Address and login: the driver is restarted when any of them changes.
+    let conn = |p: &foreman_core::domain::Printer| {
+        (
+            p.primary_url.clone(),
+            p.api_key.clone(),
+            p.access_code.clone(),
+            p.username.clone(),
+        )
+    };
+    let before = foreman_core::repo::printer::get(pool, id)
         .await
         .ok()
-        .and_then(|p| p.primary_url);
+        .map(|p| conn(&p));
 
     match foreman_core::repo::printer::update(pool, id, req).await {
         Ok(printer) => {
-            // Restart driver if primary_url changed.
-            let url_after = printer.primary_url.clone();
-            if url_before != url_after {
+            if before.is_some_and(|b| b != conn(&printer)) {
                 state.driver_manager.stop_driver(id).await;
                 if let Err(e) = state.driver_manager.start_driver(&printer).await {
                     tracing::warn!(printer_id = id, "driver restart after update: {e}");
                 }
             }
             let active = state.driver_manager.get_active_path(id).await;
+            let printer = printer.redacted();
             let resp = serde_json::json!({
                 "id": printer.id,
                 "name": printer.name,
@@ -253,6 +261,7 @@ pub async fn update_printer(
                 "api_key": printer.api_key,
                 "serial_number": printer.serial_number,
                 "access_code": printer.access_code,
+                "username": printer.username,
                 "tls_fingerprint": printer.tls_fingerprint,
                 "tags": printer.tags,
                 "hardened_nozzle": printer.hardened_nozzle,
