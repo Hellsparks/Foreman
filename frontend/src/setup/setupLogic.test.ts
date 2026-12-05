@@ -4,7 +4,10 @@ import {
   addLabel,
   checklistHeading,
   countsLine,
+  firmwareLabel,
   foundSubline,
+  MARLIN_FORM,
+  marlinSettings,
   missingFor,
   NO_CREDS,
   readinessChip,
@@ -12,6 +15,7 @@ import {
   scannedAgo,
   stepIndex,
   validAccessCode,
+  validMarlinAddress,
   validSerial,
 } from "./setupLogic";
 
@@ -100,5 +104,23 @@ describe("setup logic", () => {
     expect(scannedAgo("2026-11-12T09:55:00Z", t)).toBe("Scanned 5 min ago");
     expect(addLabel(2)).toBe("Add 2 printers");
     expect(addLabel(1)).toBe("Add 1 printer");
+  });
+
+  it("builds Marlin settings from a preset or typed values", () => {
+    const presets = [{ key: "ender3", name: "Creality Ender-3", bed_x: 220, bed_y: 220, bed_z: 250, nozzle_diameter: 0.4 }];
+    expect(marlinSettings(MARLIN_FORM, presets)).toEqual({
+      model: "ender3", bed_x: 220, bed_y: 220, bed_z: 250, nozzle_diameter: 0.4, print_mode: "stream",
+    });
+    expect(marlinSettings({ ...MARLIN_FORM, model: "nope" }, presets)).toBe("Pick the printer model");
+    const custom = { ...MARLIN_FORM, model: "custom", bedX: "235", bedY: "235", bedZ: "", nozzle: "0.6", mode: "sd" as const };
+    expect(marlinSettings(custom, presets)).toEqual({ bed_x: 235, bed_y: 235, nozzle_diameter: 0.6, print_mode: "sd" });
+    expect(marlinSettings({ ...custom, bedY: "" }, presets)).toBe("Enter the bed size (X and Y, mm)");
+    expect(marlinSettings({ ...custom, nozzle: "x" }, presets)).toBe("Enter the nozzle diameter (mm)");
+    expect(validMarlinAddress("10.0.0.11:8099")).toBe(true);
+    expect(validMarlinAddress("tcp://ender.local:8888")).toBe(true);
+    expect(validMarlinAddress("10.0.0.11")).toBe(false);
+    expect(firmwareLabel("marlin_tcp")).toBe("Marlin (TCP)");
+    const m: FoundPrinter = { ...moon, firmware: "marlin_tcp", host: "10.0.0.11", url: "10.0.0.11:8099", model: "Ender-3 (Simulated)", version: "Marlin bugfix-2.1.x" };
+    expect(foundSubline(m)).toBe("10.0.0.11:8099 · Marlin bugfix-2.1.x · Ender-3 (Simulated)");
   });
 });

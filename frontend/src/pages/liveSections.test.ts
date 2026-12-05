@@ -39,5 +39,6 @@ describe("liveSections renders from capabilities only", () => {
     expect(noCameraText({ reach: "cloud", firmware: "bambu" })).toBe("No camera over Bambu Cloud");
     expect(noCameraText({ reach: "lan", firmware: "bambu" })).toBe("Bambu camera not supported yet");
     expect(noCameraText({ reach: "lan", firmware: "moonraker" })).toBe("No camera configured");
+    expect(noCameraText({ reach: "lan", firmware: "marlin_tcp" })).toBe("No camera");
   });
 });

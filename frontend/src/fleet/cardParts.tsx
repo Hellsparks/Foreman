@@ -7,7 +7,15 @@ import { nativeUiTarget } from "../nativeUi/NativeUiHost";
 import type { NativeUiTarget } from "../nativeUi/panels";
 
 export function fwLabel(fw: string): string {
-  return fw.toUpperCase();
+  return fw === "marlin_tcp" ? "MARLIN" : fw.toUpperCase();
+}
+
+/** Shown while Foreman streams a print line by line (Marlin over TCP): the print
+ *  stops if the Foreman server stops. */
+export const STREAMED_NOTE = "Streamed by Foreman - keep the server running";
+
+export function streamedNote(status: PrinterStatus | null | undefined): string | null {
+  return status?.streamed_by_foreman ? STREAMED_NOTE : null;
 }
 
 export interface ChipData {
