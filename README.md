@@ -15,6 +15,11 @@ cargo tauri-dev
 opens a window pointing at the Vite dev server.  The embedded Foreman server
 (API + WebSocket) runs on port 9090 inside the same process.
 
+The Vite dev server listens on localhost only. To open the dev UI from a phone on
+the LAN or over Tailscale, put `FOREMAN_DEV_LAN=1` in `frontend/.env.local`
+(gitignored), or set it in the environment (fish: `FOREMAN_DEV_LAN=1 npm run dev`;
+PowerShell: `$env:FOREMAN_DEV_LAN=1; npm run dev`).
+
 ## Desktop app: tray, start with the computer, updates
 
 - **Closing the window** hides Foreman to the tray while **Settings → This app → Keep
