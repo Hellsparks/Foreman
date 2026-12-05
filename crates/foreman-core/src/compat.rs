@@ -318,8 +318,9 @@ pub fn printer_features(
     let octoprint = p.firmware == FirmwareKind::Octoprint;
     let prusalink = p.firmware == FirmwareKind::Prusalink;
     // PrusaLink's API starts, pauses, resumes and cancels prints, nothing more:
-    // no G-code, jog, motors, extruder or temperatures.
-    let machine = cmds && !prusalink;
+    // no G-code, jog, motors, extruder or temperatures. Paired with Foreman Connect
+    // (Foreman is the printer's Connect server) it takes G-code: all of those.
+    let machine = cmds && (!prusalink || p.connect_linked);
     // Files / Terminal tabs are SFTP / SSH on the printer host: not something
     // OctoPrint's or PrusaLink's API offers (their files go through Library and Send),
     // and a Marlin board over TCP has no host at all (its SD card, when it has one,
@@ -925,6 +926,7 @@ mod tests {
             username: None,
             marlin: None,
             camera_url: None,
+            connect_linked: false,
             tls_fingerprint: None,
             tags: vec![],
             hardened_nozzle: false,
@@ -1294,6 +1296,14 @@ mod tests {
             }
         );
         assert!(!printer_features(&p, Reach::Lan, false, false).native_ui);
+        // Paired with Foreman Connect: G-code, so console, jog, motors, extruder and
+        // temperatures too (still no macros or babystep: no Klipper).
+        p.connect_linked = true;
+        let linked = printer_features(&p, Reach::Lan, false, false);
+        assert!(linked.console && linked.jog && linked.motors_off && linked.extruder);
+        assert!(linked.set_temps && linked.print_control);
+        assert!(!linked.macros && !linked.z_babystep && !linked.terminal);
+        p.connect_linked = false;
         assert_eq!(
             native_ui_candidate(
                 &FirmwareKind::Prusalink,

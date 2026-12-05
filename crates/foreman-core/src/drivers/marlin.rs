@@ -366,6 +366,7 @@ impl MarlinState {
                 Vec::new()
             },
             streamed_by_foreman: self.online && self.streaming(),
+            dialog: None,
         }
     }
 }
@@ -433,12 +434,13 @@ pub fn command_gcode(cmd: &PrinterCommand) -> Option<Result<Vec<String>, AppErro
         | PrinterCommand::Resume
         | PrinterCommand::Cancel
         | PrinterCommand::SetLight { .. }
-        | PrinterCommand::Macro { .. } => return None,
+        | PrinterCommand::Macro { .. }
+        | PrinterCommand::DialogAction { .. } => return None,
     }))
 }
 
 /// Commands that move the machine: refused while a print runs.
-fn moves_machine(cmd: &PrinterCommand) -> bool {
+pub fn moves_machine(cmd: &PrinterCommand) -> bool {
     matches!(
         cmd,
         PrinterCommand::Home { .. }

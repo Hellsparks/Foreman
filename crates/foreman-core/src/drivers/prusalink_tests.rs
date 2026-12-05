@@ -580,3 +580,41 @@ fn prints_start_by_the_stored_8_3_path() {
         )
     );
 }
+
+// ---------------------------------------------------------------------------
+// Foreman Connect overlay
+// ---------------------------------------------------------------------------
+
+#[test]
+fn connect_view_lays_temps_and_dialog_over_the_poll() {
+    let mut s = PrusaState::default();
+    s.apply_status(
+        &json!({"printer": {"state": "ATTENTION", "temp_nozzle": 20.0, "target_nozzle": 0.0}}),
+    );
+    let mut view = ConnectView::default();
+    view.apply(&json!({
+        "tools": {"0": {"active": true, "nozzle_temp": 214.6, "nozzle_target_temp": 215}},
+        "temp_bed": 59.9, "target_bed": 60.0,
+        "data": {"title": "Filament runout", "text": "Load filament", "buttons": ["Continue"]},
+        "dialog_id": 4, "state": "ATTENTION", "event": "STATE_CHANGED"
+    }));
+    let st = with_connect(s.to_status(), &view);
+    assert_eq!(
+        st.nozzle.as_ref().map(|t| (t.actual, t.target)),
+        Some((214.6, 215.0))
+    );
+    assert_eq!(st.bed.as_ref().map(|t| t.target), Some(60.0));
+    assert_eq!(
+        st.display_message.as_deref(),
+        Some("Filament runout: Load filament")
+    );
+    assert!(st.waiting_at_printer);
+    assert_eq!(
+        st.dialog.as_ref().map(|d| (d.id, d.buttons.clone())),
+        Some((4, vec!["Continue".to_owned()]))
+    );
+    // Offline over PrusaLink: nothing is laid over it.
+    let st = with_connect(PrusaState::default().to_status(), &view);
+    assert_eq!(st.state, PrinterState::Offline);
+    assert!(st.dialog.is_none());
+}

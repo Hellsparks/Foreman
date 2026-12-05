@@ -8,6 +8,7 @@ pub mod moonraker;
 pub mod moonraker_files;
 pub mod octoprint;
 pub mod octoprint_files;
+pub mod prusa_connect;
 pub mod prusalink;
 pub mod prusalink_files;
 pub mod prusalink_http;

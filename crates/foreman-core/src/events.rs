@@ -51,7 +51,7 @@ pub enum PrintEnd {
 }
 
 /// Temperature reading for one heater.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct TempReading {
     pub actual: f64,
@@ -153,6 +153,24 @@ pub struct PrinterStatus {
     /// Foreman is streaming this print line by line: it stops if the server stops.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub streamed_by_foreman: bool,
+    /// A dialog on the printer's screen that Foreman can answer (Prusa printers
+    /// linked through Foreman Connect): its text and buttons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub dialog: Option<Box<PrinterDialog>>,
+}
+
+/// A dialog shown on the printer's own screen, answerable from Foreman.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PrinterDialog {
+    pub id: u32,
+    /// Prusa error / dialog code (e.g. `"04101"`).
+    pub code: Option<String>,
+    pub title: Option<String>,
+    pub text: Option<String>,
+    /// Button names as the printer sends them (e.g. `"Continue"`, `"Ok"`).
+    pub buttons: Vec<String>,
 }
 
 /// What triggered a connection event.

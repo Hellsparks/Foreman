@@ -3,6 +3,7 @@ import type { AmsTray } from "./AmsTray";
 import type { FanSpeeds } from "./FanSpeeds";
 import type { HmsCode } from "./HmsCode";
 import type { PrintEnd } from "./PrintEnd";
+import type { PrinterDialog } from "./PrinterDialog";
 import type { PrinterState } from "./PrinterState";
 import type { TempReading } from "./TempReading";
 
@@ -97,4 +98,9 @@ tool_used_mm: Array<number>,
 /**
  * Foreman is streaming this print line by line: it stops if the server stops.
  */
-streamed_by_foreman: boolean, };
+streamed_by_foreman: boolean, 
+/**
+ * A dialog on the printer's screen that Foreman can answer (Prusa printers
+ * linked through Foreman Connect): its text and buttons.
+ */
+dialog?: PrinterDialog, };

@@ -56,6 +56,9 @@ pub struct PathTestResult {
 /// Manages the lifecycle of printer drivers.
 pub struct DriverManager {
     drivers: RwLock<HashMap<i64, DriverHandle>>,
+    /// Foreman Connect sessions (Prusa printers talking to Foreman as their
+    /// Connect server); shared with the `/p/*` routes.
+    pub connect: Arc<foreman_core::drivers::prusa_connect::ConnectHub>,
     bus_tx: Arc<broadcast::Sender<ServerEvent>>,
     pool: SqlitePool,
     /// Last-known status per printer (updated by drivers via events).
@@ -101,6 +104,7 @@ impl DriverManager {
     pub fn new(bus_tx: Arc<broadcast::Sender<ServerEvent>>, pool: SqlitePool) -> Arc<Self> {
         let mgr = Arc::new(Self {
             drivers: RwLock::new(HashMap::new()),
+            connect: Arc::new(foreman_core::drivers::prusa_connect::ConnectHub::new()),
             bus_tx: Arc::clone(&bus_tx),
             pool,
             status_cache: RwLock::new(HashMap::new()),
@@ -1016,6 +1020,7 @@ impl DriverManager {
                 Arc::new(prusalink::PrusaLinkDriver::new(
                     config,
                     Arc::clone(&self.bus_tx),
+                    Arc::clone(&self.connect),
                 ))
             }
             FirmwareKind::MarlinTcp => {

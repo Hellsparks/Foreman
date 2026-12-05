@@ -37,6 +37,8 @@ mod net;
 mod projects;
 #[cfg(test)]
 mod projects_tests;
+#[cfg(test)]
+mod prusa_connect_tests;
 mod scheduler;
 #[cfg(test)]
 mod scheduler_tests;
@@ -798,6 +800,16 @@ fn build_router(app_state: AppState, frontend_dist: PathBuf) -> Router {
                 .get(mcp::method_not_allowed)
                 .delete(mcp::method_not_allowed),
         )
+        // Foreman Connect: Prusa printers talk to Foreman as their Connect server.
+        // Not under /api (no Foreman login: the printer sends its Connect token),
+        // and not in the MCP routes.
+        .route(
+            "/p/register",
+            post(api::prusa_connect::register).get(api::prusa_connect::register_poll),
+        )
+        .route("/p/telemetry", post(api::prusa_connect::http_message))
+        .route("/p/events", post(api::prusa_connect::http_message))
+        .route("/p/ws", get(api::prusa_connect::ws))
         .layer(Extension(mcp_svc))
         .fallback_service(static_service)
         .layer(middleware::from_fn_with_state(
@@ -1237,6 +1249,17 @@ fn api_routes() -> Router<AppState> {
         .route(
             "/api/printers/{id}/paths/switch-back",
             post(api::printer_paths::switch_back),
+        )
+        // Foreman Connect pairing (Prusa printers)
+        .route(
+            "/api/printers/{id}/connect",
+            get(api::prusa_connect::link_state)
+                .post(api::prusa_connect::pair)
+                .delete(api::prusa_connect::unlink),
+        )
+        .route(
+            "/api/connect/registrations",
+            get(api::prusa_connect::registrations),
         )
         // Printer commands + status + capabilities
         .route(

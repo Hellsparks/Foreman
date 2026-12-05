@@ -273,6 +273,10 @@ pub const MIGRATIONS: &[Migration] = &[
         id: "0026_printer_camera_url",
         sql: include_str!("../migrations/0026_printer_camera_url.sql"),
     },
+    Migration {
+        id: "0027_printer_connect_token",
+        sql: include_str!("../migrations/0027_printer_connect_token.sql"),
+    },
 ];
 
 /// Schema level of this build: the legacy level plus one per [`MIGRATIONS`] entry.
@@ -487,6 +491,11 @@ pub(crate) async fn reset_to_pre_tracking(pool: &SqlitePool, version: u32) {
         .execute(pool)
         .await
         .expect("undo 0023 table");
+    // 0027_printer_connect_token (its index, before the column goes)
+    sqlx::query("DROP INDEX IF EXISTS printer_connect_token_hash")
+        .execute(pool)
+        .await
+        .expect("undo 0027 index");
     const UNDO_COLUMNS: &[(&str, &str)] = &[
         ("job", "usage_source"),
         ("job", "progress_confirmed"),
@@ -497,6 +506,8 @@ pub(crate) async fn reset_to_pre_tracking(pool: &SqlitePool, version: u32) {
         ("printer", "marlin_settings"),
         // 0026_printer_camera_url
         ("printer", "camera_url"),
+        // 0027_printer_connect_token
+        ("printer", "connect_token_hash"),
     ];
     for (table, column) in UNDO_COLUMNS {
         let present: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
