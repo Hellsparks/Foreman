@@ -210,10 +210,12 @@ impl DriverManager {
                                     }
                                 }
                             } else {
-                                // Non-error: clear any open error attention.
-                                if let Some(att_id) =
-                                    mgr2.open_attention.read().await.get(&error_key).copied()
-                                {
+                                // Non-error: clear any open error attention. Bind first:
+                                // an `if let` on the guard keeps the read lock for the
+                                // whole block, and the write below would wait forever.
+                                let open_error =
+                                    mgr2.open_attention.read().await.get(&error_key).copied();
+                                if let Some(att_id) = open_error {
                                     if let Err(e) =
                                         foreman_core::repo::attention::dismiss(&mgr2.pool, att_id)
                                             .await
@@ -1406,7 +1408,7 @@ mod tests {
         .await
         .unwrap();
 
-        let _mgr = DriverManager::new(Arc::clone(&tx), db.pool.clone());
+        let mgr = DriverManager::new(Arc::clone(&tx), db.pool.clone());
 
         // Trigger an error state.
         tx.send(ServerEvent::PrinterStatus {
@@ -1450,6 +1452,27 @@ mod tests {
         assert!(
             !has_error(db.pool.clone()).await,
             "error attention should have been cleared after recovery"
+        );
+
+        // The listener must still run after clearing (it once deadlocked on its own
+        // read guard there, freezing every printer's cached status).
+        tx.send(ServerEvent::PrinterStatus {
+            printer_id: 999,
+            status: make_status(PrinterState::Printing),
+        })
+        .unwrap();
+        let mut state = None;
+        for _ in 0..100 {
+            state = mgr.get_status(999).await.map(|s| s.state);
+            if state == Some(PrinterState::Printing) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(
+            state,
+            Some(PrinterState::Printing),
+            "status listener stopped after clearing the error attention"
         );
     }
 
