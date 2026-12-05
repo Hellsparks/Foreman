@@ -259,7 +259,28 @@ pub fn native_ui_candidate(
     Some(u.to_string())
 }
 
-/// "Mainsail" / "Fluidd" when `html` is that web UI's index page (by its title).
+/// A web page's text. Prusa firmware serves its UI gzipped whether or not the
+/// client asked (`Content-Encoding: gzip` always): such a body is inflated, as far
+/// as it goes (a page cut short still yields its head).
+pub fn page_text(body: &[u8]) -> String {
+    if !body.starts_with(&[0x1f, 0x8b]) {
+        return String::from_utf8_lossy(body).into_owned();
+    }
+    use std::io::Read as _;
+    let mut d = flate2::read::GzDecoder::new(body);
+    let mut out = Vec::new();
+    let mut buf = [0u8; 8192];
+    while let Ok(n) = d.read(&mut buf) {
+        if n == 0 || out.len() > 512 << 10 {
+            break;
+        }
+        out.extend_from_slice(&buf[..n]);
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// "Mainsail" / "Fluidd" / "OctoPrint" / "PrusaLink" when `html` is that web UI's
+/// index page (by its title).
 pub fn web_ui_kind(html: &str) -> Option<&'static str> {
     let lower = html.to_ascii_lowercase();
     let start = lower.find("<title")?;
@@ -1239,6 +1260,25 @@ mod tests {
         assert_eq!(
             web_ui_kind("<html><head><title>PrusaLink</title></head></html>"),
             Some("PrusaLink")
+        );
+        // Prusa firmware sends its page gzipped even unasked; cut short still reads.
+        let gz = {
+            use std::io::Write as _;
+            let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+            e.write_all(
+                b"<!DOCTYPE html><html><head><title>PrusaLink</title></head><body>x</body></html>",
+            )
+            .expect("gzip");
+            e.finish().expect("gzip")
+        };
+        assert_eq!(web_ui_kind(&page_text(&gz)), Some("PrusaLink"));
+        assert_eq!(
+            web_ui_kind(&page_text(&gz[..gz.len() - 8])),
+            Some("PrusaLink")
+        );
+        assert_eq!(
+            page_text(b"<title>Mainsail</title>"),
+            "<title>Mainsail</title>"
         );
 
         // The features agree with the one control rule.

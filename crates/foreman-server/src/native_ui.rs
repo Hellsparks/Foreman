@@ -135,7 +135,7 @@ async fn probe(client: &reqwest::Client, url: &str) -> Option<Found> {
                 break;
             }
         }
-        web_ui_kind(&String::from_utf8_lossy(&body)).map(|k| (k, can_frame))
+        web_ui_kind(&foreman_core::compat::page_text(&body)).map(|k| (k, can_frame))
     };
     let kind = tokio::time::timeout(PROBE_TIMEOUT, fetch)
         .await

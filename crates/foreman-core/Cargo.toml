@@ -50,6 +50,8 @@ aes-gcm = { workspace = true }
 
 # HTTP Digest login (PrusaLink)
 md5 = "0.8"
+# Gzipped web pages (PrusaLink serves its UI pre-compressed)
+flate2 = "1"
 
 # Admin password hashing (Argon2id)
 argon2 = { workspace = true }

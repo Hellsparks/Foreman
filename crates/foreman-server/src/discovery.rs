@@ -618,7 +618,8 @@ async fn probe_prusalink_host(
         .await
     {
         Ok(r) => {
-            let body = r.text().await.unwrap_or_default();
+            let bytes = r.bytes().await.unwrap_or_default();
+            let body = foreman_core::compat::page_text(&bytes);
             if foreman_core::compat::web_ui_kind(&body) != Some("PrusaLink") {
                 p.checks.push(Check::bad(
                     "PrusaLink",
