@@ -23,6 +23,7 @@ import { setupApi, type Check } from "../api/setup";
 import FleetGettingStarted from "../setup/FleetGettingStarted";
 import {
   amsChips,
+  chipState,
   fwLabel,
   printerMenuItems,
   statusSymbol,
@@ -374,7 +375,7 @@ export function PrinterCard({
   onMenuToggle: () => void;
   onOpenPage: () => void;
 }) {
-  const tone = statusTone(state);
+  const tone = statusTone(chipState(state, status));
   const pct =
     status?.progress != null ? Math.round(status.progress * 100) : 0;
   const hasProgress = pct > 0 && pct < 100;
@@ -435,7 +436,7 @@ export function PrinterCard({
       {/* Row 2: status + thumbnail */}
       <div className="fleet-card__mid">
         <div className="fleet-card__status">
-          <StatusChip tone={tone} symbol={statusSymbol(state)} word={statusWord(state)} short={hasProgress && state === "printing" ? `${pct}%` : undefined} />
+          <StatusChip tone={tone} symbol={statusSymbol(chipState(state, status))} word={statusWord(chipState(state, status))} short={hasProgress && state === "printing" ? `${pct}%` : undefined} />
           <div className="fleet-card__job">{jobName}</div>
           {sub && <div className="fleet-card__sub">{sub}</div>}
         </div>
@@ -513,7 +514,7 @@ function PrinterInspector({
   onOpenPage: () => void;
 }) {
   const state = status?.state ?? "offline";
-  const tone = statusTone(state);
+  const tone = statusTone(chipState(state, status));
   const pct =
     status?.progress != null ? Math.round(status.progress * 100) : 0;
   const hasProgress = pct > 0 && pct < 100;
@@ -534,8 +535,8 @@ function PrinterInspector({
           <h2 className="fleet-insp__name">{printer.name}</h2>
           <StatusChip
             tone={tone}
-            symbol={statusSymbol(state)}
-            word={statusWord(state)}
+            symbol={statusSymbol(chipState(state, status))}
+            word={statusWord(chipState(state, status))}
           />
         </div>
         <button

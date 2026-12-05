@@ -6,8 +6,8 @@
 //! see [`super::prusalink_http`].
 //!
 //! States (`printer.state`): IDLE / READY → idle; BUSY → idle without a job, printing
-//! with one; PRINTING; PAUSED; ATTENTION (runout, MMU, a dialog on the printer) →
-//! paused during a print, error without one; FINISHED / STOPPED → idle with the end
+//! with one; PRINTING; PAUSED; ATTENTION (runout, MMU, a dialog on the printer that
+//! the API can't answer) → `waiting_at_printer`, paused during a print, idle without; FINISHED / STOPPED → idle with the end
 //! (complete / cancelled) as the printer reports it; ERROR → error.
 //! A print that is gone without FINISHED/STOPPED (the printer restarted, someone
 //! cleared the screen between polls) ends as a guess: complete at 100 %, else
@@ -159,9 +159,11 @@ pub fn map_state(state: &str, has_job: bool) -> PrinterState {
         "PRINTING" => PrinterState::Printing,
         "PAUSED" => PrinterState::Paused,
         "BUSY" if has_job => PrinterState::Printing,
+        // A dialog on the printer's screen: the print holds (paused); without one
+        // the printer is idle but waiting (`waiting_at_printer`), not in error.
         "ATTENTION" if has_job => PrinterState::Paused,
-        "ATTENTION" | "ERROR" => PrinterState::Error,
-        "IDLE" | "READY" | "BUSY" | "FINISHED" | "STOPPED" => PrinterState::Idle,
+        "ERROR" => PrinterState::Error,
+        "IDLE" | "READY" | "BUSY" | "FINISHED" | "STOPPED" | "ATTENTION" => PrinterState::Idle,
         _ => PrinterState::Offline,
     }
 }
@@ -377,7 +379,7 @@ impl PrusaState {
             "ATTENTION" => Some(
                 self.printer_message
                     .clone()
-                    .unwrap_or_else(|| "The printer needs attention (see its screen)".into()),
+                    .unwrap_or_else(|| "Waiting for an answer on the printer's screen".into()),
             ),
             "BUSY" if state == PrinterState::Idle => Some("Busy".into()),
             "ERROR" => self
@@ -405,6 +407,7 @@ impl PrusaState {
             filament_used_mm: None,
             tool_estimates_mm: self.tool_estimates_mm.clone(),
             print_end_guessed: self.end_guessed,
+            waiting_at_printer: self.synced && self.state == "ATTENTION",
         }
     }
 

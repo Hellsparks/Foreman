@@ -712,6 +712,21 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
         };
     }
 
+    // 6b. Waiting for an answer on the printer's own screen (PrusaLink ATTENTION):
+    // it starts nothing until someone answers there.
+    if snap.status.as_ref().is_some_and(|s| s.waiting_at_printer) {
+        return CompatResult {
+            printer_id: id,
+            printer_name: name,
+            verdict: Verdict::Busy,
+            reason: "waiting for an answer on its screen".into(),
+            quick_fix: None,
+            filament: fil,
+            actions: SendActions::default(),
+            group: SendGroup::Cannot,
+        };
+    }
+
     // 7. Material / spool match: loaded spool (Klipper), AMS trays (Bambu).
     let wanted = || {
         file.tools
@@ -1101,6 +1116,27 @@ mod tests {
         };
         let r = check(&meta, &snap);
         assert_eq!(r.verdict, Verdict::Ready);
+    }
+
+    /// Idle but waiting for an answer on its screen (PrusaLink ATTENTION): no job.
+    #[test]
+    fn waiting_at_printer_takes_no_job() {
+        let snap = PrinterSnapshot {
+            printer: make_printer(1, "MK4"),
+            caps: Some(make_caps(250.0, 210.0)),
+            status: Some(PrinterStatus {
+                waiting_at_printer: true,
+                ..make_status(PrinterState::Idle)
+            }),
+            loaded: vec![],
+            mode: FilamentMode::Full,
+            reach: Reach::Lan,
+        };
+        let r = check(&make_meta(), &snap);
+        assert_eq!(r.verdict, Verdict::Busy);
+        assert_eq!(r.reason, "waiting for an answer on its screen");
+        // Can be queued for it, like a busy printer; nothing starts there meanwhile.
+        assert_eq!(r.group, SendGroup::Now);
     }
 
     #[test]

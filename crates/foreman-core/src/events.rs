@@ -140,6 +140,11 @@ pub struct PrinterStatus {
     /// went idle without an end event). The job records its outcome as unknown.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub print_end_guessed: bool,
+    /// The printer waits for an answer on its own screen (PrusaLink ATTENTION: a
+    /// dialog the API can't answer). Shown as "Waiting at the printer"; `state` stays
+    /// paused during a print (idle without one), so job tracking is unchanged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waiting_at_printer: bool,
 }
 
 /// What triggered a connection event.

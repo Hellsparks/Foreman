@@ -81,4 +81,10 @@ tool_estimates_mm: Array<number>,
  * `print_end` is the driver's guess, not the printer's report (e.g. OctoPrint
  * went idle without an end event). The job records its outcome as unknown.
  */
-print_end_guessed: boolean, };
+print_end_guessed: boolean, 
+/**
+ * The printer waits for an answer on its own screen (PrusaLink ATTENTION: a
+ * dialog the API can't answer). Shown as "Waiting at the printer"; `state` stays
+ * paused during a print (idle without one), so job tracking is unchanged.
+ */
+waiting_at_printer: boolean, };

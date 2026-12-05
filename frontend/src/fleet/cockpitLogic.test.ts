@@ -3,6 +3,8 @@ import type { AttentionItem, PrinterFeatures } from "../api/client";
 import type { Job } from "../api/jobs";
 import type { QueueBoard, QueueCard, QueueLane } from "../api/queue";
 import type { LoadedSlot } from "../api/spools";
+import type { PrinterStatus } from "../api/types/PrinterStatus";
+import { chipState, statusWord } from "./cardParts";
 import {
   actionableNeeds,
   cardVerdict,
@@ -68,6 +70,16 @@ describe("cardVerdict: one primary action only when a human must act", () => {
       expect(v.note).not.toBe("");
     }
     expect(cardVerdict(input({ state: "printing" })).note).toBe("Printing - nothing needed");
+  });
+  it("waiting at the printer: no resume hint, no queue action, says where to answer", () => {
+    for (const state of ["paused", "idle"]) {
+      const v = cardVerdict(input({ state, waitingAtPrinter: true, ownWaiting: 1, slots: [slot(7)] }));
+      expect(v).toEqual({ action: null, note: "Waiting at the printer - answer on its screen" });
+    }
+    expect(chipState("paused", { waiting_at_printer: true } as PrinterStatus)).toBe("waiting");
+    expect(chipState("offline", { waiting_at_printer: true } as PrinterStatus)).toBe("offline");
+    expect(chipState("paused", null)).toBe("paused");
+    expect(statusWord("waiting")).toBe("Waiting at the printer");
   });
   it("watch-only never gets a control button, whatever its state", () => {
     for (const state of ["idle", "printing", "offline"]) {

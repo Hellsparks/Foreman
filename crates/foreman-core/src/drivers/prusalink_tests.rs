@@ -219,7 +219,7 @@ fn state_mapping() {
         ("PRINTING", true, Printing),
         ("PAUSED", true, Paused),
         ("ATTENTION", true, Paused),
-        ("ATTENTION", false, Error),
+        ("ATTENTION", false, Idle),
         ("FINISHED", true, Idle),
         ("STOPPED", true, Idle),
         ("ERROR", false, Error),
@@ -318,6 +318,35 @@ fn attention_during_a_print_is_a_pause_with_the_printers_message() {
     assert_eq!(st.state, PrinterState::Paused);
     assert_eq!(st.display_message.as_deref(), Some("Filament runout"));
     assert_eq!(st.print_end, None);
+    assert!(st.waiting_at_printer);
+    // Answered on the screen: printing again, no longer waiting.
+    s.apply_status(&status("PRINTING", Some((3, 21.0))));
+    let st = s.to_status();
+    assert_eq!(st.state, PrinterState::Printing);
+    assert!(!st.waiting_at_printer);
+}
+
+/// MK4-emu at print start: ATTENTION with the job PAUSED at 0 %, no message.
+#[test]
+fn attention_at_print_start_waits_at_the_printer() {
+    let mut s = PrusaState::default();
+    s.apply_status(&status("ATTENTION", Some((1, 0.0))));
+    let st = s.to_status();
+    assert_eq!(st.state, PrinterState::Paused);
+    assert!(st.waiting_at_printer);
+    assert_eq!(
+        st.display_message.as_deref(),
+        Some("Waiting for an answer on the printer's screen")
+    );
+    // Without a job: idle and waiting, not an error.
+    let mut s = PrusaState::default();
+    s.apply_status(&status("ATTENTION", None));
+    let st = s.to_status();
+    assert_eq!(st.state, PrinterState::Idle);
+    assert!(st.waiting_at_printer);
+    // Offline: not known to be waiting.
+    s.lost();
+    assert!(!s.to_status().waiting_at_printer);
 }
 
 #[test]

@@ -100,6 +100,7 @@ export function useCockpit(
     const mine = slots.filter((s) => s.printer_id === Number(p.id));
     const verdict = cardVerdict({
       state,
+      waitingAtPrinter: status?.waiting_at_printer ?? false,
       features: p.capabilities,
       plateClear: lane?.plate_clear ?? p.plate_clear ?? true,
       autoStart: lane?.auto_start ?? p.auto_start_from_queue ?? false,

@@ -94,6 +94,8 @@ pub struct DriverManager {
 const OWN_ADDRESS_PATH_ID: i64 = 0;
 /// The Bambu Cloud path, always the last tier.
 const CLOUD_PATH_ID: i64 = -1;
+/// Attention kind: the printer waits for an answer on its own screen.
+pub const WAITING_ATTENTION: &str = "waiting";
 
 impl DriverManager {
     pub fn new(bus_tx: Arc<broadcast::Sender<ServerEvent>>, pool: SqlitePool) -> Arc<Self> {
@@ -230,6 +232,15 @@ impl DriverManager {
                                         info!(printer_id, att_id, "error attention cleared");
                                     }
                                 }
+                            }
+
+                            // ── Waiting for an answer on the printer's screen ─────
+                            // Kept while it is offline (not known to have moved on).
+                            if status.waiting_at_printer {
+                                mgr2.raise_waiting(printer_id, status.display_message.as_deref())
+                                    .await;
+                            } else if status.state != PrinterState::Offline {
+                                mgr2.clear_attention(printer_id, WAITING_ATTENTION).await;
                             }
                         }
                         Ok(_) => {}
@@ -491,6 +502,70 @@ impl DriverManager {
             .await
             .ok()
             .map(|p| p.name)
+    }
+
+    /// "<printer> is waiting for an answer on its screen", with the printer's
+    /// message when it gives one. Raised once while it waits.
+    async fn raise_waiting(&self, printer_id: i64, message: Option<&str>) {
+        let key = (printer_id, WAITING_ATTENTION.to_owned());
+        if self.open_attention.read().await.contains_key(&key) {
+            return;
+        }
+        let name = self
+            .printer_name(printer_id)
+            .await
+            .unwrap_or_else(|| format!("Printer {printer_id}"));
+        let title = format!("{name} is waiting for an answer on its screen");
+        // The driver's own fallback text says the same as the title: no body then.
+        let body = message
+            .map(str::trim)
+            .filter(|m| !m.is_empty() && !m.starts_with("Waiting for an answer"));
+        match foreman_core::repo::attention::raise(
+            &self.pool,
+            Some(printer_id),
+            WAITING_ATTENTION,
+            &title,
+            body,
+        )
+        .await
+        {
+            Ok(raised) => {
+                let item = raised.item;
+                let att_id = item.id;
+                self.open_attention.write().await.insert(key, att_id);
+                let _ = self.bus_tx.send(ServerEvent::attention_raised(
+                    raised.created,
+                    AttentionItemEvent {
+                        id: att_id,
+                        printer_id: Some(printer_id),
+                        kind: WAITING_ATTENTION.to_owned(),
+                        title: item.title,
+                        body: item.body,
+                    },
+                ));
+                info!(printer_id, att_id, "waiting-at-printer attention raised");
+            }
+            Err(e) => warn!(printer_id, "raise waiting attention: {e}"),
+        }
+    }
+
+    /// Clear this printer's open attention item of `kind`, if any.
+    async fn clear_attention(&self, printer_id: i64, kind: &str) {
+        let key = (printer_id, kind.to_owned());
+        // Bind first: holding the read guard across the write below would deadlock.
+        let open = self.open_attention.read().await.get(&key).copied();
+        let Some(att_id) = open else { return };
+        match foreman_core::repo::attention::dismiss(&self.pool, att_id).await {
+            Ok(()) => {
+                self.open_attention.write().await.remove(&key);
+                let _ = self.bus_tx.send(ServerEvent::AttentionCleared {
+                    item_id: att_id,
+                    printer_id: Some(printer_id),
+                });
+                info!(printer_id, att_id, kind, "attention cleared");
+            }
+            Err(e) => warn!(printer_id, kind, "attention clear: {e}"),
+        }
     }
 
     // ── Path failover methods ─────────────────────────────────────────────
@@ -1443,6 +1518,83 @@ mod tests {
             hms_codes: vec![],
             ..Default::default()
         }
+    }
+
+    /// PrusaLink ATTENTION (a dialog on the printer's screen) raises "<printer> is
+    /// waiting for an answer on its screen" with its message; offline keeps it, the
+    /// printer moving on clears it. No error item meanwhile.
+    #[tokio::test]
+    async fn waiting_at_printer_attention_raised_and_cleared() {
+        let tmp = TempDir::new().unwrap();
+        let db = ForemanDb::connect(&tmp.path().join("test.db"))
+            .await
+            .unwrap();
+        let (tx, _) = broadcast::channel::<ServerEvent>(256);
+        let tx = Arc::new(tx);
+        sqlx::query(
+            "INSERT INTO printer (id, name, firmware, tags, created_at, updated_at) \
+             VALUES (998, 'MK4', 'prusalink', '[]', '2026-01-01', '2026-01-01')",
+        )
+        .execute(&db.pool)
+        .await
+        .unwrap();
+        let _mgr = DriverManager::new(Arc::clone(&tx), db.pool.clone());
+
+        let items = |pool: sqlx::SqlitePool| async move {
+            foreman_core::repo::attention::list_active(&pool)
+                .await
+                .unwrap()
+                .into_iter()
+                .filter(|i| i.printer_id == Some(998))
+                .map(|i| (i.kind, i.title, i.body))
+                .collect::<Vec<_>>()
+        };
+        let until = |want: usize| {
+            let pool = db.pool.clone();
+            async move {
+                for _ in 0..100 {
+                    if items(pool.clone()).await.len() == want {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                items(pool).await
+            }
+        };
+        let send = |status: PrinterStatus| {
+            tx.send(ServerEvent::PrinterStatus {
+                printer_id: 998,
+                status,
+            })
+            .unwrap();
+        };
+
+        // Paused mid-print on a dialog, with the printer's message.
+        send(PrinterStatus {
+            waiting_at_printer: true,
+            display_message: Some("Filament runout".into()),
+            ..make_status(PrinterState::Paused)
+        });
+        let got = until(1).await;
+        assert_eq!(
+            got,
+            vec![(
+                "waiting".to_owned(),
+                "MK4 is waiting for an answer on its screen".to_owned(),
+                Some("Filament runout".to_owned())
+            )]
+        );
+        // Still waiting, then offline: one item, kept.
+        send(PrinterStatus {
+            waiting_at_printer: true,
+            ..make_status(PrinterState::Paused)
+        });
+        send(make_status(PrinterState::Offline));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(items(db.pool.clone()).await.len(), 1);
+        // Answered on the screen: printing again, cleared.
+        send(make_status(PrinterState::Printing));
+        assert!(until(0).await.is_empty(), "cleared once it moved on");
     }
 
     #[tokio::test]

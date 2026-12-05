@@ -22,6 +22,7 @@ export function attentionWord(kind: string): string {
   if (kind === "error") return "Error";
   if (kind === "print_finished") return "Clear plate";
   if (kind === "paused") return "Paused";
+  if (kind === "waiting") return "Waiting at the printer";
   if (kind.startsWith(ATTENTION_PREFIX)) return "Service";
   return kind;
 }

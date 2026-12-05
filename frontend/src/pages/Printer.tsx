@@ -16,45 +16,13 @@ import { PrinterServiceTab } from "./Service";
 import { JobsHistory } from "./JobsHistory";
 import { CloudHistoryPanel } from "../integrations/CloudHistory";
 import type { SshSettingsHandle } from "./PrinterFiles";
-import type { Tone } from "../ui/StatusChip";
 import { useSignedUrl } from "../hooks/useSignedUrl";
 import { usePhone } from "../hooks/useMediaQuery";
 import "./Printer.css";
 import { liveSections, noCameraText } from "./liveSections";
 import LiveWatch from "./LiveWatch";
 import { nativeUiTarget, useOpenNativeUi } from "../nativeUi/NativeUiHost";
-
-// ---------------------------------------------------------------------------
-// Status helpers (shared with Fleet)
-// ---------------------------------------------------------------------------
-
-function statusTone(state: string): Tone {
-  switch (state) {
-    case "printing": return "info";
-    case "paused":   return "warn";
-    case "error":    return "bad";
-    case "offline":  return "off";
-    default:         return "ok";
-  }
-}
-function statusSymbol(state: string): string {
-  switch (state) {
-    case "printing": return "▶";
-    case "paused":   return "‖";
-    case "error":    return "✖";
-    case "offline":  return "○";
-    default:         return "●";
-  }
-}
-function statusWord(state: string): string {
-  switch (state) {
-    case "printing": return "Printing";
-    case "paused":   return "Paused";
-    case "error":    return "Error";
-    case "offline":  return "Offline";
-    default:         return "Idle";
-  }
-}
+import { chipState, statusSymbol, statusTone, statusWord } from "../fleet/cardParts";
 
 // ---------------------------------------------------------------------------
 // Constants from the design spec
@@ -335,7 +303,7 @@ export default function Printer() {
                 via {viaPath(printer)}
               </span>
             )}
-            <StatusChip tone={statusTone(state)} symbol={statusSymbol(state)} word={statusWord(state)} />
+            <StatusChip tone={statusTone(chipState(state, liveStatus))} symbol={statusSymbol(chipState(state, liveStatus))} word={statusWord(chipState(state, liveStatus))} />
           </>,
           topbarSlot,
         )}

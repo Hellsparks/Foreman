@@ -24,6 +24,8 @@ export interface CardVerdict {
 export interface CardInput {
   /** Live printer state ("idle" | "printing" | "paused" | "error" | "offline"). */
   state: string;
+  /** The printer waits for an answer on its own screen (PrusaLink ATTENTION). */
+  waitingAtPrinter?: boolean;
   features: PrinterFeatures;
   /** The plate gate (queue lane / printer record). */
   plateClear: boolean;
@@ -43,6 +45,8 @@ export function cardVerdict(i: CardInput): CardVerdict {
   const none = (note: string): CardVerdict => ({ action: null, note });
   // Watch-only printers never show a control button.
   if (i.features.watch_only) return none(WATCH_ONLY_NOTE);
+  // Resume and queue starts can't get past a dialog on the printer's screen.
+  if (i.waitingAtPrinter && i.state !== "offline") return none("Waiting at the printer - answer on its screen");
   switch (i.state) {
     case "offline":
       return none("Offline: not reachable");
