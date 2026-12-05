@@ -121,7 +121,10 @@ export interface PrinterWithStatus {
   primary_url: string | null;
   api_key: string | null;
   serial_number: string | null;
+  /** Bambu access code; PrusaLink: the password, masked (`••••` + last 2), never in full. */
   access_code: string | null;
+  /** PrusaLink Digest user. */
+  username?: string | null;
   tags: string[];
   hardened_nozzle: boolean;
   sort_order: number;
@@ -347,6 +350,7 @@ export const api = {
       primary_url: string | null;
       api_key: string | null;
       access_code: string | null;
+      username: string;
       usage_reporter: "auto" | "moonraker" | "foreman";
     }>,
   ) => put<PrinterWithStatus>(`/api/printers/${id}`, body),

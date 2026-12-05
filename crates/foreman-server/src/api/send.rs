@@ -315,8 +315,10 @@ async fn print_now(
 
     let dest_name = entry.name.clone();
     let progress = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
-    storage
-        .upload(&dest_name, &abs_path, progress)
+    // The printer may store it under another name (PrusaLink: 8.3); start by its path,
+    // show `dest_name`.
+    let start_path = storage
+        .upload_to_print(&dest_name, &abs_path, progress)
         .await
         .map_err(|e| {
             (
@@ -354,14 +356,14 @@ async fn print_now(
             )
         })?;
     state.scheduler.expect_start(printer_id).await;
-    driver.start_print(&dest_name).await.map_err(|e| {
+    driver.start_print(&start_path).await.map_err(|e| {
         (
             StatusCode::BAD_GATEWAY,
             Json(json!({ "error": format!("start_print failed: {e}") })),
         )
     })?;
 
-    info!(printer_id, file = %dest_name, "print_now: print started");
+    info!(printer_id, file = %dest_name, path = %start_path, "print_now: print started");
 
     // 6. Mark plate as not clear (a print is starting).
     let _ = repo::printer::set_plate_clear(&state.foreman_db.pool, printer_id, false).await;

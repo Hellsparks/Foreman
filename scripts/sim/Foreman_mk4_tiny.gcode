@@ -1,0 +1,58 @@
+; Foreman test print for MK4-emu (PrusaLink, Prusa firmware in an emulator).
+; Small on purpose: the emulator is slow. No bed heat, nozzle at the minimum
+; extrusion temperature, a few short layers.
+; estimated printing time (normal mode) = 1m 0s
+; filament used [mm] = 48.0
+; filament used [g] = 0.14
+; filament_type = PLA
+M104 S170
+G28 X Y
+G90
+M83
+G1 Z5 F600
+G1 X100 Y100 F6000
+M109 S170
+G1 Z0.3 F600
+; LAYER_CHANGE
+G1 X120 Y100 E2 F600
+G1 X120 Y120 E2
+G1 X100 Y120 E2
+G1 X100 Y100 E2
+G4 S5
+G1 Z0.6 F600
+; LAYER_CHANGE
+G1 X120 Y100 E2 F600
+G1 X120 Y120 E2
+G1 X100 Y120 E2
+G1 X100 Y100 E2
+G4 S5
+G1 Z0.9 F600
+; LAYER_CHANGE
+G1 X120 Y100 E2 F600
+G1 X120 Y120 E2
+G1 X100 Y120 E2
+G1 X100 Y100 E2
+G4 S5
+G1 Z1.2 F600
+; LAYER_CHANGE
+G1 X120 Y100 E2 F600
+G1 X120 Y120 E2
+G1 X100 Y120 E2
+G1 X100 Y100 E2
+G4 S5
+G1 Z1.5 F600
+; LAYER_CHANGE
+G1 X120 Y100 E2 F600
+G1 X120 Y120 E2
+G1 X100 Y120 E2
+G1 X100 Y100 E2
+G4 S5
+G1 Z1.8 F600
+; LAYER_CHANGE
+G1 X120 Y100 E2 F600
+G1 X120 Y120 E2
+G1 X100 Y120 E2
+G1 X100 Y100 E2
+G1 E-1 F1800
+G1 Z20 F600
+M104 S0

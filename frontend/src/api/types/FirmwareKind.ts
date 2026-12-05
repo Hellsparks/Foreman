@@ -3,4 +3,4 @@
 /**
  * The printer firmware / connection protocol.
  */
-export type FirmwareKind = "moonraker" | "octoprint" | "bambu" | "duet";
+export type FirmwareKind = "moonraker" | "octoprint" | "bambu" | "duet" | "prusalink";

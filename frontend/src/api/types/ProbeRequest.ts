@@ -8,4 +8,13 @@ export type ProbeRequest = { firmware: FirmwareKind,
 /**
  * IP, hostname or URL.
  */
-host: string, api_key?: string, serial?: string, access_code?: string, };
+host: string, api_key?: string, serial?: string, access_code?: string, 
+/**
+ * PrusaLink Digest user (the password goes in `access_code`).
+ */
+username?: string, 
+/**
+ * Testing a saved printer: when no credential was typed, its stored login is
+ * used (a typed one is used as typed).
+ */
+printer_id?: number, };

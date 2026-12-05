@@ -41,6 +41,8 @@ pub enum Readiness {
     ApiKey,
     /// Bambu: the 8-digit LAN access code from the printer's screen.
     AccessCode,
+    /// PrusaLink refused us: user / password (or API key) needed.
+    Login,
     /// Did not answer the probe.
     Unreachable,
 }
@@ -122,6 +124,41 @@ pub struct ProbeRequest {
     #[serde(default)]
     #[ts(optional)]
     pub access_code: Option<String>,
+    /// PrusaLink Digest user (the password goes in `access_code`).
+    #[serde(default)]
+    #[ts(optional)]
+    pub username: Option<String>,
+    /// Testing a saved printer: when no credential was typed, its stored login is
+    /// used (a typed one is used as typed).
+    #[serde(default)]
+    #[ts(optional, type = "number")]
+    pub printer_id: Option<i64>,
+}
+
+impl ProbeRequest {
+    /// Fill in the stored login of `saved` when none was typed. A typed password or
+    /// key is tested as typed (PrusaLink: the password wins over a key, so a typed
+    /// key alone must not pick up the stored password).
+    pub fn with_saved_login(mut self, saved: &foreman_core::domain::Printer) -> Self {
+        let typed = |s: &Option<String>| {
+            s.as_deref()
+                .is_some_and(|v| !v.trim().is_empty() && !foreman_core::domain::is_masked(v))
+        };
+        if !typed(&self.access_code) && !typed(&self.api_key) {
+            self.access_code = saved.access_code.clone();
+            self.api_key = saved.api_key.clone();
+            if !self
+                .username
+                .as_deref()
+                .is_some_and(|u| !u.trim().is_empty())
+            {
+                self.username = saved.username.clone();
+            }
+        } else if !typed(&self.access_code) {
+            self.access_code = None;
+        }
+        self
+    }
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -581,6 +618,145 @@ pub fn octoprint_url(input: &str) -> Option<String> {
     Some(u.as_str().trim_end_matches('/').to_owned())
 }
 
+/// PrusaLink at `base` (its web page answers without a login; the API wants HTTP
+/// Digest, user `maker` and the password from the printer's screen, or an API key):
+/// version and model, printer state, and whether a USB drive is in.
+async fn probe_prusalink_host(
+    http: &reqwest::Client,
+    base: &str,
+    host: &str,
+    auth: foreman_core::drivers::prusalink_http::PrusaAuth,
+) -> FoundPrinter {
+    use foreman_core::drivers::{prusalink, prusalink_http::PrusaHttp};
+    let mut p = FoundPrinter {
+        key: format!("prusalink:{host}"),
+        firmware: FirmwareKind::Prusalink,
+        name: host.to_owned(),
+        host: host.to_owned(),
+        url: base.to_owned(),
+        serial: None,
+        model: Some("Prusa".into()),
+        version: None,
+        needs: Readiness::Unreachable,
+        via: Vec::new(),
+        checks: Vec::new(),
+        added_as: None,
+    };
+    match http
+        .get(format!("{base}/"))
+        .timeout(Duration::from_secs(5))
+        .send()
+        .await
+    {
+        Ok(r) => {
+            let bytes = r.bytes().await.unwrap_or_default();
+            let body = foreman_core::compat::page_text(&bytes);
+            if foreman_core::compat::web_ui_kind(&body) != Some("PrusaLink") {
+                p.checks.push(Check::bad(
+                    "PrusaLink",
+                    format!("{base} is not a PrusaLink page"),
+                ));
+                return p;
+            }
+        }
+        Err(e) => {
+            p.checks
+                .push(Check::bad("PrusaLink", format!("{base}: {e}")));
+            return p;
+        }
+    }
+    let no_login = auth == foreman_core::drivers::prusalink_http::PrusaAuth::None;
+    let api = PrusaHttp::new(base, auth);
+    let version = match api.get_json("/api/version").await {
+        Ok(v) => v.unwrap_or(serde_json::Value::Null),
+        Err(e) if e.to_string().contains("refused the login") => {
+            p.needs = Readiness::Login;
+            p.checks.push(Check::ok("PrusaLink", "answers"));
+            p.checks.push(Check::bad(
+                "Login",
+                if no_login {
+                    "PrusaLink needs a login: user maker and the password on the printer's screen (Settings → Network → PrusaLink), or an API key"
+                        .to_owned()
+                } else {
+                    "refused: check the user and password (or API key)".to_owned()
+                },
+            ));
+            return p;
+        }
+        Err(e) => {
+            p.checks
+                .push(Check::bad("PrusaLink", format!("/api/version: {e}")));
+            return p;
+        }
+    };
+    let info = api
+        .get_json("/api/v1/info")
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(serde_json::Value::Null);
+    let status = api.get_json("/api/v1/status").await.ok().flatten();
+    let caps = prusalink::caps_from(&version, &info, status.as_ref());
+    p.version = caps.firmware_version.clone();
+    p.model = caps.printer_model.clone().or(p.model);
+    if let Some(h) = caps.hostname.clone() {
+        p.name = h;
+    }
+    p.serial = info
+        .get("serial")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    p.checks.push(Check::ok(
+        "Login",
+        format!("accepted, firmware {}", p.version.as_deref().unwrap_or("?")),
+    ));
+    p.checks.push(Check {
+        label: "Model".into(),
+        ok: caps.printer_model.is_some(),
+        detail: match (&caps.printer_model, caps.bed_size) {
+            (Some(m), Some((x, y))) => format!(
+                "{m}, bed {x:.0}×{y:.0} mm, {} filament slot(s)",
+                caps.extruder_count
+            ),
+            (Some(m), None) => format!("{m}, bed size not known"),
+            (None, _) => format!(
+                "printer type {} not known to Foreman",
+                version
+                    .get("printer")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("?")
+            ),
+        },
+    });
+    if let Some(s) = &status {
+        let state = s
+            .pointer("/printer/state")
+            .and_then(|v| v.as_str())
+            .unwrap_or("?");
+        p.checks.push(Check::ok("Printer", state.to_owned()));
+    }
+    // Prints are sent to the USB drive: without one, Send can't work.
+    let storage = api.get_json("/api/v1/storage").await.ok().flatten();
+    let usable = storage
+        .as_ref()
+        .and_then(|v| v.get("storage_list"))
+        .and_then(|v| v.as_array())
+        .is_some_and(|l| {
+            l.iter().any(|s| {
+                s.get("available").and_then(|v| v.as_bool()) == Some(true)
+                    && s.get("read_only").and_then(|v| v.as_bool()) != Some(true)
+            })
+        });
+    p.checks.push(if usable {
+        Check::ok("USB drive", "in, writable")
+    } else {
+        Check::bad("USB drive", "none in: insert one to send prints")
+    });
+    p.needs = Readiness::Ready;
+    p
+}
+
 /// OctoPrint at `base`: version with the API key, then the printer profile and link.
 async fn probe_octoprint_host(
     http: &reqwest::Client,
@@ -824,7 +1000,7 @@ async fn probe_bambu_host(
 
 fn unsupported(fw: &FirmwareKind) -> String {
     format!(
-        "{fw:?} printers are not supported in setup yet; Klipper (Moonraker), OctoPrint and Bambu are."
+        "{fw:?} printers are not supported in setup yet; Klipper (Moonraker), OctoPrint, PrusaLink and Bambu are."
     )
 }
 
@@ -840,6 +1016,17 @@ pub async fn probe(http: &reqwest::Client, req: &ProbeRequest) -> Result<ProbeRe
             let base = octoprint_url(&req.host)
                 .ok_or_else(|| "Enter OctoPrint's address, e.g. http://octopi.local".to_string())?;
             probe_octoprint_host(http, &base, &host, req.api_key.as_deref()).await
+        }
+        FirmwareKind::Prusalink => {
+            let base = octoprint_url(&req.host).ok_or_else(|| {
+                "Enter the printer's address, e.g. http://192.168.1.50".to_string()
+            })?;
+            let auth = foreman_core::drivers::prusalink_http::PrusaAuth::from_fields(
+                req.username.as_deref(),
+                req.access_code.as_deref(),
+                req.api_key.as_deref(),
+            );
+            probe_prusalink_host(http, &base, &host, auth).await
         }
         FirmwareKind::Bambu => {
             if let Some(s) = req.serial.as_deref().filter(|s| !s.is_empty()) {
@@ -1234,6 +1421,55 @@ mod tests {
         assert_eq!(other.bambu_serial(), None);
     }
 
+    /// Settings → Test on a saved PrusaLink printer: whichever login is filled in.
+    #[test]
+    fn test_uses_whichever_login_is_filled_in() {
+        let saved: foreman_core::domain::Printer = serde_json::from_value(serde_json::json!({
+            "id": 4, "name": "MK4", "firmware": "prusalink", "primary_url": "http://192.0.2.30",
+            "api_key": null, "serial_number": null, "access_code": "storedPass1",
+            "username": "maker", "tls_fingerprint": null, "tags": [], "hardened_nozzle": false,
+            "slicer_profiles": [], "sort_order": 0, "fail_after_checks": 3,
+            "return_after_secs": 60, "plate_clear": true, "auto_start_from_queue": true,
+            "usage_reporter": "auto", "bambu_account_id": null,
+            "created_at": "2026-12-05T00:00:00Z", "updated_at": "2026-12-05T00:00:00Z"
+        }))
+        .expect("printer");
+        let req = |user: Option<&str>, pw: Option<&str>, key: Option<&str>| ProbeRequest {
+            firmware: FirmwareKind::Prusalink,
+            host: "192.0.2.30".into(),
+            api_key: key.map(Into::into),
+            serial: None,
+            access_code: pw.map(Into::into),
+            username: user.map(Into::into),
+            printer_id: Some(4),
+        };
+        let login = |r: ProbeRequest| {
+            let r = r.with_saved_login(&saved);
+            (r.username, r.access_code, r.api_key)
+        };
+        let s = |v: &str| Some(v.to_owned());
+        // Nothing typed (the masked password left as shown): the saved login.
+        assert_eq!(
+            login(req(None, Some("••••s1"), None)),
+            (s("maker"), s("storedPass1"), None)
+        );
+        // A typed password, with its user.
+        assert_eq!(
+            login(req(Some("other"), Some("typedPw"), None)),
+            (s("other"), s("typedPw"), None)
+        );
+        // Only a key typed: the key, not the saved password.
+        assert_eq!(
+            login(req(Some("maker"), Some(""), Some("KEY123"))),
+            (s("maker"), None, s("KEY123"))
+        );
+        // And the masked form of that password, as the API shows it.
+        let shown = saved.clone().redacted().access_code;
+        assert_eq!(shown, s("••••s1"));
+        assert!(foreman_core::domain::is_masked("••••s1"));
+        assert_eq!(foreman_core::domain::mask_secret("short"), "••••");
+    }
+
     #[test]
     fn mock_probe_rules() {
         let key = ProbeRequest {
@@ -1242,6 +1478,8 @@ mod tests {
             api_key: Some("wrong".into()),
             serial: None,
             access_code: None,
+            username: None,
+            printer_id: None,
         };
         assert!(!mock_probe(&key).ok);
         let key = ProbeRequest {
@@ -1253,8 +1491,10 @@ mod tests {
             firmware: FirmwareKind::Bambu,
             host: "192.0.2.20".into(),
             access_code: Some("123".into()),
+            username: None,
             api_key: None,
             serial: None,
+            printer_id: None,
         };
         assert!(!mock_probe(&bambu).ok);
         let bambu = ProbeRequest {

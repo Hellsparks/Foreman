@@ -431,6 +431,7 @@ mod tests {
             api_key: None,
             serial_number: None,
             access_code: None,
+            username: None,
             tls_fingerprint: None,
             tags: vec![],
             hardened_nozzle: hardened,

@@ -15,7 +15,7 @@ import type { PrinterStatus } from "../api/types/PrinterStatus";
 import { attentionSymbol, attentionTone, attentionWord } from "../attention/attentionLogic";
 import { useSignedUrl } from "../hooks/useSignedUrl";
 import { EmptyState, Menu, PageHeader, ProgressBar, StatusChip, Swatch, ToastStack, relTime } from "../ui";
-import { amsChips, MenuDots, printerMenuItems, statusSymbol, statusTone, statusWord } from "./cardParts";
+import { amsChips, chipState, MenuDots, printerMenuItems, statusSymbol, statusTone, statusWord } from "./cardParts";
 import { useOpenNativeUi } from "../nativeUi/NativeUiHost";
 import { progressLine, type CardActionKind, type CardVerdict, type FleetFilter } from "./cockpitLogic";
 import { Camera, JustFinished, UpNext } from "./cockpitParts";
@@ -215,7 +215,7 @@ function PhoneCard({
       <div className="cockpit-card__cam cockpit-pcard__cam">
         <Camera url={snapshotUrl} none={noCamera} />
         <span className="cockpit-card__pill">
-          <StatusChip tone={statusTone(state)} symbol={statusSymbol(state)} word={statusWord(state)} />
+          <StatusChip tone={statusTone(chipState(state, status))} symbol={statusSymbol(chipState(state, status))} word={statusWord(chipState(state, status))} />
         </span>
         {active && (
           <span className="cockpit-card__bar">

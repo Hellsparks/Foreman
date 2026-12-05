@@ -26,7 +26,7 @@ import {
   relTime,
   type PageAction,
 } from "../ui";
-import { amsChips, fwLabel, MenuDots, printerMenuItems, statusSymbol, statusTone, statusWord, tempsLine } from "./cardParts";
+import { amsChips, chipState, fwLabel, MenuDots, printerMenuItems, statusSymbol, statusTone, statusWord, tempsLine } from "./cardParts";
 import { useOpenNativeUi } from "../nativeUi/NativeUiHost";
 import { progressLine, type CardActionKind, type CardVerdict, type FleetFilter } from "./cockpitLogic";
 import { Camera, JustFinished, UpNext } from "./cockpitParts";
@@ -228,7 +228,7 @@ function CockpitCard({
       <div className="cockpit-card__cam">
         <Camera url={snapshotUrl} none={noCamera} />
         <span className="cockpit-card__pill">
-          <StatusChip tone={statusTone(state)} symbol={statusSymbol(state)} word={statusWord(state)} />
+          <StatusChip tone={statusTone(chipState(state, status))} symbol={statusSymbol(chipState(state, status))} word={statusWord(chipState(state, status))} />
         </span>
         {active && (
           <span className="cockpit-card__bar">

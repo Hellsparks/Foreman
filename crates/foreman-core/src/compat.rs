@@ -207,7 +207,7 @@ const MOONRAKER_PORT: u16 = 7125;
 /// Where a printer's web UI should be, from the URL Foreman connects to it with:
 /// same scheme and host, root path; Moonraker's own port (7125) maps to the web
 /// port (80), any other port is kept (nginx serving both on 80, or a custom port).
-/// OctoPrint serves its UI and API on one address: the connection URL itself
+/// OctoPrint and PrusaLink serve their UI and API on one address: the connection URL itself
 /// (path prefix kept). None for anything else, or over cloud (Bambu has no web UI).
 pub fn native_ui_candidate(
     firmware: &FirmwareKind,
@@ -217,7 +217,7 @@ pub fn native_ui_candidate(
     if !reach.can_send() {
         return None;
     }
-    if *firmware == FirmwareKind::Octoprint {
+    if matches!(firmware, FirmwareKind::Octoprint | FirmwareKind::Prusalink) {
         let raw = conn_url.trim();
         let with_scheme = if raw.contains("://") {
             raw.to_owned()
@@ -259,7 +259,28 @@ pub fn native_ui_candidate(
     Some(u.to_string())
 }
 
-/// "Mainsail" / "Fluidd" when `html` is that web UI's index page (by its title).
+/// A web page's text. Prusa firmware serves its UI gzipped whether or not the
+/// client asked (`Content-Encoding: gzip` always): such a body is inflated, as far
+/// as it goes (a page cut short still yields its head).
+pub fn page_text(body: &[u8]) -> String {
+    if !body.starts_with(&[0x1f, 0x8b]) {
+        return String::from_utf8_lossy(body).into_owned();
+    }
+    use std::io::Read as _;
+    let mut d = flate2::read::GzDecoder::new(body);
+    let mut out = Vec::new();
+    let mut buf = [0u8; 8192];
+    while let Ok(n) = d.read(&mut buf) {
+        if n == 0 || out.len() > 512 << 10 {
+            break;
+        }
+        out.extend_from_slice(&buf[..n]);
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// "Mainsail" / "Fluidd" / "OctoPrint" / "PrusaLink" when `html` is that web UI's
+/// index page (by its title).
 pub fn web_ui_kind(html: &str) -> Option<&'static str> {
     let lower = html.to_ascii_lowercase();
     let start = lower.find("<title")?;
@@ -272,6 +293,8 @@ pub fn web_ui_kind(html: &str) -> Option<&'static str> {
         Some("Fluidd")
     } else if title.contains("octoprint") {
         Some("OctoPrint")
+    } else if title.contains("prusalink") || title.contains("prusa link") {
+        Some("PrusaLink")
     } else {
         None
     }
@@ -293,26 +316,35 @@ pub fn printer_features(
     let cmds = !refused;
     let klipper = p.firmware == FirmwareKind::Moonraker;
     let octoprint = p.firmware == FirmwareKind::Octoprint;
+    let prusalink = p.firmware == FirmwareKind::Prusalink;
+    // PrusaLink's API starts, pauses, resumes and cancels prints, nothing more:
+    // no G-code, jog, motors, extruder or temperatures.
+    let machine = cmds && !prusalink;
     // Files / Terminal tabs are SFTP / SSH on the printer host: not something
-    // OctoPrint's API offers (its files go through Library and Send).
-    let ssh = lan && !matches!(p.firmware, FirmwareKind::Bambu | FirmwareKind::Octoprint);
+    // OctoPrint's or PrusaLink's API offers (their files go through Library and Send).
+    let ssh = lan
+        && !matches!(
+            p.firmware,
+            FirmwareKind::Bambu | FirmwareKind::Octoprint | FirmwareKind::Prusalink
+        );
     PrinterFeatures {
         watch_only: refused,
-        console: cmds,
+        console: machine,
         macros: cmds && klipper,
-        jog: cmds,
+        jog: machine,
         z_babystep: cmds && klipper,
-        motors_off: cmds,
-        extruder: cmds,
-        set_temps: cmds,
+        motors_off: machine,
+        extruder: machine,
+        set_temps: machine,
         print_control: cmds,
         // Bambu Cloud carries no camera; on LAN only a camera with a snapshot URL counts.
         webcam: lan && has_webcam,
         files: ssh,
         terminal: ssh,
         send: !refused,
-        // Klipper's / OctoPrint's web UI over LAN only, and only where one answered.
-        native_ui: (klipper || octoprint) && lan && has_native_ui,
+        // Klipper's / OctoPrint's / PrusaLink's web UI over LAN only, and only where
+        // one answered.
+        native_ui: (klipper || octoprint || prusalink) && lan && has_native_ui,
     }
 }
 
@@ -680,6 +712,21 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
         };
     }
 
+    // 6b. Waiting for an answer on the printer's own screen (PrusaLink ATTENTION):
+    // it starts nothing until someone answers there.
+    if snap.status.as_ref().is_some_and(|s| s.waiting_at_printer) {
+        return CompatResult {
+            printer_id: id,
+            printer_name: name,
+            verdict: Verdict::Busy,
+            reason: "waiting for an answer on its screen".into(),
+            quick_fix: None,
+            filament: fil,
+            actions: SendActions::default(),
+            group: SendGroup::Cannot,
+        };
+    }
+
     // 7. Material / spool match: loaded spool (Klipper), AMS trays (Bambu).
     let wanted = || {
         file.tools
@@ -867,6 +914,7 @@ mod tests {
             api_key: None,
             serial_number: None,
             access_code: None,
+            username: None,
             tls_fingerprint: None,
             tags: vec![],
             hardened_nozzle: false,
@@ -1070,6 +1118,27 @@ mod tests {
         assert_eq!(r.verdict, Verdict::Ready);
     }
 
+    /// Idle but waiting for an answer on its screen (PrusaLink ATTENTION): no job.
+    #[test]
+    fn waiting_at_printer_takes_no_job() {
+        let snap = PrinterSnapshot {
+            printer: make_printer(1, "MK4"),
+            caps: Some(make_caps(250.0, 210.0)),
+            status: Some(PrinterStatus {
+                waiting_at_printer: true,
+                ..make_status(PrinterState::Idle)
+            }),
+            loaded: vec![],
+            mode: FilamentMode::Full,
+            reach: Reach::Lan,
+        };
+        let r = check(&make_meta(), &snap);
+        assert_eq!(r.verdict, Verdict::Busy);
+        assert_eq!(r.reason, "waiting for an answer on its screen");
+        // Can be queued for it, like a busy printer; nothing starts there meanwhile.
+        assert_eq!(r.group, SendGroup::Now);
+    }
+
     #[test]
     fn check_all_sorted() {
         let meta = make_meta();
@@ -1201,8 +1270,56 @@ mod tests {
                 ..PrinterFeatures::default()
             }
         );
+        // PrusaLink: send and print control (pause / resume / cancel), its web UI
+        // where it answered; no console, jog, motors, extruder, temperatures,
+        // macros, babystep, SSH, or camera (none over PrusaLink).
+        p.firmware = FirmwareKind::Prusalink;
+        assert_eq!(
+            printer_features(&p, Reach::Lan, false, true),
+            PrinterFeatures {
+                print_control: true,
+                send: true,
+                native_ui: true,
+                ..PrinterFeatures::default()
+            }
+        );
+        assert!(!printer_features(&p, Reach::Lan, false, false).native_ui);
+        assert_eq!(
+            native_ui_candidate(
+                &FirmwareKind::Prusalink,
+                "http://10.0.0.11:8081",
+                Reach::Lan
+            )
+            .as_deref(),
+            Some("http://10.0.0.11:8081/")
+        );
+        assert_eq!(
+            web_ui_kind("<html><head><title>PrusaLink</title></head></html>"),
+            Some("PrusaLink")
+        );
+        // Prusa firmware sends its page gzipped even unasked; cut short still reads.
+        let gz = {
+            use std::io::Write as _;
+            let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+            e.write_all(
+                b"<!DOCTYPE html><html><head><title>PrusaLink</title></head><body>x</body></html>",
+            )
+            .expect("gzip");
+            e.finish().expect("gzip")
+        };
+        assert_eq!(web_ui_kind(&page_text(&gz)), Some("PrusaLink"));
+        assert_eq!(
+            web_ui_kind(&page_text(&gz[..gz.len() - 8])),
+            Some("PrusaLink")
+        );
+        assert_eq!(
+            page_text(b"<title>Mainsail</title>"),
+            "<title>Mainsail</title>"
+        );
+
         // The features agree with the one control rule.
         for (fw, reach) in [
+            (FirmwareKind::Prusalink, Reach::Lan),
             (FirmwareKind::Moonraker, Reach::Lan),
             (FirmwareKind::Bambu, Reach::Lan),
             (FirmwareKind::Bambu, Reach::Cloud),

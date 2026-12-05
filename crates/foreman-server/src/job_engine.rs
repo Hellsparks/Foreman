@@ -53,6 +53,9 @@ pub fn resolve_reporter(snap: &PrinterSnapshot, host_reports: bool) -> &'static 
         // OctoPrint: only when its plugin reports to this Foreman; else Foreman deducts.
         (FirmwareKind::Octoprint, _) if host_reports => OCTOPRINT_REPORTER,
         (FirmwareKind::Octoprint, _) => "foreman",
+        // PrusaLink knows nothing about spools: Foreman deducts (doc 11,
+        // `foreman_progress`), whatever the setting says.
+        (FirmwareKind::Prusalink, _) => "foreman",
         (_, UsageReporter::Moonraker) => "moonraker",
         (_, UsageReporter::Auto) => {
             let linked = snap.printer.firmware == FirmwareKind::Moonraker
@@ -237,12 +240,14 @@ pub async fn job_started(
                 _ => {}
             }
         }
-        // Spools assigned per tool (OctoPrint: in its Spoolman plugin or in Foreman)
-        // fill the tools the file didn't name a spool for.
-        if let Some(s) = snap
-            .as_ref()
-            .filter(|s| s.printer.firmware == FirmwareKind::Octoprint)
-        {
+        // Spools assigned per tool (OctoPrint: in its Spoolman plugin or in Foreman;
+        // PrusaLink: in Foreman) fill the tools the file didn't name a spool for.
+        if let Some(s) = snap.as_ref().filter(|s| {
+            matches!(
+                s.printer.firmware,
+                FirmwareKind::Octoprint | FirmwareKind::Prusalink
+            )
+        }) {
             for slot in s.loaded.iter().filter(|l| l.spool_id.is_some()) {
                 let empty = tools.is_empty();
                 match tools.iter_mut().find(|t| t.index == slot.tool) {

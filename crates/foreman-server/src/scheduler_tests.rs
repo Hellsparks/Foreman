@@ -19,7 +19,7 @@ use foreman_core::{
 };
 use tokio::sync::{broadcast, Notify};
 
-use crate::scheduler::{SchedEnv, Scheduler, PLATE_ATTENTION};
+use crate::scheduler::{SchedEnv, Scheduler, Uploaded, PLATE_ATTENTION};
 
 // ---------------------------------------------------------------------------
 // Mock environment
@@ -32,6 +32,8 @@ struct Mock {
     uploads: Vec<(i64, i64)>,
     starts: Vec<(i64, String)>,
     fail_upload: bool,
+    /// Uploads are stored under another path than their name (PrusaLink 8.3).
+    short_names: bool,
     caps: HashMap<i64, PrinterCapabilities>,
     deductions: Vec<(i64, f64)>,
     /// Filaments marked as having a printed swatch, one entry per call.
@@ -89,7 +91,7 @@ impl SchedEnv for MockEnv {
             .cloned()
             .ok_or_else(|| AppError::NotFound(format!("file {file_id}")))
     }
-    async fn upload(&self, printer_id: i64, file_id: i64) -> Result<String, AppError> {
+    async fn upload(&self, printer_id: i64, file_id: i64) -> Result<Uploaded, AppError> {
         if let Some(g) = &self.gate {
             g.notified().await;
         }
@@ -98,7 +100,16 @@ impl SchedEnv for MockEnv {
             return Err(AppError::Driver("upload failed: mock".into()));
         }
         m.uploads.push((printer_id, file_id));
-        Ok(format!("file{file_id}.gcode"))
+        let name = format!("file{file_id}.gcode");
+        Ok(Uploaded {
+            // A PrusaLink-style printer stores it under an 8.3 name.
+            path: if m.short_names {
+                format!("FILE{file_id}~1.GCO")
+            } else {
+                name.clone()
+            },
+            name,
+        })
     }
     async fn start(&self, printer_id: i64, name: &str) -> Result<(), AppError> {
         self.lock().starts.push((printer_id, name.to_owned()));
@@ -640,6 +651,19 @@ mod jobs {
             assert_eq!(self.tick().await, 1);
             id
         }
+    }
+
+    /// PrusaLink stores `file10.gcode` as `FILE10~1.GCO`: the print starts by the
+    /// stored path, the job shows the Library name.
+    #[tokio::test]
+    async fn starts_by_the_stored_path_and_shows_the_name() {
+        let r = rig(None).await;
+        r.env.lock().short_names = true;
+        r.start_one().await;
+        assert_eq!(r.env.starts(), vec![(1, "FILE10~1.GCO".to_owned())]);
+        let jobs = r.jobs().await;
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].file_name, "file10.gcode");
     }
 
     #[tokio::test]
@@ -1214,6 +1238,7 @@ mod jobs {
                 api_key: None,
                 serial_number: None,
                 access_code: None,
+                username: None,
                 tags: None,
                 hardened_nozzle: None,
                 slicer_profiles: None,

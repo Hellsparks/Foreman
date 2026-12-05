@@ -367,6 +367,7 @@ impl OctoState {
             filament_used_mm: None,
             tool_estimates_mm: self.tool_estimates_mm.clone(),
             print_end_guessed: self.end_guessed,
+            waiting_at_printer: false,
         }
     }
 

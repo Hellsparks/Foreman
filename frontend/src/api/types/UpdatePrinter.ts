@@ -6,4 +6,4 @@ import type { UsageReporter } from "./UsageReporter";
  * Fields that may be updated on an existing printer.
  * `None` = leave unchanged.
  */
-export type UpdatePrinter = { name: string | null, firmware: FirmwareKind | null, primary_url: string | null, api_key: string | null, serial_number: string | null, access_code: string | null, tags: Array<string> | null, hardened_nozzle: boolean | null, slicer_profiles: Array<string> | null, sort_order: bigint | null, fail_after_checks: bigint | null, return_after_secs: bigint | null, plate_clear: boolean | null, auto_start_from_queue: boolean | null, usage_reporter?: UsageReporter, };
+export type UpdatePrinter = { name: string | null, firmware: FirmwareKind | null, primary_url: string | null, api_key: string | null, serial_number: string | null, access_code: string | null, username?: string, tags: Array<string> | null, hardened_nozzle: boolean | null, slicer_profiles: Array<string> | null, sort_order: bigint | null, fail_after_checks: bigint | null, return_after_secs: bigint | null, plate_clear: boolean | null, auto_start_from_queue: boolean | null, usage_reporter?: UsageReporter, };

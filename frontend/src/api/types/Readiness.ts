@@ -3,4 +3,4 @@
 /**
  * What a found printer still needs before it can be added.
  */
-export type Readiness = "ready" | "api_key" | "access_code" | "unreachable";
+export type Readiness = "ready" | "api_key" | "access_code" | "login" | "unreachable";

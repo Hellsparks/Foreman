@@ -228,6 +228,7 @@ impl CachedStatus {
             filament_used_mm: None,
             tool_estimates_mm: Vec::new(),
             print_end_guessed: false,
+            waiting_at_printer: false,
         }
     }
 

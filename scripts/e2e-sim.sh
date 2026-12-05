@@ -15,6 +15,9 @@
 #   bash scripts/e2e-sim.sh octoprint-sim --plugin  OctoPrint-Spoolman on, pointed at this
 #                                                   run's Spoolman: OctoPrint reports, Foreman
 #                                                   doesn't deduct
+#   bash scripts/e2e-sim.sh mk4-emu                 MK4-emu (PrusaLink, Prusa firmware in an
+#                                                   emulator): Foreman deducts the file's
+#                                                   estimate; slow, so longer waits
 # OctoPrint-sim's plugin state is put back as it was when the run ends.
 # Env: E2E_PORT (9191), E2E_SIM_WAIT (seconds to wait for a busy printer, 1800).
 set -u
@@ -24,12 +27,15 @@ GCODE="$HERE/sim/Foreman_sim_short_square.gcode"
 PRINTER="${1:-sim}"
 PLUGIN=0; [[ "${2:-}" == --plugin ]] && PLUGIN=1
 case "$PRINTER" in
-  sim | octoprint-sim) ;;
-  *) echo "usage: $0 [sim | octoprint-sim [--plugin]]" >&2; exit 2 ;;
+  sim | octoprint-sim | mk4-emu) ;;
+  *) echo "usage: $0 [sim | octoprint-sim [--plugin] | mk4-emu]" >&2; exit 2 ;;
 esac
 (( PLUGIN )) && [[ "$PRINTER" != octoprint-sim ]] && { echo "--plugin is for octoprint-sim" >&2; exit 2; }
 # OctoPrint's virtual printer runs moves almost instantly: its file dwells per layer.
 [[ "$PRINTER" == octoprint-sim ]] && GCODE="$HERE/sim/Foreman_sim_slow_square.gcode"
+# The emulated MK4 is slow: the smallest file, and every wait SLOW times longer.
+SLOW=1
+[[ "$PRINTER" == mk4-emu ]] && { GCODE="$HERE/sim/Foreman_mk4_tiny.gcode"; SLOW=4; }
 GNAME="$(basename "$GCODE" .gcode)"
 PORT="${E2E_PORT:-9191}"
 SM_PORT=$((PORT + 1))   # its built-in Spoolman
@@ -57,6 +63,10 @@ OCTO_KEY="$(val octoprint-sim api_key)"
 if [[ "$PRINTER" == octoprint-sim && ( -z "$OCTO" || -z "$OCTO_KEY" ) ]]; then
   echo "no [octoprint-sim] url/api_key in test-printers.local.toml" >&2; exit 2
 fi
+MK4="$(val mk4-emu url)"
+if [[ "$PRINTER" == mk4-emu && ( -z "$MK4" || -z "$(val mk4-emu password)" ) ]]; then
+  echo "no [mk4-emu] url/password in test-printers.local.toml" >&2; exit 2
+fi
 
 fails=0; server_pid=""; token=""; pid=""; our_file=""; our_item=""; ours_active=0; spool_loaded=0
 plugin_before=""
@@ -77,10 +87,20 @@ code() { cat "$RUN/code"; }
 octo() {  # octo PATH: GET from OctoPrint-sim (key through a pipe, not argv)
   curl -s -m 5 -K <(printf 'header = "X-Api-Key: %s"\n' "$OCTO_KEY") "$OCTO$1"
 }
+prusa() {  # prusa PATH: GET from MK4-emu with Digest (login through a pipe, not argv)
+  curl -s -m 10 --digest -K <(printf 'user = "%s:%s"\n' "$(val mk4-emu user)" "$(val mk4-emu password)") "$MK4$1"
+}
 # "<state> <file>" on the printer itself: printing / paused / standby / complete…
 host_state() {
   if [[ "$PRINTER" == sim ]]; then
     curl -s -m 5 "$SIM/printer/objects/query?print_stats" | jq -r '.result.status.print_stats | "\(.state) \(.filename)"'
+  elif [[ "$PRINTER" == mk4-emu ]]; then
+    # PrusaLink: printer state, and the job's file (long name) under the USB root.
+    local st job file
+    st="$(prusa /api/v1/status | jq -r '.printer.state // "null" | ascii_downcase')"
+    job="$(prusa /api/v1/job)"
+    file="$(jq -r '.file.display_path // ((.file.path // "") + "/" + (.file.display_name // "")) | sub("^/usb/"; "")' <<<"${job:-null}" 2>/dev/null)"
+    echo "$st ${file:-null}"
   else
     octo /api/job | jq -r '"\(.state | ascii_downcase) \(.job.file.path)"'
   fi
@@ -89,18 +109,42 @@ status() { api GET "/api/printers/$pid/status"; }
 # The printer is printing the file Foreman sent for our queued job (Foreman reports
 # the full path on Klipper, Klipper the path under gcodes/; OctoPrint its own path).
 ours_printing() { [[ -n "$our_file" && "$(host_state)" == "printing ${our_file##*/gcodes/}" ]]; }
+# Our job is on the printer, running or stopped mid-print (paused, or PrusaLink's
+# ATTENTION: a dialog on the printer's screen). For cleanup only.
+ours_running() {
+  local s; s="$(host_state)"
+  [[ -n "$our_file" && "${s#* }" == "${our_file##*/gcodes/}" && "${s%% *}" =~ ^(printing|paused|attention)$ ]]
+}
 queue_item() { api GET /api/queue | jq -c --argjson i "$1" '[.lanes[].items[].item | select(.id == $i)][0]'; }
 
 # wait_for SECONDS CMD... : run CMD every 3 s until it succeeds or time runs out.
+# Once the printer is set up (watch_waiting=1), it also stops at once when Foreman
+# reports the printer waiting for an answer on its own screen; $stuck says why.
+watch_waiting=0; stuck=""
 wait_for() {
   local limit=$1; shift; local t0=$SECONDS
-  until "$@"; do (( SECONDS - t0 > limit )) && return 1; sleep 3; done
+  until "$@"; do
+    if (( watch_waiting )) && [[ "$(status | jq -r '.waiting_at_printer // false')" == true ]]; then
+      stuck="waiting at the printer: $(status | jq -c '{state, display_message}'); printer: $(host_state)"
+      return 2
+    fi
+    (( SECONDS - t0 > limit )) && return 1
+    sleep 3
+  done
+}
+# A started print must be printing within START_LIMIT seconds, else stop the run.
+START_LIMIT=60
+wait_start() {
+  wait_for "$START_LIMIT" "$@" && return 0
+  local rc=$?
+  [[ -z "$stuck" ]] && stuck="not printing ${START_LIMIT} s after the start: $(status | jq -c '{state, print_end, print_message, display_message}'); printer: $(host_state)"
+  return "$rc"
 }
 
 finish() {
   # Our own queued job still printing on Sim (a step failed mid-print): cancel it, and
   # only if Klipper is printing the file Foreman sent for it.
-  if (( ours_active )) && ours_printing; then
+  if (( ours_active )) && ours_running; then
     echo "cleanup: cancelling our own job ($our_file)"
     local t; t="$(api POST "/api/printers/$pid/confirm-cancel" | jq -r '.confirm_token // empty')"
     api POST "/api/printers/$pid/commands/cancel" "{\"confirm_token\":\"$t\"}" >/dev/null
@@ -138,10 +182,13 @@ trap 'exit 130' INT TERM
 printer_free() {
   local s; s="$(host_state)"
   [[ -n "$s" && "$s" != printing* && "$s" != paus* && "$s" != cancelling* && "$s" != finishing* \
-    && "$s" != starting* && "$s" != resuming* && "$s" != null* ]]
+    && "$s" != starting* && "$s" != resuming* && "$s" != null* && "$s" != busy* && "$s" != attention* ]]
 }
 if printer_free; then
   pass printer-free "$PRINTER: $(host_state)"
+elif [[ "$(host_state)" == attention* ]]; then
+  # Waiting for an answer on its screen: nothing moves until someone answers there.
+  fail printer-free "waiting for an answer on the printer's screen: $(host_state); not touching it"; exit 1
 else
   echo "$PRINTER is busy ($(host_state)); waiting up to ${SIM_WAIT}s, not touching it"
   if wait_for "$SIM_WAIT" printer_free; then pass printer-free "after waiting: $(host_state)"
@@ -191,6 +238,15 @@ token="$(curl -s -m 10 -H 'Content-Type: application/json' \
 # --- Fixtures: the printer, a PLA spool, the test file --------------------------------
 if [[ "$PRINTER" == sim ]]; then
   pid="$(api POST /api/printers "{\"name\":\"Sim\",\"firmware\":\"moonraker\",\"primary_url\":\"$SIM\",\"api_key\":null,\"serial_number\":null,\"access_code\":null,\"tags\":[],\"sort_order\":null}" | jq -r '.id // empty')"
+elif [[ "$PRINTER" == mk4-emu ]]; then
+  # Through the add-printer path (probe = the Test button), login on stdin, not argv.
+  jq -nc --arg h "$MK4" --arg u "$(val mk4-emu user)" --arg p "$(val mk4-emu password)" \
+    '{name: "MK4-emu", firmware: "prusalink", host: $h, username: $u, access_code: $p}' |
+    curl -s -m 60 -o "$RUN/body" -w '%{http_code}' -X POST -H "Authorization: Bearer $token" \
+      -H 'Content-Type: application/json' --data @- "$BASE/api/setup/printers" >"$RUN/code"
+  pid="$(jq -r '.printer.id // empty' "$RUN/body")"
+  checks="$(jq -c '[.probe.checks[]? | "\(.label): \(.detail)"]' "$RUN/body" | redact)"
+  [[ -n "$pid" ]] && pass add-prusalink "$checks" || fail add-prusalink "HTTP $(code): $(redact <"$RUN/body" | head -c 300)"
 else
   # Through the add-printer path (probe + Test), with the key on stdin, not argv.
   printf '{"name":"OctoPrint-sim","firmware":"octoprint","host":"%s","api_key":"%s"}' "$OCTO" "$OCTO_KEY" |
@@ -212,6 +268,7 @@ else fail fixtures "printer '$pid' spool '$spool' file '$file_id'"; exit 1; fi
 
 online() { [[ "$(status | jq -r '.state')" == idle ]]; }
 wait_for 60 online && pass printer-online "idle" || { fail printer-online "$(status | jq -c '{state}')"; exit 1; }
+watch_waiting=1
 
 if [[ "$PRINTER" == sim ]]; then
   # The spool steps need a [spoolman] section in Sim's moonraker.conf (Foreman sets the
@@ -223,6 +280,16 @@ if [[ "$PRINTER" == sim ]]; then
     *) api POST "/api/printers/$pid/spools/unload" '{"tool":0}' >/dev/null
        pass sim-spoolman "unloaded leftover active spool $active (HTTP $(code))" ;;
   esac
+elif [[ "$PRINTER" == mk4-emu ]]; then
+  # PrusaLink knows nothing about spools: assigned in Foreman, Foreman deducts.
+  fil_caps() { api GET /api/printers | jq -c --argjson p "$pid" '.[] | select(.id == $p) | .filament'; }
+  if jq -e '.identity == "assigned" and .usage == "foreman_progress"' <<<"$(fil_caps)" >/dev/null; then
+    pass filament-caps "$(fil_caps)"
+  else fail filament-caps "$(fil_caps), want assigned / foreman_progress"; fi
+  feats="$(api GET /api/printers | jq -c --argjson p "$pid" '.[] | select(.id == $p) | .capabilities')"
+  if jq -e '.send and .print_control and (.console | not) and (.jog | not) and (.set_temps | not) and (.webcam | not)' <<<"$feats" >/dev/null; then
+    pass capabilities "$feats"
+  else fail capabilities "$feats"; fi
 else
   # What Foreman made of the plugin: filament caps and Attention.
   want_usage=$( ((PLUGIN)) && echo host_live || echo foreman_progress)
@@ -266,7 +333,10 @@ else fail check-ready "$row"; fi
 
 # --- Print now + queue a second job ----------------------------------------------------
 r="$(api POST /api/send "{\"file_id\":$file_id,\"printer_id\":$pid,\"mode\":\"print_now\",\"plate_confirm\":true,\"accept_manual_swaps\":false}")"
-if [[ "$(code)" == 2* ]] && jq -e '.ok' <<<"$r" >/dev/null; then pass send-print-now "$(jq -r '.message' <<<"$r")"
+if [[ "$(code)" == 2* ]] && jq -e '.ok' <<<"$r" >/dev/null; then
+  pass send-print-now "$(jq -r '.message' <<<"$r")"
+  # Our job too: cleanup cancels it if a later step fails while it is on the printer.
+  ours_active=1; our_file="$(jq -r '.file' <<<"$r")"
 else fail send-print-now "HTTP $(code): $(head -c 300 <<<"$r")"; exit 1; fi
 
 r="$(api POST /api/send "{\"file_id\":$file_id,\"printer_id\":$pid,\"mode\":\"queue\",\"accept_manual_swaps\":false}")"
@@ -275,19 +345,19 @@ our_item="$(jq -r '.queue.item_id // empty' <<<"$r")"
 
 # --- Job 1: printing, progress, finished ---------------------------------------------
 printing() { [[ "$(status | jq -r '.state')" == printing ]]; }
-if wait_for 180 printing; then
+if wait_start printing; then
   first_file="$(status | jq -r '.filename')"
   pass printing "$first_file; printer: $(host_state)"
-else fail printing "$(status | jq -c '{state, print_end, print_message}')"; exit 1; fi
+else fail printing "$stuck"; exit 1; fi
 
 p1="$(status | jq -r '.progress // 0')"
 moved() { local p; p="$(status | jq -r '.progress // 0')"; awk -v a="$p1" -v b="$p" 'BEGIN{exit !(b > a)}'; }
-if wait_for 120 moved; then pass progress-moves "$p1 -> $(status | jq -r '.progress')"
-else fail progress-moves "stuck at $p1"; fi
+if wait_for $((120 * SLOW)) moved; then pass progress-moves "$p1 -> $(status | jq -r '.progress')"
+else fail progress-moves "${stuck:-stuck at $p1}"; [[ -n "$stuck" ]] && exit 1; fi
 
 finished() { [[ "$(status | jq -r '"\(.state) \(.print_end)"')" == "idle complete" ]]; }
-if wait_for 600 finished; then pass finished "printer: $(host_state)"
-else fail finished "$(status | jq -c '{state, print_end, progress}')"; exit 1; fi
+if wait_for $((600 * SLOW)) finished; then pass finished "printer: $(host_state)"
+else fail finished "${stuck:-$(status | jq -c '{state, print_end, progress}')}"; exit 1; fi
 
 sleep 5
 plate="$(api GET /api/printers | jq -r --argjson p "$pid" '.[] | select(.id == $p) | .plate_clear')"
@@ -300,11 +370,15 @@ api POST "/api/printers/$pid/plate-cleared" >/dev/null
 [[ "$(code)" == 2* ]] && pass plate-cleared "HTTP $(code)" || fail plate-cleared "HTTP $(code): $(cat "$RUN/body")"
 
 next_started() { [[ "$(queue_item "$our_item" | jq -r '.status')" == printing ]] && printing; }
-if wait_for 180 next_started; then
+if wait_start next_started; then
   ours_active=1
   our_file="$(status | jq -r '.filename')"
   pass next-job-starts "item $our_item printing $our_file"
-else fail next-job-starts "item: $(queue_item "$our_item" | jq -c '{status, error}'), printer: $(status | jq -c '{state}')"; exit 1; fi
+else
+  # Our queued job may be on the printer, stuck: cleanup cancels it (ours only).
+  [[ "$(queue_item "$our_item" | jq -r '.status')" == printing ]] && { ours_active=1; our_file="$(status | jq -r '.filename')"; }
+  fail next-job-starts "$stuck; item: $(queue_item "$our_item" | jq -c '{status, error}')"; exit 1
+fi
 
 # --- Cancel it: only our own job --------------------------------------------------------
 sleep 5
@@ -316,16 +390,16 @@ api POST "/api/printers/$pid/commands/cancel" "{\"confirm_token\":\"$t\"}" >/dev
 # A cancelled item leaves the queue board; its job in history says how it ended.
 our_job() { api GET "/api/jobs?printer_id=$pid&outcome=all&limit=20" | jq -c --argjson i "$our_item" '[.jobs[] | select(.queue_item_id == $i)][0] | {id, end}'; }
 cancelled() { [[ "$(status | jq -r '.print_end')" == cancelled && "$(our_job | jq -r '.end')" == cancelled ]]; }
-if wait_for 90 cancelled; then
+if wait_for $((90 * SLOW)) cancelled; then
   ours_active=0
   pass cancel "job $(our_job); printer: $(host_state)"
-else fail cancel "printer: $(status | jq -c '{state, print_end}'), job: $(our_job)"; fi
+else fail cancel "${stuck:-printer: $(status | jq -c '{state, print_end}')}, job: $(our_job)"; fi
 
 jobs="$(api GET "/api/jobs?printer_id=$pid&outcome=all&limit=20" | jq -c '[.jobs[] | .end] | sort')"
 [[ "$jobs" == '["cancelled","complete"]' ]] && pass job-history "$jobs" || fail job-history "$jobs"
 
-# --- Filament: exactly one reporter per job (OctoPrint) --------------------------------
-if [[ "$PRINTER" == octoprint-sim ]]; then
+# --- Filament: exactly one reporter per job (OctoPrint, PrusaLink) ---------------------
+if [[ "$PRINTER" == octoprint-sim || "$PRINTER" == mk4-emu ]]; then
   job_facts() {
     api GET "/api/jobs?printer_id=$pid&outcome=all&limit=20" | jq -c '[.jobs[] | {id, end, usage_reporter, usage_source,
       outcome_confirmed, progress_confirmed, grams_used, grams_deducted, mm: [.tools[].mm_estimate]}]'

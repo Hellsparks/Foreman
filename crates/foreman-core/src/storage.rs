@@ -61,6 +61,18 @@ pub trait PrinterStorage: Send + Sync {
         src: &Path,
         progress: Arc<AtomicU64>,
     ) -> Result<(), AppError>;
+    /// [`upload`](Self::upload) a file to print, returning the path to start it with:
+    /// the path the printer reports for the stored file, which may differ from `dest`
+    /// (PrusaLink stores USB files under 8.3 names). Default: `dest`.
+    async fn upload_to_print(
+        &self,
+        dest: &str,
+        src: &Path,
+        progress: Arc<AtomicU64>,
+    ) -> Result<String, AppError> {
+        self.upload(dest, src, progress).await?;
+        Ok(dest.to_owned())
+    }
     /// Stream `path` into the local file `dest`; `progress` counts bytes received.
     async fn download(
         &self,

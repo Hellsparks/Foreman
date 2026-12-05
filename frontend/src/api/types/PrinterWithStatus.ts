@@ -23,9 +23,13 @@ api_key: string | null,
  */
 serial_number: string | null, 
 /**
- * Bambu LAN access code (8-digit).
+ * Bambu LAN access code (8-digit); PrusaLink: the HTTP Digest password.
  */
 access_code: string | null, 
+/**
+ * PrusaLink: the HTTP Digest user name (Prusa firmware: `maker`).
+ */
+username: string | null, 
 /**
  * TLS certificate SHA-256 fingerprint (TOFU pinning for Bambu/FTPS).
  */

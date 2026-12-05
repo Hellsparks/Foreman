@@ -22,6 +22,9 @@ pub enum FirmwareKind {
     Octoprint,
     Bambu,
     Duet,
+    /// Prusa printers with Prusa firmware (MK4, MK3.9, XL, MINI, CORE One) over
+    /// PrusaLink's own HTTP API.
+    Prusalink,
 }
 
 // ---------------------------------------------------------------------------
@@ -40,8 +43,11 @@ pub struct Printer {
     pub api_key: Option<String>,
     /// Bambu serial number (e.g. `01P00C123456789`).
     pub serial_number: Option<String>,
-    /// Bambu LAN access code (8-digit).
+    /// Bambu LAN access code (8-digit); PrusaLink: the HTTP Digest password.
     pub access_code: Option<String>,
+    /// PrusaLink: the HTTP Digest user name (Prusa firmware: `maker`).
+    #[serde(default)]
+    pub username: Option<String>,
     /// TLS certificate SHA-256 fingerprint (TOFU pinning for Bambu/FTPS).
     pub tls_fingerprint: Option<String>,
     /// User-defined labels.
@@ -67,6 +73,38 @@ pub struct Printer {
     pub updated_at: DateTime<Utc>,
 }
 
+/// How a stored password is shown back: never in full.
+pub const SECRET_MASK: &str = "••••";
+
+/// `••••` and the last two characters (all masked when it is short).
+pub fn mask_secret(s: &str) -> String {
+    let n = s.chars().count();
+    if n < 8 {
+        return SECRET_MASK.to_owned();
+    }
+    let tail: String = s.chars().skip(n - 2).collect();
+    format!("{SECRET_MASK}{tail}")
+}
+
+/// A value the UI got from [`mask_secret`] and sent back unchanged.
+pub fn is_masked(s: &str) -> bool {
+    s.starts_with(SECRET_MASK)
+}
+
+impl Printer {
+    /// For API answers: a PrusaLink password (in `access_code`) is masked. A Bambu
+    /// access code is also shown on the printer's own screen and stays as it is.
+    pub fn redacted(mut self) -> Self {
+        if self.firmware == FirmwareKind::Prusalink {
+            self.access_code = self
+                .access_code
+                .filter(|c| !c.is_empty())
+                .map(|c| mask_secret(&c));
+        }
+        self
+    }
+}
+
 /// A printer record enriched with active path info (from the driver manager).
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -89,6 +127,10 @@ pub struct CreatePrinter {
     pub api_key: Option<String>,
     pub serial_number: Option<String>,
     pub access_code: Option<String>,
+    /// PrusaLink Digest user name.
+    #[serde(default)]
+    #[ts(optional)]
+    pub username: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
@@ -113,6 +155,9 @@ pub struct UpdatePrinter {
     pub api_key: Option<String>,
     pub serial_number: Option<String>,
     pub access_code: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub username: Option<String>,
     pub tags: Option<Vec<String>>,
     pub hardened_nozzle: Option<bool>,
     pub slicer_profiles: Option<Vec<String>>,
