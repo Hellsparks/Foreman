@@ -216,7 +216,9 @@ foreman-server restore ~/foreman-backups/foreman-backup-20261112-002400Z.zip
 The desktop app draws with WebKitGTK's GPU (DMA-BUF) renderer; with it off,
 busy pages such as Mainsail in the native-UI window stutter. Older NVIDIA
 driver stacks could deadlock or show a black window with it under Wayland. If
-yours does, turn it off for Foreman, and if that is not enough add the other two:
+yours does, turn off Settings → This app → "GPU rendering" and restart Foreman.
+If the window is too blank to reach Settings, or that is not enough, set these
+(the first one alone does what the toggle does, and wins over it):
 
 ```fish
 set -x WEBKIT_DISABLE_DMABUF_RENDERER 1

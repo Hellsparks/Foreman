@@ -11,6 +11,8 @@
 - Never write a secret (e.g. signing key password) to a file; secrets go to the password manager and GitHub secrets only.
 - Window chrome (`frontend/src/shell/window/`, `crates/foreman-desktop/capabilities/default.json`) is protected; if its tests fail after a layout change, fix the layout.
 - Max 3 attempts per failure, then stop and paste the actual error.
+- Never control the owner's mouse, keyboard or screen (xdotool, ydotool, input injection, screen automation). Test through headless browsers, the app's inspector or test hooks only.
+- On Sim, never cancel or touch a job you didn't start. If Sim is busy, wait for it or tell the owner.
 
 ## Docs (decisions are final)
 - Read before feature work: `docs/01` (architecture D1–D10, workflows, build order), `docs/02` (UI decisions), `docs/03` (UI design brief), `docs/04` (task list: tick boxes, commit per session).
@@ -40,6 +42,7 @@
 
 ## Testing
 - Testing is automatic and runs against Sim (Klipper simulator, 10.0.0.11). Sessions run print flows on Sim themselves - send, progress, finish, plate cleared, start next, cancel - and verify with assertions and screenshots, never by asking the owner to check.
+- Every session that touches printing, the queue, jobs or Fleet runs `bash scripts/e2e-sim.sh` (about 5 min, not in check-all) and reports its PASS/FAIL lines. It needs `[spoolman]` on Sim (`bash scripts/sim-enable-spoolman.sh`, once).
 - Ask the owner only about real hardware (HellV0 and the Bambus stay read-only) and how a desktop window feels to drag/resize on KDE Wayland.
 - Sim's SSH login lives only in `test-printers.local.toml` (gitignored) under `[sim]`; never in code, commits or logs.
 
