@@ -7,6 +7,10 @@ export type AddPrinterRequest = { name: string, firmware: FirmwareKind,
  */
 host: string, api_key?: string, serial?: string, access_code?: string, 
 /**
+ * PrusaLink Digest user (the password goes in `access_code`).
+ */
+username?: string, 
+/**
  * Add even though the probe failed (printer switched off).
  */
 force: boolean, };

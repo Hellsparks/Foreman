@@ -271,18 +271,23 @@ function ManualAdd({ onAdded }: { onAdded: () => void }) {
   const [apiKey, setApiKey] = useState("");
   const [serial, setSerial] = useState("");
   const [code, setCode] = useState("");
+  const [user, setUser] = useState("maker");
+  const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [probe, setProbe] = useState<ProbeResult | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [unreachable, setUnreachable] = useState(false);
   const [done, setDone] = useState<string | null>(null);
+  const isPrusa = firmware === "prusalink";
 
   const req = () => ({
     firmware,
     host: host.trim(),
     api_key: apiKey.trim() || undefined,
-    serial: serial.trim() || undefined,
-    access_code: code.trim() || undefined,
+    serial: isPrusa ? undefined : serial.trim() || undefined,
+    // PrusaLink's Digest password travels as the access code, its user beside it.
+    access_code: (isPrusa ? password : code.trim()) || undefined,
+    username: isPrusa && password ? user.trim() || "maker" : undefined,
   });
 
   const check = async () => {
@@ -314,6 +319,7 @@ function ManualAdd({ onAdded }: { onAdded: () => void }) {
       setApiKey("");
       setSerial("");
       setCode("");
+      setPassword("");
       onAdded();
     } catch (e) {
       setErr(errText(e));
@@ -345,6 +351,7 @@ function ManualAdd({ onAdded }: { onAdded: () => void }) {
             }}
           >
             <option value="moonraker">Klipper (Moonraker)</option>
+            <option value="prusalink">Prusa (PrusaLink)</option>
             <option value="bambu">Bambu Lab (LAN)</option>
           </select>
         </label>
@@ -352,7 +359,9 @@ function ManualAdd({ onAdded }: { onAdded: () => void }) {
           <span>Address</span>
           <input
             className="auth__input auth__mono"
-            placeholder={firmware === "bambu" ? "192.168.1.61" : "192.168.1.40 or voron.local:7125"}
+            placeholder={
+              firmware === "bambu" ? "192.168.1.61" : isPrusa ? "http://192.168.1.50" : "192.168.1.40 or voron.local:7125"
+            }
             value={host}
             onChange={(e) => setHost(e.target.value)}
             required
@@ -367,6 +376,28 @@ function ManualAdd({ onAdded }: { onAdded: () => void }) {
             <span>API key (if Moonraker asks)</span>
             <input className="auth__input auth__mono" autoComplete="off" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
           </label>
+        ) : isPrusa ? (
+          <>
+            <label className="su-field">
+              <span>User</span>
+              <input className="auth__input auth__mono" autoComplete="off" value={user} onChange={(e) => setUser(e.target.value)} />
+            </label>
+            <label className="su-field">
+              <span>Password</span>
+              <input
+                className="auth__input auth__mono"
+                type="password"
+                autoComplete="off"
+                placeholder="Printer → Settings → Network → PrusaLink"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            </label>
+            <label className="su-field">
+              <span>API key (instead of a password)</span>
+              <input className="auth__input auth__mono" type="password" autoComplete="off" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
+            </label>
+          </>
         ) : (
           <>
             <label className="su-field">

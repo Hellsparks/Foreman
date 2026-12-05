@@ -922,6 +922,27 @@ impl DriverManager {
                     Arc::clone(&self.bus_tx),
                 ))
             }
+            FirmwareKind::Prusalink => {
+                use foreman_core::drivers::{prusalink, prusalink_http::PrusaAuth};
+                let url = match effective_url {
+                    Some(u) if !u.is_empty() => u,
+                    _ => return Err("prusalink printer has no primary_url".into()),
+                };
+                let config = prusalink::PrusaLinkConfig {
+                    printer_id: printer.id,
+                    url,
+                    auth: PrusaAuth::from_fields(
+                        printer.username.as_deref(),
+                        printer.access_code.as_deref(),
+                        printer.api_key.as_deref(),
+                    ),
+                };
+                info!(printer_id = printer.id, name = %printer.name, "starting prusalink driver");
+                Arc::new(prusalink::PrusaLinkDriver::new(
+                    config,
+                    Arc::clone(&self.bus_tx),
+                ))
+            }
             FirmwareKind::Bambu => {
                 let host = match effective_url {
                     Some(u) if !u.is_empty() => u,
@@ -1111,13 +1132,17 @@ impl DriverManager {
                 caps.ams_slot_count = live.ams_slot_count.or(caps.ams_slot_count);
                 // OctoPrint: its spool plugin settings change at runtime, and the
                 // printer profile is read once the socket is up (after connect).
+                // PrusaLink: read on the first answered poll, which may come after
+                // connect (printer off at start, restarted).
                 caps.host_spool_plugins = live.host_spool_plugins;
-                if live.firmware_version.is_some() && live.bed_size.is_some() {
-                    caps.bed_size = live.bed_size;
-                    caps.extruder_count = live.extruder_count;
+                if live.firmware_version.is_some() {
+                    caps.bed_size = live.bed_size.or(caps.bed_size);
+                    caps.extruder_count = live.extruder_count.max(1);
                     caps.nozzle_diameter = live.nozzle_diameter.or(caps.nozzle_diameter);
                     caps.firmware_version = live.firmware_version;
                     caps.printer_model = live.printer_model.or(caps.printer_model);
+                    caps.enclosed = live.enclosed.or(caps.enclosed);
+                    caps.hostname = live.hostname.or(caps.hostname);
                 }
                 // Webcam URLs are resolved against the address the driver uses now (active path).
                 if !live.webcams.is_empty() {

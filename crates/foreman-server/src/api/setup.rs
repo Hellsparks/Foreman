@@ -568,6 +568,10 @@ pub struct AddPrinterRequest {
     #[serde(default)]
     #[ts(optional)]
     pub access_code: Option<String>,
+    /// PrusaLink Digest user (the password goes in `access_code`).
+    #[serde(default)]
+    #[ts(optional)]
+    pub username: Option<String>,
     /// Add even though the probe failed (printer switched off).
     #[serde(default)]
     pub force: bool,
@@ -615,6 +619,13 @@ pub fn validate_add(b: &AddPrinterRequest, existing: &[Printer]) -> Result<(), A
                 ));
             }
         }
+        FirmwareKind::Prusalink => {
+            if opt(&b.access_code).is_none() && opt(&b.api_key).is_none() {
+                return Err(bad(
+                    "Enter PrusaLink's password (printer screen → Settings → Network → PrusaLink; user maker), or its API key.",
+                ));
+            }
+        }
         FirmwareKind::Bambu => {
             let serial = opt(&b.serial).unwrap_or_default();
             if !discovery::valid_bambu_serial(&serial) {
@@ -631,7 +642,7 @@ pub fn validate_add(b: &AddPrinterRequest, existing: &[Printer]) -> Result<(), A
         }
         _ => {
             return Err(bad(
-                "Setup adds Klipper (Moonraker), OctoPrint and Bambu printers.",
+                "Setup adds Klipper (Moonraker), OctoPrint, PrusaLink and Bambu printers.",
             ))
         }
     }
@@ -651,6 +662,7 @@ pub async fn add_printer(
         api_key: opt(&b.api_key),
         serial: opt(&b.serial),
         access_code: opt(&b.access_code),
+        username: opt(&b.username),
     };
     let mut probe = if s.drivers_enabled {
         discovery::probe(&s.http_client, &req).await.map_err(bad)?
@@ -674,7 +686,7 @@ pub async fn add_printer(
         // Wrong credentials never go in; an unreachable printer may (force).
         let credentials_refused = matches!(
             probe.printer.needs,
-            Readiness::ApiKey | Readiness::AccessCode
+            Readiness::ApiKey | Readiness::AccessCode | Readiness::Login
         );
         if credentials_refused || !b.force {
             let why = probe
@@ -690,6 +702,7 @@ pub async fn add_printer(
                 match probe.printer.needs {
                     Readiness::ApiKey => "api_key",
                     Readiness::AccessCode => "access_code",
+                    Readiness::Login => "login",
                     _ => "unreachable",
                 },
                 if why.is_empty() {
@@ -701,7 +714,9 @@ pub async fn add_printer(
         }
     }
     let url = match b.firmware {
-        FirmwareKind::Moonraker | FirmwareKind::Octoprint => probe.printer.url.clone(),
+        FirmwareKind::Moonraker | FirmwareKind::Octoprint | FirmwareKind::Prusalink => {
+            probe.printer.url.clone()
+        }
         _ => discovery::split_host(&b.host)
             .map(|(h, _, _)| h)
             .unwrap_or_else(|| b.host.trim().to_owned()),
@@ -715,6 +730,13 @@ pub async fn add_printer(
             api_key: opt(&b.api_key),
             serial_number: opt(&b.serial),
             access_code: opt(&b.access_code),
+            // PrusaLink's Digest user (Prusa firmware: always `maker`).
+            username: match b.firmware {
+                FirmwareKind::Prusalink if opt(&b.access_code).is_some() => {
+                    Some(opt(&b.username).unwrap_or_else(|| "maker".into()))
+                }
+                _ => None,
+            },
             tags: Vec::new(),
             hardened_nozzle: false,
             slicer_profiles: Vec::new(),

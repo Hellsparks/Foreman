@@ -195,6 +195,7 @@ export default function Fleet() {
         api_key: data.apiKey || null,
         serial_number: data.serial || null,
         access_code: data.accessCode || null,
+        username: data.username || undefined,
         tags: [],
         hardened_nozzle: false,
         slicer_profiles: [],
@@ -622,8 +623,10 @@ interface AddPrinterData {
   url: string;
   serial: string;
   accessCode: string;
-  /** OctoPrint (and keyed Moonraker) API key. */
+  /** OctoPrint (and keyed Moonraker) API key; PrusaLink's, when set up with one. */
   apiKey: string;
+  /** PrusaLink Digest user (`maker`); its password goes in `accessCode`. */
+  username: string;
   /** Maintenance template keys to add (5.3). */
   templates: string[];
 }
@@ -635,14 +638,23 @@ function AddPrinterForm({ onSubmit }: { onSubmit: (data: AddPrinterData) => void
   const [serial, setSerial] = useState("");
   const [accessCode, setAccessCode] = useState("");
   const [apiKey, setApiKey] = useState("");
+  const [username, setUsername] = useState("maker");
+  const [password, setPassword] = useState("");
   const isBambu = firmware === "bambu";
   const isOcto = firmware === "octoprint";
-  // Test button (OctoPrint): what the probe found, or why it failed.
+  const isPrusa = firmware === "prusalink";
+  const testable = isOcto || isPrusa;
+  // Test button (OctoPrint, PrusaLink): what the probe found, or why it failed.
   const [test, setTest] = useState<{ busy: boolean; ok?: boolean; checks: Check[]; error?: string }>({ busy: false, checks: [] });
   const runTest = async () => {
     setTest({ busy: true, checks: [] });
     try {
-      const r = await setupApi.probe({ firmware, host: url.trim(), api_key: apiKey.trim() });
+      const r = await setupApi.probe({
+        firmware,
+        host: url.trim(),
+        api_key: apiKey.trim() || undefined,
+        ...(isPrusa ? { username: username.trim() || undefined, access_code: password || undefined } : {}),
+      });
       setTest({ busy: false, ok: r.ok, checks: r.printer.checks });
       if (r.ok && !name.trim()) setName(r.printer.name);
     } catch (e) {
@@ -666,13 +678,15 @@ function AddPrinterForm({ onSubmit }: { onSubmit: (data: AddPrinterData) => void
     if (!name.trim()) return;
     if (isBambu ? (!url.trim() || !serial.trim() || !accessCode.trim()) : !url.trim()) return;
     if (isOcto && !apiKey.trim()) return;
+    if (isPrusa && !password && !apiKey.trim()) return;
     onSubmit({
       name: name.trim(),
       firmware,
       url: url.trim(),
       serial: serial.trim(),
-      accessCode: accessCode.trim(),
-      apiKey: isOcto ? apiKey.trim() : "",
+      accessCode: isPrusa ? password : accessCode.trim(),
+      apiKey: isOcto || isPrusa ? apiKey.trim() : "",
+      username: isPrusa && password ? username.trim() || "maker" : "",
       templates: [...picked],
     });
   };
@@ -686,18 +700,64 @@ function AddPrinterForm({ onSubmit }: { onSubmit: (data: AddPrinterData) => void
         </div>
         <div className="fleet__form-field fleet__form-field--short">
           <label className="fleet__form-label" htmlFor="add-fw">Type</label>
-          <select id="add-fw" className="fleet__form-input" value={firmware} onChange={(e) => setFirmware(e.target.value as FirmwareKind)}>
+          <select
+            id="add-fw"
+            className="fleet__form-input"
+            value={firmware}
+            onChange={(e) => {
+              setFirmware(e.target.value as FirmwareKind);
+              setTest({ busy: false, checks: [] });
+            }}
+          >
             <option value="moonraker">Moonraker</option>
             <option value="octoprint">OctoPrint</option>
+            <option value="prusalink">Prusa (PrusaLink)</option>
             <option value="bambu">Bambu</option>
           </select>
         </div>
       </div>
       <div className="fleet__form-row">
         <div className="fleet__form-field">
-          <label className="fleet__form-label" htmlFor="add-url">{isBambu ? "IP Address" : isOcto ? "OctoPrint URL" : "Moonraker URL"}</label>
-          <input id="add-url" className="fleet__form-input" type={isBambu ? "text" : "url"} value={url} onChange={(e) => setUrl(e.target.value)} placeholder={isBambu ? "10.0.0.249" : isOcto ? "http://octopi.local" : "http://10.0.0.177"} required />
+          <label className="fleet__form-label" htmlFor="add-url">
+            {isBambu ? "IP Address" : isOcto ? "OctoPrint URL" : isPrusa ? "Printer URL" : "Moonraker URL"}
+          </label>
+          <input
+            id="add-url"
+            className="fleet__form-input"
+            type={isBambu ? "text" : "url"}
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            placeholder={isBambu ? "10.0.0.249" : isOcto ? "http://octopi.local" : isPrusa ? "http://192.168.1.50" : "http://10.0.0.177"}
+            required
+          />
         </div>
+        {isPrusa && (
+          <>
+            <div className="fleet__form-field fleet__form-field--short">
+              <label className="fleet__form-label" htmlFor="add-user">User</label>
+              <input id="add-user" className="fleet__form-input" type="text" autoComplete="off" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="maker" />
+            </div>
+            <div className="fleet__form-field">
+              <label className="fleet__form-label" htmlFor="add-password">Password</label>
+              <input
+                id="add-password"
+                className="fleet__form-input"
+                type="password"
+                autoComplete="off"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Printer → Settings → Network → PrusaLink"
+              />
+            </div>
+            <div className="fleet__form-field">
+              <label className="fleet__form-label" htmlFor="add-apikey">API key (instead)</label>
+              <input id="add-apikey" className="fleet__form-input" type="password" autoComplete="off" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="Only if set up with a key" />
+            </div>
+            <button type="button" className="fleet__form-test" onClick={() => void runTest()} disabled={test.busy || !url.trim()}>
+              {test.busy ? "Testing…" : "Test"}
+            </button>
+          </>
+        )}
         {isOcto && (
           <>
             <div className="fleet__form-field">
@@ -723,7 +783,7 @@ function AddPrinterForm({ onSubmit }: { onSubmit: (data: AddPrinterData) => void
         )}
         <button className="fleet__form-submit" type="submit">Add</button>
       </div>
-      {isOcto && (test.error || test.checks.length > 0) && (
+      {testable && (test.error || test.checks.length > 0) && (
         <ul className="fleet__form-checks" aria-label="Test result" data-ok={test.ok ? "true" : "false"}>
           {test.error && <li className="fleet__form-check" data-ok="false">{test.error}</li>}
           {test.checks.map((c) => (

@@ -72,13 +72,23 @@ export function chipFor(needs: Readiness): Chip {
       return { tone: "warn", symbol: "⚠", word: "Key needed", short: "Key" };
     case "access_code":
       return { tone: "warn", symbol: "⚠", word: "Access code", short: "Code" };
+    case "login":
+      return { tone: "warn", symbol: "⚠", word: "Login needed", short: "Login" };
     default:
       return { tone: "bad", symbol: "○", word: "No answer", short: "Offline" };
   }
 }
 
 export function firmwareLabel(fw: string): string {
-  return fw === "moonraker" ? "Moonraker" : fw === "bambu" ? "Bambu" : fw === "octoprint" ? "OctoPrint" : fw;
+  return fw === "moonraker"
+    ? "Moonraker"
+    : fw === "bambu"
+      ? "Bambu"
+      : fw === "octoprint"
+        ? "OctoPrint"
+        : fw === "prusalink"
+          ? "PrusaLink"
+          : fw;
 }
 
 /** "10.0.0.177 · Moonraker v0.11.0 · Klipper" / "10.0.0.249 · A1 · serial 03919C461200718" */
@@ -90,6 +100,9 @@ export function foundSubline(p: FoundPrinter): string {
   } else if (p.firmware === "octoprint") {
     parts.push(p.version ? `OctoPrint ${p.version}` : "OctoPrint");
     if (p.model && p.model !== "OctoPrint") parts.push(p.model);
+  } else if (p.firmware === "prusalink") {
+    parts.push(p.model && p.model !== "Prusa" ? `Prusa ${p.model}` : "Prusa");
+    if (p.version) parts.push(`firmware ${p.version}`);
   } else {
     parts.push(p.model ? `Bambu ${p.model}` : "Bambu");
     if (p.serial) parts.push(`serial ${p.serial}`);
