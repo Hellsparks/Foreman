@@ -76,6 +76,27 @@ export function AppSettings() {
               </span>
             </span>
           </label>
+          {prefs.gpu_rendering_applies && (
+            <label className="auth__check">
+              <input
+                type="checkbox"
+                checked={prefs.gpu_rendering}
+                disabled={prefs.gpu_rendering_env}
+                onChange={(e) => apply(desktop.setGpuRendering(e.target.checked))}
+              />
+              <span>
+                GPU rendering
+                <span className="auth__hint"> Turn off if the window is blank or freezes (some NVIDIA drivers).</span>
+                <span className="auth__hint">
+                  {prefs.gpu_rendering_env
+                    ? " Set by WEBKIT_DISABLE_DMABUF_RENDERER in the environment, which wins over this setting."
+                    : prefs.gpu_rendering !== prefs.gpu_rendering_now
+                      ? " Restart Foreman to apply."
+                      : " Takes effect on restart."}
+                </span>
+              </span>
+            </label>
+          )}
           {error && (
             <div role="alert" className="auth__alert">
               {error}

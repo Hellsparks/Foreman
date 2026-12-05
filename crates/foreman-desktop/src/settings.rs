@@ -7,6 +7,10 @@ use serde::{Deserialize, Serialize};
 
 pub const FILE: &str = "desktop.json";
 
+/// Tauri's app identifier (tauri.conf.json): the app data folder is
+/// `<OS data dir>/<identifier>`, which `main` reads before Tauri starts.
+pub const IDENTIFIER: &str = "app.foreman.desktop";
+
 pub fn path(app_data: &Path) -> PathBuf {
     app_data.join(FILE)
 }
@@ -51,9 +55,31 @@ pub struct DesktopSettings {
     /// Settings → About → "Beta updates".
     #[serde(default)]
     pub update_channel: UpdateChannel,
+    /// Settings → This app → "GPU rendering" (Linux: WebKitGTK's DMA-BUF renderer).
+    /// `None` = default, on. Read once at startup, so a change applies on restart.
+    #[serde(default)]
+    pub gpu_rendering: Option<bool>,
+}
+
+/// WebKitGTK reads this at startup; set (to anything but "0") it turns off the GPU
+/// (DMA-BUF) renderer and every frame becomes a CPU copy.
+pub const DMABUF_ENV: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
+
+/// Whether GPU rendering is on for this start: the variable, when the user set
+/// it, wins over the stored setting.
+pub fn gpu_rendering_in_force(s: &DesktopSettings, env: Option<&str>) -> bool {
+    match env {
+        Some(v) => v.trim() == "0",
+        None => s.gpu_rendering(),
+    }
 }
 
 impl DesktopSettings {
+    /// The setting in force (on unless turned off).
+    pub fn gpu_rendering(&self) -> bool {
+        self.gpu_rendering.unwrap_or(true)
+    }
+
     /// The setting in force, given whether the built-in server is in use.
     pub fn keep_running(&self, local_in_use: bool) -> bool {
         self.keep_running.unwrap_or(local_in_use)
@@ -111,6 +137,20 @@ mod tests {
     }
 
     #[test]
+    fn gpu_rendering_defaults_on_and_the_env_variable_wins() {
+        let old: DesktopSettings = serde_json::from_str(r#"{"keep_running":true}"#).expect("parse");
+        assert!(old.gpu_rendering());
+        assert!(gpu_rendering_in_force(&old, None));
+        let off = DesktopSettings {
+            gpu_rendering: Some(false),
+            ..Default::default()
+        };
+        assert!(!gpu_rendering_in_force(&off, None));
+        assert!(!gpu_rendering_in_force(&old, Some("1")));
+        assert!(gpu_rendering_in_force(&off, Some("0")));
+    }
+
+    #[test]
     fn stable_endpoint_matches_tauri_conf() {
         let conf: serde_json::Value =
             serde_json::from_str(include_str!("../tauri.conf.json")).expect("tauri.conf.json");
@@ -118,6 +158,7 @@ mod tests {
             conf["plugins"]["updater"]["endpoints"][0].as_str(),
             Some(STABLE_ENDPOINT)
         );
+        assert_eq!(conf["identifier"].as_str(), Some(IDENTIFIER));
     }
 
     #[test]
@@ -128,6 +169,7 @@ mod tests {
         let s = DesktopSettings {
             keep_running: Some(false),
             update_channel: UpdateChannel::Beta,
+            gpu_rendering: Some(false),
         };
         save(&file, &s).expect("save");
         assert_eq!(load(&file), s);

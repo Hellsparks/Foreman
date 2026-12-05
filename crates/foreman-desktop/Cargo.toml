@@ -30,6 +30,7 @@ tauri-plugin-autostart = "2.7.0"
 tauri-plugin-updater = "2.14.1"
 tauri-plugin-opener = "2"
 url = { workspace = true }
+dirs = { workspace = true }
 
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }

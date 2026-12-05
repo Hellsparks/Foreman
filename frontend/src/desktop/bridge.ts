@@ -64,6 +64,14 @@ export interface DesktopPrefs {
   tray_available: boolean;
   /** "beta" also offers pre-releases (v0.4.0-rc.1). */
   update_channel: UpdateChannel;
+  /** "GPU rendering" applies on this OS (Linux, WebKitGTK's DMA-BUF renderer). */
+  gpu_rendering_applies: boolean;
+  /** The stored choice (default on); takes effect on the next start. */
+  gpu_rendering: boolean;
+  /** What this run started with. */
+  gpu_rendering_now: boolean;
+  /** WEBKIT_DISABLE_DMABUF_RENDERER was set outside Foreman and overrides the setting. */
+  gpu_rendering_env: boolean;
 }
 
 export type UpdateChannel = "stable" | "beta";
@@ -95,6 +103,7 @@ export const desktop = {
   prefs: () => invoke<DesktopPrefs>("desktop_prefs"),
   setKeepRunning: (on: boolean) => invoke<DesktopPrefs>("set_keep_running", { on }),
   setAutostart: (on: boolean) => invoke<DesktopPrefs>("set_autostart", { on }),
+  setGpuRendering: (on: boolean) => invoke<DesktopPrefs>("set_gpu_rendering", { on }),
   setUpdateChannel: (channel: UpdateChannel) => invoke<DesktopPrefs>("set_update_channel", { channel }),
   appInfo: () => invoke<AppInfo>("app_info"),
   /** Asks the chosen update channel; null when this is the newest version. */

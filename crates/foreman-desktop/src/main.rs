@@ -63,6 +63,31 @@ struct DesktopPrefs {
     local_in_use: bool,
     tray_available: bool,
     update_channel: settings::UpdateChannel,
+    /// "GPU rendering" applies here (Linux, WebKitGTK).
+    gpu_rendering_applies: bool,
+    /// The stored choice (default on); takes effect on the next start.
+    gpu_rendering: bool,
+    /// What this run started with.
+    gpu_rendering_now: bool,
+    /// WEBKIT_DISABLE_DMABUF_RENDERER was set outside Foreman and overrides the setting.
+    gpu_rendering_env: bool,
+}
+
+/// GPU rendering as this run started: (in force, set by the environment).
+static GPU_AT_START: std::sync::OnceLock<(bool, bool)> = std::sync::OnceLock::new();
+
+/// Apply Settings → This app → "GPU rendering" before WebKitGTK starts (Linux).
+/// Runs first in `main`, before any other thread exists.
+fn apply_gpu_rendering() {
+    let env = std::env::var(settings::DMABUF_ENV).ok();
+    let s = dirs::data_dir()
+        .map(|d| settings::load(&settings::path(&d.join(settings::IDENTIFIER))))
+        .unwrap_or_default();
+    let on = settings::gpu_rendering_in_force(&s, env.as_deref());
+    if cfg!(target_os = "linux") && !on && env.is_none() {
+        std::env::set_var(settings::DMABUF_ENV, "1");
+    }
+    let _ = GPU_AT_START.set((on, env.is_some()));
 }
 
 #[derive(Serialize)]
@@ -177,7 +202,20 @@ fn desktop_prefs(app: AppHandle) -> DesktopPrefs {
         local_in_use,
         tray_available: app.state::<Tray>().available.load(Ordering::SeqCst),
         update_channel: s.update_channel,
+        gpu_rendering_applies: cfg!(target_os = "linux"),
+        gpu_rendering: s.gpu_rendering(),
+        gpu_rendering_now: GPU_AT_START.get().is_none_or(|g| g.0),
+        gpu_rendering_env: GPU_AT_START.get().is_some_and(|g| g.1),
     }
+}
+
+#[tauri::command]
+fn set_gpu_rendering(app: AppHandle, on: bool) -> Result<DesktopPrefs, String> {
+    let file = settings::path(&app_data(&app)?);
+    let mut s = settings::load(&file);
+    s.gpu_rendering = Some(on);
+    settings::save(&file, &s)?;
+    Ok(desktop_prefs(app))
 }
 
 #[tauri::command]
@@ -468,11 +506,13 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() {
-    // Linux: WebKitGTK's GPU (DMA-BUF) renderer stays on. Turning it off made
-    // every frame a CPU copy, so busy pages (Mainsail in the native-UI window)
-    // stuttered; NVIDIA 620 + WebKitGTK 2.54 on KDE Wayland runs it without the
-    // old explicit-sync hang. On a stack that still hangs or shows a black
-    // window, start with WEBKIT_DISABLE_DMABUF_RENDERER=1 (README, Linux + NVIDIA).
+    // Linux: WebKitGTK's GPU (DMA-BUF) renderer is on by default. Turning it off
+    // makes every frame a CPU copy, so busy pages (Mainsail in the native-UI
+    // window) stutter; NVIDIA 620 + WebKitGTK 2.54 on KDE Wayland runs it without
+    // the old explicit-sync hang. Where a stack still hangs or shows a blank
+    // window, Settings → This app → "GPU rendering" turns it off from the next
+    // start (WEBKIT_DISABLE_DMABUF_RENDERER, when set, wins; README).
+    apply_gpu_rendering();
 
     // Initialise tracing for the whole process (server + desktop).
     let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
@@ -481,6 +521,16 @@ fn main() {
         )
     });
     tracing_subscriber::fmt().with_env_filter(filter).init();
+    if cfg!(target_os = "linux") {
+        if let Some((on, from_env)) = GPU_AT_START.get() {
+            tracing::info!(
+                gpu_rendering = on,
+                from_env,
+                dmabuf_env = ?std::env::var(settings::DMABUF_ENV).ok(),
+                "webkit renderer"
+            );
+        }
+    }
 
     let app = tauri::Builder::default()
         .plugin(autostart::plugin(autostart::NAME))
@@ -527,6 +577,7 @@ fn main() {
             local_token,
             desktop_prefs,
             set_keep_running,
+            set_gpu_rendering,
             set_autostart,
             set_update_channel,
             app_info,
