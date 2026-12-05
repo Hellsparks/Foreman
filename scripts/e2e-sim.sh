@@ -118,9 +118,27 @@ ours_running() {
 queue_item() { api GET /api/queue | jq -c --argjson i "$1" '[.lanes[].items[].item | select(.id == $i)][0]'; }
 
 # wait_for SECONDS CMD... : run CMD every 3 s until it succeeds or time runs out.
+# Once the printer is set up (watch_waiting=1), it also stops at once when Foreman
+# reports the printer waiting for an answer on its own screen; $stuck says why.
+watch_waiting=0; stuck=""
 wait_for() {
   local limit=$1; shift; local t0=$SECONDS
-  until "$@"; do (( SECONDS - t0 > limit )) && return 1; sleep 3; done
+  until "$@"; do
+    if (( watch_waiting )) && [[ "$(status | jq -r '.waiting_at_printer // false')" == true ]]; then
+      stuck="waiting at the printer: $(status | jq -c '{state, display_message}'); printer: $(host_state)"
+      return 2
+    fi
+    (( SECONDS - t0 > limit )) && return 1
+    sleep 3
+  done
+}
+# A started print must be printing within START_LIMIT seconds, else stop the run.
+START_LIMIT=60
+wait_start() {
+  wait_for "$START_LIMIT" "$@" && return 0
+  local rc=$?
+  [[ -z "$stuck" ]] && stuck="not printing ${START_LIMIT} s after the start: $(status | jq -c '{state, print_end, print_message, display_message}'); printer: $(host_state)"
+  return "$rc"
 }
 
 finish() {
@@ -168,6 +186,9 @@ printer_free() {
 }
 if printer_free; then
   pass printer-free "$PRINTER: $(host_state)"
+elif [[ "$(host_state)" == attention* ]]; then
+  # Waiting for an answer on its screen: nothing moves until someone answers there.
+  fail printer-free "waiting for an answer on the printer's screen: $(host_state); not touching it"; exit 1
 else
   echo "$PRINTER is busy ($(host_state)); waiting up to ${SIM_WAIT}s, not touching it"
   if wait_for "$SIM_WAIT" printer_free; then pass printer-free "after waiting: $(host_state)"
@@ -247,6 +268,7 @@ else fail fixtures "printer '$pid' spool '$spool' file '$file_id'"; exit 1; fi
 
 online() { [[ "$(status | jq -r '.state')" == idle ]]; }
 wait_for 60 online && pass printer-online "idle" || { fail printer-online "$(status | jq -c '{state}')"; exit 1; }
+watch_waiting=1
 
 if [[ "$PRINTER" == sim ]]; then
   # The spool steps need a [spoolman] section in Sim's moonraker.conf (Foreman sets the
@@ -323,19 +345,19 @@ our_item="$(jq -r '.queue.item_id // empty' <<<"$r")"
 
 # --- Job 1: printing, progress, finished ---------------------------------------------
 printing() { [[ "$(status | jq -r '.state')" == printing ]]; }
-if wait_for $((180 * SLOW)) printing; then
+if wait_start printing; then
   first_file="$(status | jq -r '.filename')"
   pass printing "$first_file; printer: $(host_state)"
-else fail printing "$(status | jq -c '{state, print_end, print_message, display_message}'); printer: $(host_state)"; exit 1; fi
+else fail printing "$stuck"; exit 1; fi
 
 p1="$(status | jq -r '.progress // 0')"
 moved() { local p; p="$(status | jq -r '.progress // 0')"; awk -v a="$p1" -v b="$p" 'BEGIN{exit !(b > a)}'; }
 if wait_for $((120 * SLOW)) moved; then pass progress-moves "$p1 -> $(status | jq -r '.progress')"
-else fail progress-moves "stuck at $p1"; fi
+else fail progress-moves "${stuck:-stuck at $p1}"; [[ -n "$stuck" ]] && exit 1; fi
 
 finished() { [[ "$(status | jq -r '"\(.state) \(.print_end)"')" == "idle complete" ]]; }
 if wait_for $((600 * SLOW)) finished; then pass finished "printer: $(host_state)"
-else fail finished "$(status | jq -c '{state, print_end, progress}')"; exit 1; fi
+else fail finished "${stuck:-$(status | jq -c '{state, print_end, progress}')}"; exit 1; fi
 
 sleep 5
 plate="$(api GET /api/printers | jq -r --argjson p "$pid" '.[] | select(.id == $p) | .plate_clear')"
@@ -348,11 +370,15 @@ api POST "/api/printers/$pid/plate-cleared" >/dev/null
 [[ "$(code)" == 2* ]] && pass plate-cleared "HTTP $(code)" || fail plate-cleared "HTTP $(code): $(cat "$RUN/body")"
 
 next_started() { [[ "$(queue_item "$our_item" | jq -r '.status')" == printing ]] && printing; }
-if wait_for $((180 * SLOW)) next_started; then
+if wait_start next_started; then
   ours_active=1
   our_file="$(status | jq -r '.filename')"
   pass next-job-starts "item $our_item printing $our_file"
-else fail next-job-starts "item: $(queue_item "$our_item" | jq -c '{status, error}'), printer: $(status | jq -c '{state}')"; exit 1; fi
+else
+  # Our queued job may be on the printer, stuck: cleanup cancels it (ours only).
+  [[ "$(queue_item "$our_item" | jq -r '.status')" == printing ]] && { ours_active=1; our_file="$(status | jq -r '.filename')"; }
+  fail next-job-starts "$stuck; item: $(queue_item "$our_item" | jq -c '{status, error}')"; exit 1
+fi
 
 # --- Cancel it: only our own job --------------------------------------------------------
 sleep 5
@@ -367,7 +393,7 @@ cancelled() { [[ "$(status | jq -r '.print_end')" == cancelled && "$(our_job | j
 if wait_for $((90 * SLOW)) cancelled; then
   ours_active=0
   pass cancel "job $(our_job); printer: $(host_state)"
-else fail cancel "printer: $(status | jq -c '{state, print_end}'), job: $(our_job)"; fi
+else fail cancel "${stuck:-printer: $(status | jq -c '{state, print_end}')}, job: $(our_job)"; fi
 
 jobs="$(api GET "/api/jobs?printer_id=$pid&outcome=all&limit=20" | jq -c '[.jobs[] | .end] | sort')"
 [[ "$jobs" == '["cancelled","complete"]' ]] && pass job-history "$jobs" || fail job-history "$jobs"
