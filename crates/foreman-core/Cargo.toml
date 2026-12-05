@@ -48,6 +48,9 @@ getrandom = { workspace = true }
 ssh-key = { workspace = true }
 aes-gcm = { workspace = true }
 
+# HTTP Digest login (PrusaLink)
+md5 = "0.8"
+
 # Admin password hashing (Argon2id)
 argon2 = { workspace = true }
 
