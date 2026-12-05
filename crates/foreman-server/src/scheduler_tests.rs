@@ -1285,6 +1285,7 @@ mod jobs {
                 access_code: None,
                 username: None,
                 marlin: None,
+                camera_url: None,
                 tags: None,
                 hardened_nozzle: None,
                 slicer_profiles: None,

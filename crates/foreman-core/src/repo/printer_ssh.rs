@@ -262,6 +262,7 @@ mod tests {
                 access_code: None,
                 username: None,
                 marlin: None,
+                camera_url: None,
                 tags: vec![],
                 hardened_nozzle: false,
                 slicer_profiles: vec![],

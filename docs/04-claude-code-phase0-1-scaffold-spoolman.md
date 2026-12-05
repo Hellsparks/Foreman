@@ -139,6 +139,10 @@ Clients that must keep working: Moonraker `[spoolman]` (uses Spoolman's websocke
 ## Corrections log
 (Claude Code: record any place where this brief disagreed with upstream source, and what you did.)
 
+### Camera set by hand — 2026-12-05
+
+At the owner's request any printer can have its own camera URL (Settings → Printers → Camera, `printer.camera_url`, migration 0026). It is meant for PrusaLink and Marlin printers with an IP camera next to them. It wins over the cameras Moonraker or OctoPrint report. It takes an HTTP JPEG snapshot URL or an MJPEG stream; for a stream Foreman's snapshot endpoint returns its first frame, so the feed is the same 10 s refreshed picture as other printers. **RTSP is refused** with a hint: playing it needs a video decoder, and there is no Rust-only one (no ffmpeg at runtime, D-stack). Prusa's own Buddy3D camera may only offer RTSP locally; not checked, no hardware. A `user:password@` in the URL is masked in API answers like the PrusaLink password, and a masked URL sent back keeps the saved password. Checked live with HellV0's camera (read only).
+
 ### Marlin over TCP driver — 2026-12-05
 
 Checked live against Ender3-sim (Marlin bugfix-2.1.x in the Marlin Simulator, `MACHINE_TYPE:Ender-3 (Simulated)`, 1 extruder).

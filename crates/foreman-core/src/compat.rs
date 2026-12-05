@@ -342,9 +342,11 @@ pub fn printer_features(
         extruder: machine,
         set_temps: machine,
         print_control: cmds,
-        // Bambu Cloud carries no camera; on LAN only a camera with a snapshot URL counts.
-        // A Marlin board has none ("No camera").
-        webcam: lan && has_webcam && p.firmware != FirmwareKind::MarlinTcp,
+        // A camera set by hand counts wherever Foreman runs (it fetches the picture).
+        // Otherwise: Bambu Cloud carries no camera; on LAN only a camera the driver
+        // reported with a snapshot URL counts; a Marlin board has none of its own.
+        webcam: p.camera_url.is_some()
+            || (lan && has_webcam && p.firmware != FirmwareKind::MarlinTcp),
         files: ssh,
         terminal: ssh,
         send: !refused,
@@ -922,6 +924,7 @@ mod tests {
             access_code: None,
             username: None,
             marlin: None,
+            camera_url: None,
             tls_fingerprint: None,
             tags: vec![],
             hardened_nozzle: false,
@@ -1345,6 +1348,13 @@ mod tests {
             native_ui_candidate(&FirmwareKind::MarlinTcp, "10.0.0.11:8099", Reach::Lan),
             None
         );
+        // A camera set by hand gives any printer a camera, over any reach.
+        p.camera_url = Some("http://10.0.0.70/snap.jpg".into());
+        assert!(printer_features(&p, Reach::Lan, false, false).webcam);
+        let mut prusa = p.clone();
+        prusa.firmware = FirmwareKind::Prusalink;
+        assert!(printer_features(&prusa, Reach::Lan, false, false).webcam);
+        p.camera_url = None;
 
         // The features agree with the one control rule.
         for (fw, reach) in [

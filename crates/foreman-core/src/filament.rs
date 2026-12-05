@@ -433,6 +433,7 @@ mod tests {
             access_code: None,
             username: None,
             marlin: None,
+            camera_url: None,
             tls_fingerprint: None,
             tags: vec![],
             hardened_nozzle: hardened,

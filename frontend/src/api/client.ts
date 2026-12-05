@@ -44,6 +44,16 @@ async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
   return res;
 }
 
+/** The server's `{error}` text when it sent one, else `fallback`. */
+async function errorText(res: Response, fallback: string): Promise<string> {
+  try {
+    const b = (await res.clone().json()) as { error?: unknown };
+    return typeof b.error === "string" && b.error ? b.error : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 async function get<T>(path: string): Promise<T> {
   const res = await apiFetch(path, {
     headers: { Accept: "application/json" },
@@ -64,7 +74,7 @@ async function post<T>(path: string, body?: unknown): Promise<T> {
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   if (!res.ok) {
-    throw new ApiError(res.status, `POST ${path} → ${res.status}`);
+    throw new ApiError(res.status, await errorText(res, `POST ${path} → ${res.status}`));
   }
   return res.json() as Promise<T>;
 }
@@ -79,7 +89,7 @@ async function put<T>(path: string, body?: unknown): Promise<T> {
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   if (!res.ok) {
-    throw new ApiError(res.status, `PUT ${path} → ${res.status}`);
+    throw new ApiError(res.status, await errorText(res, `PUT ${path} → ${res.status}`));
   }
   return res.json() as Promise<T>;
 }
@@ -125,6 +135,8 @@ export interface PrinterWithStatus {
   access_code: string | null;
   /** PrusaLink Digest user. */
   username?: string | null;
+  /** A camera set by hand (snapshot or MJPEG URL), its password masked. */
+  camera_url?: string | null;
   tags: string[];
   hardened_nozzle: boolean;
   sort_order: number;
@@ -351,9 +363,21 @@ export const api = {
       api_key: string | null;
       access_code: string | null;
       username: string;
+      camera_url: string;
       usage_reporter: "auto" | "moonraker" | "foreman";
     }>,
   ) => put<PrinterWithStatus>(`/api/printers/${id}`, body),
+  /** One picture from a camera URL (Test in printer settings): the image, or the
+   *  server's reason in the thrown error. */
+  cameraTest: async (url: string, printerId?: number): Promise<Blob> => {
+    const res = await apiFetch("/api/printers/camera-test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url, printer_id: printerId ?? null }),
+    });
+    if (!res.ok) throw new ApiError(res.status, await errorText(res, `camera test → ${res.status}`));
+    return res.blob();
+  },
   /** Camera snapshot path — turn into an <img src> with `useSignedUrl`; `t` busts the cache. */
   snapshotPath: (id: number, t?: number) => `/api/printers/${id}/snapshot${t ? `?t=${t}` : ""}`,
   /** List active (uncleared) attention items. */

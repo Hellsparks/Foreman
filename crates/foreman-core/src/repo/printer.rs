@@ -25,6 +25,7 @@ struct PrinterRow {
     serial_number: Option<String>,
     access_code: Option<String>,
     username: Option<String>,
+    camera_url: Option<String>,
     marlin_settings: Option<String>,
     tls_fingerprint: Option<String>,
     tags: String,
@@ -121,6 +122,13 @@ async fn check_marlin_address(
     }
 }
 
+/// A camera URL as stored: trimmed, blank = none.
+fn clean_camera(url: Option<&str>) -> Option<String> {
+    url.map(str::trim)
+        .filter(|u| !u.is_empty())
+        .map(str::to_owned)
+}
+
 fn parse_tags(json: &str) -> Vec<String> {
     serde_json::from_str(json).unwrap_or_default()
 }
@@ -145,6 +153,7 @@ impl PrinterRow {
             access_code: self.access_code,
             username: self.username,
             marlin: parse_marlin(self.marlin_settings.as_deref()),
+            camera_url: self.camera_url,
             tls_fingerprint: self.tls_fingerprint,
             tags: parse_tags(&self.tags),
             hardened_nozzle: self.hardened_nozzle != 0,
@@ -167,7 +176,7 @@ impl PrinterRow {
 // ---------------------------------------------------------------------------
 
 const SQL_LIST: &str =
-    "SELECT id, name, firmware, primary_url, api_key, serial_number, access_code, username, \
+    "SELECT id, name, firmware, primary_url, api_key, serial_number, access_code, username, camera_url, \
      marlin_settings, \
      tls_fingerprint, tags, hardened_nozzle, slicer_profiles, sort_order, \
      fail_after_checks, return_after_secs, plate_clear, auto_start_from_queue, \
@@ -175,7 +184,7 @@ const SQL_LIST: &str =
      FROM printer ORDER BY sort_order ASC, id ASC";
 
 const SQL_GET: &str =
-    "SELECT id, name, firmware, primary_url, api_key, serial_number, access_code, username, \
+    "SELECT id, name, firmware, primary_url, api_key, serial_number, access_code, username, camera_url, \
      marlin_settings, \
      tls_fingerprint, tags, hardened_nozzle, slicer_profiles, sort_order, \
      fail_after_checks, return_after_secs, plate_clear, auto_start_from_queue, \
@@ -220,10 +229,10 @@ pub async fn create(pool: &SqlitePool, req: CreatePrinter) -> Result<Printer, Ap
     let id = sqlx::query(
         "INSERT INTO printer \
          (name, firmware, primary_url, api_key, serial_number, access_code, username, \
-          marlin_settings, tags, hardened_nozzle, slicer_profiles, sort_order, \
+          camera_url, marlin_settings, tags, hardened_nozzle, slicer_profiles, sort_order, \
           fail_after_checks, return_after_secs, \
           created_at, updated_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&req.name)
     .bind(&firmware)
@@ -232,6 +241,7 @@ pub async fn create(pool: &SqlitePool, req: CreatePrinter) -> Result<Printer, Ap
     .bind(&req.serial_number)
     .bind(&req.access_code)
     .bind(&req.username)
+    .bind(clean_camera(req.camera_url.as_deref()))
     .bind(marlin_json(req.marlin.as_ref()))
     .bind(&tags)
     .bind(hardened)
@@ -266,6 +276,12 @@ pub async fn update(pool: &SqlitePool, id: i64, req: UpdatePrinter) -> Result<Pr
         .filter(|c| !crate::domain::is_masked(c))
         .or(current.access_code);
     let username = req.username.or(current.username);
+    // `""` removes the camera; `None` keeps it.
+    let camera_url = match req.camera_url.as_deref() {
+        Some(u) => clean_camera(Some(u))
+            .map(|u| crate::domain::restore_url_password(&u, current.camera_url.as_deref())),
+        None => current.camera_url,
+    };
     check_marlin(req.marlin.as_ref())?;
     if addr_changed {
         check_marlin_address(pool, &firmware, primary_url.as_deref(), Some(id)).await?;
@@ -290,7 +306,7 @@ pub async fn update(pool: &SqlitePool, id: i64, req: UpdatePrinter) -> Result<Pr
     sqlx::query(
         "UPDATE printer \
          SET name=?, firmware=?, primary_url=?, api_key=?, serial_number=?, \
-             access_code=?, username=?, marlin_settings=?, tags=?, hardened_nozzle=?, \
+             access_code=?, username=?, camera_url=?, marlin_settings=?, tags=?, hardened_nozzle=?, \
              slicer_profiles=?, sort_order=?, fail_after_checks=?, return_after_secs=?, \
              plate_clear=?, auto_start_from_queue=?, usage_reporter=?, updated_at=? \
          WHERE id=?",
@@ -302,6 +318,7 @@ pub async fn update(pool: &SqlitePool, id: i64, req: UpdatePrinter) -> Result<Pr
     .bind(&serial_number)
     .bind(&access_code)
     .bind(&username)
+    .bind(&camera_url)
     .bind(&marlin)
     .bind(&tags)
     .bind(hardened)
@@ -427,6 +444,7 @@ mod tests {
             access_code: None,
             username: None,
             marlin: None,
+            camera_url: None,
             tags: vec!["klipper".to_owned()],
             hardened_nozzle: false,
             slicer_profiles: vec![],
@@ -520,6 +538,7 @@ mod tests {
                 access_code: None,
                 username: None,
                 marlin: None,
+                camera_url: None,
                 hardened_nozzle: None,
                 slicer_profiles: None,
                 sort_order: None,
@@ -559,6 +578,7 @@ mod tests {
             access_code: Some(code.to_owned()),
             username: None,
             marlin: None,
+            camera_url: None,
             hardened_nozzle: None,
             slicer_profiles: None,
             sort_order: None,
