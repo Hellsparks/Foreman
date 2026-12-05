@@ -42,6 +42,7 @@
 
 ## Testing
 - Testing is automatic and runs against Sim (Klipper simulator, 10.0.0.11). Sessions run print flows on Sim themselves - send, progress, finish, plate cleared, start next, cancel - and verify with assertions and screenshots, never by asking the owner to check.
+- Every session that touches printing, the queue, jobs or Fleet runs `bash scripts/e2e-sim.sh` (about 5 min, not in check-all) and reports its PASS/FAIL lines. It needs `[spoolman]` on Sim (`bash scripts/sim-enable-spoolman.sh`, once).
 - Ask the owner only about real hardware (HellV0 and the Bambus stay read-only) and how a desktop window feels to drag/resize on KDE Wayland.
 - Sim's SSH login lives only in `test-printers.local.toml` (gitignored) under `[sim]`; never in code, commits or logs.
 
