@@ -40,6 +40,10 @@
 - Commands in docs/README must work in fish and on Windows: cargo aliases and npm scripts, no bash-only scripts, no `export VAR=…`.
 - rust-analyzer (LSP) is installed: prefer it for types, definitions and references.
 
+## Test hardware
+- Simulators on 10.0.0.11 (docs/test-printers.md) are free to use - never touch a job you didn't start. Real hardware (HellV0, Bambus) stays read-only.
+- Their logins live only in `test-printers.local.toml` (gitignored); `bash scripts/test-printers-probe.sh` checks them read-only.
+
 ## Testing
 - Testing is automatic and runs against Sim (Klipper simulator, 10.0.0.11). Sessions run print flows on Sim themselves - send, progress, finish, plate cleared, start next, cancel - and verify with assertions and screenshots, never by asking the owner to check.
 - Every session that touches printing, the queue, jobs or Fleet runs `bash scripts/e2e-sim.sh` (about 5 min, not in check-all) and reports its PASS/FAIL lines. It needs `[spoolman]` on Sim (`bash scripts/sim-enable-spoolman.sh`, once).
