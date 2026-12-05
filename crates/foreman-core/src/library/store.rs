@@ -601,6 +601,35 @@ impl LibraryStore {
         Ok(())
     }
 
+    /// Live print files (G-code, BGCode, 3MF) anywhere in the Library whose name
+    /// holds every word of `query` (case ignored), newest first, at most `limit`.
+    pub async fn printable(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<LibraryEntry>, AppError> {
+        let rows = sqlx::query(select_entries!(
+            "WHERE e.kind = 'file' AND e.deleted_at IS NULL \
+             AND m.format IN ('gcode', 'bgcode', '3mf') ORDER BY e.added_at DESC, e.id DESC"
+        ))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db)?;
+        let words: Vec<String> = query.split_whitespace().map(|w| w.to_lowercase()).collect();
+        let mut out = Vec::new();
+        for r in &rows {
+            let e = entry_from_row(r)?;
+            let name = e.name.to_lowercase();
+            if words.iter().all(|w| name.contains(w.as_str())) {
+                out.push(e);
+                if out.len() >= limit {
+                    break;
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// Top-level trashed entries, newest first.
     pub async fn list_trash(&self) -> Result<Vec<LibraryEntry>, AppError> {
         let rows = sqlx::query(select_entries!(

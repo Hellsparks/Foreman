@@ -9,6 +9,7 @@ import DesktopNotices from "../desktop/DesktopNotices";
 import Inspector from "./Inspector";
 import NativeUiHost from "../nativeUi/NativeUiHost";
 import PhoneNav from "./PhoneNav";
+import SendProvider from "../send/SendProvider";
 import { useEventStream } from "../hooks/useEventStream";
 import type { PrinterStatus } from "../api/types/PrinterStatus";
 import "./Shell.css";
@@ -93,8 +94,11 @@ export default function Shell() {
     inspectorBodyId: INSPECTOR_BODY_ID,
   };
 
+  const stateOf = useCallback((id: number) => statuses[id]?.state ?? null, [statuses]);
+
   return (
     <FilamentProvider>
+    <SendProvider stateOf={stateOf}>
     <NativeUiHost>
     <div className="shell">
       <Rail
@@ -124,6 +128,7 @@ export default function Shell() {
       </div>
     </div>
     </NativeUiHost>
+    </SendProvider>
     </FilamentProvider>
   );
 }

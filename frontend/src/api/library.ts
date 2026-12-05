@@ -4,11 +4,12 @@ import { apiUrl, authHeaders } from "./conn";
 import type { CompatResult } from "./types/CompatResult";
 import type { LibraryEntry } from "./types/LibraryEntry";
 import type { LibraryFileDetails } from "./types/LibraryFileDetails";
+import type { SendFile } from "./types/SendFile";
 import type { SendResult } from "./types/SendResult";
 import type { StorageEntry } from "./types/StorageEntry";
 import type { TransferInfo } from "./types/TransferInfo";
 
-export type { CompatResult, LibraryEntry, LibraryFileDetails, SendResult, StorageEntry, TransferInfo };
+export type { CompatResult, LibraryEntry, LibraryFileDetails, SendFile, SendResult, StorageEntry, TransferInfo };
 
 export type LocRef =
   | { kind: "library"; path: string }
@@ -121,6 +122,9 @@ export const transfers = {
 export const send = {
   /** Compatibility check: returns per-printer verdicts for a library file. */
   check: (fileId: number) => request<CompatResult[]>("GET", `/api/send/check/${fileId}`),
+  /** Send's file step: recent / matching print files with a compat summary (≤ 20 rows). */
+  files: (q: string, limit = 12) =>
+    request<SendFile[]>("GET", `/api/send/files?q=${encodeURIComponent(q)}&limit=${limit}`),
   /** Send a file to a printer (print_now, queue, fleet_queue). */
   send: (body: {
     file_id: number;

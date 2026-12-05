@@ -975,6 +975,7 @@ fn api_routes() -> Router<AppState> {
             post(api::spools::unload),
         )
         .route("/api/send/check/{file_id}", get(api::send::check_file))
+        .route("/api/send/files", get(api::send::files))
         .route("/api/send", post(api::send::send_file))
         // Queues (3.5)
         .route("/api/queue", get(api::queue::board).post(api::queue::add))

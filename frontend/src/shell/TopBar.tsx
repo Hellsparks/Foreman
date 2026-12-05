@@ -1,7 +1,8 @@
 import { useFilament } from "../filament/policy";
 import { IS_TAURI, WindowControls, onTitleBarMouseDown } from "./window";
 import { useRef, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation } from "react-router-dom";
+import { useSend } from "../send/SendProvider";
 import type { ConnectionState } from "../hooks/useEventStream";
 import { useRoute } from "../desktop/route";
 import { usePhone } from "../hooks/useMediaQuery";
@@ -15,7 +16,7 @@ export const TOPBAR_ACTIONS_ID = "topbar-actions-slot";
 const PAGE_TITLES: [string, string][] = [
   ["/fleet", "Fleet"], ["/printer", "Printer"], ["/jobs", "Jobs"], ["/library", "Library"],
   ["/projects", "Projects"], ["/filament", "Filament"], ["/service", "Service"],
-  ["/tools", "Tools"], ["/settings", "Settings"], ["/attention", "Attention"], ["/start", "Start print"],
+  ["/tools", "Tools"], ["/settings", "Settings"], ["/attention", "Attention"],
   ["/setup", "Setup"],
 ];
 
@@ -30,7 +31,7 @@ interface TopBarProps {
 
 export default function TopBar({ connectionState: _connectionState }: TopBarProps) {
   const route = useRoute();
-  const navigate = useNavigate();
+  const { openSend } = useSend();
   const { pathname } = useLocation();
   const phone = usePhone();
   // Phone only: the search field is a button until tapped (see Shell.css).
@@ -107,12 +108,13 @@ export default function TopBar({ connectionState: _connectionState }: TopBarProp
       {/* Spacer: pushes the buttons right. The whole bar drags (onTitleBarMouseDown). */}
       <div className="topbar__spacer" style={{ flex: 1 }} />
 
-      {/* Send — primary: navigate to Library */}
+      {/* Send — primary: the one Send dialog (phase D) */}
       <button
         type="button"
         className="topbar__btn topbar__btn--primary"
         aria-label="Send a file to a printer"
-        onClick={() => navigate("/library")}
+        aria-haspopup="dialog"
+        onClick={() => openSend()}
       >
         <svg
           width="18"

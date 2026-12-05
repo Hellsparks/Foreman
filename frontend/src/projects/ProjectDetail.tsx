@@ -19,6 +19,7 @@ import {
 } from "../api/projects";
 import { useEventStream } from "../hooks/useEventStream";
 import { usePhone } from "../hooks/useMediaQuery";
+import { useSend } from "../send/SendProvider";
 import { HeaderActions, OverflowMenu, PhoneTitle } from "../ui";
 import { dueLabel } from "./ProjectList";
 import Thumb, { Dot } from "./Thumb";
@@ -36,6 +37,7 @@ export default function ProjectDetail() {
   const { id } = useParams();
   const pid = Number(id);
   const nav = useNavigate();
+  const { openSend } = useSend();
   const phone = usePhone();
   const [p, setP] = useState<ProjectView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -304,7 +306,18 @@ export default function ProjectDetail() {
                     +
                   </button>
                 </span>
-                <span>
+                <span className="pd-plate__acts">
+                  {!ro && !pl.file.missing && (
+                    <button
+                      type="button"
+                      className="prj-btn prj-btn--small"
+                      aria-haspopup="dialog"
+                      title={`Print or queue ${pl.name} on a printer you pick`}
+                      onClick={() => openSend(pl.file.file_id)}
+                    >
+                      Send…
+                    </button>
+                  )}
                   {!ro && c.printed + c.printing < c.copies && (
                     <button
                       type="button"
