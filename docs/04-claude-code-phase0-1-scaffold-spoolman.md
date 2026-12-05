@@ -139,6 +139,26 @@ Clients that must keep working: Moonraker `[spoolman]` (uses Spoolman's websocke
 ## Corrections log
 (Claude Code: record any place where this brief disagreed with upstream source, and what you did.)
 
+### PrusaLink driver — 2026-12-05
+
+Checked live against MK4-emu (Prusa firmware 6.6.0+15528 in an emulator, PrusaLink API 2.0.0).
+
+**The web page is always gzipped:** Prusa firmware serves `/` with `Content-Encoding: gzip` even when the client didn't ask for it. Without decoding, the probe and the native-UI check read binary and missed the `<title>PrusaLink</title>`. `compat::page_text` now inflates a gzip body (by its magic bytes) before the title check. The page has no `X-Frame-Options`, so the native UI is framed. The page loads without a login, and the browser asks for the Digest login when the UI calls the API.
+
+**The login is Digest without `qop`:** the challenge is `Digest realm="Printer API", nonce="…", stale=false`, so the response is the RFC 2069 form, MD5(HA1:nonce:HA2). The client also speaks `qop=auth` and refreshes a stale nonce once, e.g. after a restart. On Prusa firmware the user is always `maker`. Setup stores a user anyway (new `printer.username`, migration 0024), since Prusa Link on a Raspberry Pi lets you choose one. The password goes in `access_code`, the API key in `api_key`.
+
+**PrusaLink v1 gives no bed size, model name or tool count:** `/api/version` `printer` is a type code (`1.4.0` = MK4, per Prusa-Firmware-Buddy `printer_model_data.hpp`). The driver maps the code to a model and its published print area (`prusalink::model_facts`). Models whose bed isn't known (iX, CORE One L, INDX) report no bed. An MMU (`/api/v1/info` `mmu: true`) gives 5 filament slots. The v1 spec has no tool count for the XL: an XL shows 1 slot unless the status lists slots (`printer.slot.slots`, read when present). That part isn't checked on real XL firmware.
+
+**What PrusaLink can't do:** the v1 API has no G-code, jog, temperature, fan or motor endpoints. Console, jog, motors, extruder and set-temps are therefore false, and the API only pauses, resumes and cancels (`/api/v1/job/{id}`). `/api/v1/cameras` answers 404 on the MK4, so the printer shows "No camera". Files have no move or copy.
+
+**No push API:** status is polled every 2 s. Three failed polls in a row mark the printer offline. After that, polls back off up to 15 s, and the first answer re-reads the capabilities. A print gone without `FINISHED`/`STOPPED` (the printer restarted, or the screen was cleared between polls) ends as a guess, with the outcome recorded as `unknown`.
+
+**Live capabilities from the driver manager:** the cached capabilities used to take the live bed, extruders and model only when the driver reported a bed size. PrusaLink reports its facts on the first answered poll, which can come after connect, and some models report no bed. The merge now keys on `firmware_version` and keeps known values when the live ones are missing.
+
+**MK4-emu had no USB drive:** `/api/v1/storage` reported `available: false`, and every upload answered `507 Insufficient Storage`. Send needs the printer's USB drive, so the Test probe now shows "USB drive: none in" as a failed check. The owner was asked to attach a drive image to the emulator.
+
+**#58 CI (fixed in its branch before merging):** the test helper `reset_to_pre_tracking` dropped 0023's table and columns unconditionally. On CI one of the columns wasn't there, and `ALTER TABLE … DROP COLUMN` failed with "no such column". Local runs never reproduced it. The helper now drops only what exists.
+
 ### OctoPrint driver — 2026-12-05
 
 **OctoPrint's web UI can't open inside the Foreman popup:** OctoPrint sends `X-Frame-Options: sameorigin` (framing is off by default), so PR #53's iframe panel would show a blank page. Foreman now checks the framing headers when it probes the page (`NativeUi.frameable`). A page that can't be framed opens in its own decorated desktop window (`WebviewUrl::External`), or in a new browser tab in the web client. Klipper UIs are unchanged.
