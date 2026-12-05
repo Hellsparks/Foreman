@@ -173,6 +173,7 @@ mod tests {
                 api_key: None,
                 serial_number: None,
                 access_code: None,
+                username: None,
                 tags: vec![],
                 hardened_nozzle: false,
                 slicer_profiles: vec![],

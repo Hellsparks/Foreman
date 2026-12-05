@@ -24,6 +24,7 @@ struct PrinterRow {
     api_key: Option<String>,
     serial_number: Option<String>,
     access_code: Option<String>,
+    username: Option<String>,
     tls_fingerprint: Option<String>,
     tags: String,
     hardened_nozzle: i64,
@@ -49,6 +50,7 @@ fn parse_firmware(s: &str) -> Result<FirmwareKind, AppError> {
         "octoprint" => Ok(FirmwareKind::Octoprint),
         "bambu" => Ok(FirmwareKind::Bambu),
         "duet" => Ok(FirmwareKind::Duet),
+        "prusalink" => Ok(FirmwareKind::Prusalink),
         other => Err(AppError::Database(format!(
             "unknown firmware kind: {other}"
         ))),
@@ -61,6 +63,7 @@ fn firmware_str(k: &FirmwareKind) -> &'static str {
         FirmwareKind::Octoprint => "octoprint",
         FirmwareKind::Bambu => "bambu",
         FirmwareKind::Duet => "duet",
+        FirmwareKind::Prusalink => "prusalink",
     }
 }
 
@@ -86,6 +89,7 @@ impl PrinterRow {
             api_key: self.api_key,
             serial_number: self.serial_number,
             access_code: self.access_code,
+            username: self.username,
             tls_fingerprint: self.tls_fingerprint,
             tags: parse_tags(&self.tags),
             hardened_nozzle: self.hardened_nozzle != 0,
@@ -108,14 +112,14 @@ impl PrinterRow {
 // ---------------------------------------------------------------------------
 
 const SQL_LIST: &str =
-    "SELECT id, name, firmware, primary_url, api_key, serial_number, access_code, \
+    "SELECT id, name, firmware, primary_url, api_key, serial_number, access_code, username, \
      tls_fingerprint, tags, hardened_nozzle, slicer_profiles, sort_order, \
      fail_after_checks, return_after_secs, plate_clear, auto_start_from_queue, \
      usage_reporter, bambu_account_id, created_at, updated_at \
      FROM printer ORDER BY sort_order ASC, id ASC";
 
 const SQL_GET: &str =
-    "SELECT id, name, firmware, primary_url, api_key, serial_number, access_code, \
+    "SELECT id, name, firmware, primary_url, api_key, serial_number, access_code, username, \
      tls_fingerprint, tags, hardened_nozzle, slicer_profiles, sort_order, \
      fail_after_checks, return_after_secs, plate_clear, auto_start_from_queue, \
      usage_reporter, bambu_account_id, created_at, updated_at \
@@ -156,11 +160,11 @@ pub async fn create(pool: &SqlitePool, req: CreatePrinter) -> Result<Printer, Ap
 
     let id = sqlx::query(
         "INSERT INTO printer \
-         (name, firmware, primary_url, api_key, serial_number, access_code, \
+         (name, firmware, primary_url, api_key, serial_number, access_code, username, \
           tags, hardened_nozzle, slicer_profiles, sort_order, \
           fail_after_checks, return_after_secs, \
           created_at, updated_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&req.name)
     .bind(&firmware)
@@ -168,6 +172,7 @@ pub async fn create(pool: &SqlitePool, req: CreatePrinter) -> Result<Printer, Ap
     .bind(&req.api_key)
     .bind(&req.serial_number)
     .bind(&req.access_code)
+    .bind(&req.username)
     .bind(&tags)
     .bind(hardened)
     .bind(&slicer_profiles)
@@ -194,6 +199,7 @@ pub async fn update(pool: &SqlitePool, id: i64, req: UpdatePrinter) -> Result<Pr
     let api_key = req.api_key.or(current.api_key);
     let serial_number = req.serial_number.or(current.serial_number);
     let access_code = req.access_code.or(current.access_code);
+    let username = req.username.or(current.username);
     let tags = tags_json(&req.tags.unwrap_or(current.tags));
     let hardened: i64 = req.hardened_nozzle.unwrap_or(current.hardened_nozzle) as i64;
     let slicer_profiles = tags_json(&req.slicer_profiles.unwrap_or(current.slicer_profiles));
@@ -213,7 +219,7 @@ pub async fn update(pool: &SqlitePool, id: i64, req: UpdatePrinter) -> Result<Pr
     sqlx::query(
         "UPDATE printer \
          SET name=?, firmware=?, primary_url=?, api_key=?, serial_number=?, \
-             access_code=?, tags=?, hardened_nozzle=?, slicer_profiles=?, \
+             access_code=?, username=?, tags=?, hardened_nozzle=?, slicer_profiles=?, \
              sort_order=?, fail_after_checks=?, return_after_secs=?, \
              plate_clear=?, auto_start_from_queue=?, usage_reporter=?, updated_at=? \
          WHERE id=?",
@@ -224,6 +230,7 @@ pub async fn update(pool: &SqlitePool, id: i64, req: UpdatePrinter) -> Result<Pr
     .bind(&api_key)
     .bind(&serial_number)
     .bind(&access_code)
+    .bind(&username)
     .bind(&tags)
     .bind(hardened)
     .bind(&slicer_profiles)
@@ -346,6 +353,7 @@ mod tests {
             api_key: None,
             serial_number: None,
             access_code: None,
+            username: None,
             tags: vec!["klipper".to_owned()],
             hardened_nozzle: false,
             slicer_profiles: vec![],
@@ -398,6 +406,7 @@ mod tests {
                 api_key: None,
                 serial_number: None,
                 access_code: None,
+                username: None,
                 hardened_nozzle: None,
                 slicer_profiles: None,
                 sort_order: None,

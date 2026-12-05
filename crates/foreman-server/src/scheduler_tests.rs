@@ -1214,6 +1214,7 @@ mod jobs {
                 api_key: None,
                 serial_number: None,
                 access_code: None,
+                username: None,
                 tags: None,
                 hardened_nozzle: None,
                 slicer_profiles: None,

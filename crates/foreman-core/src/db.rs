@@ -261,6 +261,10 @@ pub const MIGRATIONS: &[Migration] = &[
         id: "0023_octoprint_filament",
         sql: include_str!("../migrations/0023_octoprint_filament.sql"),
     },
+    Migration {
+        id: "0024_printer_username",
+        sql: include_str!("../migrations/0024_printer_username.sql"),
+    },
 ];
 
 /// Schema level of this build: the legacy level plus one per [`MIGRATIONS`] entry.
@@ -470,7 +474,7 @@ impl ForemanDb {
 pub(crate) async fn reset_to_pre_tracking(pool: &SqlitePool, version: u32) {
     // Only what is present is undone (CI saw a column missing here that local
     // runs had; an absent table or column is already "undone").
-    // 0023_octoprint_filament
+    // 0023_octoprint_filament (table; its columns and later ones below)
     sqlx::query("DROP TABLE IF EXISTS printer_spool")
         .execute(pool)
         .await
@@ -479,6 +483,8 @@ pub(crate) async fn reset_to_pre_tracking(pool: &SqlitePool, version: u32) {
         ("job", "usage_source"),
         ("job", "progress_confirmed"),
         ("job", "outcome_confirmed"),
+        // 0024_printer_username
+        ("printer", "username"),
     ];
     for (table, column) in UNDO_COLUMNS {
         let present: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(

@@ -22,6 +22,9 @@ pub enum FirmwareKind {
     Octoprint,
     Bambu,
     Duet,
+    /// Prusa printers with Prusa firmware (MK4, MK3.9, XL, MINI, CORE One) over
+    /// PrusaLink's own HTTP API.
+    Prusalink,
 }
 
 // ---------------------------------------------------------------------------
@@ -40,8 +43,11 @@ pub struct Printer {
     pub api_key: Option<String>,
     /// Bambu serial number (e.g. `01P00C123456789`).
     pub serial_number: Option<String>,
-    /// Bambu LAN access code (8-digit).
+    /// Bambu LAN access code (8-digit); PrusaLink: the HTTP Digest password.
     pub access_code: Option<String>,
+    /// PrusaLink: the HTTP Digest user name (Prusa firmware: `maker`).
+    #[serde(default)]
+    pub username: Option<String>,
     /// TLS certificate SHA-256 fingerprint (TOFU pinning for Bambu/FTPS).
     pub tls_fingerprint: Option<String>,
     /// User-defined labels.
@@ -89,6 +95,10 @@ pub struct CreatePrinter {
     pub api_key: Option<String>,
     pub serial_number: Option<String>,
     pub access_code: Option<String>,
+    /// PrusaLink Digest user name.
+    #[serde(default)]
+    #[ts(optional)]
+    pub username: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
@@ -113,6 +123,9 @@ pub struct UpdatePrinter {
     pub api_key: Option<String>,
     pub serial_number: Option<String>,
     pub access_code: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub username: Option<String>,
     pub tags: Option<Vec<String>>,
     pub hardened_nozzle: Option<bool>,
     pub slicer_profiles: Option<Vec<String>>,

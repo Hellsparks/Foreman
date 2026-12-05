@@ -207,7 +207,7 @@ const MOONRAKER_PORT: u16 = 7125;
 /// Where a printer's web UI should be, from the URL Foreman connects to it with:
 /// same scheme and host, root path; Moonraker's own port (7125) maps to the web
 /// port (80), any other port is kept (nginx serving both on 80, or a custom port).
-/// OctoPrint serves its UI and API on one address: the connection URL itself
+/// OctoPrint and PrusaLink serve their UI and API on one address: the connection URL itself
 /// (path prefix kept). None for anything else, or over cloud (Bambu has no web UI).
 pub fn native_ui_candidate(
     firmware: &FirmwareKind,
@@ -217,7 +217,7 @@ pub fn native_ui_candidate(
     if !reach.can_send() {
         return None;
     }
-    if *firmware == FirmwareKind::Octoprint {
+    if matches!(firmware, FirmwareKind::Octoprint | FirmwareKind::Prusalink) {
         let raw = conn_url.trim();
         let with_scheme = if raw.contains("://") {
             raw.to_owned()
@@ -272,6 +272,8 @@ pub fn web_ui_kind(html: &str) -> Option<&'static str> {
         Some("Fluidd")
     } else if title.contains("octoprint") {
         Some("OctoPrint")
+    } else if title.contains("prusalink") || title.contains("prusa link") {
+        Some("PrusaLink")
     } else {
         None
     }
@@ -293,26 +295,35 @@ pub fn printer_features(
     let cmds = !refused;
     let klipper = p.firmware == FirmwareKind::Moonraker;
     let octoprint = p.firmware == FirmwareKind::Octoprint;
+    let prusalink = p.firmware == FirmwareKind::Prusalink;
+    // PrusaLink's API starts, pauses, resumes and cancels prints, nothing more:
+    // no G-code, jog, motors, extruder or temperatures.
+    let machine = cmds && !prusalink;
     // Files / Terminal tabs are SFTP / SSH on the printer host: not something
-    // OctoPrint's API offers (its files go through Library and Send).
-    let ssh = lan && !matches!(p.firmware, FirmwareKind::Bambu | FirmwareKind::Octoprint);
+    // OctoPrint's or PrusaLink's API offers (their files go through Library and Send).
+    let ssh = lan
+        && !matches!(
+            p.firmware,
+            FirmwareKind::Bambu | FirmwareKind::Octoprint | FirmwareKind::Prusalink
+        );
     PrinterFeatures {
         watch_only: refused,
-        console: cmds,
+        console: machine,
         macros: cmds && klipper,
-        jog: cmds,
+        jog: machine,
         z_babystep: cmds && klipper,
-        motors_off: cmds,
-        extruder: cmds,
-        set_temps: cmds,
+        motors_off: machine,
+        extruder: machine,
+        set_temps: machine,
         print_control: cmds,
         // Bambu Cloud carries no camera; on LAN only a camera with a snapshot URL counts.
         webcam: lan && has_webcam,
         files: ssh,
         terminal: ssh,
         send: !refused,
-        // Klipper's / OctoPrint's web UI over LAN only, and only where one answered.
-        native_ui: (klipper || octoprint) && lan && has_native_ui,
+        // Klipper's / OctoPrint's / PrusaLink's web UI over LAN only, and only where
+        // one answered.
+        native_ui: (klipper || octoprint || prusalink) && lan && has_native_ui,
     }
 }
 
@@ -867,6 +878,7 @@ mod tests {
             api_key: None,
             serial_number: None,
             access_code: None,
+            username: None,
             tls_fingerprint: None,
             tags: vec![],
             hardened_nozzle: false,
@@ -1201,8 +1213,37 @@ mod tests {
                 ..PrinterFeatures::default()
             }
         );
+        // PrusaLink: send and print control (pause / resume / cancel), its web UI
+        // where it answered; no console, jog, motors, extruder, temperatures,
+        // macros, babystep, SSH, or camera (none over PrusaLink).
+        p.firmware = FirmwareKind::Prusalink;
+        assert_eq!(
+            printer_features(&p, Reach::Lan, false, true),
+            PrinterFeatures {
+                print_control: true,
+                send: true,
+                native_ui: true,
+                ..PrinterFeatures::default()
+            }
+        );
+        assert!(!printer_features(&p, Reach::Lan, false, false).native_ui);
+        assert_eq!(
+            native_ui_candidate(
+                &FirmwareKind::Prusalink,
+                "http://10.0.0.11:8081",
+                Reach::Lan
+            )
+            .as_deref(),
+            Some("http://10.0.0.11:8081/")
+        );
+        assert_eq!(
+            web_ui_kind("<html><head><title>PrusaLink</title></head></html>"),
+            Some("PrusaLink")
+        );
+
         // The features agree with the one control rule.
         for (fw, reach) in [
+            (FirmwareKind::Prusalink, Reach::Lan),
             (FirmwareKind::Moonraker, Reach::Lan),
             (FirmwareKind::Bambu, Reach::Lan),
             (FirmwareKind::Bambu, Reach::Cloud),
