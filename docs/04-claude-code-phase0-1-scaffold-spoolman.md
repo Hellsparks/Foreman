@@ -139,6 +139,14 @@ Clients that must keep working: Moonraker `[spoolman]` (uses Spoolman's websocke
 ## Corrections log
 (Claude Code: record any place where this brief disagreed with upstream source, and what you did.)
 
+### OctoPrint driver — 2026-12-05
+
+**OctoPrint's web UI can't open inside the Foreman popup:** OctoPrint sends `X-Frame-Options: sameorigin` (framing is off by default), so PR #53's iframe panel would show a blank page. Foreman now checks the framing headers when it probes the page (`NativeUi.frameable`). A page that can't be framed opens in its own decorated desktop window (`WebviewUrl::External`), or in a new browser tab in the web client. Klipper UIs are unchanged.
+
+**OctoPrint doesn't report every print end:** after a cancel, it sometimes goes idle without a `PrintCancelled`/`PrintDone` event, or the event arrives late. The driver keeps the print running for 10 s after idle. If no end event comes, it guesses the end from progress and records the outcome as `unknown` (doc 11's outcome confidence). It doesn't record that guess as confirmed.
+
+**OctoPrint analyses uploads only while idle (`gcodeAnalysis.runAt: idle`):** a file sent and printed straight away has no `/api/job` filament estimate during its own print. The job's per-tool `mm_estimate` therefore starts from the file's own header length. OctoPrint's estimate replaces it when it reports one (from `/api/job`, a `MetadataAnalysisFinished` event, or the file's analysis).
+
 ### Session 1 — 2026-11-08
 
 **Broken rustup shim on dev machine (not a brief issue — environment note):**
