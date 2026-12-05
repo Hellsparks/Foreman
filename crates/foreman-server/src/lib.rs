@@ -21,6 +21,7 @@ mod exports_tests;
 mod filaments;
 #[cfg(test)]
 mod filaments_tests;
+mod host_link;
 mod inventory;
 #[cfg(test)]
 mod inventory_tests;
@@ -345,6 +346,12 @@ pub async fn serve_with(
         }),
     );
     scheduler.spawn();
+    host_link::spawn(
+        foreman_db.pool.clone(),
+        Arc::clone(&tx),
+        driver_manager.clone(),
+        Arc::clone(&tracking),
+    );
 
     // Maintenance: re-check every task at startup and hourly (calendar intervals
     // come due without a print; job counters are re-checked when each job ends).

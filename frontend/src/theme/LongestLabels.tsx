@@ -83,6 +83,7 @@ const statusB: PrinterStatus = {
     { slot: 3, color: null, material: null, remaining: null },
   ],
   hms_codes: [], print_end: null, print_message: null, filament_used_mm: null,
+  tool_estimates_mm: [], print_end_guessed: false,
 };
 
 // ── Component ────────────────────────────────────────────────────────────────

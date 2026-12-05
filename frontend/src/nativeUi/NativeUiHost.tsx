@@ -39,7 +39,13 @@ const Ctx = createContext<Open | null>(null);
 /** The target for a printer, when it has a web UI (server capability). */
 export function nativeUiTarget(p: Pick<PrinterWithStatus, "id" | "name" | "capabilities" | "native_ui">): NativeUiTarget | null {
   if (!p.capabilities?.native_ui || !p.native_ui) return null;
-  return { printerId: p.id, printerName: p.name, kind: p.native_ui.kind, url: p.native_ui.url };
+  return {
+    printerId: p.id,
+    printerName: p.name,
+    kind: p.native_ui.kind,
+    url: p.native_ui.url,
+    frameable: p.native_ui.frameable,
+  };
 }
 
 /** Open (or focus) a printer's web UI. */
@@ -49,9 +55,15 @@ export function useOpenNativeUi(): Open {
     (t: NativeUiTarget) => {
       if (IS_TAURI) {
         void invoke("open_native_ui", {
-          req: { printer_id: t.printerId, printer_name: t.printerName, kind: t.kind, url: t.url },
+          req: {
+            printer_id: t.printerId,
+            printer_name: t.printerName,
+            kind: t.kind,
+            url: t.url,
+            frameable: t.frameable !== false,
+          },
         }).catch((e) => console.error(`${t.printerName}: ${t.kind} window:`, e));
-      } else if (ctx) {
+      } else if (ctx && t.frameable !== false) {
         ctx(t);
       } else {
         window.open(t.url, "_blank", "noopener,noreferrer");

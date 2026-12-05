@@ -63,6 +63,8 @@ png = { workspace = true }
 
 [dev-dependencies]
 tempfile = "3"
+# Fake OctoPrint (REST + push websocket) in the driver's reconnect test.
+axum = { workspace = true }
 tokio = { workspace = true }
 tokio-tungstenite = { workspace = true }
 futures-util = { workspace = true }

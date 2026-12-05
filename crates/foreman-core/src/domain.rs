@@ -736,6 +736,10 @@ pub struct JobTool {
     pub grams_deducted: f64,
     #[ts(type = "number | null")]
     pub spool_id: Option<i64>,
+    /// The printer host's own estimate for this tool, mm (OctoPrint `/api/job`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub mm_estimate: Option<f64>,
 }
 
 /// One print: started, ended, what it used and how it went.
@@ -779,6 +783,47 @@ pub struct Job {
     /// The filament this print is a swatch of; `None` for every other print.
     #[ts(type = "number | null")]
     pub swatch_filament_id: Option<i64>,
+    /// `filament.usage` when the job started (doc 11): `host_live`,
+    /// `foreman_progress`, …; None on jobs from before it was recorded.
+    pub usage_source: Option<String>,
+    /// The last progress (0–1) the printer confirmed for this job.
+    pub progress_confirmed: Option<f64>,
+    /// Whether the end is confirmed: `finished` | `failed` | `unknown`
+    /// (e.g. the connection was lost). None while running.
+    pub outcome_confirmed: Option<OutcomeConfirmed>,
+}
+
+/// How sure Foreman is of how a job ended (doc 11): the filament engine turns an
+/// unknown end into an uncertainty range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum OutcomeConfirmed {
+    /// The printer reported a finished print.
+    Finished,
+    /// The printer reported a cancel or an error.
+    Failed,
+    /// No end report (connection lost, the host went away).
+    Unknown,
+}
+
+impl OutcomeConfirmed {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Finished => "finished",
+            Self::Failed => "failed",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "finished" => Some(Self::Finished),
+            "failed" => Some(Self::Failed),
+            "unknown" => Some(Self::Unknown),
+            _ => None,
+        }
+    }
 }
 
 /// `PATCH /api/jobs/{id}`.

@@ -2,6 +2,7 @@
 import type { JobEnd } from "./JobEnd";
 import type { JobOutcome } from "./JobOutcome";
 import type { JobTool } from "./JobTool";
+import type { OutcomeConfirmed } from "./OutcomeConfirmed";
 
 /**
  * One print: started, ended, what it used and how it went.
@@ -46,4 +47,18 @@ thumb_url: string | null,
 /**
  * The filament this print is a swatch of; `None` for every other print.
  */
-swatch_filament_id: number | null, };
+swatch_filament_id: number | null, 
+/**
+ * `filament.usage` when the job started (doc 11): `host_live`,
+ * `foreman_progress`, …; None on jobs from before it was recorded.
+ */
+usage_source: string | null, 
+/**
+ * The last progress (0–1) the printer confirmed for this job.
+ */
+progress_confirmed: number | null, 
+/**
+ * Whether the end is confirmed: `finished` | `failed` | `unknown`
+ * (e.g. the connection was lost). None while running.
+ */
+outcome_confirmed: OutcomeConfirmed | null, };

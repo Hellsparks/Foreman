@@ -252,10 +252,16 @@ pub struct Migration {
 /// Migrations added after tracking began (0022 onward), applied in order.
 /// Append only, e.g.
 /// `Migration { id: "0022_x", sql: include_str!("../migrations/0022_x.sql") }`.
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    id: "0022_watch_only_queue_to_fleet",
-    sql: include_str!("../migrations/0022_watch_only_queue_to_fleet.sql"),
-}];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        id: "0022_watch_only_queue_to_fleet",
+        sql: include_str!("../migrations/0022_watch_only_queue_to_fleet.sql"),
+    },
+    Migration {
+        id: "0023_octoprint_filament",
+        sql: include_str!("../migrations/0023_octoprint_filament.sql"),
+    },
+];
 
 /// Schema level of this build: the legacy level plus one per [`MIGRATIONS`] entry.
 /// Written to `PRAGMA user_version` on connect (never lowered), so a backup can tell
@@ -458,8 +464,38 @@ impl ForemanDb {
 
 /// Test helper: make a database look like one last opened by a build from before
 /// migration tracking, at `user_version` `version`.
+/// Tracked migrations are undone too (a pre-tracking database never had them), so
+/// each [`MIGRATIONS`] entry adds its undo statements here.
 #[cfg(test)]
 pub(crate) async fn reset_to_pre_tracking(pool: &SqlitePool, version: u32) {
+    // Only what is present is undone (CI saw a column missing here that local
+    // runs had; an absent table or column is already "undone").
+    // 0023_octoprint_filament
+    sqlx::query("DROP TABLE IF EXISTS printer_spool")
+        .execute(pool)
+        .await
+        .expect("undo 0023 table");
+    const UNDO_COLUMNS: &[(&str, &str)] = &[
+        ("job", "usage_source"),
+        ("job", "progress_confirmed"),
+        ("job", "outcome_confirmed"),
+    ];
+    for (table, column) in UNDO_COLUMNS {
+        let present: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = '{column}'"
+        )))
+        .fetch_one(pool)
+        .await
+        .expect("table info");
+        if present > 0 {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "ALTER TABLE {table} DROP COLUMN {column}"
+            )))
+            .execute(pool)
+            .await
+            .expect("undo tracked column");
+        }
+    }
     sqlx::query("DROP TABLE schema_migrations")
         .execute(pool)
         .await

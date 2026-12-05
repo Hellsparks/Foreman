@@ -5,10 +5,15 @@
  */
 export type NativeUi = { 
 /**
- * "Mainsail" or "Fluidd" (from the page title).
+ * "Mainsail", "Fluidd" or "OctoPrint" (from the page title).
  */
 kind: string, 
 /**
  * Where the web UI answers, e.g. `http://10.0.0.11/`.
  */
-url: string, };
+url: string, 
+/**
+ * The page may be shown inside another page. OctoPrint refuses by default
+ * (`X-Frame-Options: sameorigin`): it then opens as its own window / tab.
+ */
+frameable: boolean, };

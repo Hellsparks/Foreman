@@ -21,9 +21,12 @@
 use chrono::Utc;
 use foreman_core::{
     compat::PrinterSnapshot,
-    domain::{FirmwareKind, Job, JobEnd, JobOutcome, JobTool, QueueItem, UsageReporter},
+    domain::{
+        FirmwareKind, Job, JobEnd, JobOutcome, JobTool, OutcomeConfirmed, QueueItem, UsageReporter,
+    },
     error::AppError,
     events::{PrintEnd, PrinterState, PrinterStatus, ServerEvent},
+    host_spool::FilamentUsage,
     repo::{
         self,
         job::{JobClose, NewJob},
@@ -38,12 +41,20 @@ use crate::scheduler::SchedEnv;
 /// Reporter of a job recorded while filament tracking was Off: no deduction.
 pub const NO_REPORTER: &str = "none";
 
+/// Reporter of a job whose filament use OctoPrint-Spoolman reports to this
+/// Foreman's Spoolman (`filament.usage = host_live`).
+pub const OCTOPRINT_REPORTER: &str = "octoprint";
+
 /// Who reports this printer's filament use, given its setting and live link.
-pub fn resolve_reporter(snap: &PrinterSnapshot) -> &'static str {
-    match snap.printer.usage_reporter {
-        UsageReporter::Moonraker => "moonraker",
-        UsageReporter::Foreman => "foreman",
-        UsageReporter::Auto => {
+/// `host_reports`: the host's Spoolman plugin reports to this Foreman (OctoPrint).
+pub fn resolve_reporter(snap: &PrinterSnapshot, host_reports: bool) -> &'static str {
+    match (&snap.printer.firmware, snap.printer.usage_reporter) {
+        (_, UsageReporter::Foreman) => "foreman",
+        // OctoPrint: only when its plugin reports to this Foreman; else Foreman deducts.
+        (FirmwareKind::Octoprint, _) if host_reports => OCTOPRINT_REPORTER,
+        (FirmwareKind::Octoprint, _) => "foreman",
+        (_, UsageReporter::Moonraker) => "moonraker",
+        (_, UsageReporter::Auto) => {
             let linked = snap.printer.firmware == FirmwareKind::Moonraker
                 && snap
                     .caps
@@ -56,6 +67,26 @@ pub fn resolve_reporter(snap: &PrinterSnapshot) -> &'static str {
                 "foreman"
             }
         }
+    }
+}
+
+/// `filament.usage` (doc 11) for a job's reporter.
+pub fn usage_source(reporter: &str) -> FilamentUsage {
+    match reporter {
+        "moonraker" | OCTOPRINT_REPORTER => FilamentUsage::HostLive,
+        NO_REPORTER => FilamentUsage::None,
+        _ => FilamentUsage::ForemanProgress,
+    }
+}
+
+/// Whether the printer confirmed how the job ended.
+pub fn outcome_confirmed(status: &PrinterStatus) -> OutcomeConfirmed {
+    match status.print_end {
+        _ if status.print_end_guessed => OutcomeConfirmed::Unknown,
+        Some(PrintEnd::Complete) => OutcomeConfirmed::Finished,
+        Some(PrintEnd::Cancelled | PrintEnd::Error) => OutcomeConfirmed::Failed,
+        None if status.state == PrinterState::Error => OutcomeConfirmed::Failed,
+        None => OutcomeConfirmed::Unknown,
     }
 }
 
@@ -96,7 +127,14 @@ pub async fn job_started(
         Some(s) => s.printer.name.clone(),
         None => repo::printer::get(pool, printer_id).await?.name,
     };
-    let mut reporter = snap.as_ref().map(resolve_reporter).unwrap_or("foreman");
+    let host_reports = env
+        .host_spool(printer_id)
+        .await
+        .is_some_and(|h| h.reports_to_foreman());
+    let mut reporter = snap
+        .as_ref()
+        .map(|s| resolve_reporter(s, host_reports))
+        .unwrap_or("foreman");
     let file_id = file_id.or(queue_item.map(|q| q.file_id));
     let meta = match file_id {
         Some(id) => env.file_meta(id).await.ok(),
@@ -115,10 +153,14 @@ pub async fn job_started(
                         index: s.index,
                         material: s.material.clone(),
                         colour: s.colour.clone(),
-                        grams_planned: s.grams,
+                        // Files that give only a length (plain G-code headers).
+                        grams_planned: s.grams.or_else(|| {
+                            s.mm.map(|mm| round2(grams_from_mm(mm, s.material.as_deref())))
+                        }),
                         grams_used: None,
                         grams_deducted: 0.0,
                         spool_id: s.spool_id,
+                        mm_estimate: s.mm,
                     })
                     .collect();
             }
@@ -128,10 +170,14 @@ pub async fn job_started(
                     index: t.index,
                     material: t.material.clone(),
                     colour: t.colour.clone(),
-                    grams_planned: t.grams,
+                    // Files that give only a length (plain G-code headers).
+                    grams_planned: t.grams.or_else(|| {
+                        t.mm.map(|mm| round2(grams_from_mm(mm, t.material.as_deref())))
+                    }),
                     grams_used: None,
                     grams_deducted: 0.0,
                     spool_id: t.spool_id,
+                    mm_estimate: t.mm,
                 })
                 .collect()
         })
@@ -191,6 +237,25 @@ pub async fn job_started(
                 _ => {}
             }
         }
+        // Spools assigned per tool (OctoPrint: in its Spoolman plugin or in Foreman)
+        // fill the tools the file didn't name a spool for.
+        if let Some(s) = snap
+            .as_ref()
+            .filter(|s| s.printer.firmware == FirmwareKind::Octoprint)
+        {
+            for slot in s.loaded.iter().filter(|l| l.spool_id.is_some()) {
+                let empty = tools.is_empty();
+                match tools.iter_mut().find(|t| t.index == slot.tool) {
+                    Some(t) if t.spool_id.is_none() => t.spool_id = slot.spool_id,
+                    Some(_) => {}
+                    None if empty && slot.tool == 0 => tools.push(JobTool {
+                        spool_id: slot.spool_id,
+                        ..Default::default()
+                    }),
+                    None => {}
+                }
+            }
+        }
     } else {
         // Filament tracking is Off: the job keeps the file's grams for history
         // and statistics, names no spool, and nothing is deducted.
@@ -220,6 +285,7 @@ pub async fn job_started(
             tools,
             thumb_url,
             swatch_filament_id,
+            usage_source: Some(usage_source(reporter).as_str().into()),
         },
     )
     .await?;
@@ -291,12 +357,24 @@ pub async fn job_ended(
             .map(|m| m.tools.iter().filter_map(|t| t.mm).sum::<f64>()),
         None => None,
     };
-    let frac = used_fraction(end, status, planned_mm);
+    // The end status may carry no progress (OctoPrint after a cancel): the last
+    // progress the printer confirmed on this job stands in.
+    let mut seen = status.clone();
+    if seen.progress.is_none() {
+        seen.progress = job.progress_confirmed;
+    }
+    let frac = used_fraction(end, &seen, planned_mm);
     let tools: Vec<JobTool> = job
         .tools
         .iter()
         .cloned()
         .map(|mut t| {
+            // No plan from the file: the host's own estimate for this tool.
+            if t.grams_planned.is_none() {
+                t.grams_planned = t
+                    .mm_estimate
+                    .map(|mm| round2(grams_from_mm(mm, t.material.as_deref())));
+            }
             t.grams_used = t.grams_planned.map(|g| round2(g * frac));
             t
         })
@@ -326,6 +404,8 @@ pub async fn job_ended(
             error,
             outcome,
             tools: tools.clone(),
+            progress_confirmed: status.progress.map(|p| p.clamp(0.0, 1.0)),
+            outcome_confirmed: Some(outcome_confirmed(status)),
         },
     )
     .await?;
@@ -378,7 +458,8 @@ pub async fn deduct_once(
         info!(job = job_id, "filament tracking off; nothing deducted");
         return repo::job::finish_deduction(pool, job_id, &tools, "skipped").await;
     }
-    if reporter != "foreman" && is_multi_slot(&tools) {
+    // OctoPrint-Spoolman reports per tool, so only Moonraker hands multi-slot jobs back.
+    if reporter == "moonraker" && is_multi_slot(&tools) {
         // Never left to Moonraker: it tracks one spool. (job_started already
         // switches these to Foreman; this guards rows written before 5.2.)
         warn!(
@@ -419,6 +500,17 @@ pub async fn deduct_once(
         }
     }
     repo::job::finish_deduction(pool, job_id, &tools, "done").await
+}
+
+/// Grams of 1.75 mm filament for a length, at the material's density (PLA's 1.24
+/// g/cm³ when unknown).
+pub fn grams_from_mm(mm: f64, material: Option<&str>) -> f64 {
+    let density = material
+        .and_then(foreman_core::materials::material_info)
+        .map(|m| m.density)
+        .unwrap_or(1.24);
+    let r = 1.75 / 2.0;
+    mm * std::f64::consts::PI * r * r / 1000.0 * density
 }
 
 fn round2(v: f64) -> f64 {

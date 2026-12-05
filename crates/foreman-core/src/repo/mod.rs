@@ -8,6 +8,7 @@ pub mod maintenance;
 pub mod mcp_policy;
 pub mod printer;
 pub mod printer_path;
+pub mod printer_spool;
 pub mod printer_ssh;
 pub mod project;
 pub mod queue;

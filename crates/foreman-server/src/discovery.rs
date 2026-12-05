@@ -565,6 +565,154 @@ async fn probe_moonraker_host(
     }
 }
 
+/// The OctoPrint address to store: the URL as typed (path prefix kept), or
+/// `http://host[:port]`.
+pub fn octoprint_url(input: &str) -> Option<String> {
+    let t = input.trim().trim_end_matches('/');
+    let with_scheme = if t.contains("://") {
+        t.to_owned()
+    } else {
+        format!("http://{t}")
+    };
+    let u = url::Url::parse(&with_scheme).ok()?;
+    if !matches!(u.scheme(), "http" | "https") || u.host_str().is_none() {
+        return None;
+    }
+    Some(u.as_str().trim_end_matches('/').to_owned())
+}
+
+/// OctoPrint at `base`: version with the API key, then the printer profile and link.
+async fn probe_octoprint_host(
+    http: &reqwest::Client,
+    base: &str,
+    host: &str,
+    api_key: Option<&str>,
+) -> FoundPrinter {
+    let mut p = FoundPrinter {
+        key: format!("octoprint:{host}"),
+        firmware: FirmwareKind::Octoprint,
+        name: host.to_owned(),
+        host: host.to_owned(),
+        url: base.to_owned(),
+        serial: None,
+        model: Some("OctoPrint".into()),
+        version: None,
+        needs: Readiness::Unreachable,
+        via: Vec::new(),
+        checks: Vec::new(),
+        added_as: None,
+    };
+    let get = |path: &str| {
+        let r = http
+            .get(format!("{base}{path}"))
+            .timeout(Duration::from_secs(5));
+        match api_key.filter(|k| !k.trim().is_empty()) {
+            Some(k) => r.header("X-Api-Key", k.trim()),
+            None => r,
+        }
+    };
+    // Is it OctoPrint at all? (The login page answers without a key.)
+    match get("/").send().await {
+        Ok(r) => {
+            let body = r.text().await.unwrap_or_default();
+            if foreman_core::compat::web_ui_kind(&body) != Some("OctoPrint") {
+                p.checks.push(Check::bad(
+                    "OctoPrint",
+                    format!("{base} is not an OctoPrint page"),
+                ));
+                return p;
+            }
+        }
+        Err(e) => {
+            p.checks
+                .push(Check::bad("OctoPrint", format!("{base}: {e}")));
+            return p;
+        }
+    }
+    if api_key.is_none_or(|k| k.trim().is_empty()) {
+        p.needs = Readiness::ApiKey;
+        p.checks.push(Check::ok("OctoPrint", "answers"));
+        p.checks.push(Check::bad(
+            "API key",
+            "OctoPrint needs an API key (Settings → Application Keys, or your user's key)",
+        ));
+        return p;
+    }
+    let version = match get("/api/version").send().await {
+        Ok(r) if r.status().is_success() => r.json::<serde_json::Value>().await.ok(),
+        Ok(r) if matches!(r.status().as_u16(), 401 | 403) => {
+            p.needs = Readiness::ApiKey;
+            p.checks.push(Check::bad(
+                "API key",
+                format!("{}: key refused", r.status().as_u16()),
+            ));
+            return p;
+        }
+        Ok(r) => {
+            p.checks.push(Check::bad(
+                "OctoPrint",
+                format!("/api/version: {}", r.status()),
+            ));
+            return p;
+        }
+        Err(e) => {
+            p.checks
+                .push(Check::bad("OctoPrint", format!("/api/version: {e}")));
+            return p;
+        }
+    };
+    p.version = version
+        .as_ref()
+        .and_then(|v| v.get("server"))
+        .and_then(|v| v.as_str())
+        .map(str::to_owned);
+    p.checks.push(Check::ok(
+        "API key",
+        format!(
+            "accepted, OctoPrint {}",
+            p.version.as_deref().unwrap_or("?")
+        ),
+    ));
+    if let Ok(r) = get("/api/connection").send().await {
+        if let Ok(c) = r.json::<serde_json::Value>().await {
+            let state = c
+                .pointer("/current/state")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown");
+            p.checks.push(Check {
+                label: "Printer".into(),
+                ok: !state.starts_with("Closed") && !state.starts_with("Offline"),
+                detail: format!("serial link: {state}"),
+            });
+        }
+    }
+    if let Ok(r) = get("/api/printerprofiles").send().await {
+        if let Ok(v) = r.json::<serde_json::Value>().await {
+            if let Some(prof) = foreman_core::drivers::octoprint::active_profile(&v, None) {
+                let mut caps = foreman_core::driver::PrinterCapabilities::default();
+                foreman_core::drivers::octoprint::apply_profile(&mut caps, prof);
+                if let Some(name) = prof.get("name").and_then(|v| v.as_str()) {
+                    p.name = name.to_owned();
+                }
+                p.model = caps.printer_model.clone().or(p.model);
+                if let Some((x, y)) = caps.bed_size {
+                    p.checks.push(Check::ok(
+                        "Profile",
+                        format!(
+                            "bed {x}×{y} mm, nozzle {} mm",
+                            caps.nozzle_diameter
+                                .map(|n| n.to_string())
+                                .unwrap_or("?".into())
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+    p.needs = Readiness::Ready;
+    p
+}
+
 /// Bambu on a host: certificate (serial, model), then the access code if given.
 async fn probe_bambu_host(
     host: &str,
@@ -675,7 +823,9 @@ async fn probe_bambu_host(
 }
 
 fn unsupported(fw: &FirmwareKind) -> String {
-    format!("{fw:?} printers are not supported in setup yet; Klipper (Moonraker) and Bambu are.")
+    format!(
+        "{fw:?} printers are not supported in setup yet; Klipper (Moonraker), OctoPrint and Bambu are."
+    )
 }
 
 /// Probe one printer the user typed in or entered credentials for.
@@ -685,6 +835,11 @@ pub async fn probe(http: &reqwest::Client, req: &ProbeRequest) -> Result<ProbeRe
     let printer = match &req.firmware {
         FirmwareKind::Moonraker => {
             probe_moonraker_host(http, &host, port, scheme.as_deref(), req.api_key.as_deref()).await
+        }
+        FirmwareKind::Octoprint => {
+            let base = octoprint_url(&req.host)
+                .ok_or_else(|| "Enter OctoPrint's address, e.g. http://octopi.local".to_string())?;
+            probe_octoprint_host(http, &base, &host, req.api_key.as_deref()).await
         }
         FirmwareKind::Bambu => {
             if let Some(s) = req.serial.as_deref().filter(|s| !s.is_empty()) {

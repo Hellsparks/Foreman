@@ -12,7 +12,7 @@ use axum::{
     Json,
 };
 use foreman_core::{
-    domain::{CreatePrinter, Printer},
+    domain::{CreatePrinter, FirmwareKind, Printer},
     events::PrinterStatus,
 };
 use serde::Serialize;
@@ -38,6 +38,8 @@ pub struct PrinterWithStatus {
     /// The printer's own web UI (Mainsail / Fluidd); set exactly when
     /// `capabilities.native_ui` is.
     pub native_ui: Option<foreman_core::compat::NativeUi>,
+    /// What's loaded and who reports filament use (doc 11).
+    pub filament: foreman_core::host_spool::FilamentCaps,
 }
 
 /// `GET /api/printers`
@@ -74,7 +76,27 @@ pub async fn list_printers(State(state): State<AppState>) -> impl IntoResponse {
                     has_webcam,
                     native_ui.is_some(),
                 );
+                let host_reports = match p.firmware {
+                    FirmwareKind::Octoprint => {
+                        crate::host_link::state(&state.driver_manager, &state.tracking, p.id)
+                            .await
+                            .is_some_and(|h| h.reports_to_foreman())
+                    }
+                    FirmwareKind::Moonraker => state
+                        .driver_manager
+                        .get_capabilities(p.id)
+                        .await
+                        .and_then(|c| c.spoolman_connected)
+                        .unwrap_or(false),
+                    _ => false,
+                };
+                let filament = foreman_core::host_spool::filament_caps(
+                    &p.firmware,
+                    host_reports,
+                    state.tracking.mode().tracks_spools(),
+                );
                 result.push(PrinterWithStatus {
+                    filament,
                     printer: p,
                     status,
                     active_path_index,

@@ -13,6 +13,7 @@ pub mod error;
 pub mod events;
 pub mod exports;
 pub mod filament;
+pub mod host_spool;
 pub mod inventory;
 pub mod library;
 pub mod maintenance;

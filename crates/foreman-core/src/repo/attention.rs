@@ -79,6 +79,19 @@ pub async fn get_active_by_printer_kind(
     Ok(row.map(|r| r.into_domain()))
 }
 
+/// Whether an item for (printer_id, kind) was ever raised, open or cleared (one-time
+/// hints are not raised again once dismissed).
+pub async fn ever_raised(pool: &SqlitePool, printer_id: i64, kind: &str) -> Result<bool, AppError> {
+    let n: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM attention_item WHERE printer_id = ? AND kind = ?")
+            .bind(printer_id)
+            .bind(kind)
+            .fetch_one(pool)
+            .await
+            .map_err(|e| AppError::Database(e.to_string()))?;
+    Ok(n > 0)
+}
+
 /// Result of [`raise`]: the open item, and whether it was newly inserted
 /// (`false` = an open item for the same key already existed and was updated).
 #[derive(Debug, Clone)]

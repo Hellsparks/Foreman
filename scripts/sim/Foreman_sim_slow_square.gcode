@@ -1,0 +1,60 @@
+; Foreman test print for OctoPrint-sim (OctoPrint's virtual printer) - about 1.5 minutes.
+; The virtual printer runs moves almost instantly; G4 dwells keep the print long
+; enough to watch progress and cancel it.
+; estimated printing time (normal mode) = 1m 40s
+; filament used [mm] = 96.0
+; filament_type = PLA
+M140 S60
+M104 S200
+G28
+M190 S60
+M109 S200
+G90
+M83
+G1 Z0.3 F600
+G1 X100 Y100 F6000
+; LAYER:0
+G1 X140 Y100 E4 F600
+G1 X140 Y140 E4
+G1 X100 Y140 E4
+G1 X100 Y100 E4
+G4 S10
+G1 Z0.6 F600
+; LAYER:1
+G1 X140 Y100 E4 F600
+G1 X140 Y140 E4
+G1 X100 Y140 E4
+G1 X100 Y100 E4
+G4 S10
+G1 Z0.9 F600
+; LAYER:2
+G1 X140 Y100 E4 F600
+G1 X140 Y140 E4
+G1 X100 Y140 E4
+G1 X100 Y100 E4
+G4 S10
+G1 Z1.2 F600
+; LAYER:3
+G1 X140 Y100 E4 F600
+G1 X140 Y140 E4
+G1 X100 Y140 E4
+G1 X100 Y100 E4
+G4 S10
+G1 Z1.5 F600
+; LAYER:4
+G1 X140 Y100 E4 F600
+G1 X140 Y140 E4
+G1 X100 Y140 E4
+G1 X100 Y100 E4
+G4 S10
+G1 Z1.8 F600
+; LAYER:5
+G1 X140 Y100 E4 F600
+G1 X140 Y140 E4
+G1 X100 Y140 E4
+G1 X100 Y100 E4
+G4 S10
+G1 E-2 F1800
+G1 Z20 F600
+M104 S0
+M140 S0

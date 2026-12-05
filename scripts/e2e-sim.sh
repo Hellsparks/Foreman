@@ -1,48 +1,94 @@
 #!/usr/bin/env bash
-# End-to-end print flow on Sim (Klipper simulator), only through Foreman's own API,
-# along the Send dialog's path:
-#   send/files -> send/check (Sim needs a spool) -> inline spool load -> check again
+# End-to-end print flow on a test printer, only through Foreman's own API, along the
+# Send dialog's path:
+#   send/files -> send/check (needs a spool) -> inline spool load -> check again
 #   -> print now -> queue a second job -> printing -> progress moves -> finished
-#   -> plate gate holds the queue -> Plate cleared -> queued job starts -> cancel it.
+#   -> plate gate holds the queue -> Plate cleared -> queued job starts -> cancel it
+#   -> filament: who deducted what.
 # Starts its own server (HEAD build) on a scratch data dir and port 9191, prints
 # PASS/FAIL/SKIP per step, exits non-zero on any FAIL and always stops its server.
-# Waits while Sim is busy with a print it didn't start; never touches that print.
-# It only cancels the job it queued itself. Takes about 5 minutes; not in check-all.
-#   bash scripts/e2e-sim.sh
-# Env: E2E_PORT (9191), E2E_SIM_WAIT (seconds to wait for a busy Sim, 1800).
+# Waits while the printer is busy with a print it didn't start; never touches that
+# print. It only cancels the job it queued itself. About 5 minutes; not in check-all.
+#   bash scripts/e2e-sim.sh                         Sim (Klipper simulator)
+#   bash scripts/e2e-sim.sh octoprint-sim           OctoPrint-sim, OctoPrint-Spoolman off:
+#                                                   Foreman deducts the file's estimate
+#   bash scripts/e2e-sim.sh octoprint-sim --plugin  OctoPrint-Spoolman on, pointed at this
+#                                                   run's Spoolman: OctoPrint reports, Foreman
+#                                                   doesn't deduct
+# OctoPrint-sim's plugin state is put back as it was when the run ends.
+# Env: E2E_PORT (9191), E2E_SIM_WAIT (seconds to wait for a busy printer, 1800).
 set -u
 ROOT="$(git rev-parse --show-toplevel)"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GCODE="$HERE/sim/Foreman_sim_short_square.gcode"
+PRINTER="${1:-sim}"
+PLUGIN=0; [[ "${2:-}" == --plugin ]] && PLUGIN=1
+case "$PRINTER" in
+  sim | octoprint-sim) ;;
+  *) echo "usage: $0 [sim | octoprint-sim [--plugin]]" >&2; exit 2 ;;
+esac
+(( PLUGIN )) && [[ "$PRINTER" != octoprint-sim ]] && { echo "--plugin is for octoprint-sim" >&2; exit 2; }
+# OctoPrint's virtual printer runs moves almost instantly: its file dwells per layer.
+[[ "$PRINTER" == octoprint-sim ]] && GCODE="$HERE/sim/Foreman_sim_slow_square.gcode"
+GNAME="$(basename "$GCODE" .gcode)"
 PORT="${E2E_PORT:-9191}"
 SM_PORT=$((PORT + 1))   # its built-in Spoolman
+# OctoPrint-Spoolman calls back into Foreman's Spoolman from the LAN: use Foreman's
+# standard Spoolman port (the one a LAN firewall is opened for), if it is free.
+if (( PLUGIN )); then
+  SM_PORT="${E2E_SM_PORT:-7912}"
+  if curl -s -m 2 -o /dev/null "http://127.0.0.1:$SM_PORT/api/v1/health"; then
+    echo "port $SM_PORT is in use (a Spoolman/Foreman is running); stop it or set E2E_SM_PORT" >&2
+    exit 2
+  fi
+fi
 BASE="http://127.0.0.1:$PORT"
 SIM_WAIT="${E2E_SIM_WAIT:-1800}"
-RUN="$ROOT/.dev-logs/scratch/e2e-sim-$(date +%Y%m%d-%H%M%S)"
+RUN="$ROOT/.dev-logs/scratch/e2e-$PRINTER$( ((PLUGIN)) && echo -plugin)-$(date +%Y%m%d-%H%M%S)"
 BIN="$ROOT/target/debug/foreman-server"
 mkdir -p "$RUN/data" "$RUN/spoolman"
 
-sim_host="$(awk '/^\[/{s=($0=="[sim]");next} s&&$1=="host"{sub(/^[^=]*=[ \t]*/,"");gsub(/"/,"");print;exit}' "$ROOT/test-printers.local.toml" 2>/dev/null)"
+TOML="$ROOT/test-printers.local.toml"
+val() { awk -v s="[$1]" -v k="$2" '/^\[/{in_s=($0==s);next} in_s&&$1==k{sub(/^[^=]*=[ \t]*/,"");gsub(/^"|"$/,"");print;exit}' "$TOML" 2>/dev/null; }
+sim_host="$(val sim host)"
 SIM="http://${sim_host:-10.0.0.11}:7125"
+OCTO="$(val octoprint-sim url)"
+OCTO_KEY="$(val octoprint-sim api_key)"
+if [[ "$PRINTER" == octoprint-sim && ( -z "$OCTO" || -z "$OCTO_KEY" ) ]]; then
+  echo "no [octoprint-sim] url/api_key in test-printers.local.toml" >&2; exit 2
+fi
 
 fails=0; server_pid=""; token=""; pid=""; our_file=""; our_item=""; ours_active=0; spool_loaded=0
+plugin_before=""
 pass() { printf 'PASS  %-22s %s\n' "$1" "${2:-}"; }
 fail() { printf 'FAIL  %-22s %s\n' "$1" "${2:-}"; fails=$((fails + 1)); }
 skip() { printf 'SKIP  %-22s %s\n' "$1" "${2:-}"; }
 
+# Printer records carry their API key: never into the log.
+redact() { sed -E 's/"(api_key|access_code)":"[^"]*"/"\1":"***"/g'; }
 api() {  # api METHOD PATH [JSON] -> body on stdout, HTTP code in $RUN/code
   local args=(-s -m 60 -o "$RUN/body" -w '%{http_code}' -X "$1" -H "Authorization: Bearer $token")
   [[ -n "${3:-}" ]] && args+=(-H 'Content-Type: application/json' --data "$3")
   curl "${args[@]}" "$BASE$2" >"$RUN/code"
-  printf '%s %s -> %s %s\n' "$1" "$2" "$(cat "$RUN/code")" "$(head -c 400 "$RUN/body")" >>"$RUN/api.log"
+  printf '%s %s -> %s %s\n' "$1" "$2" "$(cat "$RUN/code")" "$(head -c 400 "$RUN/body" | redact)" >>"$RUN/api.log"
   cat "$RUN/body"
 }
 code() { cat "$RUN/code"; }
-sim_state() { curl -s -m 5 "$SIM/printer/objects/query?print_stats" | jq -r '.result.status.print_stats | "\(.state) \(.filename)"'; }
+octo() {  # octo PATH: GET from OctoPrint-sim (key through a pipe, not argv)
+  curl -s -m 5 -K <(printf 'header = "X-Api-Key: %s"\n' "$OCTO_KEY") "$OCTO$1"
+}
+# "<state> <file>" on the printer itself: printing / paused / standby / complete…
+host_state() {
+  if [[ "$PRINTER" == sim ]]; then
+    curl -s -m 5 "$SIM/printer/objects/query?print_stats" | jq -r '.result.status.print_stats | "\(.state) \(.filename)"'
+  else
+    octo /api/job | jq -r '"\(.state | ascii_downcase) \(.job.file.path)"'
+  fi
+}
 status() { api GET "/api/printers/$pid/status"; }
-# Klipper is printing the file Foreman sent for our queued job (Foreman reports the
-# full path on the printer, Klipper the path under gcodes/).
-ours_printing() { [[ -n "$our_file" && "$(sim_state)" == "printing ${our_file##*/gcodes/}" ]]; }
+# The printer is printing the file Foreman sent for our queued job (Foreman reports
+# the full path on Klipper, Klipper the path under gcodes/; OctoPrint its own path).
+ours_printing() { [[ -n "$our_file" && "$(host_state)" == "printing ${our_file##*/gcodes/}" ]]; }
 queue_item() { api GET /api/queue | jq -c --argjson i "$1" '[.lanes[].items[].item | select(.id == $i)][0]'; }
 
 # wait_for SECONDS CMD... : run CMD every 3 s until it succeeds or time runs out.
@@ -59,10 +105,21 @@ finish() {
     local t; t="$(api POST "/api/printers/$pid/confirm-cancel" | jq -r '.confirm_token // empty')"
     api POST "/api/printers/$pid/commands/cancel" "{\"confirm_token\":\"$t\"}" >/dev/null
   fi
-  # Leave Sim without an active spool, as the next run expects.
+  # Leave the printer without an active spool, as the next run expects.
   if (( spool_loaded )); then
     api POST "/api/printers/$pid/spools/unload" '{"tool":0}' >/dev/null
     [[ "$(code)" == 2* ]] && pass spool-unload || fail spool-unload "HTTP $(code): $(head -c 200 "$RUN/body")"
+  fi
+  # OctoPrint-sim's Spoolman plugin back as it was.
+  if [[ -n "$plugin_before" ]]; then
+    read -r was_on was_url was_sel <<<"$plugin_before"
+    if [[ "$was_on" == true ]]; then
+      bash "$HERE/octoprint-sim-plugin.sh" set on "$was_url" "$was_sel" >/dev/null
+    else
+      bash "$HERE/octoprint-sim-plugin.sh" set off >/dev/null
+    fi
+    now="$(bash "$HERE/octoprint-sim-plugin.sh" state)"
+    [[ "$now" == "$plugin_before" ]] && pass plugin-restored "$now" || fail plugin-restored "was '$plugin_before', now '$now'"
   fi
   if [[ -n "$server_pid" ]]; then
     kill "$server_pid" 2>/dev/null
@@ -77,14 +134,39 @@ finish() {
 trap finish EXIT
 trap 'exit 130' INT TERM
 
-# --- Sim free -----------------------------------------------------------------------
-sim_free() { local s; s="$(sim_state)"; [[ -n "$s" && "$s" != printing* && "$s" != paused* && "$s" != null* ]]; }
-if sim_free; then
-  pass sim-free "$(sim_state)"
+# --- Printer free -------------------------------------------------------------------
+printer_free() {
+  local s; s="$(host_state)"
+  [[ -n "$s" && "$s" != printing* && "$s" != paus* && "$s" != cancelling* && "$s" != finishing* \
+    && "$s" != starting* && "$s" != resuming* && "$s" != null* ]]
+}
+if printer_free; then
+  pass printer-free "$PRINTER: $(host_state)"
 else
-  echo "Sim is busy ($(sim_state)); waiting up to ${SIM_WAIT}s, not touching it"
-  if wait_for "$SIM_WAIT" sim_free; then pass sim-free "after waiting: $(sim_state)"
-  else fail sim-free "still busy after ${SIM_WAIT}s: $(sim_state)"; exit 1; fi
+  echo "$PRINTER is busy ($(host_state)); waiting up to ${SIM_WAIT}s, not touching it"
+  if wait_for "$SIM_WAIT" printer_free; then pass printer-free "after waiting: $(host_state)"
+  else fail printer-free "still busy after ${SIM_WAIT}s: $(host_state)"; exit 1; fi
+fi
+
+# --- OctoPrint-Spoolman: off, or on and pointed at this run's Spoolman ----------------
+SM_HOST=127.0.0.1
+if [[ "$PRINTER" == octoprint-sim ]]; then
+  plugin_before="$(bash "$HERE/octoprint-sim-plugin.sh" state)"
+  if (( PLUGIN )); then
+    # OctoPrint-sim reaches this machine's Spoolman on its LAN address.
+    octo_host="$(sed -E 's#^[a-z]+://([^:/]+).*#\1#' <<<"$OCTO")"
+    lan_ip="$(ip -4 route get "$octo_host" 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="src"){print $(i+1); exit}}')"
+    [[ -n "$lan_ip" ]] || { fail plugin-setup "no route to $octo_host"; exit 1; }
+    SM_HOST=0.0.0.0
+    PLUGIN_URL="http://$lan_ip:$SM_PORT"
+    if bash "$HERE/octoprint-sim-plugin.sh" set on "$PLUGIN_URL" '{"0":{"spoolId":null}}' | grep -q true; then
+      pass plugin-setup "OctoPrint-Spoolman on -> $PLUGIN_URL"
+    else fail plugin-setup "$(bash "$HERE/octoprint-sim-plugin.sh" state)"; exit 1; fi
+  else
+    if bash "$HERE/octoprint-sim-plugin.sh" set off | grep -qE "false|missing"; then
+      pass plugin-setup "OctoPrint-Spoolman off"
+    else fail plugin-setup "$(bash "$HERE/octoprint-sim-plugin.sh" state)"; exit 1; fi
+  fi
 fi
 
 # --- Server on a scratch data dir ----------------------------------------------------
@@ -92,7 +174,7 @@ curl -s -m 1 "$BASE/api/health" >/dev/null && { fail server-up "port $PORT alrea
 cargo build -q -p foreman-server --manifest-path "$ROOT/Cargo.toml" 2>&1 | grep -E "^error" && { fail build; exit 1; }
 FOREMAN__DATA_DIR="$RUN/data" FOREMAN__PORT="$PORT" FOREMAN__HOST=127.0.0.1 \
   FOREMAN_CONFIG_FILE="$RUN/config.toml" SPOOLMAN_DIR_DATA="$RUN/spoolman" \
-  SPOOLMAN_HOST=127.0.0.1 SPOOLMAN_PORT="$SM_PORT" \
+  SPOOLMAN_HOST="$SM_HOST" SPOOLMAN_PORT="$SM_PORT" \
   setsid "$BIN" >"$RUN/server.log" 2>&1 </dev/null &
 server_pid=$!
 head="$(git -C "$ROOT" rev-parse --short HEAD)"
@@ -106,8 +188,18 @@ token="$(curl -s -m 10 -H 'Content-Type: application/json' \
   "$BASE/api/auth/setup" | jq -r '.token // empty')"
 [[ -n "$token" ]] && pass admin-setup || { fail admin-setup "setup code '$setup_code'"; exit 1; }
 
-# --- Fixtures: Sim printer, a PLA spool, the test file --------------------------------
-pid="$(api POST /api/printers "{\"name\":\"Sim\",\"firmware\":\"moonraker\",\"primary_url\":\"$SIM\",\"api_key\":null,\"serial_number\":null,\"access_code\":null,\"tags\":[],\"sort_order\":null}" | jq -r '.id // empty')"
+# --- Fixtures: the printer, a PLA spool, the test file --------------------------------
+if [[ "$PRINTER" == sim ]]; then
+  pid="$(api POST /api/printers "{\"name\":\"Sim\",\"firmware\":\"moonraker\",\"primary_url\":\"$SIM\",\"api_key\":null,\"serial_number\":null,\"access_code\":null,\"tags\":[],\"sort_order\":null}" | jq -r '.id // empty')"
+else
+  # Through the add-printer path (probe + Test), with the key on stdin, not argv.
+  printf '{"name":"OctoPrint-sim","firmware":"octoprint","host":"%s","api_key":"%s"}' "$OCTO" "$OCTO_KEY" |
+    curl -s -m 60 -o "$RUN/body" -w '%{http_code}' -X POST -H "Authorization: Bearer $token" \
+      -H 'Content-Type: application/json' --data @- "$BASE/api/setup/printers" >"$RUN/code"
+  pid="$(jq -r '.printer.id // empty' "$RUN/body")"
+  checks="$(jq -c '[.probe.checks[]? | "\(.label): \(.detail)"]' "$RUN/body" | redact)"
+  [[ -n "$pid" ]] && pass add-octoprint "$checks" || fail add-octoprint "HTTP $(code): $(redact <"$RUN/body" | head -c 300)"
+fi
 api PUT "/api/printers/$pid" '{"auto_start_from_queue":true,"plate_clear":true}' >/dev/null
 sm() {  # sm PATH JSON: POST to this server's built-in Spoolman
   curl -s -m 10 -H 'Content-Type: application/json' --data "$2" "http://127.0.0.1:$SM_PORT$1" | tee -a "$RUN/api.log"
@@ -119,20 +211,38 @@ if [[ -n "$pid" && -n "$spool" && -n "$file_id" ]]; then pass fixtures "printer 
 else fail fixtures "printer '$pid' spool '$spool' file '$file_id'"; exit 1; fi
 
 online() { [[ "$(status | jq -r '.state')" == idle ]]; }
-wait_for 60 online && pass sim-online "idle" || { fail sim-online "$(status | jq -c '{state}')"; exit 1; }
+wait_for 60 online && pass printer-online "idle" || { fail printer-online "$(status | jq -c '{state}')"; exit 1; }
 
-# The spool steps need a [spoolman] section in Sim's moonraker.conf (Foreman sets the
-# active spool there). A spool left active by an earlier run is unloaded first.
-active="$(curl -s -m 5 "$SIM/server/spoolman/spool_id" | jq -r 'if .result then (.result.spool_id // "none") else "no-section" end')"
-case "$active" in
-  no-section) fail sim-spoolman "Sim's moonraker.conf has no [spoolman] section"; exit 1 ;;
-  none) pass sim-spoolman "no active spool" ;;
-  *) api POST "/api/printers/$pid/spools/unload" '{"tool":0}' >/dev/null
-     pass sim-spoolman "unloaded leftover active spool $active (HTTP $(code))" ;;
-esac
+if [[ "$PRINTER" == sim ]]; then
+  # The spool steps need a [spoolman] section in Sim's moonraker.conf (Foreman sets the
+  # active spool there). A spool left active by an earlier run is unloaded first.
+  active="$(curl -s -m 5 "$SIM/server/spoolman/spool_id" | jq -r 'if .result then (.result.spool_id // "none") else "no-section" end')"
+  case "$active" in
+    no-section) fail sim-spoolman "Sim's moonraker.conf has no [spoolman] section"; exit 1 ;;
+    none) pass sim-spoolman "no active spool" ;;
+    *) api POST "/api/printers/$pid/spools/unload" '{"tool":0}' >/dev/null
+       pass sim-spoolman "unloaded leftover active spool $active (HTTP $(code))" ;;
+  esac
+else
+  # What Foreman made of the plugin: filament caps and Attention.
+  want_usage=$( ((PLUGIN)) && echo host_live || echo foreman_progress)
+  fil_caps() { api GET /api/printers | jq -c --argjson p "$pid" '.[] | select(.id == $p) | .filament'; }
+  caps_right() { [[ "$(fil_caps | jq -r '.usage')" == "$want_usage" ]]; }
+  if wait_for 30 caps_right; then pass filament-caps "$(fil_caps)"
+  else fail filament-caps "$(fil_caps), want usage $want_usage"; fi
+  kinds() { api GET /api/attention | jq -c --argjson p "$pid" '[.[] | select(.printer_id == $p) | .kind]'; }
+  if (( PLUGIN )); then
+    att="$(kinds)"
+    jq -e 'index("spoolman_elsewhere") == null and index("spoolman_plugin_hint") == null' <<<"$att" >/dev/null \
+      && pass plugin-attention "none ($att)" || fail plugin-attention "$att"
+  else
+    hint() { kinds | jq -e 'index("spoolman_plugin_hint") != null' >/dev/null; }
+    wait_for 30 hint && pass plugin-hint "$(kinds)" || fail plugin-hint "$(kinds)"
+  fi
+fi
 
 # --- Send dialog: file step, printer step, inline spool load --------------------------
-files="$(api GET '/api/send/files?q=Foreman_sim_short_square&limit=12')"
+files="$(api GET "/api/send/files?q=$GNAME&limit=12")"
 if ! jq -e . <<<"$files" >/dev/null 2>&1; then skip send-files "no /api/send/files on this build"
 elif jq -e --argjson f "$file_id" 'any(.[]; .entry.id == $f)' <<<"$files" >/dev/null; then
   pass send-files "$(jq -c --argjson f "$file_id" '.[] | select(.entry.id == $f) | {now, fix}' <<<"$files")"
@@ -167,7 +277,7 @@ our_item="$(jq -r '.queue.item_id // empty' <<<"$r")"
 printing() { [[ "$(status | jq -r '.state')" == printing ]]; }
 if wait_for 180 printing; then
   first_file="$(status | jq -r '.filename')"
-  pass printing "$first_file; klipper: $(sim_state)"
+  pass printing "$first_file; printer: $(host_state)"
 else fail printing "$(status | jq -c '{state, print_end, print_message}')"; exit 1; fi
 
 p1="$(status | jq -r '.progress // 0')"
@@ -176,7 +286,7 @@ if wait_for 120 moved; then pass progress-moves "$p1 -> $(status | jq -r '.progr
 else fail progress-moves "stuck at $p1"; fi
 
 finished() { [[ "$(status | jq -r '"\(.state) \(.print_end)"')" == "idle complete" ]]; }
-if wait_for 400 finished; then pass finished "klipper: $(sim_state)"
+if wait_for 600 finished; then pass finished "printer: $(host_state)"
 else fail finished "$(status | jq -c '{state, print_end, progress}')"; exit 1; fi
 
 sleep 5
@@ -199,7 +309,7 @@ else fail next-job-starts "item: $(queue_item "$our_item" | jq -c '{status, erro
 # --- Cancel it: only our own job --------------------------------------------------------
 sleep 5
 if ! ours_printing || [[ "$(queue_item "$our_item" | jq -r '.status')" != printing ]]; then
-  fail cancel "Sim is not printing our job ($(sim_state)); not touching it"; exit 1
+  fail cancel "$PRINTER is not printing our job ($(host_state)); not touching it"; exit 1
 fi
 t="$(api POST "/api/printers/$pid/confirm-cancel" | jq -r '.confirm_token // empty')"
 api POST "/api/printers/$pid/commands/cancel" "{\"confirm_token\":\"$t\"}" >/dev/null
@@ -208,8 +318,44 @@ our_job() { api GET "/api/jobs?printer_id=$pid&outcome=all&limit=20" | jq -c --a
 cancelled() { [[ "$(status | jq -r '.print_end')" == cancelled && "$(our_job | jq -r '.end')" == cancelled ]]; }
 if wait_for 90 cancelled; then
   ours_active=0
-  pass cancel "job $(our_job); klipper: $(sim_state)"
+  pass cancel "job $(our_job); printer: $(host_state)"
 else fail cancel "printer: $(status | jq -c '{state, print_end}'), job: $(our_job)"; fi
 
 jobs="$(api GET "/api/jobs?printer_id=$pid&outcome=all&limit=20" | jq -c '[.jobs[] | .end] | sort')"
 [[ "$jobs" == '["cancelled","complete"]' ]] && pass job-history "$jobs" || fail job-history "$jobs"
+
+# --- Filament: exactly one reporter per job (OctoPrint) --------------------------------
+if [[ "$PRINTER" == octoprint-sim ]]; then
+  job_facts() {
+    api GET "/api/jobs?printer_id=$pid&outcome=all&limit=20" | jq -c '[.jobs[] | {id, end, usage_reporter, usage_source,
+      outcome_confirmed, progress_confirmed, grams_used, grams_deducted, mm: [.tools[].mm_estimate]}]'
+  }
+  jf="$(job_facts)"
+  # Evidence on every job: per-tool estimate, last progress, whether the end is confirmed.
+  if jq -e 'all(.[]; (.mm | any(. != null)) and .progress_confirmed != null
+      and ((.end == "complete" and .outcome_confirmed == "finished") or (.end == "cancelled" and .outcome_confirmed == "failed")))' \
+      <<<"$jf" >/dev/null; then
+    pass job-evidence "$(jq -c '[.[] | {end, outcome_confirmed, progress_confirmed, mm}]' <<<"$jf")"
+  else fail job-evidence "$jf"; fi
+  used_g() { curl -s -m 5 "http://127.0.0.1:$SM_PORT/api/v1/spool/$spool" | jq -r '.used_weight // 0'; }
+  deducted="$(jq -r '[.[].grams_deducted] | add' <<<"$jf")"
+  if (( PLUGIN )); then
+    # OctoPrint-Spoolman reports to this run's Spoolman; Foreman deducts nothing.
+    if jq -e 'all(.[]; .usage_reporter == "octoprint" and .usage_source == "host_live" and .grams_deducted == 0)' <<<"$jf" >/dev/null; then
+      pass foreman-no-deduct "$(jq -c '[.[] | {end, usage_reporter, grams_deducted}]' <<<"$jf")"
+    else fail foreman-no-deduct "$jf"; fi
+    measured() { awk -v g="$(used_g)" 'BEGIN{exit !(g > 0)}'; }
+    if wait_for 60 measured; then
+      pass spool-down-by-octoprint "spool $spool used $(used_g) g as OctoPrint measured (Foreman's own estimate: $(jq -r '[.[].grams_used // 0] | add' <<<"$jf") g)"
+    else fail spool-down-by-octoprint "spool $spool used $(used_g) g"; fi
+  else
+    # No plugin: Foreman deducts the file's estimate × progress, once per job.
+    if jq -e 'all(.[]; .usage_reporter == "foreman" and .usage_source == "foreman_progress")' <<<"$jf" >/dev/null \
+        && awk -v d="$deducted" 'BEGIN{exit !(d > 0)}'; then
+      pass foreman-deducts "$(jq -c '[.[] | {end, grams_used, grams_deducted}]' <<<"$jf")"
+    else fail foreman-deducts "$jf"; fi
+    if awk -v u="$(used_g)" -v d="$deducted" 'BEGIN{x=u-d; exit !(x < 0.05 && x > -0.05)}'; then
+      pass spool-down-by-foreman "spool $spool used $(used_g) g = deducted $deducted g"
+    else fail spool-down-by-foreman "spool used $(used_g) g, Foreman deducted $deducted g"; fi
+  fi
+fi

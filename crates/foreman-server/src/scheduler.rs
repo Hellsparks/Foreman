@@ -80,6 +80,14 @@ pub trait SchedEnv: Send + Sync + 'static {
     fn filament_mode(&self) -> foreman_core::tracking::FilamentMode {
         foreman_core::tracking::FilamentMode::Full
     }
+    /// The printer host's spool plugin, classified (OctoPrint-Spoolman pointed at
+    /// this Foreman reports usage itself).
+    async fn host_spool(
+        &self,
+        _printer_id: i64,
+    ) -> Option<foreman_core::host_spool::HostSpoolState> {
+        None
+    }
 }
 
 /// The real environment: drivers + Library.
@@ -156,11 +164,18 @@ impl SchedEnv for LiveEnv {
     }
 
     async fn release_active_spool(&self, printer_id: i64) -> Result<(), AppError> {
-        crate::spools::set_slot(&self.drivers, printer_id, 0, None).await
+        crate::spools::set_slot(&self.drivers, self.tracking.spools(), printer_id, 0, None).await
     }
 
     fn filament_mode(&self) -> foreman_core::tracking::FilamentMode {
         self.tracking.mode()
+    }
+
+    async fn host_spool(
+        &self,
+        printer_id: i64,
+    ) -> Option<foreman_core::host_spool::HostSpoolState> {
+        crate::host_link::state(&self.drivers, &self.tracking, printer_id).await
     }
 
     async fn thumb_url(&self, file_id: i64) -> Option<String> {
@@ -210,6 +225,8 @@ pub struct Scheduler {
     last_state: Mutex<HashMap<i64, PrinterState>>,
     /// Printers seen printing since their current queue item was dispatched.
     seen_running: Mutex<HashMap<i64, bool>>,
+    /// Last progress percent recorded on each printer's running job.
+    progress_steps: Mutex<HashMap<i64, (i64, Vec<f64>)>>,
 }
 
 impl Scheduler {
@@ -226,6 +243,7 @@ impl Scheduler {
             tick_lock: Mutex::new(()),
             last_state: Mutex::new(HashMap::new()),
             seen_running: Mutex::new(HashMap::new()),
+            progress_steps: Mutex::new(HashMap::new()),
         })
     }
 
@@ -613,8 +631,10 @@ impl Scheduler {
             PrinterState::Printing | PrinterState::Paused => {
                 self.seen_running.lock().await.insert(printer_id, true);
                 if !was_running {
+                    self.progress_steps.lock().await.remove(&printer_id);
                     self.print_started(printer_id, status).await;
                 }
+                self.record_evidence(printer_id, status).await;
                 false
             }
             PrinterState::Idle | PrinterState::Error
@@ -625,6 +645,34 @@ impl Scheduler {
             }
             PrinterState::Idle => prev != Some(PrinterState::Idle),
             _ => false,
+        }
+    }
+
+    /// Filament evidence on the running job (doc 11): the last confirmed progress,
+    /// in whole percent steps, and the host's per-tool estimate once it reports one.
+    async fn record_evidence(&self, printer_id: i64, status: &PrinterStatus) {
+        let p = status.progress.map(|p| p.clamp(0.0, 1.0));
+        let step = p.map(|p| (p * 100.0).floor() as i64).unwrap_or(-1);
+        let (new_step, new_estimate) = {
+            let mut steps = self.progress_steps.lock().await;
+            let prev = steps.insert(printer_id, (step, status.tool_estimates_mm.clone()));
+            match prev {
+                Some((s, est)) => (s != step, est != status.tool_estimates_mm),
+                None => (true, true),
+            }
+        };
+        if let (Some(p), true) = (p, new_step) {
+            if let Err(e) = repo::job::record_progress(&self.pool, printer_id, p).await {
+                debug!(printer_id, "record progress: {e}");
+            }
+        }
+        if new_estimate && !status.tool_estimates_mm.is_empty() {
+            if let Err(e) =
+                repo::job::record_tool_estimates(&self.pool, printer_id, &status.tool_estimates_mm)
+                    .await
+            {
+                debug!(printer_id, "record tool estimates: {e}");
+            }
         }
     }
 

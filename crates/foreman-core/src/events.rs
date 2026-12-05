@@ -132,6 +132,14 @@ pub struct PrinterStatus {
     /// Filament extruded by the current/last print, mm (Klipper `print_stats.filament_used`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filament_used_mm: Option<f64>,
+    /// The host's per-tool filament estimate for the current/last job, mm (OctoPrint
+    /// `/api/job` `filament.toolN.length`). Empty when the host doesn't report one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tool_estimates_mm: Vec<f64>,
+    /// `print_end` is the driver's guess, not the printer's report (e.g. OctoPrint
+    /// went idle without an end event). The job records its outcome as unknown.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub print_end_guessed: bool,
 }
 
 /// What triggered a connection event.

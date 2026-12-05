@@ -78,7 +78,7 @@ export function chipFor(needs: Readiness): Chip {
 }
 
 export function firmwareLabel(fw: string): string {
-  return fw === "moonraker" ? "Moonraker" : fw === "bambu" ? "Bambu" : fw;
+  return fw === "moonraker" ? "Moonraker" : fw === "bambu" ? "Bambu" : fw === "octoprint" ? "OctoPrint" : fw;
 }
 
 /** "10.0.0.177 · Moonraker v0.11.0 · Klipper" / "10.0.0.249 · A1 · serial 03919C461200718" */
@@ -87,6 +87,9 @@ export function foundSubline(p: FoundPrinter): string {
   if (p.firmware === "moonraker") {
     parts.push(p.version ? `Moonraker ${p.version}` : "Moonraker");
     if (p.model) parts.push(p.model);
+  } else if (p.firmware === "octoprint") {
+    parts.push(p.version ? `OctoPrint ${p.version}` : "OctoPrint");
+    if (p.model && p.model !== "OctoPrint") parts.push(p.model);
   } else {
     parts.push(p.model ? `Bambu ${p.model}` : "Bambu");
     if (p.serial) parts.push(`serial ${p.serial}`);

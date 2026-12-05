@@ -25,13 +25,13 @@ const NONE: PrinterFeatures = {
   set_temps: false, print_control: false, webcam: false, files: false, terminal: false, send: false, native_ui: false,
 };
 
-function printer(id: number, firmware: string, caps: Partial<PrinterFeatures>, nativeUi: PrinterWithStatus["native_ui"]) {
+function printer(id: number, firmware: string, caps: Partial<PrinterFeatures>, nativeUi: { kind: string; url: string; frameable?: boolean } | null) {
   return {
     id,
     name: `P${id}`,
     firmware,
     capabilities: { ...NONE, ...caps },
-    native_ui: nativeUi,
+    native_ui: nativeUi && { frameable: true, ...nativeUi },
     control_unsupported: null,
   } as unknown as PrinterWithStatus;
 }
@@ -43,14 +43,17 @@ const bambu = printer(4, "bambu", { watch_only: true }, null);
 const noUi = printer(5, "moonraker", { print_control: true }, null);
 // Inconsistent payload: a URL but no capability must not show a button.
 const capOff = printer(6, "moonraker", {}, { kind: "Mainsail", url: "http://x/" });
+const octo = printer(3, "octoprint", { native_ui: true }, { kind: "OctoPrint", url: "http://10.0.0.11:8082/", frameable: false });
 
 const labels = (p: PrinterWithStatus) =>
   printerMenuItems(p, "idle", [], () => {}, () => {}, () => {}).map((i) => (typeof i.label === "string" ? i.label : "?"));
 
 describe("native UI capability gating", () => {
   it("offers the web UI only where the capability says so", () => {
-    expect(nativeUiTarget(sim)).toEqual({ printerId: 7, printerName: "P7", kind: "Mainsail", url: "http://10.0.0.11/" });
+    expect(nativeUiTarget(sim)).toEqual({ printerId: 7, printerName: "P7", kind: "Mainsail", url: "http://10.0.0.11/", frameable: true });
     expect(nativeUiTarget(fluidd)?.kind).toBe("Fluidd");
+    // OctoPrint refuses framing: the target says so (own window / browser tab).
+    expect(nativeUiTarget(octo)).toEqual({ printerId: 3, printerName: "P3", kind: "OctoPrint", url: "http://10.0.0.11:8082/", frameable: false });
     expect(nativeUiTarget(bambu)).toBeNull();
     expect(nativeUiTarget(noUi)).toBeNull();
     expect(nativeUiTarget(capOff)).toBeNull();
@@ -68,7 +71,7 @@ describe("native UI capability gating", () => {
     const open = vi.fn();
     const item = printerMenuItems(sim, "idle", [], () => {}, () => {}, open).find((i) => i.label === "Open Mainsail");
     item?.onSelect?.();
-    expect(open).toHaveBeenCalledWith({ printerId: 7, printerName: "P7", kind: "Mainsail", url: "http://10.0.0.11/" });
+    expect(open).toHaveBeenCalledWith({ printerId: 7, printerName: "P7", kind: "Mainsail", url: "http://10.0.0.11/", frameable: true });
   });
 });
 

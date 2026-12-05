@@ -165,6 +165,8 @@ impl CachedStatus {
             print_end: self.print_end,
             print_message: self.print_message.clone(),
             filament_used_mm: self.filament_used_mm,
+            tool_estimates_mm: Vec::new(),
+            print_end_guessed: false,
         }
     }
 

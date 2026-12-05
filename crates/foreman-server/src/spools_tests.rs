@@ -746,9 +746,15 @@ async fn compat_improves_with_a_loaded_spool() {
     let before = compat::check(&meta, &snap);
     assert_eq!(before.verdict, Verdict::NoSpool, "{}", before.reason);
 
-    spools::set_slot(&state.driver_manager, pid, 0, Some(sid))
-        .await
-        .expect("load");
+    spools::set_slot(
+        &state.driver_manager,
+        state.tracking.spools(),
+        pid,
+        0,
+        Some(sid),
+    )
+    .await
+    .expect("load");
     let snap = spools::snapshot(&state.driver_manager, &state.tracking, printer).await;
     let after = compat::check(&meta, &snap);
     assert_eq!(after.verdict, Verdict::Ready, "{}", after.reason);

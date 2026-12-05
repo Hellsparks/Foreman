@@ -41,6 +41,14 @@ pub struct OpenRequest {
     pub kind: String,
     /// The web UI address (http or https).
     pub url: String,
+    /// The web UI allows framing. OctoPrint doesn't by default: its window then
+    /// loads the web UI itself, with the system title bar.
+    #[serde(default = "framed_default")]
+    pub frameable: bool,
+}
+
+fn framed_default() -> bool {
+    true
 }
 
 /// Where a window was last, in physical pixels.
@@ -105,9 +113,16 @@ pub fn open<R: Runtime>(
     let (w, h) = saved
         .map(|g| (f64::from(g.width), f64::from(g.height)))
         .unwrap_or(DEFAULT_SIZE);
-    let mut b = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(page(req)?.into()))
+    // A web UI that refuses framing (X-Frame-Options) can't sit under Foreman's
+    // title bar: the window shows it directly, with the system's title bar.
+    let (url, decorated) = if req.frameable {
+        (WebviewUrl::App(page(req)?.into()), false)
+    } else {
+        (WebviewUrl::External(web_url(&req.url)?), true)
+    };
+    let mut b = WebviewWindowBuilder::new(app, &label, url)
         .title(format!("{} · {}", req.printer_name, req.kind))
-        .decorations(false)
+        .decorations(decorated)
         .min_inner_size(MIN_SIZE.0, MIN_SIZE.1);
     if let Some(g) = saved {
         // Physical pixels were saved; the builder takes logical ones at scale 1,
@@ -170,6 +185,7 @@ mod tests {
             printer_name: "Sim & Co".into(),
             kind: "Mainsail".into(),
             url: "http://10.0.0.11/".into(),
+            frameable: true,
         }
     }
 

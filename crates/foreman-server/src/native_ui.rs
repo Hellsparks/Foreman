@@ -22,9 +22,12 @@ const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
 /// Enough of the page to find its `<title>`.
 const MAX_BODY: usize = 64 * 1024;
 
+/// A web UI that answered: its kind and whether it may be framed.
+type Found = (&'static str, bool);
+
 #[derive(Clone)]
 struct Entry {
-    kind: Option<&'static str>,
+    kind: Option<Found>,
     checked: Instant,
     refreshing: bool,
 }
@@ -44,10 +47,11 @@ impl NativeUiCache {
         client: &reqwest::Client,
         candidate: &str,
     ) -> Option<NativeUi> {
-        let found = |kind: Option<&'static str>| {
-            kind.map(|k| NativeUi {
+        let found = |kind: Option<Found>| {
+            kind.map(|(k, frameable)| NativeUi {
                 kind: k.to_owned(),
                 url: candidate.to_owned(),
+                frameable,
             })
         };
         let cached = self.entries.lock().await.get(candidate).cloned();
@@ -84,7 +88,7 @@ impl NativeUiCache {
         }
     }
 
-    async fn store(&self, url: &str, kind: Option<&'static str>) {
+    async fn store(&self, url: &str, kind: Option<Found>) {
         self.entries.lock().await.insert(
             url.to_owned(),
             Entry {
@@ -96,13 +100,34 @@ impl NativeUiCache {
     }
 }
 
+/// Whether response headers let another page frame this one (`X-Frame-Options`,
+/// CSP `frame-ancestors`).
+pub fn frameable(headers: &reqwest::header::HeaderMap) -> bool {
+    let xfo = headers
+        .get("x-frame-options")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.trim().to_ascii_lowercase());
+    if matches!(xfo.as_deref(), Some("deny" | "sameorigin")) {
+        return false;
+    }
+    let csp = headers
+        .get_all("content-security-policy")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .map(|d| d.trim().to_ascii_lowercase())
+        .find(|d| d.starts_with("frame-ancestors"));
+    csp.is_none_or(|d| d.split_whitespace().skip(1).any(|s| s == "*"))
+}
+
 /// GET the page and read its title.
-async fn probe(client: &reqwest::Client, url: &str) -> Option<&'static str> {
+async fn probe(client: &reqwest::Client, url: &str) -> Option<Found> {
     let fetch = async {
         let mut resp = client.get(url).send().await.ok()?;
         if !resp.status().is_success() {
             return None;
         }
+        let can_frame = frameable(resp.headers());
         let mut body = Vec::new();
         while let Ok(Some(chunk)) = resp.chunk().await {
             body.extend_from_slice(&chunk);
@@ -110,7 +135,7 @@ async fn probe(client: &reqwest::Client, url: &str) -> Option<&'static str> {
                 break;
             }
         }
-        web_ui_kind(&String::from_utf8_lossy(&body))
+        web_ui_kind(&String::from_utf8_lossy(&body)).map(|k| (k, can_frame))
     };
     let kind = tokio::time::timeout(PROBE_TIMEOUT, fetch)
         .await
@@ -147,7 +172,8 @@ mod tests {
             cache.lookup(&client, &mainsail).await,
             Some(NativeUi {
                 kind: "Mainsail".into(),
-                url: mainsail.clone()
+                url: mainsail.clone(),
+                frameable: true,
             })
         );
         assert_eq!(cache.lookup(&client, &other).await, None);
@@ -157,5 +183,28 @@ mod tests {
         assert!(t0.elapsed() <= PROBE_TIMEOUT + Duration::from_millis(500));
         // Answers now come from memory.
         assert_eq!(cache.entries.lock().await.len(), 3);
+    }
+
+    #[test]
+    fn framing_headers() {
+        use reqwest::header::{HeaderMap, HeaderValue};
+        let h = |pairs: &[(&'static str, &'static str)]| {
+            let mut m = HeaderMap::new();
+            for (k, v) in pairs {
+                m.append(*k, HeaderValue::from_static(v));
+            }
+            m
+        };
+        assert!(frameable(&h(&[])));
+        assert!(!frameable(&h(&[("x-frame-options", "sameorigin")])));
+        assert!(!frameable(&h(&[("x-frame-options", "DENY")])));
+        assert!(!frameable(&h(&[(
+            "content-security-policy",
+            "default-src 'self'; frame-ancestors 'self'"
+        )])));
+        assert!(frameable(&h(&[(
+            "content-security-policy",
+            "frame-ancestors *"
+        )])));
     }
 }

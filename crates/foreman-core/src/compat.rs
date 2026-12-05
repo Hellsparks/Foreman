@@ -187,10 +187,18 @@ pub struct PrinterFeatures {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct NativeUi {
-    /// "Mainsail" or "Fluidd" (from the page title).
+    /// "Mainsail", "Fluidd" or "OctoPrint" (from the page title).
     pub kind: String,
     /// Where the web UI answers, e.g. `http://10.0.0.11/`.
     pub url: String,
+    /// The page may be shown inside another page. OctoPrint refuses by default
+    /// (`X-Frame-Options: sameorigin`): it then opens as its own window / tab.
+    #[serde(default = "yes")]
+    pub frameable: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// Moonraker's own port: it serves the API only, never the web UI.
@@ -199,13 +207,34 @@ const MOONRAKER_PORT: u16 = 7125;
 /// Where a printer's web UI should be, from the URL Foreman connects to it with:
 /// same scheme and host, root path; Moonraker's own port (7125) maps to the web
 /// port (80), any other port is kept (nginx serving both on 80, or a custom port).
-/// None for anything but Klipper over LAN (Bambu has no web UI).
+/// OctoPrint serves its UI and API on one address: the connection URL itself
+/// (path prefix kept). None for anything else, or over cloud (Bambu has no web UI).
 pub fn native_ui_candidate(
     firmware: &FirmwareKind,
     conn_url: &str,
     reach: Reach,
 ) -> Option<String> {
-    if *firmware != FirmwareKind::Moonraker || !reach.can_send() {
+    if !reach.can_send() {
+        return None;
+    }
+    if *firmware == FirmwareKind::Octoprint {
+        let raw = conn_url.trim();
+        let with_scheme = if raw.contains("://") {
+            raw.to_owned()
+        } else {
+            format!("http://{raw}")
+        };
+        let mut u = url::Url::parse(&with_scheme).ok()?;
+        if !matches!(u.scheme(), "http" | "https") || u.host_str().is_none() {
+            return None;
+        }
+        let path = format!("{}/", u.path().trim_end_matches('/'));
+        u.set_path(&path);
+        u.set_query(None);
+        u.set_fragment(None);
+        return Some(u.to_string());
+    }
+    if *firmware != FirmwareKind::Moonraker {
         return None;
     }
     let raw = conn_url.trim();
@@ -241,6 +270,8 @@ pub fn web_ui_kind(html: &str) -> Option<&'static str> {
         Some("Mainsail")
     } else if title.contains("fluidd") {
         Some("Fluidd")
+    } else if title.contains("octoprint") {
+        Some("OctoPrint")
     } else {
         None
     }
@@ -261,7 +292,10 @@ pub fn printer_features(
     // `control_refusal` says so (Bambu over LAN, anything over cloud).
     let cmds = !refused;
     let klipper = p.firmware == FirmwareKind::Moonraker;
-    let ssh = lan && p.firmware != FirmwareKind::Bambu;
+    let octoprint = p.firmware == FirmwareKind::Octoprint;
+    // Files / Terminal tabs are SFTP / SSH on the printer host: not something
+    // OctoPrint's API offers (its files go through Library and Send).
+    let ssh = lan && !matches!(p.firmware, FirmwareKind::Bambu | FirmwareKind::Octoprint);
     PrinterFeatures {
         watch_only: refused,
         console: cmds,
@@ -277,8 +311,8 @@ pub fn printer_features(
         files: ssh,
         terminal: ssh,
         send: !refused,
-        // Klipper's web UI over LAN only, and only where one answered.
-        native_ui: klipper && lan && has_native_ui,
+        // Klipper's / OctoPrint's web UI over LAN only, and only where one answered.
+        native_ui: (klipper || octoprint) && lan && has_native_ui,
     }
 }
 
@@ -1181,7 +1215,7 @@ mod tests {
     }
 
     #[test]
-    fn native_ui_only_for_klipper_over_lan() {
+    fn native_ui_for_klipper_and_octoprint_over_lan() {
         let m = FirmwareKind::Moonraker;
         // Moonraker's own port maps to the web port; path and query are dropped.
         assert_eq!(
@@ -1210,9 +1244,15 @@ mod tests {
             native_ui_candidate(&FirmwareKind::Bambu, "10.0.0.249", Reach::Lan),
             None
         );
+        // OctoPrint: its own address, path prefix kept (served under /octoprint/).
         assert_eq!(
-            native_ui_candidate(&FirmwareKind::Octoprint, "http://op", Reach::Lan),
-            None
+            native_ui_candidate(&FirmwareKind::Octoprint, "http://op", Reach::Lan).as_deref(),
+            Some("http://op/")
+        );
+        assert_eq!(
+            native_ui_candidate(&FirmwareKind::Octoprint, "http://pi/octoprint/", Reach::Lan)
+                .as_deref(),
+            Some("http://pi/octoprint/")
         );
         assert_eq!(native_ui_candidate(&m, "ftp://x", Reach::Lan), None);
     }
