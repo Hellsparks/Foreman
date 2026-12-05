@@ -560,6 +560,19 @@ export default function Printer() {
           <div className="printer-live__right">
             {!phone && can?.watch && <LiveWatch status={liveStatus} reason={noControl} />}
 
+            {/* Prusa printers: controls come with Foreman Connect pairing. */}
+            {printer.firmware === "prusalink" && !printer.connect_linked && (
+              <section className="live-panel" aria-label="Controls need Foreman Connect">
+                <SectionLabel as="h2">Controls</SectionLabel>
+                <p style={{ fontSize: 13, margin: "var(--fw-space-2) 0" }}>
+                  Jog, home, temperatures, console and answering the printer's dialogs need Foreman
+                  Connect: PrusaLink alone can't do them. Pair this printer once (a settings file
+                  for its USB drive) and the controls appear here.
+                </p>
+                <Button onClick={() => navigate("/settings/printers")}>Pair with Foreman Connect</Button>
+              </section>
+            )}
+
             {/* Temperatures: read-outs only when targets can't be set */}
             {!can?.setTemps ? (
               <section className="live-panel" aria-label="Temperatures">
