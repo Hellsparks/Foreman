@@ -25,6 +25,174 @@ pub enum FirmwareKind {
     /// Prusa printers with Prusa firmware (MK4, MK3.9, XL, MINI, CORE One) over
     /// PrusaLink's own HTTP API.
     Prusalink,
+    /// Marlin firmware over a raw TCP socket (a serial-to-network bridge such as
+    /// ESP3D / ser2net, or the Marlin simulator): Foreman streams G-code line by
+    /// line, or starts files on the printer's SD card. Settings in [`MarlinSettings`].
+    MarlinTcp,
+}
+
+// ---------------------------------------------------------------------------
+// Marlin settings
+// ---------------------------------------------------------------------------
+
+/// How Foreman prints on a Marlin printer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum MarlinPrintMode {
+    /// Foreman sends the file line by line (the server must keep running).
+    #[default]
+    Stream,
+    /// The file is on the printer's SD card; the printer runs it itself.
+    Sd,
+}
+
+/// What Marlin can't report reliably (bed size, nozzle) and how Foreman prints on it.
+/// Set when the printer is added, from a model preset or by hand.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MarlinSettings {
+    /// Preset key ([`MARLIN_PRESETS`]) or None for a custom printer.
+    #[serde(default)]
+    #[ts(optional)]
+    pub model: Option<String>,
+    /// Bed size, mm.
+    pub bed_x: f64,
+    pub bed_y: f64,
+    /// Build height, mm.
+    #[serde(default)]
+    #[ts(optional)]
+    pub bed_z: Option<f64>,
+    /// Nozzle diameter, mm.
+    pub nozzle_diameter: f64,
+    #[serde(default)]
+    pub print_mode: MarlinPrintMode,
+    /// Sent after a streamed print stops sending on pause (e.g. park the head).
+    /// None or blank: nothing extra.
+    #[serde(default)]
+    #[ts(optional)]
+    pub pause_gcode: Option<String>,
+    /// Sent before streaming continues on resume (e.g. unpark). None: nothing.
+    #[serde(default)]
+    #[ts(optional)]
+    pub resume_gcode: Option<String>,
+    /// Sent after a streamed print stops on cancel. None: [`MARLIN_CANCEL_GCODE`].
+    #[serde(default)]
+    #[ts(optional)]
+    pub cancel_gcode: Option<String>,
+}
+
+/// Cancel G-code when none is set: heaters off, part fan off, lift Z, park X/Y,
+/// motors off.
+pub const MARLIN_CANCEL_GCODE: &str = "M104 S0\nM140 S0\nM107\nG91\nG1 Z10 F600\nG90\nG28 X Y\nM84";
+
+/// A Marlin printer model Foreman knows the build volume of.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct MarlinPreset {
+    pub key: &'static str,
+    pub name: &'static str,
+    pub bed_x: f64,
+    pub bed_y: f64,
+    pub bed_z: f64,
+    pub nozzle_diameter: f64,
+}
+
+const fn preset(
+    key: &'static str,
+    name: &'static str,
+    bed_x: f64,
+    bed_y: f64,
+    bed_z: f64,
+) -> MarlinPreset {
+    MarlinPreset {
+        key,
+        name,
+        bed_x,
+        bed_y,
+        bed_z,
+        nozzle_diameter: 0.4,
+    }
+}
+
+/// Model presets for Add printer (makers' published build volumes).
+pub const MARLIN_PRESETS: &[MarlinPreset] = &[
+    preset(
+        "ender3",
+        "Creality Ender-3 / Ender-3 Pro",
+        220.0,
+        220.0,
+        250.0,
+    ),
+    preset("ender3v2", "Creality Ender-3 V2", 220.0, 220.0, 250.0),
+    preset("ender3s1", "Creality Ender-3 S1", 220.0, 220.0, 270.0),
+    preset("ender5", "Creality Ender-5", 220.0, 220.0, 300.0),
+    preset("cr10", "Creality CR-10", 300.0, 300.0, 400.0),
+    preset("i3mega", "Anycubic i3 Mega", 210.0, 210.0, 205.0),
+    preset("sidewinder", "Artillery Sidewinder X1", 300.0, 300.0, 400.0),
+    preset("mk3s", "Prusa i3 MK3S (Marlin)", 250.0, 210.0, 210.0),
+];
+
+impl MarlinSettings {
+    /// Settings from a preset key (Stream mode, default G-code).
+    pub fn from_preset(key: &str) -> Option<Self> {
+        let p = MARLIN_PRESETS.iter().find(|p| p.key == key)?;
+        Some(Self {
+            model: Some(p.key.to_owned()),
+            bed_x: p.bed_x,
+            bed_y: p.bed_y,
+            bed_z: Some(p.bed_z),
+            nozzle_diameter: p.nozzle_diameter,
+            print_mode: MarlinPrintMode::Stream,
+            pause_gcode: None,
+            resume_gcode: None,
+            cancel_gcode: None,
+        })
+    }
+
+    /// The preset's display name, if this is one.
+    pub fn model_name(&self) -> Option<&'static str> {
+        let key = self.model.as_deref()?;
+        MARLIN_PRESETS.iter().find(|p| p.key == key).map(|p| p.name)
+    }
+
+    /// What doesn't make sense (None = fine).
+    pub fn problem(&self) -> Option<String> {
+        let ok = |v: f64| v.is_finite() && v > 0.0 && v <= 2000.0;
+        if !ok(self.bed_x) || !ok(self.bed_y) || self.bed_z.is_some_and(|z| !ok(z)) {
+            return Some("bed size must be between 0 and 2000 mm".into());
+        }
+        if !(self.nozzle_diameter > 0.05 && self.nozzle_diameter <= 3.0) {
+            return Some("nozzle diameter must be between 0.05 and 3 mm".into());
+        }
+        None
+    }
+
+    /// The cancel G-code to send (the configured one, else the default).
+    pub fn cancel_lines(&self) -> Vec<String> {
+        gcode_lines(
+            self.cancel_gcode
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(MARLIN_CANCEL_GCODE),
+        )
+    }
+
+    pub fn pause_lines(&self) -> Vec<String> {
+        gcode_lines(self.pause_gcode.as_deref().unwrap_or(""))
+    }
+
+    pub fn resume_lines(&self) -> Vec<String> {
+        gcode_lines(self.resume_gcode.as_deref().unwrap_or(""))
+    }
+}
+
+/// Non-empty G-code lines of a user's snippet, comments dropped.
+fn gcode_lines(s: &str) -> Vec<String> {
+    s.lines()
+        .map(|l| l.split(';').next().unwrap_or("").trim().to_owned())
+        .filter(|l| !l.is_empty())
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -48,6 +216,9 @@ pub struct Printer {
     /// PrusaLink: the HTTP Digest user name (Prusa firmware: `maker`).
     #[serde(default)]
     pub username: Option<String>,
+    /// Marlin over TCP: model, bed, nozzle, print mode, pause/cancel G-code.
+    #[serde(default)]
+    pub marlin: Option<MarlinSettings>,
     /// TLS certificate SHA-256 fingerprint (TOFU pinning for Bambu/FTPS).
     pub tls_fingerprint: Option<String>,
     /// User-defined labels.
@@ -131,6 +302,10 @@ pub struct CreatePrinter {
     #[serde(default)]
     #[ts(optional)]
     pub username: Option<String>,
+    /// Marlin over TCP settings.
+    #[serde(default)]
+    #[ts(optional)]
+    pub marlin: Option<MarlinSettings>,
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
@@ -158,6 +333,9 @@ pub struct UpdatePrinter {
     #[serde(default)]
     #[ts(optional)]
     pub username: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub marlin: Option<MarlinSettings>,
     pub tags: Option<Vec<String>>,
     pub hardened_nozzle: Option<bool>,
     pub slicer_profiles: Option<Vec<String>>,

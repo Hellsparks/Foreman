@@ -368,6 +368,8 @@ impl OctoState {
             tool_estimates_mm: self.tool_estimates_mm.clone(),
             print_end_guessed: self.end_guessed,
             waiting_at_printer: false,
+            tool_used_mm: Vec::new(),
+            streamed_by_foreman: false,
         }
     }
 

@@ -579,6 +579,10 @@ pub struct AddPrinterRequest {
     #[serde(default)]
     #[ts(optional)]
     pub username: Option<String>,
+    /// Marlin over TCP: model preset / bed / nozzle / print mode (required there).
+    #[serde(default)]
+    #[ts(optional)]
+    pub marlin: Option<foreman_core::domain::MarlinSettings>,
     /// Add even though the probe failed (printer switched off).
     #[serde(default)]
     pub force: bool,
@@ -589,6 +593,12 @@ pub struct AddPrinterRequest {
 pub struct AddPrinterResult {
     pub printer: Printer,
     pub probe: FoundPrinter,
+}
+
+/// `GET /api/setup/marlin-presets`: Marlin printer models with their build volume
+/// (Add printer's model list).
+pub async fn marlin_presets() -> Json<Vec<foreman_core::domain::MarlinPreset>> {
+    Json(foreman_core::domain::MARLIN_PRESETS.to_vec())
 }
 
 fn opt(s: &Option<String>) -> Option<String> {
@@ -633,6 +643,25 @@ pub fn validate_add(b: &AddPrinterRequest, existing: &[Printer]) -> Result<(), A
                 ));
             }
         }
+        FirmwareKind::MarlinTcp => {
+            if foreman_core::drivers::marlin::parse_addr(&b.host).is_none() {
+                return Err(bad(
+                    "Enter the printer's address with its port, e.g. 192.168.1.60:8888.",
+                ));
+            }
+            match &b.marlin {
+                None => {
+                    return Err(bad(
+                        "Pick the printer model (or enter its bed size and nozzle): Marlin can't report them.",
+                    ))
+                }
+                Some(m) => {
+                    if let Some(p) = m.problem() {
+                        return Err(bad(format!("Marlin settings: {p}")));
+                    }
+                }
+            }
+        }
         FirmwareKind::Bambu => {
             let serial = opt(&b.serial).unwrap_or_default();
             if !discovery::valid_bambu_serial(&serial) {
@@ -649,7 +678,7 @@ pub fn validate_add(b: &AddPrinterRequest, existing: &[Printer]) -> Result<(), A
         }
         _ => {
             return Err(bad(
-                "Setup adds Klipper (Moonraker), OctoPrint, PrusaLink and Bambu printers.",
+                "Setup adds Klipper (Moonraker), OctoPrint, PrusaLink, Marlin (TCP) and Bambu printers.",
             ))
         }
     }
@@ -725,6 +754,9 @@ pub async fn add_printer(
         FirmwareKind::Moonraker | FirmwareKind::Octoprint | FirmwareKind::Prusalink => {
             probe.printer.url.clone()
         }
+        FirmwareKind::MarlinTcp => foreman_core::drivers::marlin::parse_addr(&b.host)
+            .map(|(h, p)| format!("{h}:{p}"))
+            .unwrap_or_else(|| b.host.trim().to_owned()),
         _ => discovery::split_host(&b.host)
             .map(|(h, _, _)| h)
             .unwrap_or_else(|| b.host.trim().to_owned()),
@@ -743,6 +775,10 @@ pub async fn add_printer(
                 FirmwareKind::Prusalink if opt(&b.access_code).is_some() => {
                     Some(opt(&b.username).unwrap_or_else(|| "maker".into()))
                 }
+                _ => None,
+            },
+            marlin: match b.firmware {
+                FirmwareKind::MarlinTcp => b.marlin.clone(),
                 _ => None,
             },
             tags: Vec::new(),

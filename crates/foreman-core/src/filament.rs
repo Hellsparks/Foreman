@@ -432,6 +432,7 @@ mod tests {
             serial_number: None,
             access_code: None,
             username: None,
+            marlin: None,
             tls_fingerprint: None,
             tags: vec![],
             hardened_nozzle: hardened,

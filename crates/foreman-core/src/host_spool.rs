@@ -251,6 +251,28 @@ pub fn filament_caps(firmware: &FirmwareKind, host_reports: bool, tracking: bool
     FilamentCaps { identity, usage }
 }
 
+/// [`filament_caps`] for a stored printer: a Marlin printer in stream mode is
+/// measured by Foreman while it streams (`foreman_stream`); in SD mode the printer
+/// runs the file itself (`foreman_progress`).
+pub fn printer_filament_caps(
+    p: &crate::domain::Printer,
+    host_reports: bool,
+    tracking: bool,
+) -> FilamentCaps {
+    let mut caps = filament_caps(&p.firmware, host_reports, tracking);
+    if tracking && marlin_streams(p) {
+        caps.usage = FilamentUsage::ForemanStream;
+    }
+    caps
+}
+
+/// A Marlin (TCP) printer set to stream (the default when unset).
+pub fn marlin_streams(p: &crate::domain::Printer) -> bool {
+    p.firmware == FirmwareKind::MarlinTcp
+        && p.marlin.as_ref().map(|m| m.print_mode).unwrap_or_default()
+            == crate::domain::MarlinPrintMode::Stream
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -364,6 +386,50 @@ mod tests {
         assert_eq!(
             HostSpoolPluginKind::from_octoprint_key("virtual_printer"),
             None
+        );
+    }
+
+    #[test]
+    fn marlin_caps_follow_the_print_mode() {
+        let printer = |marlin: serde_json::Value| -> crate::domain::Printer {
+            serde_json::from_value(serde_json::json!({
+                "id": 1, "name": "Ender", "firmware": "marlin_tcp",
+                "primary_url": "10.0.0.11:8099", "api_key": null, "serial_number": null,
+                "access_code": null, "marlin": marlin, "tls_fingerprint": null, "tags": [],
+                "hardened_nozzle": false, "slicer_profiles": [], "sort_order": 0,
+                "fail_after_checks": 3, "return_after_secs": 60, "plate_clear": true,
+                "auto_start_from_queue": false, "usage_reporter": "auto",
+                "bambu_account_id": null,
+                "created_at": "2026-12-05T00:00:00Z", "updated_at": "2026-12-05T00:00:00Z"
+            }))
+            .expect("printer")
+        };
+        let stream = printer(serde_json::json!({
+            "bed_x": 220.0, "bed_y": 220.0, "nozzle_diameter": 0.4, "print_mode": "stream"
+        }));
+        assert_eq!(
+            printer_filament_caps(&stream, false, true),
+            FilamentCaps {
+                identity: FilamentIdentity::Assigned,
+                usage: FilamentUsage::ForemanStream
+            }
+        );
+        // Tracking off wins.
+        assert_eq!(
+            printer_filament_caps(&stream, false, false).usage,
+            FilamentUsage::None
+        );
+        // No settings stored: streams (the default).
+        assert!(marlin_streams(&printer(serde_json::Value::Null)));
+        let sd = printer(serde_json::json!({
+            "bed_x": 220.0, "bed_y": 220.0, "nozzle_diameter": 0.4, "print_mode": "sd"
+        }));
+        assert_eq!(
+            printer_filament_caps(&sd, false, true),
+            FilamentCaps {
+                identity: FilamentIdentity::Assigned,
+                usage: FilamentUsage::ForemanProgress
+            }
         );
     }
 

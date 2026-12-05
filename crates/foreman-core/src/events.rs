@@ -145,6 +145,14 @@ pub struct PrinterStatus {
     /// paused during a print (idle without one), so job tracking is unchanged.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waiting_at_printer: bool,
+    /// Filament pushed per tool by the current/last print, mm, counted exactly by
+    /// Foreman from the G-code it streamed and the printer acknowledged (Marlin
+    /// stream mode, `filament.usage = foreman_stream`). Empty otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tool_used_mm: Vec<f64>,
+    /// Foreman is streaming this print line by line: it stops if the server stops.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub streamed_by_foreman: bool,
 }
 
 /// What triggered a connection event.

@@ -1077,6 +1077,51 @@ mod jobs {
         }
     }
 
+    /// Marlin streamed by Foreman: the job records `foreman_stream`; a stream cut off
+    /// by a lost link closes as failed at the last acknowledged line, and the grams
+    /// deducted are what was counted, not estimate × progress.
+    #[tokio::test]
+    async fn marlin_stream_deducts_what_was_counted() {
+        use foreman_core::domain::OutcomeConfirmed;
+        let r = rig(None).await;
+        sqlx::query("UPDATE printer SET firmware = 'marlin_tcp' WHERE id = 1")
+            .execute(&r.pool)
+            .await
+            .expect("marlin");
+        r.start_one().await;
+        let streaming = |p: f64, mm: f64| PrinterStatus {
+            progress: Some(p),
+            streamed_by_foreman: true,
+            tool_used_mm: vec![mm],
+            ..st(PrinterState::Printing, None)
+        };
+        r.push(1, streaming(0.1, 300.0)).await;
+        r.push(1, streaming(0.4, 1000.0)).await;
+        let j = &r.jobs().await[0];
+        assert_eq!(j.usage_reporter, "foreman");
+        assert_eq!(j.usage_source.as_deref(), Some("foreman_stream"));
+        // The link dropped: idle with an error end, progress at the last ack.
+        r.push(
+            1,
+            PrinterStatus {
+                progress: Some(0.4),
+                tool_used_mm: vec![1000.0],
+                print_message: Some("Connection to the printer lost at line 40 of 100".into()),
+                ..st(PrinterState::Idle, Some(PrintEnd::Error))
+            },
+        )
+        .await;
+        let j = &r.jobs().await[0];
+        assert_eq!(j.end, JobEnd::Error);
+        assert_eq!(j.outcome, Some(JobOutcome::Failed));
+        assert_eq!(j.outcome_confirmed, Some(OutcomeConfirmed::Failed));
+        assert_eq!(j.progress_confirmed, Some(0.4));
+        // 1000 mm of 1.75 mm PLA = 2.98 g (estimate × progress would be 5.0 g).
+        let g = (job_engine::grams_from_mm(1000.0, Some("PLA")) * 100.0).round() / 100.0;
+        assert_eq!(j.grams_deducted, g);
+        assert_eq!(r.deductions(), vec![(7, g)]);
+    }
+
     #[tokio::test]
     async fn restart_mid_print_deducts_once() {
         let r = rig(None).await;
@@ -1239,6 +1284,7 @@ mod jobs {
                 serial_number: None,
                 access_code: None,
                 username: None,
+                marlin: None,
                 tags: None,
                 hardened_nozzle: None,
                 slicer_profiles: None,

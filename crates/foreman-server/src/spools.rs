@@ -214,7 +214,7 @@ pub async fn slots_for(
             }
             slots
         }
-        FirmwareKind::Octoprint | FirmwareKind::Prusalink => {
+        FirmwareKind::Octoprint | FirmwareKind::Prusalink | FirmwareKind::MarlinTcp => {
             let caps = drivers.get_capabilities(printer.id).await;
             let tools = caps.as_ref().map(|c| c.extruder_count).unwrap_or(1).max(1);
             let linked = octoprint_linked(sm, caps.as_ref());
@@ -470,7 +470,10 @@ pub async fn set_slot(
     let firmware = repo::printer::get(drivers.pool(), printer_id)
         .await?
         .firmware;
-    if matches!(firmware, FirmwareKind::Octoprint | FirmwareKind::Prusalink) {
+    if matches!(
+        firmware,
+        FirmwareKind::Octoprint | FirmwareKind::Prusalink | FirmwareKind::MarlinTcp
+    ) {
         let caps = drivers.get_capabilities(printer_id).await;
         if !octoprint_linked(sm, caps.as_ref()) {
             // No plugin reporting to Foreman: the spool is assigned in Foreman.

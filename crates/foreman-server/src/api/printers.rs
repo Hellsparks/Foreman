@@ -90,8 +90,8 @@ pub async fn list_printers(State(state): State<AppState>) -> impl IntoResponse {
                         .unwrap_or(false),
                     _ => false,
                 };
-                let filament = foreman_core::host_spool::filament_caps(
-                    &p.firmware,
+                let filament = foreman_core::host_spool::printer_filament_caps(
+                    &p,
                     host_reports,
                     state.tracking.mode().tracks_spools(),
                 );

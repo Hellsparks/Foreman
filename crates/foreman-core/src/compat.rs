@@ -321,11 +321,16 @@ pub fn printer_features(
     // no G-code, jog, motors, extruder or temperatures.
     let machine = cmds && !prusalink;
     // Files / Terminal tabs are SFTP / SSH on the printer host: not something
-    // OctoPrint's or PrusaLink's API offers (their files go through Library and Send).
+    // OctoPrint's or PrusaLink's API offers (their files go through Library and Send),
+    // and a Marlin board over TCP has no host at all (its SD card, when it has one,
+    // is a Library location).
     let ssh = lan
         && !matches!(
             p.firmware,
-            FirmwareKind::Bambu | FirmwareKind::Octoprint | FirmwareKind::Prusalink
+            FirmwareKind::Bambu
+                | FirmwareKind::Octoprint
+                | FirmwareKind::Prusalink
+                | FirmwareKind::MarlinTcp
         );
     PrinterFeatures {
         watch_only: refused,
@@ -338,7 +343,8 @@ pub fn printer_features(
         set_temps: machine,
         print_control: cmds,
         // Bambu Cloud carries no camera; on LAN only a camera with a snapshot URL counts.
-        webcam: lan && has_webcam,
+        // A Marlin board has none ("No camera").
+        webcam: lan && has_webcam && p.firmware != FirmwareKind::MarlinTcp,
         files: ssh,
         terminal: ssh,
         send: !refused,
@@ -915,6 +921,7 @@ mod tests {
             serial_number: None,
             access_code: None,
             username: None,
+            marlin: None,
             tls_fingerprint: None,
             tags: vec![],
             hardened_nozzle: false,
@@ -1317,8 +1324,31 @@ mod tests {
             "<title>Mainsail</title>"
         );
 
+        // Marlin over TCP: console, jog, motors, extruder, temperatures, print
+        // control and send; no macros, babystep, SSH files/terminal, camera ("No
+        // camera") or web UI, whatever the caller found.
+        p.firmware = FirmwareKind::MarlinTcp;
+        assert_eq!(
+            printer_features(&p, Reach::Lan, true, true),
+            PrinterFeatures {
+                console: true,
+                jog: true,
+                motors_off: true,
+                extruder: true,
+                set_temps: true,
+                print_control: true,
+                send: true,
+                ..PrinterFeatures::default()
+            }
+        );
+        assert_eq!(
+            native_ui_candidate(&FirmwareKind::MarlinTcp, "10.0.0.11:8099", Reach::Lan),
+            None
+        );
+
         // The features agree with the one control rule.
         for (fw, reach) in [
+            (FirmwareKind::MarlinTcp, Reach::Lan),
             (FirmwareKind::Prusalink, Reach::Lan),
             (FirmwareKind::Moonraker, Reach::Lan),
             (FirmwareKind::Bambu, Reach::Lan),

@@ -85,6 +85,7 @@ const statusB: PrinterStatus = {
   ],
   hms_codes: [], print_end: null, print_message: null, filament_used_mm: null,
   tool_estimates_mm: [], print_end_guessed: false, waiting_at_printer: false,
+  tool_used_mm: [], streamed_by_foreman: false,
 };
 
 // ── Component ────────────────────────────────────────────────────────────────

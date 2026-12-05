@@ -174,6 +174,7 @@ mod tests {
                 serial_number: None,
                 access_code: None,
                 username: None,
+                marlin: None,
                 tags: vec![],
                 hardened_nozzle: false,
                 slicer_profiles: vec![],

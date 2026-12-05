@@ -1018,6 +1018,23 @@ impl DriverManager {
                     Arc::clone(&self.bus_tx),
                 ))
             }
+            FirmwareKind::MarlinTcp => {
+                use foreman_core::drivers::marlin;
+                let addr = effective_url.unwrap_or_default();
+                let (host, port) = marlin::parse_addr(&addr)
+                    .ok_or_else(|| format!("marlin printer address {addr:?} is not host:port"))?;
+                let config = marlin::MarlinConfig {
+                    printer_id: printer.id,
+                    host,
+                    port,
+                    settings: printer
+                        .marlin
+                        .clone()
+                        .unwrap_or_else(marlin::default_settings),
+                };
+                info!(printer_id = printer.id, name = %printer.name, "starting marlin tcp driver");
+                Arc::new(marlin::MarlinDriver::new(config, Arc::clone(&self.bus_tx)))
+            }
             FirmwareKind::Bambu => {
                 let host = match effective_url {
                     Some(u) if !u.is_empty() => u,
