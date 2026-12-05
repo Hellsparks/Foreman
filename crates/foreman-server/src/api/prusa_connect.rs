@@ -287,12 +287,22 @@ pub struct PairBody {
     pub code: Option<String>,
     /// Foreman's address for the settings file (default: as the printer sees it).
     pub host: Option<String>,
+    /// The token in a settings file the printer already loaded (from another Foreman
+    /// install, or a reinstall): keep it instead of issuing a new one, so the printer
+    /// links without a trip to its screen.
+    pub token: Option<String>,
+}
+
+/// A token Foreman would have issued: letters and digits, 16 to 64 long.
+fn valid_token(t: &str) -> bool {
+    (16..=64).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
 /// `POST /api/printers/{id}/connect`: pair the printer. With `code`: the printer
 /// waiting with that code gets its token on its next poll. Without: a new token
-/// in a `prusa_printer_settings.ini` for the printer's USB drive (shown once).
-/// Either replaces an earlier pairing.
+/// in a `prusa_printer_settings.ini` for the printer's USB drive (shown once). With
+/// `token`: the token of a settings file the printer already has is kept.
+/// Each replaces an earlier pairing.
 pub async fn pair(
     State(state): State<AppState>,
     Path(id): Path<i64>,
@@ -302,6 +312,25 @@ pub async fn pair(
         Ok(p) => p,
         Err(r) => return *r,
     };
+    if let Some(token) = body.token.as_deref().map(str::trim) {
+        if !valid_token(token) {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "token: the `token = ` value of the printer's settings file (letters and digits)",
+            );
+        }
+        if let Err(e) =
+            repo::printer::set_connect_token(&state.foreman_db.pool, id, Some(token)).await
+        {
+            return app_error(e);
+        }
+        hub(&state).forget(id);
+        info!(
+            printer_id = id,
+            "connect: paired with the printer's existing token"
+        );
+        return Json(json!({ "paired": true })).into_response();
+    }
     let token = match new_token() {
         Ok(t) => t,
         Err(e) => return app_error(e),

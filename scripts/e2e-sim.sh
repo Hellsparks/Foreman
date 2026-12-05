@@ -17,7 +17,11 @@
 #                                                   doesn't deduct
 #   bash scripts/e2e-sim.sh mk4-emu                 MK4-emu (PrusaLink, Prusa firmware in an
 #                                                   emulator): Foreman deducts the file's
-#                                                   estimate; slow, so longer waits
+#                                                   estimate; slow, so longer waits. Paired
+#                                                   with Foreman Connect (connect-mk4-emu.sh
+#                                                   --serve): also console, temps and its
+#                                                   dialogs answered through Foreman; the
+#                                                   run borrows the dev server's port
 #   bash scripts/e2e-sim.sh ender3-sim              Ender3-sim (Marlin over TCP, real time):
 #                                                   Foreman streams the file and deducts what
 #                                                   it counted (foreman_stream)
@@ -72,6 +76,19 @@ MK4="$(val mk4-emu url)"
 if [[ "$PRINTER" == mk4-emu && ( -z "$MK4" || -z "$(val mk4-emu password)" ) ]]; then
   echo "no [mk4-emu] url/password in test-printers.local.toml" >&2; exit 2
 fi
+# MK4-emu paired with Foreman Connect (bash scripts/connect-mk4-emu.sh --serve made the
+# settings file it loaded): this run takes over the file's port on the LAN for its own
+# server (the dev server there is stopped and started again at the end), pairs with
+# the printer's own token, and answers the dialogs on its screen through Connect.
+CONNECT_INI=""
+if [[ "$PRINTER" == mk4-emu ]]; then
+  CONNECT_INI="$(find "$ROOT/.dev-logs/scratch/connect-ini" -name prusa_printer_settings.ini 2>/dev/null | head -1)"
+fi
+ini_val() { awk -F' *= *' -v k="$1" '$1==k{print $2; exit}' "$CONNECT_INI"; }
+if [[ -n "$CONNECT_INI" ]]; then
+  PORT="$(ini_val port)"; SM_PORT=$((PORT + 1)); BASE="http://127.0.0.1:$PORT"
+fi
+dev_stopped=0; dialogs_answered=0
 ENDER="$(val ender3-sim host):$(val ender3-sim port)"
 if [[ "$PRINTER" == ender3-sim && "$ENDER" == ":" ]]; then
   echo "no [ender3-sim] host/port in test-printers.local.toml" >&2; exit 2
@@ -142,10 +159,26 @@ queue_item() { api GET /api/queue | jq -c --argjson i "$1" '[.lanes[].items[].it
 # Once the printer is set up (watch_waiting=1), it also stops at once when Foreman
 # reports the printer waiting for an answer on its own screen; $stuck says why.
 watch_waiting=0; stuck=""
+# Foreman Connect: a dialog on the printer's screen with a button that only goes on
+# (never Abort/Cancel/Stop) is answered through Foreman, as the Live tab would.
+answer_dialog() {
+  [[ -n "$CONNECT_INI" ]] || return 1
+  local d btn
+  d="$(status | jq -c '.dialog // empty')"
+  [[ -n "$d" ]] || return 1
+  btn="$(jq -r '.buttons as $b | (["Continue","Resume","Ok","OK","Yes","Done"] | map(select(. as $w | $b | index($w))) | .[0]) // empty' <<<"$d")"
+  [[ -n "$btn" ]] || return 1
+  api POST "/api/printers/$pid/commands/dialog" "$(jq -c --arg b "$btn" '{dialog_id: .id, button: $b}' <<<"$d")" >/dev/null
+  printf '%s  %s -> %s (HTTP %s)\n' "$(date +%T)" "$(jq -c '{id, code, title, text, buttons}' <<<"$d")" "$btn" "$(code)" >>"$RUN/dialogs.log"
+  [[ "$(code)" == 2* ]] && dialogs_answered=$((dialogs_answered + 1))
+  sleep 2
+}
 wait_for() {
   local limit=$1; shift; local t0=$SECONDS
   until "$@"; do
-    if (( watch_waiting )) && [[ "$(status | jq -r '.waiting_at_printer // false')" == true ]]; then
+    if (( watch_waiting )) && answer_dialog; then
+      :
+    elif (( watch_waiting )) && [[ "$(status | jq -r '.waiting_at_printer // false')" == true ]]; then
       stuck="waiting at the printer: $(status | jq -c '{state, display_message}'); printer: $(host_state)"
       return 2
     fi
@@ -191,6 +224,11 @@ finish() {
     for _ in $(seq 1 20); do kill -0 "$server_pid" 2>/dev/null || break; sleep 0.5; done
     kill -0 "$server_pid" 2>/dev/null && { kill -9 "$server_pid" 2>/dev/null; fail server-stop "had to kill -9"; } \
       || pass server-stop "pid $server_pid"
+  fi
+  # The dev server this run stopped for MK4-emu's Connect port: back up.
+  if (( dev_stopped )); then
+    back="$(bash "$HERE/server-restart.sh" 2>&1)"
+    grep -q '"status":"ok"' <<<"$back" && pass dev-server-back "$(jq -r '.commit[0:7]' <<<"$(tail -n 1 <<<"$back")" 2>/dev/null) on :9090" || fail dev-server-back "$back"
   fi
   echo "logs: $RUN"
   if (( fails )); then echo "RESULT: $fails step(s) FAILED"; exit 1; fi
@@ -238,9 +276,23 @@ if [[ "$PRINTER" == octoprint-sim ]]; then
 fi
 
 # --- Server on a scratch data dir ----------------------------------------------------
-curl -s -m 1 "$BASE/api/health" >/dev/null && { fail server-up "port $PORT already in use"; exit 1; }
 cargo build -q -p foreman-server --manifest-path "$ROOT/Cargo.toml" 2>&1 | grep -E "^error" && { fail build; exit 1; }
-FOREMAN__DATA_DIR="$RUN/data" FOREMAN__PORT="$PORT" FOREMAN__HOST=127.0.0.1 \
+LISTEN=127.0.0.1
+# This repo's dev server (scripts/server-restart.sh) steps aside for the run, and is
+# started again at the end:
+#  - MK4-emu over Connect: the printer calls the settings file's port on the LAN, so
+#    this run's server takes that port;
+#  - Ender3-sim takes one TCP client at a time: a dev server with it as a printer
+#    reconnects and drops this run's stream (seen 2026-12-05: "closed by the printer
+#    at line 2 of 26").
+[[ -n "$CONNECT_INI" ]] && LISTEN=0.0.0.0
+if [[ -n "$CONNECT_INI" || "$PRINTER" == ender3-sim ]] && pgrep -f "^$BIN\$" >/dev/null; then
+  pkill -f "^$BIN\$"; dev_stopped=1
+  for _ in $(seq 1 20); do pgrep -f "^$BIN\$" >/dev/null || break; sleep 0.5; done
+  echo "dev server stopped for this run (started again at the end)"
+fi
+curl -s -m 1 "$BASE/api/health" >/dev/null && { fail server-up "port $PORT already in use"; exit 1; }
+FOREMAN__DATA_DIR="$RUN/data" FOREMAN__PORT="$PORT" FOREMAN__HOST="$LISTEN" \
   FOREMAN_CONFIG_FILE="$RUN/config.toml" SPOOLMAN_DIR_DATA="$RUN/spoolman" \
   SPOOLMAN_HOST="$SM_HOST" SPOOLMAN_PORT="$SM_PORT" \
   setsid "$BIN" >"$RUN/server.log" 2>&1 </dev/null &
@@ -296,6 +348,17 @@ file_id="$(curl -s -m 30 -H "Authorization: Bearer $token" -F "file=@$GCODE" "$B
 if [[ -n "$pid" && -n "$spool" && -n "$file_id" ]]; then pass fixtures "printer $pid, spool $spool, file $file_id"
 else fail fixtures "printer '$pid' spool '$spool' file '$file_id'"; exit 1; fi
 
+if [[ -n "$CONNECT_INI" ]]; then
+  # Pair with the token the printer already has (stdin, never argv or the log).
+  ini_val token | jq -Rc '{token: .}' |
+    curl -s -m 10 -o "$RUN/body" -w '%{http_code}' -X POST -H "Authorization: Bearer $token" \
+      -H 'Content-Type: application/json' --data @- "$BASE/api/printers/$pid/connect" >"$RUN/code"
+  [[ "$(code)" == 2* ]] && pass connect-pair "printer's own token kept" || { fail connect-pair "HTTP $(code): $(head -c 200 "$RUN/body")"; exit 1; }
+  link() { api GET "/api/printers/$pid/connect" | jq -c '.link'; }
+  linked() { [[ "$(link | jq -r '.live')" == true ]]; }
+  if wait_for $((60 * SLOW)) linked; then pass connect-linked "$(link)"
+  else fail connect-linked "$(link); is Connect Enabled on the printer, pointed at $(ini_val hostname):$PORT?"; exit 1; fi
+fi
 online() { [[ "$(status | jq -r '.state')" == idle ]]; }
 wait_for 60 online && pass printer-online "idle" || { fail printer-online "$(status | jq -c '{state}')"; exit 1; }
 watch_waiting=1
@@ -317,9 +380,27 @@ elif [[ "$PRINTER" == mk4-emu ]]; then
     pass filament-caps "$(fil_caps)"
   else fail filament-caps "$(fil_caps), want assigned / foreman_progress"; fi
   feats="$(api GET /api/printers | jq -c --argjson p "$pid" '.[] | select(.id == $p) | .capabilities')"
-  if jq -e '.send and .print_control and (.console | not) and (.jog | not) and (.set_temps | not) and (.webcam | not)' <<<"$feats" >/dev/null; then
+  if [[ -n "$CONNECT_INI" ]]; then
+    # Linked over Connect: Mainsail-style control.
+    want='.send and .print_control and .console and .jog and .set_temps and .motors_off and .extruder'
+  else
+    want='.send and .print_control and (.console | not) and (.jog | not) and (.set_temps | not) and (.webcam | not)'
+  fi
+  if jq -e "$want" <<<"$feats" >/dev/null; then
     pass capabilities "$feats"
   else fail capabilities "$feats"; fi
+  if [[ -n "$CONNECT_INI" ]]; then
+    # Console and a heater target over Connect, read back from the printer's telemetry.
+    api POST "/api/printers/$pid/commands/gcode" '{"command":"M117 Foreman e2e"}' >/dev/null
+    [[ "$(code)" == 204 ]] && pass connect-console "M117 finished on the printer" || fail connect-console "HTTP $(code): $(head -c 200 "$RUN/body")"
+    api POST "/api/printers/$pid/commands/set_bed_temp" '{"target":35}' >/dev/null
+    bed_target() { [[ "$(status | jq -r '.bed.target // 0 | floor')" == 35 ]]; }
+    if [[ "$(code)" == 204 ]] && wait_for $((10 * SLOW)) bed_target; then pass connect-set-temp "bed target 35 in the printer's telemetry"
+    else fail connect-set-temp "HTTP $(code), status bed $(status | jq -c '.bed')"; fi
+    api POST "/api/printers/$pid/commands/set_bed_temp" '{"target":0}' >/dev/null
+    bed_off() { [[ "$(status | jq -r '.bed.target // 0 | floor')" == 0 ]]; }
+    wait_for $((10 * SLOW)) bed_off || fail connect-set-temp "bed target not back to 0: $(status | jq -c '.bed')"
+  fi
 elif [[ "$PRINTER" == ender3-sim ]]; then
   # Marlin knows nothing about spools: assigned in Foreman, Foreman counts what it streams.
   fil_caps() { api GET /api/printers | jq -c --argjson p "$pid" '.[] | select(.id == $p) | .filament'; }
@@ -399,9 +480,10 @@ moved() { local p; p="$(status | jq -r '.progress // 0')"; awk -v a="$p1" -v b="
 if wait_for $((120 * SLOW)) moved; then pass progress-moves "$p1 -> $(status | jq -r '.progress')"
 else fail progress-moves "${stuck:-stuck at $p1}"; [[ -n "$stuck" ]] && exit 1; fi
 
-finished() { [[ "$(status | jq -r '"\(.state) \(.print_end)"')" == "idle complete" ]]; }
-if wait_for $((600 * SLOW)) finished; then pass finished "printer: $(host_state)"
-else fail finished "${stuck:-$(status | jq -c '{state, print_end, progress}')}"; exit 1; fi
+# Ended: complete passes; an error or cancel ends the wait at once.
+ended() { [[ "$(status | jq -r '"\(.state) \(.print_end)"')" =~ ^idle\ (complete|error|cancelled)$ ]]; }
+if wait_for $((600 * SLOW)) ended && [[ "$(status | jq -r '.print_end')" == complete ]]; then pass finished "printer: $(host_state)"
+else fail finished "${stuck:-$(status | jq -c '{state, print_end, progress, print_message}')}"; exit 1; fi
 
 sleep 5
 plate="$(api GET /api/printers | jq -r --argjson p "$pid" '.[] | select(.id == $p) | .plate_clear')"
@@ -441,6 +523,12 @@ else fail cancel "${stuck:-printer: $(status | jq -c '{state, print_end}')}, job
 
 jobs="$(api GET "/api/jobs?printer_id=$pid&outcome=all&limit=20" | jq -c '[.jobs[] | .end] | sort')"
 [[ "$jobs" == '["cancelled","complete"]' ]] && pass job-history "$jobs" || fail job-history "$jobs"
+
+if [[ -n "$CONNECT_INI" ]]; then
+  if (( dialogs_answered )); then
+    pass connect-dialogs "$dialogs_answered answered through Foreman: $(cut -c1-300 "$RUN/dialogs.log" | tr '\n' ' ')"
+  else skip connect-dialogs "no dialog came up on the printer's screen"; fi
+fi
 
 # --- Filament: exactly one reporter per job (OctoPrint, PrusaLink, Marlin) --------------
 if [[ "$PRINTER" == octoprint-sim || "$PRINTER" == mk4-emu || "$PRINTER" == ender3-sim ]]; then

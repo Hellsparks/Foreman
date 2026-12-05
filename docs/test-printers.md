@@ -35,14 +35,23 @@ empty.
 ## Foreman Connect on MK4-emu
 
 Foreman can be MK4-emu's Connect server (jog, temperatures, console and dialog answers
-from Foreman; doc 04, "Foreman Connect"). Pairing is an owner step: Settings > Printers >
-MK4-emu > Foreman Connect > Save settings file. Put `prusa_printer_settings.ini` on the
-emulator's USB drive, then on its screen: Settings > Network > Connect > Load Settings,
-and switch Enabled on. PrusaLink's upload can't carry the file (it takes printable files
-only: 415 "Not a GCODE"). Saving a new file makes a new token: load it again after.
-With the server running on :9090:
+from Foreman; doc 04, "Foreman Connect"). Loading the settings file is an owner step:
+`connect-mk4-emu.sh --serve` makes it and serves it on the LAN at a random URL (port
+8443, which the dev machine's firewall lets in; 9090 too, other ports are blocked).
+Put `prusa_printer_settings.ini` on the emulator's USB drive, then on its screen:
+Settings > Network > Connect > Load Settings, and switch Enabled on. PrusaLink's upload
+can't carry the file (it takes printable files only: 415 "Not a GCODE"). A new file
+makes a new token: load it again after. With the server running on :9090:
 
 ```
-bash scripts/connect-mk4-emu.sh            # paired / live / websocket or HTTP
-bash scripts/connect-mk4-emu.sh --unlink   # forget the pairing
+bash scripts/connect-mk4-emu.sh              # paired / live / websocket or HTTP
+bash scripts/connect-mk4-emu.sh --serve      # new settings file, served on the LAN
+bash scripts/connect-mk4-emu.sh --stop-serve # stop serving, delete the file
+bash scripts/connect-mk4-emu.sh --unlink     # forget the pairing
+bash scripts/e2e-sim.sh mk4-emu              # with the file present: the run takes
+                                             # :9090 for itself, pairs with the same
+                                             # token and answers dialogs over Connect
 ```
+
+The file (with its token) stays in `.dev-logs/scratch/connect-ini/` (gitignored) while
+the e2e run needs it; `--stop-serve` deletes it.

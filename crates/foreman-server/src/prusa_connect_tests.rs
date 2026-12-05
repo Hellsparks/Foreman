@@ -177,6 +177,36 @@ async fn pair_by_code_then_http_mode() {
 }
 
 #[tokio::test]
+async fn existing_settings_file_token_is_kept() {
+    let (_dir, app, _state, key, id) = setup().await;
+    let api = [("x-api-key", key.as_str())];
+    let uri = format!("/api/printers/{id}/connect");
+    let tel = json!({"temp_bed": 22.0, "state": "IDLE"});
+
+    for bad in ["short", "has spaces in it here!!", "ÆØÅÆØÅÆØÅÆØÅÆØÅÆØÅ"] {
+        let (st, _, _) = call(&app, "POST", &uri, &api, Some(json!({"token": bad}))).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    let token = "AbCdEf0123456789XyZw";
+    let auth = [("Token", token), ("Fingerprint", "fp")];
+    let (st, _, _) = call(&app, "POST", "/p/telemetry", &auth, Some(tel.clone())).await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "not paired yet");
+
+    let (st, _, b) = call(&app, "POST", &uri, &api, Some(json!({"token": token}))).await;
+    assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
+    assert!(
+        json_of(&b).get("ini").is_none(),
+        "the token is not sent back"
+    );
+    let (st, _, _) = call(&app, "POST", "/p/telemetry", &auth, Some(tel)).await;
+    assert_eq!(st, StatusCode::NO_CONTENT, "the printer's own token works");
+
+    // Login needed, like the rest of the pairing routes.
+    let (st, _, _) = call(&app, "POST", &uri, &[], Some(json!({"token": token}))).await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
 async fn settings_file_then_websocket() {
     let (_dir, app, state, key, id) = setup().await;
     let api = [("x-api-key", key.as_str())];
