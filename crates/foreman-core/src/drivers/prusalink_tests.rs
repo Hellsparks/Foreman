@@ -514,3 +514,40 @@ fn file_paths() {
     .expect("dir");
     assert!(d.is_dir);
 }
+
+#[test]
+fn prints_start_by_the_stored_8_3_path() {
+    use crate::drivers::prusalink_files::stored_path;
+    // MK4-emu's answer (201) to PUT /api/v1/files/usb/Foreman%20probe%20long%20name.gcode.
+    let put = json!({"name": "FOREMA~1.GCO", "ro": false, "type": "PRINT_FILE",
+        "m_timestamp": 2680059848u64, "size": 1035,
+        "refs": {"icon": "/thumb/s/usb/FOREMA~1.GCO", "thumbnail": "/thumb/l/usb/FOREMA~1.GCO",
+            "download": "/usb/FOREMA~1.GCO"},
+        "display_name": "Foreman probe long name.gcode"});
+    assert_eq!(
+        stored_path("Foreman probe long name.gcode", &put).as_deref(),
+        Some("FOREMA~1.GCO")
+    );
+    // In a folder: the download ref carries the folder's own 8.3 name.
+    let nested = json!({"name": "CUBE~1.BGC", "refs": {"download": "/usb/PARTS~1/CUBE~1.BGC"}});
+    assert_eq!(
+        stored_path("My parts/Cube.bgcode", &nested).as_deref(),
+        Some("PARTS~1/CUBE~1.BGC")
+    );
+    // No refs: the 8.3 name in the folder it was sent to.
+    let bare = json!({"name": "CUBE~1.BGC"});
+    assert_eq!(
+        stored_path("parts/Cube.bgcode", &bare).as_deref(),
+        Some("parts/CUBE~1.BGC")
+    );
+    assert_eq!(stored_path("Cube.bgcode", &json!({})), None);
+    // The listing still shows and addresses it by the long name.
+    let e = crate::drivers::prusalink_files::entry_of("", &put).expect("entry");
+    assert_eq!(
+        (e.name.as_str(), e.path.as_str()),
+        (
+            "Foreman probe long name.gcode",
+            "Foreman probe long name.gcode"
+        )
+    );
+}

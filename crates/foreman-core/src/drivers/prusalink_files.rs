@@ -3,8 +3,10 @@
 //! PrusaLink v1 (Prusa-Link-Web `spec/openapi.yaml`): `GET /api/v1/files/usb/<path>`
 //! (a folder lists `children`), `PUT` uploads (`Overwrite: ?1`), `POST` starts a
 //! print, `DELETE` removes. Contents download from the entry's `refs.download`.
-//! Entries have an 8.3 `name` and a long `display_name`; Foreman uses the long one,
-//! which the firmware accepts in paths. There is no move or copy.
+//! Entries have an 8.3 `name` (`FOREMA~1.GCO`) and a long `display_name`; Foreman
+//! shows and lists by the long one, which the firmware accepts in paths, but starts a
+//! print by the path the printer answers the upload with ([`stored_path`]), never the
+//! name it sent. There is no move or copy.
 
 use std::{
     path::Path,
@@ -80,6 +82,25 @@ fn meta_of(v: &Value) -> Option<RemoteFileMeta> {
     (meta.estimated_time.is_some() || meta.filament_type.is_some()).then_some(meta)
 }
 
+/// Where the printer stored a file, relative to the storage root, from its entry:
+/// `refs.download` (`/usb/FOLDER~1/FOREMA~1.GCO`), else the 8.3 `name` in `dest`'s
+/// folder. None when the entry names neither.
+pub fn stored_path(dest: &str, entry: &Value) -> Option<String> {
+    if let Some(dl) = entry.pointer("/refs/download").and_then(Value::as_str) {
+        let rel = storage_relative(dl);
+        if !rel.is_empty() {
+            return Some(rel);
+        }
+    }
+    let name = entry
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|n| !n.is_empty() && !n.contains('/'))?;
+    let folder = clean_path(crate::storage::parent_of(dest)).ok()?;
+    Some(crate::storage::join(&folder, name))
+}
+
 /// One entry of a folder's `children` (`type` FOLDER | PRINT_FILE | FILE | FIRMWARE).
 pub fn entry_of(folder: &str, v: &Value) -> Option<StorageEntry> {
     let name = v
@@ -116,11 +137,17 @@ impl PrusaLinkFiles {
     }
 
     async fn put(&self, dest: &str, body: Body) -> Result<(), AppError> {
+        self.put_entry(dest, body).await.map(|_| ())
+    }
+
+    /// Upload; the stored entry the printer answers with (`201` + JSON), if any.
+    async fn put_entry(&self, dest: &str, body: Body) -> Result<Option<Value>, AppError> {
         if clean_path(dest)?.is_empty() {
             return Err(AppError::InvalidInput("no file name".into()));
         }
-        self.http
-            .call(
+        let resp = self
+            .http
+            .send(
                 reqwest::Method::PUT,
                 &files_path(dest, false)?,
                 body,
@@ -130,7 +157,25 @@ impl PrusaLinkFiles {
                 ],
                 Duration::from_secs(600),
             )
-            .await
+            .await?;
+        let bytes = check(resp).await?.bytes().await.map_err(http_err)?;
+        Ok(serde_json::from_slice(&bytes).ok())
+    }
+
+    /// The path to print an uploaded file by: the printer's own (8.3) path from its
+    /// answer to the upload, else from looking the file up by the name sent.
+    async fn printer_path(&self, dest: &str, uploaded: Option<Value>) -> Result<String, AppError> {
+        if let Some(p) = uploaded.as_ref().and_then(|v| stored_path(dest, v)) {
+            return Ok(p);
+        }
+        let v = self
+            .http
+            .get_json(&files_path(dest, false)?)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("PrusaLink: {dest} not on the printer")))?;
+        stored_path(dest, &v).ok_or_else(|| {
+            AppError::Driver(format!("PrusaLink doesn't say where {dest} was stored"))
+        })
     }
 
     /// Start printing `path` (`POST`; 409 when a print is running).
@@ -223,6 +268,24 @@ impl PrinterStorage for PrusaLinkFiles {
             },
         )
         .await
+    }
+
+    async fn upload_to_print(
+        &self,
+        dest: &str,
+        src: &Path,
+        progress: Arc<AtomicU64>,
+    ) -> Result<String, AppError> {
+        let entry = self
+            .put_entry(
+                dest,
+                Body::File {
+                    path: src.to_path_buf(),
+                    progress,
+                },
+            )
+            .await?;
+        self.printer_path(dest, entry).await
     }
 
     async fn download(

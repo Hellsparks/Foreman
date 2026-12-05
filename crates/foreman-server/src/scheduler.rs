@@ -52,14 +52,24 @@ const NEVER_STARTED_AFTER: Duration = Duration::from_secs(120);
 // ---------------------------------------------------------------------------
 
 /// What the scheduler needs from the outside world.
+/// A Library file copied to a printer.
+#[derive(Debug, Clone)]
+pub struct Uploaded {
+    /// What to start: the path the printer stored it under (PrusaLink: 8.3).
+    pub path: String,
+    /// What to show and record on the job: the Library file's name.
+    pub name: String,
+}
+
 #[async_trait]
 pub trait SchedEnv: Send + Sync + 'static {
     /// Every printer with its capabilities and last status (sorted by sort order).
     async fn snapshots(&self) -> Vec<PrinterSnapshot>;
     /// Parsed facts of a Library file.
     async fn file_meta(&self, file_id: i64) -> Result<FileMeta, AppError>;
-    /// Copy the Library file to the printer; returns the name to start.
-    async fn upload(&self, printer_id: i64, file_id: i64) -> Result<String, AppError>;
+    /// Copy the Library file to the printer; returns the path to start and the name
+    /// to show.
+    async fn upload(&self, printer_id: i64, file_id: i64) -> Result<Uploaded, AppError>;
     /// Start printing a file already on the printer.
     async fn start(&self, printer_id: i64, name: &str) -> Result<(), AppError>;
     /// Take `grams` off a Spoolman spool (Foreman-reported usage, 3.6).
@@ -127,7 +137,7 @@ impl SchedEnv for LiveEnv {
         })
     }
 
-    async fn upload(&self, printer_id: i64, file_id: i64) -> Result<String, AppError> {
+    async fn upload(&self, printer_id: i64, file_id: i64) -> Result<Uploaded, AppError> {
         let entry = self.library.get(file_id).await?;
         let abs = self.library.file_path(file_id).await?;
         let (_name, storage) = self
@@ -136,11 +146,14 @@ impl SchedEnv for LiveEnv {
             .await
             .ok_or_else(|| AppError::Driver("printer has no accessible storage".into()))?;
         let progress = Arc::new(std::sync::atomic::AtomicU64::new(0));
-        storage
-            .upload(&entry.name, &abs, progress)
+        let path = storage
+            .upload_to_print(&entry.name, &abs, progress)
             .await
             .map_err(|e| AppError::Driver(format!("upload failed: {e}")))?;
-        Ok(entry.name)
+        Ok(Uploaded {
+            path,
+            name: entry.name,
+        })
     }
 
     async fn start(&self, printer_id: i64, name: &str) -> Result<(), AppError> {
@@ -496,8 +509,8 @@ impl Scheduler {
     async fn dispatch(&self, id: i64, file_id: i64, printer_id: i64) -> Result<(), AppError> {
         self.seen_running.lock().await.insert(printer_id, false);
         self.changed(Some(printer_id));
-        let name = match self.env.upload(printer_id, file_id).await {
-            Ok(n) => n,
+        let up = match self.env.upload(printer_id, file_id).await {
+            Ok(u) => u,
             Err(e) => {
                 let msg = e.to_string();
                 repo::queue::transition(
@@ -528,7 +541,7 @@ impl Scheduler {
             self.changed(Some(printer_id));
             return Ok(());
         }
-        if let Err(e) = self.env.start(printer_id, &name).await {
+        if let Err(e) = self.env.start(printer_id, &up.path).await {
             let msg = e.to_string();
             repo::queue::transition(
                 &self.pool,
@@ -542,8 +555,8 @@ impl Scheduler {
             return Err(e);
         }
         repo::printer::set_plate_clear(&self.pool, printer_id, false).await?;
-        self.job_sent(printer_id, file_id, &name).await;
-        info!(item = id, printer_id, file = %name, "queue: print started");
+        self.job_sent(printer_id, file_id, &up.name).await;
+        info!(item = id, printer_id, file = %up.name, path = %up.path, "queue: print started");
         self.changed(Some(printer_id));
         Ok(())
     }
@@ -963,7 +976,7 @@ impl Scheduler {
             .ok_or_else(|| AppError::InvalidInput(format!("printer not ready ({last_reason})")))?;
 
         if dry_run {
-            let name = self.env.upload(printer_id, item.file_id).await?;
+            let name = self.env.upload(printer_id, item.file_id).await?.name;
             info!(item = item.id, printer_id, file = %name, "start next dry run: uploaded, start skipped");
             return Ok(StartNext {
                 item_id: item.id,
