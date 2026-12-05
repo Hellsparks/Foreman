@@ -103,11 +103,14 @@ keeps a "Send…" button that opens the same flow.
   in the Shell. All doors call `useSend().openSend(fileId?)`: top-bar Send, phone Start print,
   Library "Send…" (replaces the inspector's send section), and a project plate's "Send…".
   `/start` redirects to Fleet and opens the dialog. The groups come from the server:
-  `Verdict::group()` in `compat.rs` (Ready/Plate/Busy → now, Material/NoSpool → fix,
+  `Verdict::group()` in `compat.rs` (Ready/Plate/Busy → now, Material/NoSpool/Offline → fix,
   the rest → cannot), returned as `CompatResult.group`. Buttons come from `result.actions`
-  (`Verdict::actions()`). The cannot group shows its reason only, so Offline and cloud-only
-  printers get no Queue button there even though their actions allow a queue; the Jobs board
-  still takes them. The file step uses `GET /api/send/files?q=&limit=` (≤ 20 rows, newest
+  (`Verdict::actions()`). Offline sits in "Needs something first" with its reason and a
+  Queue button (the job waits until the printer is back). The cannot group shows its reason
+  only. Watch-only printers (Unsupported, CloudOnly) never take a queued job: `actions()`
+  has no queue for them, the server refuses Send, Jobs board add/move and the API alike,
+  their Jobs lanes are no drop or "Move to" target, and migration 0022 moved jobs already
+  waiting in Bambu lanes to the fleet queue. The file step uses `GET /api/send/files?q=&limit=` (≤ 20 rows, newest
   first), which runs compat only on the rows it returns. Inline spool fix: the
   FilamentPicker lists spools of the file's material (blocked ones left out), loads through
   `POST /api/printers/{id}/spools/load`, then runs the check again. N copies = N `/api/send`

@@ -244,7 +244,8 @@ export function QueueBoard({
                 aria-label={`${lane.name} queue`}
                 className={`jobs-lane${lane.printer_id == null ? " jobs-lane--fleet" : ""}${isDrop ? " jobs-lane--drop" : ""}`}
                 onDragOver={(e) => {
-                  if (drag == null) return;
+                  // A watch-only printer never takes a queued job: no drop target.
+                  if (drag == null || lane.control_unsupported) return;
                   e.preventDefault();
                   if (dropAt?.lane !== key) setDropAt({ lane: key, index: waiting.length });
                 }}
@@ -324,7 +325,7 @@ export function QueueBoard({
                             setDropAt(null);
                           }}
                           onDragOver={(e) => {
-                            if (drag == null) return;
+                            if (drag == null || lane.control_unsupported) return;
                             e.preventDefault();
                             e.stopPropagation();
                             if (c.item.status !== "waiting") {
@@ -356,7 +357,7 @@ export function QueueBoard({
                                         },
                                         { label: "Move to", heading: true },
                                         ...lanes
-                                          .filter((l) => l.printer_id !== c.item.printer_id)
+                                          .filter((l) => l.printer_id !== c.item.printer_id && !l.control_unsupported)
                                           .map((l) => ({
                                             key: laneKey(l),
                                             label: l.name,

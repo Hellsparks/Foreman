@@ -67,11 +67,12 @@ impl Verdict {
         SendActions {
             print_now,
             needs_plate_confirm: *self == Verdict::Plate,
-            // A file that can never print here (too big, wrong nozzle, the
-            // printer refuses control) doesn't wait in its queue either.
+            // A file that can never print here (too big, wrong nozzle) doesn't
+            // wait in its queue either, and a watch-only printer (cloud mode,
+            // cloud only) never takes a queued job.
             queue: !matches!(
                 self,
-                Verdict::TooBig | Verdict::Nozzle | Verdict::Unsupported
+                Verdict::TooBig | Verdict::Nozzle | Verdict::Unsupported | Verdict::CloudOnly
             ),
         }
     }
@@ -80,12 +81,11 @@ impl Verdict {
     pub fn group(&self) -> SendGroup {
         match self {
             Verdict::Ready | Verdict::Plate | Verdict::Busy => SendGroup::Now,
-            Verdict::Material | Verdict::NoSpool => SendGroup::Fix,
-            Verdict::TooBig
-            | Verdict::Nozzle
-            | Verdict::Offline
-            | Verdict::Unsupported
-            | Verdict::CloudOnly => SendGroup::Cannot,
+            // Offline: queue it now, it starts when the printer is back.
+            Verdict::Material | Verdict::NoSpool | Verdict::Offline => SendGroup::Fix,
+            Verdict::TooBig | Verdict::Nozzle | Verdict::Unsupported | Verdict::CloudOnly => {
+                SendGroup::Cannot
+            }
         }
     }
 }
@@ -99,15 +99,19 @@ impl Verdict {
 pub enum SendGroup {
     /// Can print now, or wait in this printer's queue while it is busy.
     Now,
-    /// Needs a spool loaded or swapped first.
+    /// Needs something first: a spool loaded or swapped, or the printer back online.
     Fix,
-    /// Can't print this file from here: too big, wrong nozzle, watch-only, offline.
+    /// Can't print this file from here: too big, wrong nozzle, watch-only.
     #[default]
     Cannot,
 }
 
 /// Reason shown wherever a cloud-mode printer's print controls are refused.
 pub const CLOUD_MODE: &str = "Not supported (cloud mode)";
+
+/// Reason shown for an offline printer that could take the file (Send's
+/// "Needs something first" group, next to its Queue button).
+pub const OFFLINE: &str = "Offline: a queued job waits until it's back";
 
 /// Reason shown when the printer's only live path is Bambu Cloud (monitoring only).
 pub const CLOUD_ONLY: &str = "Cloud only: watch, can't send";
@@ -565,7 +569,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
             printer_id: id,
             printer_name: name,
             verdict: Verdict::Offline,
-            reason: "offline".into(),
+            reason: OFFLINE.into(),
             quick_fix: None,
             filament: fil,
             actions: SendActions::default(),
@@ -1280,11 +1284,16 @@ mod tests {
             Verdict::Material,
             Verdict::NoSpool,
             Verdict::Offline,
-            Verdict::CloudOnly,
         ] {
             assert_eq!(a(v.clone()), (false, false, true), "{v:?}");
         }
-        for v in [Verdict::TooBig, Verdict::Nozzle, Verdict::Unsupported] {
+        // Watch-only (Unsupported, CloudOnly) never takes a queued job.
+        for v in [
+            Verdict::TooBig,
+            Verdict::Nozzle,
+            Verdict::Unsupported,
+            Verdict::CloudOnly,
+        ] {
             assert_eq!(a(v.clone()), (false, false, false), "{v:?}");
         }
         // check() always fills the result's actions from its verdict.
@@ -1292,10 +1301,15 @@ mod tests {
         let mut bambu = idle_klipper(vec![]);
         bambu.printer.firmware = FirmwareKind::Bambu;
         let r = check(&meta, &bambu);
-        assert_eq!(r.actions, Verdict::Unsupported.actions());
+        assert_eq!(r.actions, SendActions::default());
         bambu.reach = Reach::Cloud;
         let r = check(&meta, &bambu);
-        assert!(!r.actions.print_now && r.actions.queue);
+        assert_eq!(r.verdict, Verdict::CloudOnly);
+        assert_eq!(r.actions, SendActions::default());
+        // Watch-only wins over offline: an offline Bambu still can't be queued to.
+        bambu.reach = Reach::Lan;
+        bambu.status = None;
+        assert!(!check(&meta, &bambu).actions.queue);
         let r = check(&meta, &idle_klipper(vec![]));
         assert!(r.actions.print_now);
     }
@@ -1305,25 +1319,33 @@ mod tests {
         for v in [Verdict::Ready, Verdict::Plate, Verdict::Busy] {
             assert_eq!(v.group(), SendGroup::Now, "{v:?}");
         }
-        for v in [Verdict::Material, Verdict::NoSpool] {
+        for v in [Verdict::Material, Verdict::NoSpool, Verdict::Offline] {
             assert_eq!(v.group(), SendGroup::Fix, "{v:?}");
-            // A spool fix never offers Print now; the file can still wait in the queue.
+            // A spool fix or an offline printer never offers Print now; the file
+            // can still wait in the queue.
             assert!(!v.actions().print_now && v.actions().queue, "{v:?}");
         }
         for v in [
             Verdict::TooBig,
             Verdict::Nozzle,
-            Verdict::Offline,
             Verdict::Unsupported,
             Verdict::CloudOnly,
         ] {
             assert_eq!(v.group(), SendGroup::Cannot, "{v:?}");
-            assert!(!v.actions().print_now, "{v:?}");
+            assert!(!v.actions().print_now && !v.actions().queue, "{v:?}");
         }
         // check() always fills the group from its verdict.
         let meta = make_meta();
         let r = check(&meta, &idle_klipper(vec![]));
         assert_eq!(r.group, r.verdict.group());
+        let mut offline = idle_klipper(vec![]);
+        offline.status = None;
+        let r = check(&meta, &offline);
+        assert_eq!(
+            (r.verdict.clone(), r.group),
+            (Verdict::Offline, SendGroup::Fix)
+        );
+        assert_eq!(r.reason, OFFLINE);
         let mut bambu = idle_klipper(vec![]);
         bambu.printer.firmware = FirmwareKind::Bambu;
         assert_eq!(check(&meta, &bambu).group, SendGroup::Cannot);

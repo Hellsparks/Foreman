@@ -79,6 +79,35 @@ const SUBSCRIBED_OBJECTS: &[(&str, Option<&[&str]>)] = &[
     ("webhooks", Some(&["state", "state_message"])),
 ];
 
+/// How long a `/printer/gcode/script` call may run before Foreman gives up on it.
+const GCODE_SCRIPT_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// Relative move script. Each command needs its own line: Klipper reads the first
+/// word of a line as the command and the rest as its parameters, so `G91 G1 X10`
+/// would run only G91 and never move.
+fn jog_gcode(x: Option<f64>, y: Option<f64>, z: Option<f64>, speed: Option<f64>) -> String {
+    let mut mv = "G1".to_owned();
+    for (axis, v) in [("X", x), ("Y", y), ("Z", z)] {
+        if let Some(v) = v {
+            mv.push_str(&format!(" {axis}{v:.3}"));
+        }
+    }
+    if let Some(s) = speed {
+        mv.push_str(&format!(" F{s:.0}"));
+    }
+    format!("G91\n{mv}\nG90")
+}
+
+/// Config objects read at connect (and after Klippy restarts) for capabilities.
+fn config_query_params() -> Value {
+    json!({
+        "objects": {
+            "configfile": ["settings"],
+            "toolhead": ["axis_maximum", "axis_minimum"]
+        }
+    })
+}
+
 fn subscription_objects() -> Value {
     let mut map = serde_json::Map::new();
     for (name, fields) in SUBSCRIBED_OBJECTS {
@@ -318,6 +347,17 @@ impl MoonrakerDriver {
         }
     }
 
+    /// `POST /printer/gcode/script`. Moonraker answers only when the script has
+    /// finished: homing or a macro (heat soak, mesh) runs far past the client's
+    /// 10 s default, so this request gets [`GCODE_SCRIPT_TIMEOUT`].
+    fn gcode_script_request(&self, gcode: &str) -> reqwest::RequestBuilder {
+        let url = format!("{}/printer/gcode/script", self.config.url);
+        self.http
+            .post(&url)
+            .timeout(GCODE_SCRIPT_TIMEOUT)
+            .query(&[("script", gcode)])
+    }
+
     /// Derive the WebSocket URL from the configured HTTP URL.
     fn ws_url(&self) -> Result<String, AppError> {
         let parsed = url::Url::parse(&self.config.url)
@@ -485,12 +525,7 @@ impl MoonrakerDriver {
             &mut ws_tx,
             config_query_id,
             "printer.objects.query",
-            Some(json!({
-                "objects": {
-                    "configfile": ["settings"],
-                    "toolhead": ["axis_maximum", "axis_minimum"]
-                }
-            })),
+            Some(config_query_params()),
         )
         .await?;
 
@@ -597,10 +632,20 @@ impl MoonrakerDriver {
                                     let _ = bus_tx.send(ServerEvent::SpoolLoaded { printer_id, tool: 0, spool_id: spool });
                                 }
                             } else if method == "notify_klippy_ready" {
-                                // Klippy came back — re-subscribe.
-                                let mut s = status.write().await;
-                                s.state = PrinterState::Idle;
-                                drop(s);
+                                // Klippy came back (firmware restart, or Moonraker came up
+                                // before Klippy): its subscriptions are gone, and the ones sent
+                                // at connect may have failed with "Method not found". Ask again;
+                                // the subscribe reply sets the real state.
+                                info!(printer_id, "moonraker: klippy ready, re-subscribing");
+                                ws_send_rpc(
+                                    &mut ws_tx,
+                                    subscribe_id,
+                                    "printer.objects.subscribe",
+                                    Some(json!({ "objects": subscription_objects() })),
+                                )
+                                .await?;
+                                ws_send_rpc(&mut ws_tx, config_query_id, "printer.objects.query", Some(config_query_params())).await?;
+                                ws_send_rpc(&mut ws_tx, macros_id, "printer.objects.list", None).await?;
                             }
                         }
                         continue;
@@ -891,23 +936,7 @@ impl PrinterDriver for MoonrakerDriver {
                     format!("G28 {}", axes.join(" ").to_uppercase())
                 }
             }
-            PrinterCommand::Jog { x, y, z, speed } => {
-                let mut parts = vec!["G91".to_owned(), "G1".to_owned()];
-                if let Some(v) = x {
-                    parts.push(format!("X{v:.3}"));
-                }
-                if let Some(v) = y {
-                    parts.push(format!("Y{v:.3}"));
-                }
-                if let Some(v) = z {
-                    parts.push(format!("Z{v:.3}"));
-                }
-                if let Some(s) = speed {
-                    parts.push(format!("F{s:.0}"));
-                }
-                parts.push("\nG90".to_owned());
-                parts.join(" ")
-            }
+            PrinterCommand::Jog { x, y, z, speed } => jog_gcode(x, y, z, speed),
             PrinterCommand::BabyStep { offset } => {
                 format!("SET_GCODE_OFFSET Z_ADJUST={offset:.3} MOVE=1")
             }
@@ -925,10 +954,7 @@ impl PrinterDriver for MoonrakerDriver {
             PrinterCommand::EmergencyStop => unreachable!(),
         };
 
-        let url = format!("{}/printer/gcode/script", self.config.url,);
-        self.http
-            .post(&url)
-            .query(&[("script", &gcode)])
+        self.gcode_script_request(&gcode)
             .send()
             .await
             .map_err(|e| AppError::Driver(format!("command http: {e}")))?
@@ -1046,6 +1072,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn jog_puts_each_command_on_its_own_line() {
+        assert_eq!(
+            jog_gcode(Some(10.0), None, None, None),
+            "G91\nG1 X10.000\nG90"
+        );
+        assert_eq!(
+            jog_gcode(None, Some(-1.0), Some(0.1), Some(3000.0)),
+            "G91\nG1 Y-1.000 Z0.100 F3000\nG90"
+        );
+    }
+
+    #[test]
     fn print_stats_end_states_are_told_apart() {
         let mut c = CachedStatus::default();
         c.merge_update(&json!({"print_stats": {"state": "printing", "filename": "a.gcode"}}));
@@ -1065,6 +1103,102 @@ mod tests {
         c.merge_update(&json!({"print_stats": {"state": "standby", "message": ""}}));
         assert_eq!(c.print_end, None);
         assert_eq!(c.print_message, None);
+    }
+
+    /// Homing or a long macro must not hit the client's 10 s default timeout.
+    #[test]
+    fn gcode_script_gets_the_long_timeout() {
+        let (tx, _rx) = broadcast::channel(16);
+        let d = MoonrakerDriver::new(
+            MoonrakerConfig {
+                printer_id: 1,
+                url: "http://192.0.2.1:7125".into(),
+                api_key: None,
+            },
+            Arc::new(tx),
+        );
+        let req = d.gcode_script_request("G28").build().expect("request");
+        assert_eq!(req.timeout(), Some(&GCODE_SCRIPT_TIMEOUT));
+        assert_eq!(GCODE_SCRIPT_TIMEOUT, Duration::from_secs(600));
+        assert_eq!(req.url().path(), "/printer/gcode/script");
+        assert_eq!(req.url().query(), Some("script=G28"));
+    }
+
+    /// Fake Moonraker: the first subscribe fails (Klippy not up yet), then Klippy
+    /// reports ready. The driver must subscribe again and pick up the live state.
+    #[tokio::test]
+    async fn klippy_ready_re_subscribes() {
+        use tokio_tungstenite::tungstenite::Message;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let server = tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.expect("accept");
+            let ws = tokio_tungstenite::accept_async(tcp)
+                .await
+                .expect("ws handshake");
+            let (mut tx, mut rx) = ws.split();
+            let mut subscribes = 0;
+            while let Some(Ok(msg)) = rx.next().await {
+                let Message::Text(text) = msg else { continue };
+                let req: Value = serde_json::from_str(&text).expect("json");
+                if req["method"] != "printer.objects.subscribe" {
+                    continue;
+                }
+                subscribes += 1;
+                let id = req["id"].clone();
+                let replies = if subscribes == 1 {
+                    vec![
+                        json!({"jsonrpc": "2.0", "id": id,
+                               "error": {"code": -32601, "message": "Method not found"}}),
+                        json!({"jsonrpc": "2.0", "method": "notify_klippy_ready"}),
+                    ]
+                } else {
+                    vec![
+                        json!({"jsonrpc": "2.0", "id": id, "result": {"eventtime": 1.0,
+                        "status": {"print_stats": {"state": "printing", "filename": "a.gcode"}}}}),
+                    ]
+                };
+                for r in replies {
+                    tx.send(Message::Text(r.to_string().into()))
+                        .await
+                        .expect("send");
+                }
+            }
+            subscribes
+        });
+
+        let (btx, _brx) = broadcast::channel(64);
+        let d = MoonrakerDriver::new(
+            MoonrakerConfig {
+                printer_id: 1,
+                url: format!("http://127.0.0.1:{port}"),
+                api_key: None,
+            },
+            Arc::new(btx),
+        );
+        d.connect().await.expect("connect");
+        let mut state = PrinterState::Offline;
+        for _ in 0..50 {
+            state = d.current_status().await.expect("status").state;
+            if state == PrinterState::Printing {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        d.disconnect().await.expect("disconnect");
+        assert_eq!(
+            state,
+            PrinterState::Printing,
+            "no live state after klippy ready"
+        );
+        assert_eq!(
+            server.await.expect("server"),
+            2,
+            "expected exactly one re-subscribe"
+        );
     }
 
     /// A path switch disconnects the driver on a dead address; that must not wait out the TCP connect.

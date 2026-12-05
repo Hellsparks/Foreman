@@ -14,7 +14,7 @@ export const ACTIONS: Record<Verdict, SendActions> = {
   nozzle: { print_now: false, needs_plate_confirm: false, queue: false },
   offline: { print_now: false, needs_plate_confirm: false, queue: true },
   unsupported: { print_now: false, needs_plate_confirm: false, queue: false },
-  cloud_only: { print_now: false, needs_plate_confirm: false, queue: true },
+  cloud_only: { print_now: false, needs_plate_confirm: false, queue: false },
 };
 
 export const GROUP: Record<Verdict, SendGroup> = {
@@ -25,7 +25,7 @@ export const GROUP: Record<Verdict, SendGroup> = {
   no_spool: "fix",
   too_big: "cannot",
   nozzle: "cannot",
-  offline: "cannot",
+  offline: "fix",
   unsupported: "cannot",
   cloud_only: "cannot",
 };

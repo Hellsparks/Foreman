@@ -252,10 +252,16 @@ pub struct Migration {
 /// Migrations added after tracking began (0022 onward), applied in order.
 /// Append only, e.g.
 /// `Migration { id: "0022_x", sql: include_str!("../migrations/0022_x.sql") }`.
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    id: "0023_octoprint_filament",
-    sql: include_str!("../migrations/0023_octoprint_filament.sql"),
-}];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        id: "0022_watch_only_queue_to_fleet",
+        sql: include_str!("../migrations/0022_watch_only_queue_to_fleet.sql"),
+    },
+    Migration {
+        id: "0023_octoprint_filament",
+        sql: include_str!("../migrations/0023_octoprint_filament.sql"),
+    },
+];
 
 /// Schema level of this build: the legacy level plus one per [`MIGRATIONS`] entry.
 /// Written to `PRAGMA user_version` on connect (never lowered), so a backup can tell
@@ -462,18 +468,33 @@ impl ForemanDb {
 /// each [`MIGRATIONS`] entry adds its undo statements here.
 #[cfg(test)]
 pub(crate) async fn reset_to_pre_tracking(pool: &SqlitePool, version: u32) {
-    const UNDO_TRACKED: &[&str] = &[
-        // 0023_octoprint_filament
-        "DROP TABLE printer_spool",
-        "ALTER TABLE job DROP COLUMN usage_source",
-        "ALTER TABLE job DROP COLUMN progress_confirmed",
-        "ALTER TABLE job DROP COLUMN outcome_confirmed",
+    // Only what is present is undone (CI saw a column missing here that local
+    // runs had; an absent table or column is already "undone").
+    // 0023_octoprint_filament
+    sqlx::query("DROP TABLE IF EXISTS printer_spool")
+        .execute(pool)
+        .await
+        .expect("undo 0023 table");
+    const UNDO_COLUMNS: &[(&str, &str)] = &[
+        ("job", "usage_source"),
+        ("job", "progress_confirmed"),
+        ("job", "outcome_confirmed"),
     ];
-    for sql in UNDO_TRACKED {
-        sqlx::query(sqlx::AssertSqlSafe(*sql))
+    for (table, column) in UNDO_COLUMNS {
+        let present: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = '{column}'"
+        )))
+        .fetch_one(pool)
+        .await
+        .expect("table info");
+        if present > 0 {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "ALTER TABLE {table} DROP COLUMN {column}"
+            )))
             .execute(pool)
             .await
-            .expect("undo tracked migration");
+            .expect("undo tracked column");
+        }
     }
     sqlx::query("DROP TABLE schema_migrations")
         .execute(pool)
@@ -638,6 +659,47 @@ mod tests {
         assert_eq!(v, SCHEMA_VERSION);
         assert!(v > 50, "must move past the branch build's 50");
     }
+    /// 0022: waiting jobs on Bambu (watch-only) lanes go to the end of the fleet
+    /// queue in their lane order; running jobs and other printers' lanes stay.
+    #[tokio::test]
+    async fn migration_0022_moves_watch_only_lanes_to_the_fleet_queue() {
+        let dir = TempDir::new().expect("tempdir");
+        let path = dir.path().join("foreman.db");
+        let db = ForemanDb::open(&path, &[]).await.expect("open");
+        for stmt in [
+            "INSERT INTO printer (id, name, firmware, tags, created_at, updated_at) VALUES \
+             (1, 'A1', 'bambu', '[]', 't', 't'), (2, 'HellV0', 'moonraker', '[]', 't', 't')",
+            "INSERT INTO queue_item (id, file_id, file_name, added_by, added_at, status, \
+             printer_id, from_fleet, position, updated_at) VALUES \
+             (1, 1, 'fleet.gcode', 'a', 't', 'waiting', NULL, 0, 0, 't'), \
+             (2, 1, 'b1.gcode', 'a', 't', 'waiting', 1, 1, 0, 't'), \
+             (3, 1, 'b2.gcode', 'a', 't', 'waiting', 1, 0, 1, 't'), \
+             (4, 1, 'running.gcode', 'a', 't', 'printing', 1, 0, 0, 't'), \
+             (5, 1, 'klipper.gcode', 'a', 't', 'waiting', 2, 0, 0, 't')",
+        ] {
+            sqlx::query(stmt).execute(&db.pool).await.expect("seed");
+        }
+        db.pool.close().await;
+
+        let db = ForemanDb::connect(&path).await.expect("reconnect");
+        let rows: Vec<(i64, Option<i64>, i64, i64)> = sqlx::query_as(
+            "SELECT id, printer_id, position, from_fleet FROM queue_item ORDER BY id",
+        )
+        .fetch_all(&db.pool)
+        .await
+        .expect("rows");
+        assert_eq!(
+            rows,
+            [
+                (1, None, 0, 0),
+                (2, None, 1, 0),
+                (3, None, 2, 0),
+                (4, Some(1), 0, 0),
+                (5, Some(2), 0, 0),
+            ]
+        );
+    }
+
     // --- migration tracking ---------------------------------------------------
 
     const COUNTER_TABLE: Migration = Migration {
@@ -739,7 +801,7 @@ mod tests {
         db.pool.close().await;
 
         let db = ForemanDb::connect(&path).await.expect("reconnect");
-        // Legacy recorded, not re-run; tracked migrations run once.
+        // Legacy is recorded, not re-run; the tracked migrations then run once.
         let mut want = legacy_ids();
         want.extend(MIGRATIONS.iter().map(|m| m.id.to_owned()));
         assert_eq!(applied_ids(&db.pool).await, want);
