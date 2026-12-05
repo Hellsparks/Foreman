@@ -183,6 +183,27 @@ pub async fn delete_printer(
 /// Used by the UI to refresh camera thumbnails every 10 s without exposing
 /// the raw camera URL to the browser (avoids CORS issues).
 pub async fn snapshot(State(state): State<AppState>, Path(id): Path<i64>) -> impl IntoResponse {
+    // A camera set by hand comes first: a snapshot URL or one frame of its MJPEG stream.
+    if let Ok(p) = foreman_core::repo::printer::get(&state.foreman_db.pool, id).await {
+        if let Some(url) = p.camera_url.as_deref() {
+            return match foreman_core::camera::grab_frame(&state.http_client, url).await {
+                Ok(f) => (
+                    StatusCode::OK,
+                    [
+                        (header::CONTENT_TYPE, f.content_type),
+                        (header::CACHE_CONTROL, "no-store".to_owned()),
+                    ],
+                    f.bytes,
+                )
+                    .into_response(),
+                Err(e) => (
+                    StatusCode::BAD_GATEWAY,
+                    Json(serde_json::json!({ "error": e.to_string() })),
+                )
+                    .into_response(),
+            };
+        }
+    }
     let Some(snapshot_url) = state.driver_manager.get_snapshot_url(id).await else {
         return (
             StatusCode::NOT_FOUND,
@@ -221,6 +242,46 @@ pub async fn snapshot(State(state): State<AppState>, Path(id): Path<i64>) -> imp
         }
         Err(e) => (
             StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct CameraTest {
+    pub url: String,
+    /// The printer whose stored camera password a masked URL (`user:••••@`) means.
+    #[serde(default)]
+    pub printer_id: Option<i64>,
+}
+
+/// `POST /api/printers/camera-test` `{url, printer_id?}`: the picture the URL gives
+/// (the Test button in printer settings), or `{error}` saying why there is none.
+pub async fn camera_test(
+    State(state): State<AppState>,
+    Json(req): Json<CameraTest>,
+) -> impl IntoResponse {
+    let stored = match req.printer_id {
+        Some(id) => foreman_core::repo::printer::get(&state.foreman_db.pool, id)
+            .await
+            .ok()
+            .and_then(|p| p.camera_url),
+        None => None,
+    };
+    let url = foreman_core::domain::restore_url_password(req.url.trim(), stored.as_deref());
+    match foreman_core::camera::grab_frame(&state.http_client, &url).await {
+        Ok(f) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, f.content_type),
+                (header::CACHE_CONTROL, "no-store".to_owned()),
+            ],
+            f.bytes,
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "error": e.to_string() })),
         )
             .into_response(),

@@ -781,6 +781,7 @@ pub async fn add_printer(
                 FirmwareKind::MarlinTcp => b.marlin.clone(),
                 _ => None,
             },
+            camera_url: None,
             tags: Vec::new(),
             hardened_nozzle: false,
             slicer_profiles: Vec::new(),

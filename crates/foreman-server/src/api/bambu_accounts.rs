@@ -647,6 +647,7 @@ pub async fn link(
                     access_code,
                     username: None,
                     marlin: None,
+                    camera_url: None,
                     tags: vec![],
                     hardened_nozzle: false,
                     slicer_profiles: vec![],

@@ -1199,6 +1199,10 @@ fn api_routes() -> Router<AppState> {
             post(api::library::octoprint_upload).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)),
         )
         .route("/api/printers", post(api::printers::create_printer))
+        .route(
+            "/api/printers/camera-test",
+            post(api::printers::camera_test),
+        )
         .route("/api/printers/{id}", delete(api::printers::delete_printer))
         .route(
             "/api/printers/{id}",

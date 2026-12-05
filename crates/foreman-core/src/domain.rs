@@ -219,6 +219,11 @@ pub struct Printer {
     /// Marlin over TCP: model, bed, nozzle, print mode, pause/cancel G-code.
     #[serde(default)]
     pub marlin: Option<MarlinSettings>,
+    /// A camera set by hand (an IP camera beside a PrusaLink or Marlin printer, or
+    /// any other): an HTTP JPEG snapshot or MJPEG stream URL. Used before the
+    /// cameras the printer's own software reports.
+    #[serde(default)]
+    pub camera_url: Option<String>,
     /// TLS certificate SHA-256 fingerprint (TOFU pinning for Bambu/FTPS).
     pub tls_fingerprint: Option<String>,
     /// User-defined labels.
@@ -272,7 +277,67 @@ impl Printer {
                 .filter(|c| !c.is_empty())
                 .map(|c| mask_secret(&c));
         }
+        // A camera URL's `user:password@` password is masked too.
+        self.camera_url = self.camera_url.map(|u| mask_url_password(&u));
         self
+    }
+}
+
+/// Where the password sits in `scheme://user:password@host/…`: the byte range.
+fn url_password_range(url: &str) -> Option<std::ops::Range<usize>> {
+    let start = url.find("://")? + 3;
+    let rest = &url[start..];
+    let auth_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let at = rest[..auth_end].rfind('@')?;
+    let colon = rest[..at].find(':')?;
+    Some(start + colon + 1..start + at)
+}
+
+/// A camera URL as shown back: its password (`user:password@`) masked.
+pub fn mask_url_password(url: &str) -> String {
+    match url_password_range(url) {
+        Some(r) if !r.is_empty() => format!("{}{SECRET_MASK}{}", &url[..r.start], &url[r.end..]),
+        _ => url.to_owned(),
+    }
+}
+
+/// A camera URL sent back with its password still masked keeps the stored password.
+pub fn restore_url_password(new: &str, stored: Option<&str>) -> String {
+    let (Some(r), Some(old)) = (url_password_range(new), stored) else {
+        return new.to_owned();
+    };
+    match url_password_range(old) {
+        Some(o) if new[r.clone()] == *SECRET_MASK => {
+            format!("{}{}{}", &new[..r.start], &old[o], &new[r.end..])
+        }
+        _ => new.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod camera_url_tests {
+    use super::*;
+
+    #[test]
+    fn camera_password_is_masked_and_restored() {
+        let u = "http://admin:s3cret@10.0.0.50/cgi-bin/snapshot.cgi?user=x";
+        let shown = mask_url_password(u);
+        assert_eq!(
+            shown,
+            "http://admin:••••@10.0.0.50/cgi-bin/snapshot.cgi?user=x"
+        );
+        assert_eq!(restore_url_password(&shown, Some(u)), u);
+        // A new password, or no password, is taken as sent.
+        let changed = "http://admin:other@10.0.0.50/snap";
+        assert_eq!(restore_url_password(changed, Some(u)), changed);
+        assert_eq!(
+            mask_url_password("http://10.0.0.50/snap.jpg"),
+            "http://10.0.0.50/snap.jpg"
+        );
+        assert_eq!(
+            mask_url_password("http://cam.local/a@b"),
+            "http://cam.local/a@b"
+        );
     }
 }
 
@@ -306,6 +371,10 @@ pub struct CreatePrinter {
     #[serde(default)]
     #[ts(optional)]
     pub marlin: Option<MarlinSettings>,
+    /// Camera snapshot / MJPEG URL set by hand.
+    #[serde(default)]
+    #[ts(optional)]
+    pub camera_url: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
@@ -336,6 +405,10 @@ pub struct UpdatePrinter {
     #[serde(default)]
     #[ts(optional)]
     pub marlin: Option<MarlinSettings>,
+    /// Camera URL set by hand; `""` removes it.
+    #[serde(default)]
+    #[ts(optional)]
+    pub camera_url: Option<String>,
     pub tags: Option<Vec<String>>,
     pub hardened_nozzle: Option<bool>,
     pub slicer_profiles: Option<Vec<String>>,

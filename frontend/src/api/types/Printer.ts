@@ -28,6 +28,12 @@ username: string | null,
  */
 marlin: MarlinSettings | null, 
 /**
+ * A camera set by hand (an IP camera beside a PrusaLink or Marlin printer, or
+ * any other): an HTTP JPEG snapshot or MJPEG stream URL. Used before the
+ * cameras the printer's own software reports.
+ */
+camera_url: string | null, 
+/**
  * TLS certificate SHA-256 fingerprint (TOFU pinning for Bambu/FTPS).
  */
 tls_fingerprint: string | null, 

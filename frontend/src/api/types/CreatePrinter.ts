@@ -13,4 +13,8 @@ username?: string,
 /**
  * Marlin over TCP settings.
  */
-marlin?: MarlinSettings, tags: Array<string>, hardened_nozzle: boolean, slicer_profiles: Array<string>, sort_order: bigint | null, fail_after_checks: bigint | null, return_after_secs: bigint | null, };
+marlin?: MarlinSettings, 
+/**
+ * Camera snapshot / MJPEG URL set by hand.
+ */
+camera_url?: string, tags: Array<string>, hardened_nozzle: boolean, slicer_profiles: Array<string>, sort_order: bigint | null, fail_after_checks: bigint | null, return_after_secs: bigint | null, };

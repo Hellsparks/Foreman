@@ -4,6 +4,7 @@ import { api, viaPath } from "../api/client";
 import { setupApi } from "../api/setup";
 import type { PrinterWithStatus, PrinterPath, PathTestResult } from "../api/client";
 import { useFilament } from "../filament/policy";
+import CameraField, { cameraUrlProblem } from "./CameraField";
 
 export default function PrintersSection() {
   const [printers, setPrinters] = useState<PrinterWithStatus[]>([]);
@@ -228,6 +229,7 @@ function SettingsPrinterConfigForm({ printer }: { printer: PrinterWithStatus }) 
     printer.firmware === "bambu" ? (printer.access_code ?? "") : (printer.api_key ?? "")
   );
   const isPrusa = printer.firmware === "prusalink";
+  const [camera, setCamera] = useState(printer.camera_url ?? "");
   // PrusaLink: Digest user + password next to the API key. The saved password comes
   // back masked only; the field starts empty and an empty field keeps it.
   const [user, setUser] = useState(printer.username || "maker");
@@ -329,6 +331,11 @@ function SettingsPrinterConfigForm({ printer }: { printer: PrinterWithStatus }) 
   };
 
   const save = async () => {
+    const camProblem = cameraUrlProblem(camera);
+    if (camProblem) {
+      setSavedMsg(`Error: ${camProblem}`);
+      return;
+    }
     setSaving(true);
     setSavedMsg("");
     try {
@@ -336,6 +343,8 @@ function SettingsPrinterConfigForm({ printer }: { printer: PrinterWithStatus }) 
         fail_after_checks: failAfter,
         return_after_secs: returnAfter,
         usage_reporter: reporter,
+        // "" removes the camera; a masked password (user:••••@) keeps the saved one.
+        camera_url: camera.trim(),
         ...(printer.firmware === "bambu"
           ? { access_code: authValue }
           : { api_key: authValue }),
@@ -347,6 +356,7 @@ function SettingsPrinterConfigForm({ printer }: { printer: PrinterWithStatus }) 
             }
           : {}),
       });
+      setCamera(saved.camera_url ?? "");
       if (isPrusa) {
         setSavedPw(saved.access_code ?? "");
         setPassword("");
@@ -681,7 +691,7 @@ function SettingsPrinterConfigForm({ printer }: { printer: PrinterWithStatus }) 
             )}
           </div>
         </div>
-      ) : (
+      ) : printer.firmware === "marlin_tcp" ? null : (
         <label style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           <span style={{ fontSize: 13, fontWeight: "bold" }}>{authLabel}</span>
           <input
@@ -692,6 +702,25 @@ function SettingsPrinterConfigForm({ printer }: { printer: PrinterWithStatus }) 
           />
         </label>
       )}
+
+      <CameraField
+        value={camera}
+        onChange={setCamera}
+        printerId={printer.id}
+        hasOwnCamera={!!printer.capabilities?.webcam && !printer.camera_url}
+        labelStyle={{ fontSize: 13, fontWeight: "bold" }}
+        inputStyle={inputStyle}
+        buttonStyle={{
+          minHeight: 32,
+          padding: "0 10px",
+          border: "var(--fw-border-width) solid var(--fw-muted)",
+          background: "transparent",
+          borderRadius: "var(--fw-radius)",
+          fontSize: 13,
+          cursor: "pointer",
+          alignSelf: "flex-start",
+        }}
+      />
 
       {/* Save */}
       <div style={{ display: "flex", alignItems: "center", gap: "var(--fw-space-3)" }}>

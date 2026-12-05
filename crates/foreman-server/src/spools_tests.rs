@@ -218,6 +218,7 @@ pub(crate) async fn add_printer(state: &AppState, name: &str, firmware: Firmware
             access_code: None,
             username: None,
             marlin: None,
+            camera_url: None,
             tags: vec![],
             hardened_nozzle: false,
             slicer_profiles: vec![],

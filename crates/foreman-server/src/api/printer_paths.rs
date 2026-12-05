@@ -286,6 +286,7 @@ pub async fn update_printer(
                 "access_code": printer.access_code,
                 "username": printer.username,
                 "marlin": printer.marlin,
+                "camera_url": printer.camera_url,
                 "tls_fingerprint": printer.tls_fingerprint,
                 "tags": printer.tags,
                 "hardened_nozzle": printer.hardened_nozzle,
