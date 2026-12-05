@@ -15,7 +15,7 @@ import type { PrinterStatus } from "../api/types/PrinterStatus";
 import { attentionSymbol, attentionTone, attentionWord } from "../attention/attentionLogic";
 import { useSignedUrl } from "../hooks/useSignedUrl";
 import { EmptyState, Menu, PageHeader, ProgressBar, StatusChip, Swatch, ToastStack, relTime } from "../ui";
-import { amsChips, chipState, MenuDots, printerMenuItems, statusSymbol, statusTone, statusWord } from "./cardParts";
+import { amsChips, chipState, MenuDots, printerMenuItems, statusSymbol, statusTone, statusWord, streamedNote } from "./cardParts";
 import { useOpenNativeUi } from "../nativeUi/NativeUiHost";
 import { progressLine, type CardActionKind, type CardVerdict, type FleetFilter } from "./cockpitLogic";
 import { Camera, JustFinished, UpNext } from "./cockpitParts";
@@ -251,6 +251,7 @@ function PhoneCard({
           {job}
         </div>
         {progress && <div className="cockpit-card__progress">{progress}</div>}
+        {streamedNote(status) && <div className="cockpit-card__streamed">{streamedNote(status)}</div>}
         {chips.length > 0 && (
           <div className="cockpit-card__chips">
             {chips.map((ch, i) => (

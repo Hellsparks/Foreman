@@ -88,8 +88,8 @@ export default function MarlinFields({
           title="Streamed: Foreman sends the file line by line (the server must keep running). SD card: the printer runs a file on its SD card; uploading over TCP is slow."
           onChange={(e) => set({ mode: e.target.value as MarlinPrintMode })}
         >
-          <option value="stream">Streamed by Foreman</option>
-          <option value="sd">From the SD card</option>
+          <option value="stream">Streamed</option>
+          <option value="sd">From SD card</option>
         </select>
       </Field>
     </>
