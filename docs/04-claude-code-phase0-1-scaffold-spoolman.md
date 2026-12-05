@@ -139,6 +139,31 @@ Clients that must keep working: Moonraker `[spoolman]` (uses Spoolman's websocke
 ## Corrections log
 (Claude Code: record any place where this brief disagreed with upstream source, and what you did.)
 
+### Foreman Connect: full control of Prusa printers — 2026-12-05
+
+This corrects the PrusaLink entry below ("no G-code console, jog, temperatures…"). That entry still holds for PrusaLink's local API. But Prusa's firmware also speaks a second protocol, to Prusa Connect, and the server end of it is configurable, so Foreman can be that server itself. The owner asked for Mainsail-style control of Prusa printers without Prusa Connect running anywhere.
+
+**What Foreman serves.** The protocol comes from Prusa-Firmware-Buddy `src/connect/` (connect.cpp, planner.cpp, render.cpp, registrator.cpp, command.cpp):
+- `POST /p/register` / `GET /p/register`: pairing by code.
+- `POST /p/telemetry` and `POST /p/events`: HTTP-mode firmware, where commands come back in the POST answers.
+- `GET /p/ws` with subprotocol `prusa-connect`: websocket firmware (MINI, MK3.5, MK4, XL, CORE One).
+- The printer authenticates with its Connect token (`Token` header), not a Foreman login. The token is stored as a SHA-256 hash (migration 0027).
+
+**What a paired printer gets** (`PrinterFeatures`):
+- Raw G-code over Connect gives console, jog, home, motors off, extrude, and nozzle and bed targets. The commands are the ones the Marlin driver builds. Moves are refused while a print runs.
+- `DIALOG_ACTION` answers the dialog on the printer's screen (title, text and buttons arrive in `STATE_CHANGED` events). This clears MK4-emu's stuck ATTENTION from the Live tab.
+- Temperatures are pushed (about every second over the websocket) and override the 2 s PrusaLink poll.
+- Print tracking, files, upload and start stay on PrusaLink, unchanged.
+
+**Protocol limits Foreman follows:**
+- One command at a time: a second one is `REJECTED` "Processing other command". Foreman queues per printer and waits for `FINISHED`, so quick jogs run in order instead of failing.
+- A command is at most 512 bytes with its 9-byte header, so long G-code is split at line ends.
+- `SET_VALUE` can't set temperatures; G-code (M104/M140) does.
+
+**Pairing.** The printer's Connect hostname is read-only in its menu; only `prusa_printer_settings.ini` (`[service::connect]` hostname, port, tls, token) on its USB drive sets it, via Load Settings. So Settings → Printers → Foreman Connect saves that file with Foreman's LAN address (the local address of the route to the printer) and a fresh token. Pairing by code (Add Printer to Connect) works for a printer already pointed at Foreman. Plain HTTP only: no TLS (`tls = false`); Foreman's port is in the file.
+
+**Checked** against a protocol mock written from the firmware source (core and router tests: websocket and HTTP mode, pairing, refusals, disconnects). In the real UI, a fake HTTP-mode printer stood in for MK4-emu: Move X+ arrived as `G91 / G1 X10 / G90`, and Continue on the dialog arrived as `DIALOG_ACTION`. **Not yet checked live on MK4-emu:** loading the settings file is a menu action on the emulator's screen (`bash scripts/connect-mk4-emu.sh` puts the file on its USB drive).
+
 ### Camera set by hand — 2026-12-05
 
 At the owner's request any printer can have its own camera URL (Settings → Printers → Camera, `printer.camera_url`, migration 0026). It is meant for PrusaLink and Marlin printers with an IP camera next to them. It wins over the cameras Moonraker or OctoPrint report. It takes an HTTP JPEG snapshot URL or an MJPEG stream; for a stream Foreman's snapshot endpoint returns its first frame, so the feed is the same 10 s refreshed picture as other printers. **RTSP is refused** with a hint: playing it needs a video decoder, and there is no Rust-only one (no ffmpeg at runtime, D-stack). Prusa's own Buddy3D camera may only offer RTSP locally; not checked, no hardware. A `user:password@` in the URL is masked in API answers like the PrusaLink password, and a masked URL sent back keeps the saved password. Checked live with HellV0's camera (read only).

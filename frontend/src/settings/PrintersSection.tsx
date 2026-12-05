@@ -5,6 +5,7 @@ import { setupApi } from "../api/setup";
 import type { PrinterWithStatus, PrinterPath, PathTestResult } from "../api/client";
 import { useFilament } from "../filament/policy";
 import CameraField, { cameraUrlProblem } from "./CameraField";
+import ConnectField from "./ConnectField";
 
 export default function PrintersSection() {
   const [printers, setPrinters] = useState<PrinterWithStatus[]>([]);
@@ -721,6 +722,23 @@ function SettingsPrinterConfigForm({ printer }: { printer: PrinterWithStatus }) 
           alignSelf: "flex-start",
         }}
       />
+
+      {isPrusa && (
+        <ConnectField
+          printerId={printer.id}
+          labelStyle={{ fontSize: 13, fontWeight: "bold" }}
+          inputStyle={inputStyle}
+          buttonStyle={{
+            minHeight: 32,
+            padding: "0 10px",
+            border: "var(--fw-border-width) solid var(--fw-muted)",
+            background: "transparent",
+            borderRadius: "var(--fw-radius)",
+            fontSize: 13,
+            cursor: "pointer",
+          }}
+        />
+      )}
 
       {/* Save */}
       <div style={{ display: "flex", alignItems: "center", gap: "var(--fw-space-3)" }}>

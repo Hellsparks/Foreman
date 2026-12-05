@@ -31,3 +31,17 @@ never prints them. It checks:
 `--octoprint-key` creates Foreman's OctoPrint API key first (login, then the appkeys
 plugin's `generate` for app "Foreman") and writes it to the toml, if `api_key` is still
 empty.
+
+## Foreman Connect on MK4-emu
+
+Foreman can be MK4-emu's Connect server (jog, temperatures, console and dialog answers
+from Foreman; doc 04, "Foreman Connect"). With the server running on :9090:
+
+```
+bash scripts/connect-mk4-emu.sh            # pair, put the settings file on its USB drive
+bash scripts/connect-mk4-emu.sh --status   # paired / linked / websocket or HTTP
+```
+
+Then, once, on the emulator's screen: Settings > Network > Connect > Load Settings, and
+switch Enabled on. The status there turns Online and `--status` says `"live":true`.
+Running the script again makes a new token: load the settings again after it.

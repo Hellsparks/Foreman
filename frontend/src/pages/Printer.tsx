@@ -23,6 +23,7 @@ import { liveSections, noCameraText } from "./liveSections";
 import LiveWatch from "./LiveWatch";
 import { nativeUiTarget, useOpenNativeUi } from "../nativeUi/NativeUiHost";
 import { chipState, statusSymbol, statusTone, statusWord, streamedNote } from "../fleet/cardParts";
+import PrinterDialogBanner from "./PrinterDialogBanner";
 
 // ---------------------------------------------------------------------------
 // Constants from the design spec
@@ -396,6 +397,12 @@ export default function Printer() {
 
           {/* Webcam: scales to fit the viewport */}
           <div className="printer-live__cam">
+            {liveStatus?.dialog && liveStatus.dialog.buttons.length > 0 && (
+              <PrinterDialogBanner
+                dialog={liveStatus.dialog}
+                onAnswer={(dialogId, button) => api.sendCommand(printerId, "dialog", { dialog_id: dialogId, button })}
+              />
+            )}
             <section aria-label="Webcams" style={{ border: "var(--fw-border-width) solid var(--fw-border)", background: "var(--fw-raised)" }}>
               <div className="webcam-bar">
                 <div role="tablist" aria-label="Choose webcam" style={{ display: "flex", flexWrap: "wrap" }}>
