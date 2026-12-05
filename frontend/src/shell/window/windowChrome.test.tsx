@@ -45,8 +45,10 @@ vi.mock("../../filament/policy", () => ({ useFilament: () => ({ spools: true }) 
 vi.mock("../../desktop/route", () => ({ useRoute: () => null }));
 vi.mock("../../hooks/useMediaQuery", () => ({ usePhone: () => false }));
 vi.mock("../../api/client", () => ({ api: {} }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => {}) }));
 
 import TopBar from "../TopBar";
+import NativeUiWindow from "../../nativeUi/NativeUiWindow";
 import { AuthShell } from "../../auth/AuthScreens";
 import { IS_TAURI, NO_DRAG, RESIZE_ZONES, ResizeEdges, onTitleBarMouseDown } from "./index";
 
@@ -131,6 +133,9 @@ function press(el: Element, detail = 1, button = 0) {
   });
 }
 
+const NATIVE_UI = { printerId: 7, printerName: "Sim", kind: "Mainsail", url: "http://192.0.2.11/" };
+const renderNativeUi = () => render(<NativeUiWindow params={NATIVE_UI} />);
+
 const renderTopBar = () =>
   render(
     <MemoryRouter>
@@ -181,10 +186,40 @@ describe("title bar drag", () => {
     expect(win.toggleMaximize).toHaveBeenCalledTimes(1);
   });
 
-  it("no control inside either title bar starts a drag", async () => {
+  it("native-UI popup title bar drags from the bar, its title and spacer; double-click maximizes", async () => {
+    await renderNativeUi();
+    const bar = host.querySelector("header.native-ui__bar");
+    expect(bar).not.toBeNull();
+    for (const sel of ["header.native-ui__bar", ".native-ui__title", ".native-ui__printer", ".native-ui__spacer"]) {
+      press(host.querySelector(sel)!);
+    }
+    expect(win.startDragging).toHaveBeenCalledTimes(4);
+    press(host.querySelector(".native-ui__spacer")!, 2);
+    expect(win.toggleMaximize).toHaveBeenCalledTimes(1);
+    press(host.querySelector(".native-ui__spacer")!, 1, 2);
+    expect(win.startDragging).toHaveBeenCalledTimes(4);
+  });
+
+  it("native-UI popup has the window buttons, wired to its own window", async () => {
+    await renderNativeUi();
+    const click = (label: string) => {
+      const b = host.querySelector<HTMLButtonElement>(`header.native-ui__bar button[aria-label='${label}']`);
+      expect(b, label).not.toBeNull();
+      act(() => b!.click());
+    };
+    click("Minimize");
+    click("Maximize or restore");
+    click("Close");
+    expect(win.minimize).toHaveBeenCalledTimes(1);
+    expect(win.toggleMaximize).toHaveBeenCalledTimes(1);
+    expect(win.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("no control inside any title bar starts a drag", async () => {
     for (const ui of [
       <MemoryRouter key="top"><TopBar connectionState="connected" /></MemoryRouter>,
       <AuthShell key="auth" label="test" crumb="Sign in" />,
+      <NativeUiWindow key="native" params={NATIVE_UI} />,
     ]) {
       await render(ui);
       const controls = host.querySelectorAll(NO_DRAG);
@@ -327,6 +362,24 @@ describe("resize zones", () => {
     expect(tsxFiles["/src/App.tsx"]).toMatch(/<ResizeEdges\s*\/>/);
   });
 
+  it("are mounted in the native-UI popup window, above its iframe", async () => {
+    await renderNativeUi();
+    expect(host.querySelectorAll(".resize-edge").length).toBe(8);
+    for (const [dir, cls] of RESIZE_ZONES) {
+      press(host.querySelector(`.resize-edge--${cls}`)!);
+      expect(win.startResizeDragging).toHaveBeenLastCalledWith(dir);
+    }
+    // The iframe is a normal in-flow child; the fixed zones sit above it (z-index test below).
+    const frame = host.querySelector("iframe.native-ui__frame");
+    expect(frame?.getAttribute("src")).toBe(NATIVE_UI.url);
+  });
+
+  it("are hidden in the native-UI popup while it is maximized", async () => {
+    win.maximized = true;
+    await renderNativeUi();
+    expect(host.querySelectorAll(".resize-edge").length).toBe(0);
+  });
+
   it("each zone is fixed, placed on its edge and has a cursor", () => {
     const base = allRules.find((r) => r.selector === ".resize-edge");
     expect(base?.decls.get("position")).toBe("fixed");
@@ -367,6 +420,10 @@ describe("window capability permissions", () => {
 
   it("apply to the main window", () => {
     expect(cap.windows).toContain("main");
+  });
+
+  it("apply to every native-UI popup window (labels native-ui-<printer id>)", () => {
+    expect(cap.windows).toContain("native-ui-*");
   });
 
   it.each([

@@ -9,7 +9,7 @@ use std::{
 use foreman_desktop::{
     autostart, discover,
     lifecycle::{self, CloseAction, Local},
-    probe, settings, store,
+    native_ui, probe, settings, store,
 };
 use serde::Serialize;
 use tauri::{
@@ -18,6 +18,7 @@ use tauri::{
     AppHandle, Manager as _, RunEvent, WindowEvent, Wry,
 };
 use tauri_plugin_autostart::ManagerExt as _;
+use tauri_plugin_opener::OpenerExt as _;
 use tauri_plugin_updater::UpdaterExt as _;
 use tokio::sync::Mutex;
 
@@ -275,6 +276,67 @@ async fn update_install(
     app.restart();
 }
 
+/// Native-UI window sizes per printer, as last seen (written to `native-ui.json`).
+#[derive(Default)]
+struct NativeUiGeometry(
+    std::sync::Mutex<Option<std::collections::HashMap<i64, native_ui::Geometry>>>,
+);
+
+fn native_ui_file(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    app_data(app).map(|d| native_ui::path(&d))
+}
+
+/// Open the printer's web UI in its own window, or focus it if already open.
+#[tauri::command]
+fn open_native_ui(app: AppHandle, req: native_ui::OpenRequest) -> Result<bool, String> {
+    let saved = {
+        let state = app.state::<NativeUiGeometry>();
+        let mut g = state.0.lock().map_err(|e| e.to_string())?;
+        if g.is_none() {
+            *g = Some(
+                native_ui_file(&app)
+                    .map(|f| native_ui::load(&f))
+                    .unwrap_or_default(),
+            );
+        }
+        g.as_ref().and_then(|m| m.get(&req.printer_id).copied())
+    };
+    native_ui::open(&app, &req, saved)
+}
+
+/// Open a web address in the system browser (http/https only).
+#[tauri::command]
+fn open_in_browser(app: AppHandle, url: String) -> Result<(), String> {
+    let u = native_ui::web_url(&url)?;
+    app.opener()
+        .open_url(u.as_str(), None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+/// Remember a native-UI window's geometry after it moved or resized.
+fn remember_native_ui(window: &tauri::Window) {
+    let Some(id) = native_ui::printer_of(window.label()) else {
+        return;
+    };
+    let app = window.app_handle();
+    let Ok(file) = native_ui_file(app) else {
+        return;
+    };
+    let state = app.state::<NativeUiGeometry>();
+    let Ok(mut g) = state.0.lock() else {
+        return;
+    };
+    let all = g.get_or_insert_with(|| native_ui::load(&file));
+    if let Some(now) = native_ui::current(window, all.get(&id).copied()) {
+        if all.get(&id) != Some(&now) {
+            all.insert(id, now);
+            if let Err(e) = native_ui::save(&file, all) {
+                tracing::warn!("native UI window size not saved: {e}");
+            }
+        }
+    }
+}
+
 fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
@@ -406,17 +468,11 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() {
-    // Linux + NVIDIA: WebKitGTK's DMA-BUF renderer can deadlock on NVIDIA
-    // drivers with explicit-sync.  Disable it at process start, before any
-    // threads (including WebKit internals) are spawned.
-    //
-    // Fallback if this alone is not enough (older driver stacks):
-    //   WEBKIT_DISABLE_COMPOSITING_MODE=1
-    //   __NV_DISABLE_EXPLICIT_SYNC=1
-    #[cfg(target_os = "linux")]
-    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
-        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
-    }
+    // Linux: WebKitGTK's GPU (DMA-BUF) renderer stays on. Turning it off made
+    // every frame a CPU copy, so busy pages (Mainsail in the native-UI window)
+    // stuttered; NVIDIA 620 + WebKitGTK 2.54 on KDE Wayland runs it without the
+    // old explicit-sync hang. On a stack that still hangs or shows a black
+    // window, start with WEBKIT_DISABLE_DMABUF_RENDERER=1 (README, Linux + NVIDIA).
 
     // Initialise tracing for the whole process (server + desktop).
     let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
@@ -429,12 +485,17 @@ fn main() {
     let app = tauri::Builder::default()
         .plugin(autostart::plugin(autostart::NAME))
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_opener::init())
+        .manage(NativeUiGeometry::default())
         .manage(Local::default())
         .manage(Tray::default())
         .manage(PendingUpdate::default())
         .manage(Quitting::default())
         .setup(setup)
         .on_window_event(|window, event| {
+            if matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_)) {
+                remember_native_ui(window);
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() != "main" {
                     return;
@@ -471,6 +532,8 @@ fn main() {
             app_info,
             update_check,
             update_install,
+            open_native_ui,
+            open_in_browser,
         ])
         .build(tauri::generate_context!());
     let app = match app {

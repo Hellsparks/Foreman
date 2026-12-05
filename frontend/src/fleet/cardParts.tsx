@@ -3,14 +3,11 @@ import { api, type PrinterWithStatus } from "../api/client";
 import type { LoadedSlot } from "../api/spools";
 import type { PrinterStatus } from "../api/types/PrinterStatus";
 import type { MenuItem, Tone } from "../ui";
+import { nativeUiTarget } from "../nativeUi/NativeUiHost";
+import type { NativeUiTarget } from "../nativeUi/panels";
 
 export function fwLabel(fw: string): string {
   return fw.toUpperCase();
-}
-
-/** Ensure a URL has a protocol prefix (bare IPs become http://). */
-export function ensureProtocol(url: string): string {
-  return /^https?:\/\//i.test(url) ? url : `http://${url}`;
 }
 
 export interface ChipData {
@@ -97,7 +94,9 @@ export function printerMenuItems(
   slots: LoadedSlot[],
   onOpenPage: () => void,
   onLoadSpool: () => void,
+  onOpenNativeUi: (t: NativeUiTarget) => void,
 ): MenuItem[] {
+  const webUi = nativeUiTarget(printer);
   const noControl = printer.control_unsupported ?? null;
   const paused = state === "paused";
   const canLoad = slots.some((s) => s.writable);
@@ -115,21 +114,7 @@ export function printerMenuItems(
       : []),
     ...(noControl ? [{ label: noControl, heading: true }] : []),
     ...(canLoad ? [{ label: "Load spool…", onSelect: onLoadSpool }] : []),
-    ...(printer.primary_url
-      ? [
-          {
-            label: (
-              <>
-                Open native UI
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="square" aria-hidden="true">
-                  <path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6" />
-                </svg>
-              </>
-            ),
-            onSelect: () => window.open(ensureProtocol(printer.primary_url!), "_blank", "noopener,noreferrer"),
-          },
-        ]
-      : []),
+    ...(webUi ? [{ label: `Open ${webUi.kind}`, onSelect: () => onOpenNativeUi(webUi) }] : []),
   ];
 }
 

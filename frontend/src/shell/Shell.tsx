@@ -7,6 +7,7 @@ import TopBar from "./TopBar";
 import { IS_TAURI } from "./window";
 import DesktopNotices from "../desktop/DesktopNotices";
 import Inspector from "./Inspector";
+import NativeUiHost from "../nativeUi/NativeUiHost";
 import PhoneNav from "./PhoneNav";
 import { useEventStream } from "../hooks/useEventStream";
 import type { PrinterStatus } from "../api/types/PrinterStatus";
@@ -94,6 +95,7 @@ export default function Shell() {
 
   return (
     <FilamentProvider>
+    <NativeUiHost>
     <div className="shell">
       <Rail
         collapsed={railCollapsed}
@@ -121,6 +123,7 @@ export default function Shell() {
         <PhoneNav />
       </div>
     </div>
+    </NativeUiHost>
     </FilamentProvider>
   );
 }

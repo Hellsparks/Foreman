@@ -6,6 +6,7 @@
 pub mod autostart;
 pub mod discover;
 pub mod lifecycle;
+pub mod native_ui;
 pub mod probe;
 pub mod settings;
 pub mod store;

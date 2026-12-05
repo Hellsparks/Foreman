@@ -1,0 +1,132 @@
+/* Printer web UI (Mainsail / Fluidd) under a thin Foreman title bar.
+   .native-ui--window: the whole desktop popup window. .native-ui--panel: the
+   browser's in-app overlay panel. */
+
+.native-ui {
+  display: flex;
+  flex-direction: column;
+  background: var(--fw-background);
+  color: var(--fw-text);
+  overflow: hidden;
+}
+
+.native-ui--window {
+  height: 100vh;
+  width: 100vw;
+}
+
+.native-ui__bar {
+  display: flex;
+  align-items: center;
+  gap: var(--fw-space-1);
+  height: 40px;
+  padding: 0 var(--fw-space-1) 0 var(--fw-space-3);
+  flex-shrink: 0;
+  background: var(--fw-surface);
+  border-bottom: var(--fw-border-width) solid var(--fw-border);
+  /* Text selection and HTML drag would hijack the window drag (see window chrome). */
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+/* Full bar height, so the whole empty stretch is a drag / double-click target. */
+.native-ui__spacer {
+  align-self: stretch;
+}
+
+.native-ui__title {
+  display: flex;
+  align-items: baseline;
+  gap: var(--fw-space-2);
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: var(--fw-sans);
+  font-size: var(--fw-type-ui);
+}
+
+.native-ui__printer {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.native-ui__kind {
+  color: var(--fw-muted);
+  font-family: var(--fw-mono);
+  font-size: var(--fw-type-label);
+  letter-spacing: var(--fw-tracking-label);
+  text-transform: uppercase;
+}
+
+.native-ui__frame {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  border: 0;
+  background: var(--fw-background);
+}
+
+/* ── Browser panel ─────────────────────────────────────────────────────── */
+.native-ui--panel {
+  position: fixed;
+  border: var(--fw-border-width) solid var(--fw-border);
+  border-radius: var(--fw-radius-panel);
+  box-shadow: var(--fw-shadow-overlay);
+}
+
+.native-ui--panel.native-ui--front {
+  border-color: var(--fw-control-boundary);
+}
+
+/* Maximized inside the page, leaving a margin so it still reads as a panel. */
+.native-ui--panel.native-ui--max {
+  left: var(--fw-space-3);
+  right: var(--fw-space-3);
+  top: var(--fw-space-3);
+  bottom: var(--fw-space-3);
+}
+
+/* Dragging or resizing: the iframe must not take the pointer. */
+.native-ui--busy .native-ui__frame {
+  pointer-events: none;
+}
+
+.native-ui__edge {
+  position: absolute;
+  background: transparent;
+}
+
+.native-ui__edge--n,
+.native-ui__edge--s {
+  left: var(--fw-space-2);
+  right: var(--fw-space-2);
+  height: var(--fw-space-1);
+  cursor: ns-resize;
+}
+.native-ui__edge--n { top: 0; }
+.native-ui__edge--s { bottom: 0; }
+
+.native-ui__edge--e,
+.native-ui__edge--w {
+  top: var(--fw-space-2);
+  bottom: var(--fw-space-2);
+  width: var(--fw-space-1);
+  cursor: ew-resize;
+}
+.native-ui__edge--e { right: 0; }
+.native-ui__edge--w { left: 0; }
+
+.native-ui__edge--ne,
+.native-ui__edge--nw,
+.native-ui__edge--se,
+.native-ui__edge--sw {
+  width: var(--fw-space-3);
+  height: var(--fw-space-3);
+}
+.native-ui__edge--ne { top: 0; right: 0; cursor: nesw-resize; }
+.native-ui__edge--sw { bottom: 0; left: 0; cursor: nesw-resize; }
+.native-ui__edge--nw { top: 0; left: 0; cursor: nwse-resize; }
+.native-ui__edge--se { bottom: 0; right: 0; cursor: nwse-resize; }
