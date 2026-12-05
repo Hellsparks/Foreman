@@ -61,6 +61,18 @@ export default function ConnectField({
     }
   }, [printerId]);
 
+  // Opened from the Live tab (`?connect=<id>`): bring this section into view once it
+  // has loaded (the sections above it load too and move it down).
+  const loaded = state !== null;
+  useEffect(() => {
+    if (!loaded || new URLSearchParams(window.location.search).get("connect") !== String(printerId)) return;
+    const t = setTimeout(
+      () => document.getElementById(`connect-${printerId}`)?.scrollIntoView({ block: "center" }),
+      300,
+    );
+    return () => clearTimeout(t);
+  }, [loaded, printerId]);
+
   useEffect(() => {
     void refresh();
     const t = setInterval(() => void refresh(), POLL_MS);
@@ -110,6 +122,7 @@ export default function ConnectField({
 
   return (
     <section
+      id={`connect-${printerId}`}
       aria-label="Foreman Connect"
       style={{ display: "flex", flexDirection: "column", gap: "var(--fw-space-2)" }}
     >
@@ -147,8 +160,13 @@ export default function ConnectField({
           autoComplete="off"
           style={{ ...inputStyle, maxWidth: 220 }}
         />
-        <button type="button" disabled={busy} onClick={() => void makeIni()} style={buttonStyle}>
-          Save settings file
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void makeIni()}
+          style={{ ...buttonStyle, background: "var(--fw-accent)", color: "var(--fw-on-accent)", borderColor: "var(--fw-accent)" }}
+        >
+          Pair: save settings file
         </button>
         {state?.paired && (
           <button type="button" disabled={busy} onClick={() => void unlink()} style={buttonStyle}>

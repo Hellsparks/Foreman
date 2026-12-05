@@ -569,7 +569,7 @@ export default function Printer() {
                   Connect: PrusaLink alone can't do them. Pair this printer once (a settings file
                   for its USB drive) and the controls appear here.
                 </p>
-                <Button onClick={() => navigate("/settings/printers")}>Pair with Foreman Connect</Button>
+                <Button onClick={() => navigate(`/settings/printers?connect=${printer.id}`)}>Pair with Foreman Connect</Button>
               </section>
             )}
 
