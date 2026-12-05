@@ -230,18 +230,41 @@ pub async fn update_printer(
 ) -> impl IntoResponse {
     let pool = &state.foreman_db.pool;
     // Address and login: the driver is restarted when any of them changes.
+    // Marlin settings too: the driver reads them when it starts.
     let conn = |p: &foreman_core::domain::Printer| {
         (
             p.primary_url.clone(),
             p.api_key.clone(),
             p.access_code.clone(),
             p.username.clone(),
+            serde_json::to_string(&p.marlin).unwrap_or_default(),
         )
     };
-    let before = foreman_core::repo::printer::get(pool, id)
-        .await
-        .ok()
-        .map(|p| conn(&p));
+    let current = foreman_core::repo::printer::get(pool, id).await.ok();
+    // A restart drops a print Foreman is streaming: those changes wait for its end.
+    let touches_link = req.primary_url.is_some() || req.marlin.is_some();
+    if touches_link
+        && current
+            .as_ref()
+            .is_some_and(|p| p.firmware == foreman_core::domain::FirmwareKind::MarlinTcp)
+    {
+        let streaming = state
+            .driver_manager
+            .get_all_statuses()
+            .await
+            .get(&id)
+            .is_some_and(|s| s.streamed_by_foreman);
+        if streaming {
+            return (
+                StatusCode::CONFLICT,
+                Json(serde_json::json!({
+                    "error": "Foreman is streaming a print to this printer; change its address or Marlin settings when the print is done"
+                })),
+            )
+                .into_response();
+        }
+    }
+    let before = current.as_ref().map(conn);
 
     match foreman_core::repo::printer::update(pool, id, req).await {
         Ok(printer) => {
@@ -262,6 +285,7 @@ pub async fn update_printer(
                 "serial_number": printer.serial_number,
                 "access_code": printer.access_code,
                 "username": printer.username,
+                "marlin": printer.marlin,
                 "tls_fingerprint": printer.tls_fingerprint,
                 "tags": printer.tags,
                 "hardened_nozzle": printer.hardened_nozzle,

@@ -1,5 +1,9 @@
 pub mod bambu;
 pub mod bambu_cloud;
+pub mod marlin;
+pub mod marlin_files;
+pub mod marlin_link;
+pub mod marlin_proto;
 pub mod moonraker;
 pub mod moonraker_files;
 pub mod octoprint;

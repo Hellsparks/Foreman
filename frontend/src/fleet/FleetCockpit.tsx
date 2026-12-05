@@ -26,7 +26,7 @@ import {
   relTime,
   type PageAction,
 } from "../ui";
-import { amsChips, chipState, fwLabel, MenuDots, printerMenuItems, statusSymbol, statusTone, statusWord, tempsLine } from "./cardParts";
+import { amsChips, chipState, fwLabel, MenuDots, printerMenuItems, statusSymbol, statusTone, statusWord, streamedNote, tempsLine } from "./cardParts";
 import { useOpenNativeUi } from "../nativeUi/NativeUiHost";
 import { progressLine, type CardActionKind, type CardVerdict, type FleetFilter } from "./cockpitLogic";
 import { Camera, JustFinished, UpNext } from "./cockpitParts";
@@ -254,6 +254,7 @@ function CockpitCard({
           {job}
         </div>
         {progress && <div className="cockpit-card__progress">{progress}</div>}
+        {streamedNote(status) && <div className="cockpit-card__streamed">{streamedNote(status)}</div>}
         <div className="cockpit-card__temps">{tempsLine(status)}</div>
         {chips.length > 0 && (
           <div className="cockpit-card__chips">

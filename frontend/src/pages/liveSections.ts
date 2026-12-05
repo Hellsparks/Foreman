@@ -43,5 +43,7 @@ export function liveSections(c: PrinterFeatures): LiveSections {
 export function noCameraText(p: { reach?: "lan" | "cloud"; firmware: string }): string {
   if (p.reach === "cloud") return "No camera over Bambu Cloud";
   if (p.firmware === "bambu") return "Bambu camera not supported yet";
+  // A Marlin board over TCP has no camera at all.
+  if (p.firmware === "marlin_tcp") return "No camera";
   return "No camera configured";
 }

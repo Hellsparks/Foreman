@@ -1,6 +1,9 @@
 /** Pure helpers for the setup wizard and the empty-Fleet checklist (unit-tested). */
 import type { Tone } from "../ui";
 import type { FoundPrinter, ImportCounts, PendingImport, Readiness, SetupStep } from "../api/setup";
+import type { MarlinPreset } from "../api/types/MarlinPreset";
+import type { MarlinPrintMode } from "../api/types/MarlinPrintMode";
+import type { MarlinSettings } from "../api/types/MarlinSettings";
 
 export const STEPS: { step: SetupStep; label: string }[] = [
   { step: "data", label: "Filament data" },
@@ -88,7 +91,39 @@ export function firmwareLabel(fw: string): string {
         ? "OctoPrint"
         : fw === "prusalink"
           ? "PrusaLink"
-          : fw;
+          : fw === "marlin_tcp"
+            ? "Marlin (TCP)"
+            : fw;
+}
+
+/** What the Add-printer form holds for a Marlin printer. `model` is a preset key or
+ *  "custom" (bed and nozzle typed in). */
+export interface MarlinForm {
+  model: string;
+  bedX: string;
+  bedY: string;
+  bedZ: string;
+  nozzle: string;
+  mode: MarlinPrintMode;
+}
+
+export const MARLIN_FORM: MarlinForm = { model: "ender3", bedX: "", bedY: "", bedZ: "", nozzle: "0.4", mode: "stream" };
+
+/** `host:port`: Marlin bridges have no standard port, so it is required. */
+export const validMarlinAddress = (s: string) => /^[^\s/:]+:\d{1,5}$/.test(s.trim().replace(/^tcp:\/\//, ""));
+
+/** The settings to send, or why not yet. */
+export function marlinSettings(f: MarlinForm, presets: MarlinPreset[]): MarlinSettings | string {
+  if (f.model !== "custom") {
+    const p = presets.find((x) => x.key === f.model);
+    if (!p) return "Pick the printer model";
+    return { model: p.key, bed_x: p.bed_x, bed_y: p.bed_y, bed_z: p.bed_z, nozzle_diameter: p.nozzle_diameter, print_mode: f.mode };
+  }
+  const num = (s: string) => (s.trim() === "" ? NaN : Number(s));
+  const [x, y, z, n] = [num(f.bedX), num(f.bedY), num(f.bedZ), num(f.nozzle)];
+  if (!(x > 0 && y > 0)) return "Enter the bed size (X and Y, mm)";
+  if (!(n > 0 && n <= 3)) return "Enter the nozzle diameter (mm)";
+  return { bed_x: x, bed_y: y, ...(z > 0 ? { bed_z: z } : {}), nozzle_diameter: n, print_mode: f.mode };
 }
 
 /** "10.0.0.177 · Moonraker v0.11.0 · Klipper" / "10.0.0.249 · A1 · serial 03919C461200718" */
@@ -103,6 +138,10 @@ export function foundSubline(p: FoundPrinter): string {
   } else if (p.firmware === "prusalink") {
     parts.push(p.model && p.model !== "Prusa" ? `Prusa ${p.model}` : "Prusa");
     if (p.version) parts.push(`firmware ${p.version}`);
+  } else if (p.firmware === "marlin_tcp") {
+    parts[0] = p.url;
+    parts.push(p.version ?? "Marlin");
+    if (p.model && p.model !== "Marlin") parts.push(p.model);
   } else {
     parts.push(p.model ? `Bambu ${p.model}` : "Bambu");
     if (p.serial) parts.push(`serial ${p.serial}`);

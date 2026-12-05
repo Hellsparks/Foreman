@@ -87,4 +87,14 @@ print_end_guessed: boolean,
  * dialog the API can't answer). Shown as "Waiting at the printer"; `state` stays
  * paused during a print (idle without one), so job tracking is unchanged.
  */
-waiting_at_printer: boolean, };
+waiting_at_printer: boolean, 
+/**
+ * Filament pushed per tool by the current/last print, mm, counted exactly by
+ * Foreman from the G-code it streamed and the printer acknowledged (Marlin
+ * stream mode, `filament.usage = foreman_stream`). Empty otherwise.
+ */
+tool_used_mm: Array<number>, 
+/**
+ * Foreman is streaming this print line by line: it stops if the server stops.
+ */
+streamed_by_foreman: boolean, };

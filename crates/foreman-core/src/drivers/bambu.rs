@@ -229,6 +229,8 @@ impl CachedStatus {
             tool_estimates_mm: Vec::new(),
             print_end_guessed: false,
             waiting_at_printer: false,
+            tool_used_mm: Vec::new(),
+            streamed_by_foreman: false,
         }
     }
 

@@ -20,6 +20,9 @@ import { useSignedUrl } from "../hooks/useSignedUrl";
 import { usePhone } from "../hooks/useMediaQuery";
 import { everyText, maintenanceApi, type TaskTemplate } from "../api/maintenance";
 import { setupApi, type Check } from "../api/setup";
+import type { MarlinSettings } from "../api/types/MarlinSettings";
+import MarlinFields, { useMarlinPresets } from "../setup/MarlinFields";
+import { MARLIN_FORM, marlinSettings, validMarlinAddress, type MarlinForm } from "../setup/setupLogic";
 import FleetGettingStarted from "../setup/FleetGettingStarted";
 import {
   amsChips,
@@ -29,6 +32,7 @@ import {
   statusSymbol,
   statusTone,
   statusWord,
+  streamedNote,
   tempsLine,
 } from "../fleet/cardParts";
 import FleetCockpit from "../fleet/FleetCockpit";
@@ -187,7 +191,8 @@ export default function Fleet() {
     return parts.join(" · ");
   };
 
-  const handleAdd = async (data: AddPrinterData) => {
+  /** Adds the printer; the error to show in the form, or null. */
+  const handleAdd = async (data: AddPrinterData): Promise<string | null> => {
     try {
       const created = await api.createPrinter({
         name: data.name,
@@ -197,6 +202,7 @@ export default function Fleet() {
         serial_number: data.serial || null,
         access_code: data.accessCode || null,
         username: data.username || undefined,
+        marlin: data.marlin,
         tags: [],
         hardened_nozzle: false,
         slicer_profiles: [],
@@ -214,8 +220,9 @@ export default function Fleet() {
       }
       setShowAddPanel(false);
       loadPrinters();
+      return null;
     } catch (e) {
-      console.error("Failed to add printer:", e);
+      return e instanceof Error ? e.message : String(e);
     }
   };
 
@@ -439,6 +446,7 @@ export function PrinterCard({
           <StatusChip tone={tone} symbol={statusSymbol(chipState(state, status))} word={statusWord(chipState(state, status))} short={hasProgress && state === "printing" ? `${pct}%` : undefined} />
           <div className="fleet-card__job">{jobName}</div>
           {sub && <div className="fleet-card__sub">{sub}</div>}
+          {streamedNote(status) && <div className="fleet-card__streamed">{streamedNote(status)}</div>}
         </div>
         <CameraThumb url={snapshotUrl} none={printer.reach === "cloud" ? "NO CAMERA OVER CLOUD" : "NO CAMERA"} />
       </div>
@@ -558,6 +566,7 @@ function PrinterInspector({
         {jobSubLine(status) && (
           <div className="fleet-insp__job-sub">{jobSubLine(status)}</div>
         )}
+        {streamedNote(status) && <div className="fleet-card__streamed">{streamedNote(status)}</div>}
         {hasProgress && (
           <div style={{ marginTop: "var(--fw-space-2)" }}>
             <ProgressBar value={pct} height={8} />
@@ -628,11 +637,13 @@ interface AddPrinterData {
   apiKey: string;
   /** PrusaLink Digest user (`maker`); its password goes in `accessCode`. */
   username: string;
+  /** Marlin (TCP): model / bed / nozzle / print mode. */
+  marlin?: MarlinSettings;
   /** Maintenance template keys to add (5.3). */
   templates: string[];
 }
 
-function AddPrinterForm({ onSubmit }: { onSubmit: (data: AddPrinterData) => void }) {
+function AddPrinterForm({ onSubmit }: { onSubmit: (data: AddPrinterData) => Promise<string | null> }) {
   const [name, setName] = useState("");
   const [firmware, setFirmware] = useState<FirmwareKind>("moonraker");
   const [url, setUrl] = useState("");
@@ -644,7 +655,12 @@ function AddPrinterForm({ onSubmit }: { onSubmit: (data: AddPrinterData) => void
   const isBambu = firmware === "bambu";
   const isOcto = firmware === "octoprint";
   const isPrusa = firmware === "prusalink";
-  const testable = isOcto || isPrusa;
+  const isMarlin = firmware === "marlin_tcp";
+  const testable = isOcto || isPrusa || isMarlin;
+  const [marlin, setMarlin] = useState<MarlinForm>(MARLIN_FORM);
+  const presets = useMarlinPresets(isMarlin);
+  const marlinOk = isMarlin ? marlinSettings(marlin, presets) : null;
+  const [formErr, setFormErr] = useState<string | null>(null);
   // Test button (OctoPrint, PrusaLink): what the probe found, or why it failed.
   const [test, setTest] = useState<{ busy: boolean; ok?: boolean; checks: Check[]; error?: string }>({ busy: false, checks: [] });
   const runTest = async () => {
@@ -674,13 +690,20 @@ function AddPrinterForm({ onSubmit }: { onSubmit: (data: AddPrinterData) => void
     );
   }, []);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const [saving, setSaving] = useState(false);
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (saving || !name.trim()) return;
     if (isBambu ? (!url.trim() || !serial.trim() || !accessCode.trim()) : !url.trim()) return;
     if (isOcto && !apiKey.trim()) return;
     if (isPrusa && !password && !apiKey.trim()) return;
-    onSubmit({
+    if (isMarlin) {
+      if (!validMarlinAddress(url)) return setFormErr("Enter the address with its port, e.g. 192.168.1.60:8888");
+      if (typeof marlinOk === "string") return setFormErr(marlinOk);
+    }
+    setFormErr(null);
+    setSaving(true);
+    const err = await onSubmit({
       name: name.trim(),
       firmware,
       url: url.trim(),
@@ -688,8 +711,11 @@ function AddPrinterForm({ onSubmit }: { onSubmit: (data: AddPrinterData) => void
       accessCode: isPrusa ? password : accessCode.trim(),
       apiKey: isOcto || isPrusa ? apiKey.trim() : "",
       username: isPrusa && password ? username.trim() || "maker" : "",
+      marlin: isMarlin && marlinOk && typeof marlinOk !== "string" ? marlinOk : undefined,
       templates: [...picked],
     });
+    setSaving(false);
+    if (err) setFormErr(err);
   };
 
   return (
@@ -713,6 +739,7 @@ function AddPrinterForm({ onSubmit }: { onSubmit: (data: AddPrinterData) => void
             <option value="moonraker">Moonraker</option>
             <option value="octoprint">OctoPrint</option>
             <option value="prusalink">Prusa (PrusaLink)</option>
+            <option value="marlin_tcp">Marlin (TCP)</option>
             <option value="bambu">Bambu</option>
           </select>
         </div>
@@ -720,18 +747,25 @@ function AddPrinterForm({ onSubmit }: { onSubmit: (data: AddPrinterData) => void
       <div className="fleet__form-row">
         <div className="fleet__form-field">
           <label className="fleet__form-label" htmlFor="add-url">
-            {isBambu ? "IP Address" : isOcto ? "OctoPrint URL" : isPrusa ? "Printer URL" : "Moonraker URL"}
+            {isBambu ? "IP Address" : isOcto ? "OctoPrint URL" : isPrusa ? "Printer URL" : isMarlin ? "Address:port" : "Moonraker URL"}
           </label>
           <input
             id="add-url"
             className="fleet__form-input"
-            type={isBambu ? "text" : "url"}
+            type={isBambu || isMarlin ? "text" : "url"}
             value={url}
             onChange={(e) => setUrl(e.target.value)}
-            placeholder={isBambu ? "10.0.0.249" : isOcto ? "http://octopi.local" : isPrusa ? "http://192.168.1.50" : "http://10.0.0.177"}
+            placeholder={
+              isBambu ? "10.0.0.249" : isOcto ? "http://octopi.local" : isPrusa ? "http://192.168.1.50" : isMarlin ? "192.168.1.60:8888" : "http://10.0.0.177"
+            }
             required
           />
         </div>
+        {isMarlin && (
+          <button type="button" className="fleet__form-test" onClick={() => void runTest()} disabled={test.busy || !validMarlinAddress(url)}>
+            {test.busy ? "Testing…" : "Test"}
+          </button>
+        )}
         {isPrusa && (
           <>
             <div className="fleet__form-field fleet__form-field--short">
@@ -782,8 +816,18 @@ function AddPrinterForm({ onSubmit }: { onSubmit: (data: AddPrinterData) => void
             </div>
           </>
         )}
-        <button className="fleet__form-submit" type="submit">Add</button>
+        <button className="fleet__form-submit" type="submit" disabled={saving}>{saving ? "Adding…" : "Add"}</button>
       </div>
+      {isMarlin && (
+        <div className="fleet__form-row">
+          <MarlinFields value={marlin} onChange={setMarlin} presets={presets} variant="fleet" />
+        </div>
+      )}
+      {formErr && (
+        <p className="fleet__form-check" data-ok="false" role="alert">
+          {formErr}
+        </p>
+      )}
       {testable && (test.error || test.checks.length > 0) && (
         <ul className="fleet__form-checks" aria-label="Test result" data-ok={test.ok ? "true" : "false"}>
           {test.error && <li className="fleet__form-check" data-ok="false">{test.error}</li>}

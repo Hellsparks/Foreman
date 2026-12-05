@@ -139,6 +139,24 @@ Clients that must keep working: Moonraker `[spoolman]` (uses Spoolman's websocke
 ## Corrections log
 (Claude Code: record any place where this brief disagreed with upstream source, and what you did.)
 
+### Marlin over TCP driver — 2026-12-05
+
+Checked live against Ender3-sim (Marlin bugfix-2.1.x in the Marlin Simulator, `MACHINE_TYPE:Ender-3 (Simulated)`, 1 extruder).
+
+**M115 capabilities.** `AUTOREPORT_TEMP:1` (so M155 S2, no M105 polling), `SDCARD:1` but `AUTOREPORT_SD_STATUS:0`, `EMERGENCY_PARSER:0`, `LONG_FILENAME:0`, `HOST_ACTION_COMMANDS:1` (it sends `//action:notification … Ready.`). `ok` carries ADVANCED_OK buffer counts (`ok P15 B3`); the link ignores them and keeps one numbered line in flight (ping-pong). That is simple and always correct, but slow on real serial bridges; good enough for the simulator and typical files.
+
+**No SD card in the simulator.** `M21` answers `echo:No SD card` and `M20` answers `echo:No media`. SD mode (M23/M24, M27 bytes, M25/M524, M28 upload) is tested only against the protocol mock. Live, setup reports "SD card: none in: prints are streamed by Foreman".
+
+**Line numbers.** Unnumbered lines are accepted. A bad sequence answers `Error:Line Number is not Last Line Number+1, Last Line: 0`, then `Resend: 1`, then `ok`. The link starts with `N0 M110 N0` and resends from the requested line.
+
+**No emergency parser: cancel waits for heating.** M108/M410/M524 can't break into an M109/M190 wait, so a cancel during heat-up takes effect after the wait ends. The cancel G-code (heaters off, fan off, Z+10, home X Y, motors off) is queued next. In the e2e cancel step this arrived within the 270 s window.
+
+**One TCP client at a time.** A new connection to the simulator closes the previous one (the last client wins), like most serial-to-TCP bridges. A first check looked like both stayed connected, but only because the first client got its answer before the second one connected. Two Foreman printers on one address knocked each other offline every second (seen live). So an address can now belong to one Marlin printer only: create and update refuse a second one with "already added as …". A link that drops within 30 s of connecting backs off (up to 15 s) instead of reconnecting every second. Setup's Test (M115) on an address Foreman already drives briefly takes the link; the driver reconnects.
+
+**Real time.** The simulator heats at about 4 °C/s (nozzle) and 0.4 °C/s (bed), and moves at real speed. The e2e file `scripts/sim/Foreman_ender3_tiny.gcode` (175/40 °C, two 40 mm squares) runs in about 1.5 min. After the run Marlin's own `E:78.00` matched Foreman's count (80 mm extruded, net retractions, 2 mm final retract) exactly.
+
+**Not checked live: a dropped link mid-stream.** The simulator can't be restarted from here. The mock covers it: the job ends failed at the last acked line, and heaters go off (M104 S0 / M140 S0 / M107) when the link comes back. Doc 11 step 2 plans a lost-connection case on Ender3-sim.
+
 ### PrusaLink driver — 2026-12-05
 
 Checked live against MK4-emu (Prusa firmware 6.6.0+15528 in an emulator, PrusaLink API 2.0.0).

@@ -7,7 +7,7 @@ use chrono::Utc;
 use sqlx::{FromRow, SqlitePool};
 
 use crate::{
-    domain::{CreatePrinter, FirmwareKind, Printer, UpdatePrinter, UsageReporter},
+    domain::{CreatePrinter, FirmwareKind, MarlinSettings, Printer, UpdatePrinter, UsageReporter},
     error::AppError,
 };
 
@@ -25,6 +25,7 @@ struct PrinterRow {
     serial_number: Option<String>,
     access_code: Option<String>,
     username: Option<String>,
+    marlin_settings: Option<String>,
     tls_fingerprint: Option<String>,
     tags: String,
     hardened_nozzle: i64,
@@ -51,6 +52,7 @@ fn parse_firmware(s: &str) -> Result<FirmwareKind, AppError> {
         "bambu" => Ok(FirmwareKind::Bambu),
         "duet" => Ok(FirmwareKind::Duet),
         "prusalink" => Ok(FirmwareKind::Prusalink),
+        "marlin_tcp" => Ok(FirmwareKind::MarlinTcp),
         other => Err(AppError::Database(format!(
             "unknown firmware kind: {other}"
         ))),
@@ -64,6 +66,58 @@ fn firmware_str(k: &FirmwareKind) -> &'static str {
         FirmwareKind::Bambu => "bambu",
         FirmwareKind::Duet => "duet",
         FirmwareKind::Prusalink => "prusalink",
+        FirmwareKind::MarlinTcp => "marlin_tcp",
+    }
+}
+
+fn parse_marlin(json: Option<&str>) -> Option<MarlinSettings> {
+    serde_json::from_str(json?).ok()
+}
+
+fn marlin_json(s: Option<&MarlinSettings>) -> Option<String> {
+    s.and_then(|s| serde_json::to_string(s).ok())
+}
+
+/// Marlin settings must make sense before they are stored.
+fn check_marlin(s: Option<&MarlinSettings>) -> Result<(), AppError> {
+    match s.and_then(MarlinSettings::problem) {
+        Some(p) => Err(AppError::InvalidInput(format!("Marlin settings: {p}"))),
+        None => Ok(()),
+    }
+}
+
+/// A Marlin board over TCP takes one client: a second connection drops the first.
+/// Two Foreman printers on one address would knock each other offline every
+/// reconnect, so an address can belong to one Marlin printer only.
+async fn check_marlin_address(
+    pool: &SqlitePool,
+    firmware: &str,
+    url: Option<&str>,
+    except_id: Option<i64>,
+) -> Result<(), AppError> {
+    if firmware != "marlin_tcp" {
+        return Ok(());
+    }
+    let Some(want) = url.and_then(crate::drivers::marlin::parse_addr) else {
+        return Ok(());
+    };
+    let rows: Vec<(i64, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, name, primary_url FROM printer WHERE firmware = 'marlin_tcp' AND id != ?",
+    )
+    .bind(except_id.unwrap_or(-1))
+    .fetch_all(pool)
+    .await
+    .map_err(|e| AppError::Database(e.to_string()))?;
+    let same = |u: &str| {
+        crate::drivers::marlin::parse_addr(u)
+            .is_some_and(|(h, p)| p == want.1 && h.eq_ignore_ascii_case(&want.0))
+    };
+    match rows.iter().find(|(_, _, u)| u.as_deref().is_some_and(same)) {
+        Some((_, name, _)) => Err(AppError::InvalidInput(format!(
+            "{}:{} is already added as \"{name}\": a Marlin printer takes one connection, so it can be added once",
+            want.0, want.1
+        ))),
+        None => Ok(()),
     }
 }
 
@@ -90,6 +144,7 @@ impl PrinterRow {
             serial_number: self.serial_number,
             access_code: self.access_code,
             username: self.username,
+            marlin: parse_marlin(self.marlin_settings.as_deref()),
             tls_fingerprint: self.tls_fingerprint,
             tags: parse_tags(&self.tags),
             hardened_nozzle: self.hardened_nozzle != 0,
@@ -113,6 +168,7 @@ impl PrinterRow {
 
 const SQL_LIST: &str =
     "SELECT id, name, firmware, primary_url, api_key, serial_number, access_code, username, \
+     marlin_settings, \
      tls_fingerprint, tags, hardened_nozzle, slicer_profiles, sort_order, \
      fail_after_checks, return_after_secs, plate_clear, auto_start_from_queue, \
      usage_reporter, bambu_account_id, created_at, updated_at \
@@ -120,6 +176,7 @@ const SQL_LIST: &str =
 
 const SQL_GET: &str =
     "SELECT id, name, firmware, primary_url, api_key, serial_number, access_code, username, \
+     marlin_settings, \
      tls_fingerprint, tags, hardened_nozzle, slicer_profiles, sort_order, \
      fail_after_checks, return_after_secs, plate_clear, auto_start_from_queue, \
      usage_reporter, bambu_account_id, created_at, updated_at \
@@ -157,14 +214,16 @@ pub async fn create(pool: &SqlitePool, req: CreatePrinter) -> Result<Printer, Ap
     let sort_order = req.sort_order.unwrap_or(0);
     let fail_after_checks = req.fail_after_checks.unwrap_or(3);
     let return_after_secs = req.return_after_secs.unwrap_or(60);
+    check_marlin(req.marlin.as_ref())?;
+    check_marlin_address(pool, &firmware, req.primary_url.as_deref(), None).await?;
 
     let id = sqlx::query(
         "INSERT INTO printer \
          (name, firmware, primary_url, api_key, serial_number, access_code, username, \
-          tags, hardened_nozzle, slicer_profiles, sort_order, \
+          marlin_settings, tags, hardened_nozzle, slicer_profiles, sort_order, \
           fail_after_checks, return_after_secs, \
           created_at, updated_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&req.name)
     .bind(&firmware)
@@ -173,6 +232,7 @@ pub async fn create(pool: &SqlitePool, req: CreatePrinter) -> Result<Printer, Ap
     .bind(&req.serial_number)
     .bind(&req.access_code)
     .bind(&req.username)
+    .bind(marlin_json(req.marlin.as_ref()))
     .bind(&tags)
     .bind(hardened)
     .bind(&slicer_profiles)
@@ -192,6 +252,8 @@ pub async fn create(pool: &SqlitePool, req: CreatePrinter) -> Result<Printer, Ap
 /// Update fields on an existing printer.  `None` fields are left unchanged.
 pub async fn update(pool: &SqlitePool, id: i64, req: UpdatePrinter) -> Result<Printer, AppError> {
     let current = get(pool, id).await?;
+    // Only a changed address or type is checked: other edits never fail on it.
+    let addr_changed = req.primary_url.is_some() || req.firmware.is_some();
 
     let name = req.name.unwrap_or(current.name);
     let firmware = firmware_str(&req.firmware.unwrap_or(current.firmware)).to_owned();
@@ -204,6 +266,11 @@ pub async fn update(pool: &SqlitePool, id: i64, req: UpdatePrinter) -> Result<Pr
         .filter(|c| !crate::domain::is_masked(c))
         .or(current.access_code);
     let username = req.username.or(current.username);
+    check_marlin(req.marlin.as_ref())?;
+    if addr_changed {
+        check_marlin_address(pool, &firmware, primary_url.as_deref(), Some(id)).await?;
+    }
+    let marlin = marlin_json(req.marlin.or(current.marlin).as_ref());
     let tags = tags_json(&req.tags.unwrap_or(current.tags));
     let hardened: i64 = req.hardened_nozzle.unwrap_or(current.hardened_nozzle) as i64;
     let slicer_profiles = tags_json(&req.slicer_profiles.unwrap_or(current.slicer_profiles));
@@ -223,8 +290,8 @@ pub async fn update(pool: &SqlitePool, id: i64, req: UpdatePrinter) -> Result<Pr
     sqlx::query(
         "UPDATE printer \
          SET name=?, firmware=?, primary_url=?, api_key=?, serial_number=?, \
-             access_code=?, username=?, tags=?, hardened_nozzle=?, slicer_profiles=?, \
-             sort_order=?, fail_after_checks=?, return_after_secs=?, \
+             access_code=?, username=?, marlin_settings=?, tags=?, hardened_nozzle=?, \
+             slicer_profiles=?, sort_order=?, fail_after_checks=?, return_after_secs=?, \
              plate_clear=?, auto_start_from_queue=?, usage_reporter=?, updated_at=? \
          WHERE id=?",
     )
@@ -235,6 +302,7 @@ pub async fn update(pool: &SqlitePool, id: i64, req: UpdatePrinter) -> Result<Pr
     .bind(&serial_number)
     .bind(&access_code)
     .bind(&username)
+    .bind(&marlin)
     .bind(&tags)
     .bind(hardened)
     .bind(&slicer_profiles)
@@ -358,6 +426,7 @@ mod tests {
             serial_number: None,
             access_code: None,
             username: None,
+            marlin: None,
             tags: vec!["klipper".to_owned()],
             hardened_nozzle: false,
             slicer_profiles: vec![],
@@ -379,6 +448,45 @@ mod tests {
         let fetched = get(&db.pool, p.id).await.expect("get");
         assert_eq!(fetched.id, p.id);
         assert_eq!(fetched.name, "HellV0");
+    }
+
+    /// A Marlin address can belong to one printer: a second connection would knock
+    /// the first offline. Other printers and unrelated edits are unaffected.
+    #[tokio::test]
+    async fn marlin_address_only_once() {
+        let (db, _dir) = db().await;
+        let marlin = |name: &str, url: &str| CreatePrinter {
+            name: name.to_owned(),
+            firmware: FirmwareKind::MarlinTcp,
+            primary_url: Some(url.to_owned()),
+            ..sample_create()
+        };
+        let a = create(&db.pool, marlin("A", "10.0.0.11:8099"))
+            .await
+            .expect("a");
+        let err = create(&db.pool, marlin("B", "tcp://10.0.0.11:8099"))
+            .await
+            .expect_err("same address");
+        assert!(err.to_string().contains("already added as \"A\""), "{err}");
+        let b = create(&db.pool, marlin("B", "10.0.0.11:8100"))
+            .await
+            .expect("other port");
+        create(&db.pool, sample_create()).await.expect("klipper");
+        let upd = |v: serde_json::Value| serde_json::from_value::<UpdatePrinter>(v).expect("upd");
+        assert!(update(
+            &db.pool,
+            b.id,
+            upd(serde_json::json!({"primary_url": "10.0.0.11:8099"}))
+        )
+        .await
+        .is_err());
+        update(
+            &db.pool,
+            a.id,
+            upd(serde_json::json!({"primary_url": "10.0.0.11:8099", "name": "A2"})),
+        )
+        .await
+        .expect("own address");
     }
 
     #[tokio::test]
@@ -411,6 +519,7 @@ mod tests {
                 serial_number: None,
                 access_code: None,
                 username: None,
+                marlin: None,
                 hardened_nozzle: None,
                 slicer_profiles: None,
                 sort_order: None,
@@ -449,6 +558,7 @@ mod tests {
             serial_number: None,
             access_code: Some(code.to_owned()),
             username: None,
+            marlin: None,
             hardened_nozzle: None,
             slicer_profiles: None,
             sort_order: None,

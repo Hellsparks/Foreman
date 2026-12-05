@@ -22,7 +22,7 @@ import "./Printer.css";
 import { liveSections, noCameraText } from "./liveSections";
 import LiveWatch from "./LiveWatch";
 import { nativeUiTarget, useOpenNativeUi } from "../nativeUi/NativeUiHost";
-import { chipState, statusSymbol, statusTone, statusWord } from "../fleet/cardParts";
+import { chipState, statusSymbol, statusTone, statusWord, streamedNote } from "../fleet/cardParts";
 
 // ---------------------------------------------------------------------------
 // Constants from the design spec
@@ -304,6 +304,16 @@ export default function Printer() {
               </span>
             )}
             <StatusChip tone={statusTone(chipState(state, liveStatus))} symbol={statusSymbol(chipState(state, liveStatus))} word={statusWord(chipState(state, liveStatus))} />
+            {streamedNote(liveStatus) && (
+              <span
+                className="printer-header__streamed"
+                role="status"
+                title="Foreman sends this print to the printer line by line: if the Foreman server stops, the print stops."
+                style={{ color: "var(--fw-warning)", fontSize: 12, whiteSpace: "nowrap" }}
+              >
+                {streamedNote(liveStatus)}
+              </span>
+            )}
           </>,
           topbarSlot,
         )}

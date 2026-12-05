@@ -9,6 +9,7 @@ import type { DataSource } from "./types/DataSource";
 import type { DataSourceKind } from "./types/DataSourceKind";
 import type { FoundPrinter } from "./types/FoundPrinter";
 import type { ImportCounts } from "./types/ImportCounts";
+import type { MarlinPreset } from "./types/MarlinPreset";
 import type { PendingImport } from "./types/PendingImport";
 import type { ProbeRequest } from "./types/ProbeRequest";
 import type { ProbeResult } from "./types/ProbeResult";
@@ -60,6 +61,8 @@ export const setupApi = {
   discover: () => request<ScanResult>("POST", "/api/setup/discover"),
   probe: (req: ProbeRequest) => request<ProbeResult>("POST", "/api/setup/probe", req),
   addPrinter: (req: AddPrinterRequest) => request<AddPrinterResult>("POST", "/api/setup/printers", req),
+  /** Marlin printer models with their build volume (Add printer). */
+  marlinPresets: () => request<MarlinPreset[]>("GET", "/api/setup/marlin-presets"),
   slicerKey: () => request<SlicerKeyResult>("POST", "/api/setup/slicer-key"),
   backup: (enable: boolean, dir?: string) =>
     request<SetupOverview>("POST", "/api/setup/backup", dir ? { enable, dir } : { enable }),

@@ -285,6 +285,13 @@ pub fn mark_added(found: &mut [FoundPrinter], existing: &[Printer]) {
         f.added_as = existing
             .iter()
             .find(|p| {
+                // Marlin over TCP: one bridge host may serve several printers on
+                // different ports, so host and port both count.
+                if f.firmware == FirmwareKind::MarlinTcp {
+                    return p.firmware == f.firmware
+                        && p.primary_url.as_deref().map(str::to_ascii_lowercase)
+                            == Some(f.url.to_ascii_lowercase());
+                }
                 p.firmware == f.firmware
                     && (stored_host(p).as_deref() == Some(&f.host.to_ascii_lowercase())
                         || (f.serial.is_some() && p.serial_number == f.serial))
@@ -1000,12 +1007,101 @@ async fn probe_bambu_host(
 
 fn unsupported(fw: &FirmwareKind) -> String {
     format!(
-        "{fw:?} printers are not supported in setup yet; Klipper (Moonraker), OctoPrint, PrusaLink and Bambu are."
+        "{fw:?} printers are not supported in setup yet; Klipper (Moonraker), OctoPrint, PrusaLink, Marlin (TCP) and Bambu are."
     )
+}
+
+/// Marlin over TCP at `host:port`: connect, `M115` (firmware and capability
+/// flags), and whether an SD card is in. No login.
+async fn probe_marlin_host(host: &str, port: u16) -> FoundPrinter {
+    use foreman_core::drivers::marlin;
+    let addr = format!("{host}:{port}");
+    let mut p = FoundPrinter {
+        key: format!("marlin:{addr}"),
+        firmware: FirmwareKind::MarlinTcp,
+        name: host.to_owned(),
+        host: host.to_owned(),
+        url: addr.clone(),
+        serial: None,
+        model: Some("Marlin".into()),
+        version: None,
+        needs: Readiness::Unreachable,
+        via: Vec::new(),
+        checks: Vec::new(),
+        added_as: None,
+    };
+    let (fw, media) = match marlin::probe(host, port).await {
+        Ok(r) => r,
+        Err(e) => {
+            p.checks.push(Check::bad("Marlin", e.to_string()));
+            return p;
+        }
+    };
+    p.version = fw.name.clone();
+    if let Some(m) = &fw.machine_type {
+        p.model = Some(m.clone());
+        p.name = m.clone();
+    }
+    p.serial = fw.uuid.clone().filter(|u| !u.trim().is_empty());
+    p.checks.push(if fw.is_marlin() {
+        Check::ok(
+            "Marlin",
+            format!("M115: {}", fw.name.as_deref().unwrap_or("Marlin")),
+        )
+    } else {
+        Check::bad(
+            "Marlin",
+            format!(
+                "M115 answered, but not as Marlin: {}",
+                fw.name.as_deref().unwrap_or("no FIRMWARE_NAME")
+            ),
+        )
+    });
+    p.checks.push(Check::ok(
+        "Machine",
+        format!(
+            "{}, {} extruder(s)",
+            fw.machine_type.as_deref().unwrap_or("type not reported"),
+            fw.extruder_count.unwrap_or(1)
+        ),
+    ));
+    p.checks.push(Check::ok(
+        "Temperatures",
+        if fw.cap("AUTOREPORT_TEMP") {
+            "reported every 2 s (M155)"
+        } else {
+            "polled (M105)"
+        },
+    ));
+    p.checks.push(Check::ok(
+        "SD card",
+        match (fw.cap("SDCARD"), media) {
+            (false, _) => "not supported: prints are streamed by Foreman",
+            (true, Some(false)) => "none in: prints are streamed by Foreman",
+            (true, Some(true)) => "in (SD print mode possible; streaming is the default)",
+            (true, None) => "supported, card not checked",
+        },
+    ));
+    if fw.is_marlin() {
+        p.needs = Readiness::Ready;
+    }
+    p
 }
 
 /// Probe one printer the user typed in or entered credentials for.
 pub async fn probe(http: &reqwest::Client, req: &ProbeRequest) -> Result<ProbeResult, String> {
+    if req.firmware == FirmwareKind::MarlinTcp {
+        let (host, port) =
+            foreman_core::drivers::marlin::parse_addr(&req.host).ok_or_else(|| {
+                "Enter the printer's address with its port, e.g. 192.168.1.60:8888.".to_string()
+            })?;
+        let mut printer = probe_marlin_host(&host, port).await;
+        printer.via = vec!["manual".into()];
+        return Ok(ProbeResult {
+            ok: printer.needs == Readiness::Ready,
+            printer,
+        });
+    }
     let (host, port, scheme) = split_host(&req.host)
         .ok_or_else(|| "Enter the printer's IP address or hostname.".to_string())?;
     let printer = match &req.firmware {

@@ -60,6 +60,8 @@ const status = (state: PrinterStatus["state"], extra: Partial<PrinterStatus> = {
   tool_estimates_mm: [],
   print_end_guessed: false,
   waiting_at_printer: false,
+  tool_used_mm: [],
+  streamed_by_foreman: false,
   ...extra,
 });
 
@@ -246,6 +248,17 @@ describe("FleetCockpit cards: the primary action follows state and capabilities"
     expect(foot("P1S").textContent).toContain("Watch-only: Foreman can see it, not control it");
     expect(cardOf("P1S").querySelector(".cockpit-card__path--warn")?.textContent).toBe("via Bambu Cloud · watch-only");
     expect(cardOf("P1S").textContent).toContain("No camera over Bambu Cloud");
+  });
+
+  it("says when Foreman streams the print (Marlin over TCP)", async () => {
+    server.board = { lanes: [lane(null, "Fleet queue"), lane(1, "Ender", false), lane(2, "Voron", false)] };
+    await render([
+      printer(1, "Ender", status("printing", { progress: 0.2, filename: "a.gcode", streamed_by_foreman: true }), { firmware: "marlin_tcp" }),
+      printer(2, "Voron", status("printing", { progress: 0.4, filename: "b.gcode" })),
+    ]);
+    expect(cardOf("Ender").querySelector(".cockpit-card__streamed")?.textContent).toBe("Streamed by Foreman - keep the server running");
+    expect(cardOf("Ender").querySelector(".cockpit-card__fw")?.textContent).toBe("MARLIN");
+    expect(cardOf("Voron").querySelector(".cockpit-card__streamed")).toBeNull();
   });
 
   it("Start next when a job waits and auto-start is off; nothing when the queue is empty", async () => {

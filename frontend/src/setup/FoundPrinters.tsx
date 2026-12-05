@@ -13,12 +13,16 @@ import {
   addLabel,
   chipFor,
   foundSubline,
+  MARLIN_FORM,
+  marlinSettings,
   missingFor,
   NO_CREDS,
   readinessChip,
   scannedAgo,
   type Creds,
+  type MarlinForm,
 } from "./setupLogic";
+import MarlinFields, { useMarlinPresets } from "./MarlinFields";
 
 function errText(e: unknown): string {
   return e instanceof ApiError || e instanceof Error ? e.message : String(e);
@@ -279,6 +283,9 @@ function ManualAdd({ onAdded }: { onAdded: () => void }) {
   const [unreachable, setUnreachable] = useState(false);
   const [done, setDone] = useState<string | null>(null);
   const isPrusa = firmware === "prusalink";
+  const isMarlin = firmware === "marlin_tcp";
+  const [marlin, setMarlin] = useState<MarlinForm>(MARLIN_FORM);
+  const presets = useMarlinPresets(isMarlin);
 
   const req = () => ({
     firmware,
@@ -307,10 +314,15 @@ function ManualAdd({ onAdded }: { onAdded: () => void }) {
   };
 
   const add = async (force: boolean) => {
+    const settings = isMarlin ? marlinSettings(marlin, presets) : undefined;
+    if (typeof settings === "string") {
+      setErr(settings);
+      return;
+    }
     setBusy(true);
     setErr(null);
     try {
-      const r = await setupApi.addPrinter({ ...req(), name: (name || host).trim(), force });
+      const r = await setupApi.addPrinter({ ...req(), name: (name || host).trim(), force, marlin: settings });
       setDone(`${r.printer.name} added.`);
       setProbe(null);
       setUnreachable(false);
@@ -352,6 +364,7 @@ function ManualAdd({ onAdded }: { onAdded: () => void }) {
           >
             <option value="moonraker">Klipper (Moonraker)</option>
             <option value="prusalink">Prusa (PrusaLink)</option>
+            <option value="marlin_tcp">Marlin (TCP)</option>
             <option value="bambu">Bambu Lab (LAN)</option>
           </select>
         </label>
@@ -360,7 +373,13 @@ function ManualAdd({ onAdded }: { onAdded: () => void }) {
           <input
             className="auth__input auth__mono"
             placeholder={
-              firmware === "bambu" ? "192.168.1.61" : isPrusa ? "http://192.168.1.50" : "192.168.1.40 or voron.local:7125"
+              firmware === "bambu"
+                ? "192.168.1.61"
+                : isPrusa
+                  ? "http://192.168.1.50"
+                  : isMarlin
+                    ? "192.168.1.60:8888 (address:port)"
+                    : "192.168.1.40 or voron.local:7125"
             }
             value={host}
             onChange={(e) => setHost(e.target.value)}
@@ -376,6 +395,8 @@ function ManualAdd({ onAdded }: { onAdded: () => void }) {
             <span>API key (if Moonraker asks)</span>
             <input className="auth__input auth__mono" autoComplete="off" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
           </label>
+        ) : isMarlin ? (
+          <MarlinFields value={marlin} onChange={setMarlin} presets={presets} variant="setup" />
         ) : isPrusa ? (
           <>
             <label className="su-field">

@@ -211,6 +211,12 @@
   white-space: nowrap;
 }
 
+/* Marlin over TCP: Foreman streams the print, so the server must stay up. */
+.cockpit-card__streamed {
+  font-size: 12px;
+  color: var(--fw-warning);
+}
+
 .cockpit-card__progress,
 .cockpit-card__temps {
   font-family: var(--fw-mono);

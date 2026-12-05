@@ -265,6 +265,10 @@ pub const MIGRATIONS: &[Migration] = &[
         id: "0024_printer_username",
         sql: include_str!("../migrations/0024_printer_username.sql"),
     },
+    Migration {
+        id: "0025_marlin_settings",
+        sql: include_str!("../migrations/0025_marlin_settings.sql"),
+    },
 ];
 
 /// Schema level of this build: the legacy level plus one per [`MIGRATIONS`] entry.
@@ -485,6 +489,8 @@ pub(crate) async fn reset_to_pre_tracking(pool: &SqlitePool, version: u32) {
         ("job", "outcome_confirmed"),
         // 0024_printer_username
         ("printer", "username"),
+        // 0025_marlin_settings
+        ("printer", "marlin_settings"),
     ];
     for (table, column) in UNDO_COLUMNS {
         let present: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(

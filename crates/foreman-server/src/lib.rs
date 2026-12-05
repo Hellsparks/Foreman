@@ -860,6 +860,7 @@ fn api_routes() -> Router<AppState> {
         .route("/api/setup/discover", post(api::setup::discover))
         .route("/api/setup/probe", post(api::setup::probe))
         .route("/api/setup/printers", post(api::setup::add_printer))
+        .route("/api/setup/marlin-presets", get(api::setup::marlin_presets))
         .route("/api/setup/slicer-key", post(api::setup::slicer_key))
         .route("/api/setup/backup", post(api::setup::backup))
         .route("/api/printers", get(api::printers::list_printers))

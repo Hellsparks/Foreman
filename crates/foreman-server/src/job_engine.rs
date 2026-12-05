@@ -56,6 +56,9 @@ pub fn resolve_reporter(snap: &PrinterSnapshot, host_reports: bool) -> &'static 
         // PrusaLink knows nothing about spools: Foreman deducts (doc 11,
         // `foreman_progress`), whatever the setting says.
         (FirmwareKind::Prusalink, _) => "foreman",
+        // Marlin knows nothing about spools either: Foreman deducts, counted while
+        // it streams (`foreman_stream`) or from SD progress (`foreman_progress`).
+        (FirmwareKind::MarlinTcp, _) => "foreman",
         (_, UsageReporter::Moonraker) => "moonraker",
         (_, UsageReporter::Auto) => {
             let linked = snap.printer.firmware == FirmwareKind::Moonraker
@@ -245,7 +248,7 @@ pub async fn job_started(
         if let Some(s) = snap.as_ref().filter(|s| {
             matches!(
                 s.printer.firmware,
-                FirmwareKind::Octoprint | FirmwareKind::Prusalink
+                FirmwareKind::Octoprint | FirmwareKind::Prusalink | FirmwareKind::MarlinTcp
             )
         }) {
             for slot in s.loaded.iter().filter(|l| l.spool_id.is_some()) {
@@ -278,6 +281,22 @@ pub async fn job_started(
         None => None,
     };
     let swatch_filament_id = crate::exports::swatch_filament_of(&name);
+    // Marlin streamed by Foreman: the extrusion is counted exactly (`foreman_stream`).
+    // A print the printer runs from its SD card (started there, or SD mode) is not.
+    let mut usage = usage_source(reporter);
+    if usage == FilamentUsage::ForemanProgress {
+        if let Some(s) = snap
+            .as_ref()
+            .filter(|s| s.printer.firmware == FirmwareKind::MarlinTcp)
+        {
+            let streaming = s.status.as_ref().is_some_and(|st| st.streamed_by_foreman);
+            let sent_to_stream =
+                file_id.is_some() && foreman_core::host_spool::marlin_streams(&s.printer);
+            if streaming || sent_to_stream {
+                usage = FilamentUsage::ForemanStream;
+            }
+        }
+    }
     let (job, created) = repo::job::open_exclusive(
         pool,
         &NewJob {
@@ -290,7 +309,7 @@ pub async fn job_started(
             tools,
             thumb_url,
             swatch_filament_id,
-            usage_source: Some(usage_source(reporter).as_str().into()),
+            usage_source: Some(usage.as_str().into()),
         },
     )
     .await?;
@@ -369,6 +388,11 @@ pub async fn job_ended(
         seen.progress = job.progress_confirmed;
     }
     let frac = used_fraction(end, &seen, planned_mm);
+    // Streamed by Foreman: what each tool extruded, counted from the acknowledged
+    // lines, replaces estimate × progress (whatever the end).
+    let measured = (job.usage_source.as_deref() == Some(FilamentUsage::ForemanStream.as_str())
+        && !status.tool_used_mm.is_empty())
+    .then_some(&status.tool_used_mm);
     let tools: Vec<JobTool> = job
         .tools
         .iter()
@@ -380,7 +404,13 @@ pub async fn job_ended(
                     .mm_estimate
                     .map(|mm| round2(grams_from_mm(mm, t.material.as_deref())));
             }
-            t.grams_used = t.grams_planned.map(|g| round2(g * frac));
+            t.grams_used = match measured {
+                Some(mm) => Some(round2(grams_from_mm(
+                    mm.get(t.index as usize).copied().unwrap_or(0.0),
+                    t.material.as_deref(),
+                ))),
+                None => t.grams_planned.map(|g| round2(g * frac)),
+            };
             t
         })
         .collect();

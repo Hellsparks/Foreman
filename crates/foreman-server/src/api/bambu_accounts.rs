@@ -646,6 +646,7 @@ pub async fn link(
                     serial_number: Some(serial.clone()),
                     access_code,
                     username: None,
+                    marlin: None,
                     tags: vec![],
                     hardened_nozzle: false,
                     slicer_profiles: vec![],
