@@ -276,7 +276,7 @@ export default function Printer() {
   // Render
   // ---------------------------------------------------------------------------
   return (
-    <div className="printer-page">
+    <div className={`printer-page${activeTab === "Spools" ? " printer-page--fill" : ""}`}>
       {/* ── Header ─────────────────────────────────────────────── */}
       {topbarSlot &&
         createPortal(

@@ -71,7 +71,6 @@
 .fil-close:focus-visible,
 .fil-input:focus-visible,
 .load-slot:focus-visible,
-.load-cand:focus-visible,
 .fil-row-btn:focus-visible,
 .fil-seg:focus-visible,
 .fil-tab:focus-visible {
@@ -102,9 +101,20 @@
   flex-direction: column;
   gap: var(--fw-space-4);
   padding: var(--fw-space-6);
-  min-height: 100%;
+  /* Fills its container exactly so only .load-panel__scroll scrolls: the
+     header and search stay at the top, Load/Cancel at the bottom. */
+  height: 100%;
+  overflow: hidden;
   box-sizing: border-box;
   background: var(--fw-surface);
+}
+.load-panel__scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  /* Room for the selected/focus ring, which the scroll box would clip. */
+  padding: 4px;
+  margin: -4px;
 }
 .load-panel__head { display: flex; align-items: flex-start; gap: var(--fw-space-3); }
 .load-panel__title { margin: 2px 0 0; font-size: 22px; letter-spacing: var(--fw-tracking-heading); }
@@ -147,7 +157,11 @@
   cursor: pointer;
   font: inherit;
 }
-.load-cand--on { border-color: var(--fw-focus); outline: 1px solid var(--fw-focus); }
+/* Rings are box-shadows, not outlines: WebKit paints outlines last, so they
+   would show through the pinned top and bottom of the load panel. */
+.load-cand--on { border-color: var(--fw-focus); box-shadow: 0 0 0 1px var(--fw-focus); }
+.load-cand:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--fw-surface), 0 0 0 4px var(--fw-focus); }
+.load-cand--on:focus-visible { box-shadow: 0 0 0 1px var(--fw-focus), 0 0 0 2px var(--fw-surface), 0 0 0 4px var(--fw-focus); }
 .load-cand__row { display: flex; align-items: center; gap: var(--fw-space-2); }
 .load-cand__name { flex: 1; min-width: 0; }
 .load-cand__sub { font-size: 12px; color: var(--fw-muted); }
@@ -164,7 +178,16 @@
 }
 .load-override__check { display: flex; align-items: flex-start; gap: var(--fw-space-2); cursor: pointer; }
 .load-override__check input { width: 20px; height: 20px; margin-top: 2px; accent-color: var(--fw-danger); }
+.load-panel__top {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--fw-space-4);
+  padding-bottom: var(--fw-space-4);
+  border-bottom: var(--fw-border-width) solid var(--fw-border);
+}
 .load-panel__foot {
+  flex: none;
   display: flex;
   gap: var(--fw-space-2);
   border-top: var(--fw-border-width) solid var(--fw-border);
@@ -417,31 +440,96 @@
 }
 
 /* ── Printer page: Spools tab ───────────────────────────────────────────── */
-.pspools { display: flex; flex-wrap: wrap; gap: var(--fw-space-4); align-items: flex-start; }
-.pspools__main { flex: 999 1 420px; display: flex; flex-direction: column; gap: var(--fw-space-3); min-width: 0; }
-.pspools__panel { flex: 1 1 360px; max-width: 460px; border: var(--fw-border-width) solid var(--fw-border); }
-.pspools__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--fw-space-3); }
+/* Desktop: the tab is exactly the work area's remaining height (the printer
+   page gets .printer-page--fill); slots, filters and the action bar keep their
+   height and the material board takes the rest, each column scrolling alone. */
+.pspools {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fw-space-3);
+  padding-top: var(--fw-space-4);
+  min-height: 0;
+}
+.pspools > * { flex: none; }
+.pspools__slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--fw-space-2); }
 .pslot {
   text-align: left;
   display: flex;
   flex-direction: column;
-  gap: var(--fw-space-2);
-  padding: 14px;
+  gap: 6px;
+  padding: 10px 12px;
   background: var(--fw-raised);
   border: var(--fw-border-width) solid var(--fw-border);
   color: var(--fw-text);
   cursor: pointer;
-  min-height: 132px;
   font: inherit;
+  min-width: 0;
 }
-.pslot[aria-pressed="true"] { border-color: var(--fw-focus); outline: 1px solid var(--fw-focus); }
-.pslot:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: 2px; }
+.pslot:disabled { cursor: default; }
+.pslot[aria-checked="true"] { border-color: var(--fw-focus); box-shadow: 0 0 0 1px var(--fw-focus); }
+.pslot:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--fw-surface), 0 0 0 4px var(--fw-focus); }
 .pslot__slot { font: 12px var(--fw-mono); letter-spacing: var(--fw-tracking-label); color: var(--fw-muted); }
-.pslot__row { display: flex; align-items: center; gap: 10px; }
+.pslot__row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.pslot__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pslot__sub { font-size: 12px; color: var(--fw-muted); }
 
+.pspools > .pspools__board {
+  flex: 1 1 0;
+  min-height: 160px;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(260px, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: var(--fw-space-3);
+  overflow-x: auto;
+}
+.pspools__col {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: var(--fw-border-width) solid var(--fw-border);
+  background: var(--fw-surface);
+}
+.pspools__col--off .pspools__colbody { opacity: 0.7; }
+.pspools__colhead {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--fw-space-2);
+  padding: 10px 12px;
+  border-bottom: var(--fw-border-width) solid var(--fw-border);
+}
+.pspools__colname { flex: 1; min-width: 0; font: bold 14px var(--fw-mono); letter-spacing: var(--fw-tracking-label); }
+.pspools__colbody {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--fw-space-2);
+  /* Room for the selected ring, which the scroll box would clip. */
+  padding: var(--fw-space-2);
+}
+
+.pspools__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--fw-space-3);
+  padding-top: var(--fw-space-3);
+  border-top: var(--fw-border-width) solid var(--fw-border);
+}
+.pspools__barmain { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.pspools__barline { display: flex; align-items: center; gap: var(--fw-space-2); }
+.pspools__baractions { display: flex; gap: var(--fw-space-2); }
+
+/* Phone: no fixed height; columns stack and the page scrolls. */
+@media (max-width: 759px) {
+  .pspools > .pspools__board { display: flex; flex-direction: column; overflow: visible; min-height: 0; }
+  .pspools__colbody { overflow: visible; }
+}
+
 @media (max-width: 430px) {
-  .pspools__panel { max-width: none; }
   .ff-row, .ff-grid4 { grid-template-columns: minmax(0, 1fr); }
   .ff-modgroup__label { width: 100%; }
 }
