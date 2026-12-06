@@ -2,6 +2,7 @@
 
 ## Hard rules
 - Session start: `gh pr list`; if a PR other than this session's is open, list it and ask whether to merge first.
+- "merge #N" means merge once ALL CI jobs on that PR are green. If any are still running, wait. If any fail, stop and report - never merge red or pending.
 - Never start a shell command with `cd`; the shell starts in the repo root (use `git -C`, `npm --prefix`).
 - Read/Grep tools to read and search, Edit/Write to edit (no python/sed/heredoc); Bash only for what must run (cargo, npm, git, gh, servers).
 - Scratch files go in `.dev-logs/scratch/` only, never `/tmp` or elsewhere outside the repo.
