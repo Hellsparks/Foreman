@@ -13,6 +13,7 @@ import { relTime } from "../ui/relTime";
 import { attentionSymbol, attentionTone, attentionWord, isService, serviceTask } from "./attentionLogic";
 import "./Attention.css";
 import EmptyState from "../ui/EmptyState";
+import PrinterDialogActions from "./PrinterDialogActions";
 
 interface Props {
   items: AttentionItem[];
@@ -108,6 +109,7 @@ export default function AttentionList({ items, printerNames = {}, onResolved, on
                   {meta && <div className="attn-card__meta">{meta}</div>}
                 </div>
               </div>
+              {item.kind === "waiting" && item.printer_id != null && <PrinterDialogActions printerId={item.printer_id} />}
               {item.kind === "print_finished" && item.job_id != null && (
                 <div className="attn-rate" role="group" aria-label="How did it go?">
                   <span className="attn-rate__label">

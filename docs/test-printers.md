@@ -31,3 +31,33 @@ never prints them. It checks:
 `--octoprint-key` creates Foreman's OctoPrint API key first (login, then the appkeys
 plugin's `generate` for app "Foreman") and writes it to the toml, if `api_key` is still
 empty.
+
+## Foreman Connect on MK4-emu
+
+Foreman can be MK4-emu's Connect server (jog, temperatures, console and dialog answers
+from Foreman; doc 04, "Foreman Connect"). Loading the settings file is an owner step:
+`connect-mk4-emu.sh --serve` makes it and serves it on the LAN at a random URL (port
+8443, which the dev machine's firewall lets in; 9090 too, other ports are blocked).
+Put `prusa_printer_settings.ini` on the emulator's USB drive, then on its screen:
+Settings > Network > Connect > Load Settings, and switch Enabled on. PrusaLink's upload
+can't carry the file (it takes printable files only: 415 "Not a GCODE"). A new file
+makes a new token: load it again after. With the server running on :9090:
+
+```
+bash scripts/connect-mk4-emu.sh              # paired / live / websocket or HTTP
+bash scripts/connect-mk4-emu.sh --serve      # new settings file, served on the LAN
+bash scripts/connect-mk4-emu.sh --stop-serve # stop serving, delete the file
+bash scripts/connect-mk4-emu.sh --unlink     # forget the pairing
+bash scripts/e2e-sim.sh mk4-emu              # with the file present: the run takes
+                                             # :9090 for itself, pairs with the same
+                                             # token and answers dialogs over Connect
+```
+
+The file (with its token) stays in `.dev-logs/scratch/connect-ini/` (gitignored) while
+the e2e run needs it; `--stop-serve` deletes it.
+
+## MK4-emu quirks
+
+- **Hotend fan warning (code 13828, "Hotend fan not spinning. Check it for possible debris, then inspect the wiring.", button Ok).** An emulator artifact: the emulated hotend fan reports no RPM, so the firmware raises this about 15 s into every print and pauses it in ATTENTION. `bash scripts/e2e-sim.sh mk4-emu` expects it, answers Ok through Foreman and logs it (`dialogs.log`), the same as the print-start filament check 13805. Any other dialog still fails the run.
+- **No filament loaded (13805).** The emulator reports its filament as `---`, so every print of a file that names a filament asks "Print preview wrong filament" first.
+- A dialog's text and buttons reach Foreman only with the printer's event. After Foreman restarts while a dialog is open, the status shows the dialog id but no text or buttons until the next event.

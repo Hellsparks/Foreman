@@ -107,6 +107,9 @@ pub enum PrinterCommand {
     Gcode { command: String },
     /// Emergency stop.
     EmergencyStop,
+    /// Press a button on the dialog shown on the printer's screen (Prusa printers
+    /// linked through Foreman Connect).
+    DialogAction { dialog_id: u32, button: String },
 }
 
 /// A file entry on the printer's storage.

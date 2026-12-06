@@ -370,6 +370,8 @@ impl OctoState {
             waiting_at_printer: false,
             tool_used_mm: Vec::new(),
             streamed_by_foreman: false,
+            dialog: None,
+            printer_material: None,
         }
     }
 
@@ -1010,7 +1012,8 @@ pub fn command_request(cmd: &PrinterCommand) -> Option<(&'static str, Value)> {
         }
         PrinterCommand::BabyStep { .. }
         | PrinterCommand::SetLight { .. }
-        | PrinterCommand::Macro { .. } => return None,
+        | PrinterCommand::Macro { .. }
+        | PrinterCommand::DialogAction { .. } => return None,
     })
 }
 

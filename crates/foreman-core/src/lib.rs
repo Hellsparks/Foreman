@@ -20,6 +20,7 @@ pub mod library;
 pub mod maintenance;
 pub mod materials;
 pub mod projects;
+pub mod prusa_errors;
 pub mod remote_fs;
 pub mod repo;
 pub mod secrets;

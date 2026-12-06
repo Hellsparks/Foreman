@@ -163,6 +163,15 @@
 .attn-empty { margin: 0; padding: var(--fw-space-3) 0; }
 .attn-error { margin: 0 0 var(--fw-space-2); color: var(--fw-danger); }
 
+/* A "waiting" item: the body keeps its lines (dialog text, code + help link,
+   Foreman's context); the printer's own dialog buttons, read live. */
+.attn-card__body { white-space: pre-line; overflow-wrap: anywhere; }
+.attn-dialog { display: flex; flex-direction: column; gap: var(--fw-space-2); }
+.attn-dialog__buttons { display: flex; flex-wrap: wrap; align-items: center; gap: var(--fw-space-2); }
+.attn-dialog__buttons .attn-btn { flex: 0 1 auto; padding: 0 var(--fw-space-3); }
+.attn-dialog__label { font-size: var(--fw-type-label); color: var(--fw-muted); }
+.attn-dialog__help { font-size: var(--fw-type-label); color: var(--fw-info); }
+
 /* ── Attention page ─────────────────────────────────────────────────────── */
 .attn-page {
   display: flex;

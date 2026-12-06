@@ -139,6 +139,107 @@ Clients that must keep working: Moonraker `[spoolman]` (uses Spoolman's websocke
 ## Corrections log
 (Claude Code: record any place where this brief disagreed with upstream source, and what you did.)
 
+### Prusa dialogs, printer-reported filament, bed target — 2026-12-06 (second MK4-emu run)
+
+This follows up the two open FAILs in the entry below, on the owner's list.
+
+**Dialog codes, from Prusa's own list.** Prusa-Error-Codes (`yaml/buddy-error-codes.yaml`, commit `27d6a27`) is GPL v3 with no version pinned. Under GPL §14 any version may be chosen, so it is compatible with Foreman's GPL-3.0-or-later.
+
+It is vendored unmodified in `crates/foreman-core/assets/prusa-error-codes/`, with its LICENSE, a NOTICE, SHA256SUMS, and entries in THIRD_PARTY_NOTICES.md and the README. It is compiled in (`foreman_core::prusa_errors`).
+
+A code is `XXYZZ`, where `XX` is the decimal of upstream's `Printer` id (13 = MK4). 13805 is `PRINT_PREVIEW_WRONG_FILAMENT`: "A filament specified in the G-code is either not loaded or wrong type." This matches help.prusa3d.com/en/13805 as the owner gave it: Change = load another filament, Ok = print anyway, Abort = cancel.
+
+- A dialog that arrives as a code only gets Prusa's title and text, plus a help.prusa3d.com link. A code not in the list shows as "Printer message #<code>".
+- The "waiting" Attention item carries the text, the code with its link, and Foreman's context, and is updated when a new dialog comes. The UI shows the printer's own buttons, read live from its status. Only a person presses them; the product never answers a dialog itself.
+
+**Why Send didn't warn before 13805.** Send's verdict only compared the file with the spool assigned in Foreman: E2E PLA on tool 0, file wants PLA, so "ready". An MK4 checks the file against the filament it has itself registered as loaded. MK4-emu reports `---` (none): legacy `/api/printer` `telemetry.material`, and the same in Connect telemetry; v1 status has no such field.
+
+Fix: the PrusaLink driver reads `/api/printer` every 10 s and stops asking on a 404. The new `PrinterStatus.printer_material` carries it, and the Ready reason now says "⚠ printer reports no filament loaded (file wants PLA): it asks on its screen at start".
+
+It is a warning, not a block, because the printer offers "print anyway". For 13805 the Attention item adds Foreman's side, for example: "Foreman_mk4_tiny.gcode wants PLA · Foreman has spool #1 … (PLA …) on tool 0 · the printer reports no filament loaded". The test G-code's header says `; filament_type = PLA` (no colour), and MK4-emu has no filament loaded on its screen.
+
+**connect-set-temp: cause confirmed, fixed.** The guess in the entry below (a target-only message being dropped) was wrong; MK4-emu never sent a target on its own.
+
+`scripts/connect-bed-probe.sh` traced the raw websocket messages:
+- the printer sends full telemetry only now and then, about 10 s after a change while the bed temperature moves, and nothing for over 60 s after the 0 target;
+- PrusaLink's poll had target 0 all along;
+- Foreman's overlay always put the last Connect reading over the fresher poll.
+
+A Connect temperature reading now wins only when it is newer than the poll's. A target or temperature sent alone keeps the other half (unit tests for target-only updates and target 0).
+
+**e2e (only the e2e answers a dialog).** It expects code 13805 explicitly while waiting for a start, answers it with Ok, and logs that it did. Any other dialog stops the run unanswered.
+
+Over Connect, the dialog's event came 0.42 s after the poll reported ATTENTION. One run checked in that gap and failed, so the e2e now gives a Connect dialog 20 s to arrive.
+
+**Runs at 7215329** (e2e grace from 03e323f):
+
+`e2e-sim.sh mk4-emu`, run `e2e-mk4-emu-20261206-025109`: 22 PASS, 1 FAIL.
+- `connect-set-temp` PASS.
+- `check-ready` showed the new filament warning.
+- 13805 was answered Ok by the e2e (logged), and `printing` PASS.
+- **FAIL `progress-moves` (open, owner).** 15 s into the print MK4-emu showed code **13828**, "Warning: Hotend fan not spinning. Check it for possible debris, then inspect the wiring.", buttons **[Ok]**. As agreed it was not answered.
+- The run's cleanup sent cancel for its own job (204), but the printer stays paused on that job while the warning is open. It is left for the owner.
+
+`e2e-sim.sh` (Sim): 22 PASS, 0 FAIL.
+
+**Seen, not fixed.** A dialog's text and buttons only come with its `STATE_CHANGED` event. After Foreman restarts (or the printer reconnects) while a dialog is open, the item shows no text until the next event. The hotend fan warning on the dev server shows this now.
+
+### Foreman Connect, first live run on MK4-emu — 2026-12-06
+
+`bash scripts/e2e-sim.sh mk4-emu` at a1bc52d, with MK4-emu (firmware 6.6.0+15528) paired over the websocket. Result: 21 PASS, 2 FAIL. Run folder `.dev-logs/scratch/e2e-mk4-emu-20261206-022115`.
+
+**Passed.** These steps worked live for the first time:
+- `connect-pair`: the printer's own token was kept.
+- `connect-linked`: the link is live over the websocket.
+- `connect-console`: M117 finished on the printer.
+- Bed target 35 shows up in the printer's telemetry.
+- The capabilities match a paired printer.
+
+**FAIL `connect-set-temp` (open).** Both `set_bed_temp` calls answered 204: first to 35, then back to 0. Every status poll for 10 s after the second call still showed target 35, and the printer's actual temperature stayed at 19.3 throughout, since the emulated bed doesn't heat. After the run, the dev server (PrusaLink poll) showed target 0.
+
+Likely cause, not yet verified: `ConnectView::apply` only updates the bed reading when a telemetry message carries `temp_bed`, and then reads `target_bed`. If the firmware only sends values that changed, a message carrying only `target_bed: 0` is dropped and the overlay keeps 35 over the poll. The next step is to log raw telemetry from MK4-emu and update the target on its own.
+
+**FAIL `printing` (open, the stuck-at-start issue from the PrusaLink entry).** The dialog that holds the print at start arrived over Connect:
+- `dialog_id` 1518091718, `code` "13805";
+- no title and no text;
+- buttons Change / Ok / Abort.
+
+Per the owner's rule, the e2e answers only the expected print-start dialog. It is recognised by its title or text naming filament or material, and anything else stops the run unanswered. This dialog carried only a code, so it was not answered. The run's cleanup cancelled Foreman's own job, and the printer was left idle, with no dialog and bed target 0.
+
+The firmware sends some dialogs as a code only, so the Live tab would show bare buttons. Foreman needs the code's text from Prusa's error-code list before a person, or the e2e, can tell what is being confirmed.
+
+What 13805 means is not confirmed: the buttons suggest a filament check at print start. The e2e should allow it by code once its meaning is confirmed.
+
+**Script fixes made in this run.**
+- `connect-mk4-emu.sh --stop-serve` used to delete the settings file. `e2e-sim.sh mk4-emu` needs that file for the printer's token, so the first pairing could not be used and the owner had to load a new file. `--stop-serve` now only stops serving, and a new `--delete-file` deletes the file.
+- Its `pkill -f "http.server 8443"` also matched the calling shell; it is now anchored to the `python3 -m http.server` process.
+- The e2e used to answer any dialog that had a Continue or Ok button. It now answers only the print-start dialog during the start wait. Any other dialog, such as the hotend fan warning the owner saw earlier, is reported with its code, text and buttons, and not answered. That warning did not appear in this run.
+
+### Foreman Connect: full control of Prusa printers — 2026-12-05
+
+This corrects the PrusaLink entry below ("no G-code console, jog, temperatures…"). That entry still holds for PrusaLink's local API. But Prusa's firmware also speaks a second protocol, to Prusa Connect, and the server end of it is configurable, so Foreman can be that server itself. The owner asked for Mainsail-style control of Prusa printers without Prusa Connect running anywhere.
+
+**What Foreman serves.** The protocol comes from Prusa-Firmware-Buddy `src/connect/` (connect.cpp, planner.cpp, render.cpp, registrator.cpp, command.cpp):
+- `POST /p/register` / `GET /p/register`: pairing by code.
+- `POST /p/telemetry` and `POST /p/events`: HTTP-mode firmware, where commands come back in the POST answers.
+- `GET /p/ws` with subprotocol `prusa-connect`: websocket firmware (MINI, MK3.5, MK4, XL, CORE One).
+- The printer authenticates with its Connect token (`Token` header), not a Foreman login. The token is stored as a SHA-256 hash (migration 0027).
+
+**What a paired printer gets** (`PrinterFeatures`):
+- Raw G-code over Connect gives console, jog, home, motors off, extrude, and nozzle and bed targets. The commands are the ones the Marlin driver builds. Moves are refused while a print runs.
+- `DIALOG_ACTION` answers the dialog on the printer's screen (title, text and buttons arrive in `STATE_CHANGED` events). This clears MK4-emu's stuck ATTENTION from the Live tab.
+- Temperatures are pushed (about every second over the websocket) and override the 2 s PrusaLink poll.
+- Print tracking, files, upload and start stay on PrusaLink, unchanged.
+
+**Protocol limits Foreman follows:**
+- One command at a time: a second one is `REJECTED` "Processing other command". Foreman queues per printer and waits for `FINISHED`, so quick jogs run in order instead of failing.
+- A command is at most 512 bytes with its 9-byte header, so long G-code is split at line ends.
+- `SET_VALUE` can't set temperatures; G-code (M104/M140) does.
+
+**Pairing.** The printer's Connect hostname is read-only in its menu; only `prusa_printer_settings.ini` (`[service::connect]` hostname, port, tls, token) on its USB drive sets it, via Load Settings. So Settings → Printers → Foreman Connect saves that file with Foreman's LAN address (the local address of the route to the printer) and a fresh token. Pairing by code (Add Printer to Connect) works for a printer already pointed at Foreman. Plain HTTP only: no TLS (`tls = false`); Foreman's port is in the file.
+
+**Checked** against a protocol mock written from the firmware source (core and router tests: websocket and HTTP mode, pairing, refusals, disconnects). In the real UI, a fake HTTP-mode printer stood in for MK4-emu: Move X+ arrived as `G91 / G1 X10 / G90`, and Continue on the dialog arrived as `DIALOG_ACTION`. **Not yet checked live on MK4-emu.** The settings file has to be put on the emulator's USB drive and loaded from its screen. PrusaLink's upload can't carry it: it takes printable files only (`415 Not a GCODE`, Buddy `gcode_upload.cpp`). `bash scripts/connect-mk4-emu.sh` shows the link state once that is done.
+
 ### Camera set by hand — 2026-12-05
 
 At the owner's request any printer can have its own camera URL (Settings → Printers → Camera, `printer.camera_url`, migration 0026). It is meant for PrusaLink and Marlin printers with an IP camera next to them. It wins over the cameras Moonraker or OctoPrint report. It takes an HTTP JPEG snapshot URL or an MJPEG stream; for a stream Foreman's snapshot endpoint returns its first frame, so the feed is the same 10 s refreshed picture as other printers. **RTSP is refused** with a hint: playing it needs a video decoder, and there is no Rust-only one (no ffmpeg at runtime, D-stack). Prusa's own Buddy3D camera may only offer RTSP locally; not checked, no hardware. A `user:password@` in the URL is masked in API answers like the PrusaLink password, and a masked URL sent back keeps the saved password. Checked live with HellV0's camera (read only).

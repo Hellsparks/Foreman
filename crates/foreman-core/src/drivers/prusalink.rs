@@ -16,9 +16,11 @@
 //! [`LOST_AFTER`] failed polls in a row → offline; polling goes on with backoff and
 //! the first answer re-syncs (capabilities re-read, the running print matched by job id).
 //!
-//! What PrusaLink can't do, the driver doesn't claim: no G-code console, jog,
-//! temperatures, fans, macros or camera over this API (the v1 spec has none, the
-//! printer answers `/api/v1/cameras` with 404).
+//! PrusaLink's API has no G-code console, jog, temperatures, fans, macros or camera
+//! (the v1 spec has none, the printer answers `/api/v1/cameras` with 404). A printer
+//! paired with Foreman Connect ([`super::prusa_connect`]: Foreman is its Connect
+//! server) takes G-code and dialog answers that way, and pushes live temperatures
+//! that are laid over the poll ([`with_connect`]). Unpaired, those are refused.
 
 use std::{
     sync::Arc,
@@ -33,6 +35,8 @@ use tracing::{debug, info, warn};
 use crate::{
     driver::{PrinterCapabilities, PrinterCommand, PrinterDriver, PrinterFile},
     drivers::{
+        marlin::{command_gcode, moves_machine},
+        prusa_connect::{dialog_action, ConnectHub, ConnectView},
         prusalink_files::{storage_relative, PrusaLinkFiles},
         prusalink_http::{Body, PrusaAuth, PrusaHttp},
     },
@@ -50,6 +54,14 @@ pub const POLL: Duration = Duration::from_secs(2);
 pub const LOST_AFTER: u32 = 3;
 /// How often capabilities are re-read while connected.
 const CAPS_REFRESH: Duration = Duration::from_secs(60);
+/// How often the loaded filament (`/api/printer`) is re-read.
+const MATERIAL_REFRESH: Duration = Duration::from_secs(10);
+
+#[derive(Debug, Default)]
+struct MaterialPoll {
+    at: Option<Instant>,
+    unsupported: bool,
+}
 
 #[derive(Debug, Clone)]
 pub struct PrusaLinkConfig {
@@ -252,6 +264,11 @@ pub struct PrusaState {
     pub state: String,
     pub nozzle: Option<TempReading>,
     pub bed: Option<TempReading>,
+    /// When a poll last brought temperatures (see [`with_connect`]).
+    pub temps_at: Option<Instant>,
+    /// Filament the printer says is loaded (`GET /api/printer` `telemetry.material`;
+    /// `""` for `---`, none loaded). v1 status doesn't carry it.
+    pub material: Option<String>,
     pub job_id: Option<i64>,
     /// The job the file details were read for.
     pub job_read: Option<i64>,
@@ -270,6 +287,19 @@ pub struct PrusaState {
 }
 
 impl PrusaState {
+    /// Merge a legacy `/api/printer` answer: only the loaded filament is read
+    /// (`"---"` = none loaded).
+    pub fn apply_printer(&mut self, v: &Value) {
+        if let Some(m) = v.pointer("/telemetry/material").and_then(Value::as_str) {
+            let m = m.trim();
+            self.material = Some(if m.chars().all(|c| c == '-') {
+                String::new()
+            } else {
+                m.to_owned()
+            });
+        }
+    }
+
     /// Merge a `/api/v1/status` answer.
     pub fn apply_status(&mut self, v: &Value) {
         self.synced = true;
@@ -280,8 +310,15 @@ impl PrusaState {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_ascii_uppercase();
-        self.nozzle = temp(f("temp_nozzle"), f("target_nozzle")).or(self.nozzle.take());
-        self.bed = temp(f("temp_bed"), f("target_bed")).or(self.bed.take());
+        let (nozzle, bed) = (
+            temp(f("temp_nozzle"), f("target_nozzle")),
+            temp(f("temp_bed"), f("target_bed")),
+        );
+        if nozzle.is_some() || bed.is_some() {
+            self.temps_at = Some(Instant::now());
+        }
+        self.nozzle = nozzle.or(self.nozzle.take());
+        self.bed = bed.or(self.bed.take());
         self.printer_message = p
             .pointer("/status_printer/message")
             .and_then(Value::as_str)
@@ -410,6 +447,8 @@ impl PrusaState {
             waiting_at_printer: self.synced && self.state == "ATTENTION",
             tool_used_mm: Vec::new(),
             streamed_by_foreman: false,
+            dialog: None,
+            printer_material: self.material.clone(),
         }
     }
 
@@ -418,6 +457,41 @@ impl PrusaState {
     pub fn lost(&mut self) {
         self.synced = false;
     }
+}
+
+/// The polled status with what the printer pushes over Foreman Connect laid on top:
+/// its temperatures, when they came in after the poll's (the printer sends full
+/// telemetry only now and then: an older Connect reading would hide a newer
+/// target, e.g. a bed set back to 0), and the dialog on its screen, which Foreman
+/// can then answer. Print tracking stays with the PrusaLink poll.
+/// `polled_temps_at`: when the poll last brought temperatures.
+pub fn with_connect(
+    mut status: PrinterStatus,
+    view: &ConnectView,
+    polled_temps_at: Option<Instant>,
+) -> PrinterStatus {
+    if status.state == PrinterState::Offline {
+        return status;
+    }
+    let newer = match (view.temps_at, polled_temps_at) {
+        (Some(pushed), Some(polled)) => pushed > polled,
+        (Some(_), None) => true,
+        (None, _) => false,
+    };
+    if newer {
+        if view.nozzle.is_some() {
+            status.nozzle = view.nozzle.clone();
+        }
+        if view.bed.is_some() {
+            status.bed = view.bed.clone();
+        }
+    }
+    if let Some(d) = view.dialog.as_ref().filter(|d| !d.buttons.is_empty()) {
+        status.display_message = Some(d.summary());
+        status.waiting_at_printer = true;
+        status.dialog = Some(Box::new(d.clone()));
+    }
+    status
 }
 
 /// The REST call for a command, given the current job id: `(method, path)`, or
@@ -454,6 +528,10 @@ struct Shared {
     state: RwLock<PrusaState>,
     caps: RwLock<Option<PrinterCapabilities>>,
     last_published: Mutex<Option<String>>,
+    /// When `/api/printer` (loaded filament) was last read, and whether it exists.
+    material_poll: Mutex<MaterialPoll>,
+    /// Foreman Connect: live telemetry and G-code when the printer is paired.
+    connect: Arc<ConnectHub>,
 }
 
 pub struct PrusaLinkDriver {
@@ -487,8 +565,19 @@ impl Shared {
         }
     }
 
+    async fn status(&self) -> PrinterStatus {
+        let (status, polled_temps_at) = {
+            let s = self.state.read().await;
+            (s.to_status(), s.temps_at)
+        };
+        match self.connect.view(self.config.printer_id) {
+            Some(view) => with_connect(status, &view, polled_temps_at),
+            None => status,
+        }
+    }
+
     async fn publish(&self) {
-        let status = self.state.read().await.to_status();
+        let status = self.status().await;
         let key = serde_json::to_string(&status).unwrap_or_default();
         let mut last = self.last_published.lock().await;
         if last.as_deref() == Some(key.as_str()) {
@@ -539,11 +628,41 @@ impl Shared {
                 Err(e) => debug!(printer_id = self.config.printer_id, "prusalink job: {e}"),
             }
         }
+        self.poll_material().await;
         Ok(status)
+    }
+
+    /// The loaded filament, from the legacy `/api/printer` (v1 has no such field):
+    /// every [`MATERIAL_REFRESH`], and never again once the printer doesn't answer
+    /// it (a firmware without the legacy API).
+    async fn poll_material(&self) {
+        {
+            let mut m = self.material_poll.lock().await;
+            if m.unsupported || m.at.is_some_and(|t| t.elapsed() < MATERIAL_REFRESH) {
+                return;
+            }
+            m.at = Some(Instant::now());
+        }
+        match self.http.get_json("/api/printer").await {
+            Ok(Some(v)) => self.state.write().await.apply_printer(&v),
+            // Not there at all: stop asking. Any other failure: next time.
+            Ok(None) | Err(AppError::NotFound(_)) => {
+                debug!(
+                    printer_id = self.config.printer_id,
+                    "prusalink: no /api/printer, loaded filament unknown"
+                );
+                self.material_poll.lock().await.unsupported = true;
+            }
+            Err(e) => debug!(
+                printer_id = self.config.printer_id,
+                "prusalink /api/printer: {e}"
+            ),
+        }
     }
 
     async fn run(&self, mut shutdown: watch::Receiver<bool>) {
         let id = self.config.printer_id;
+        let mut pushed = self.connect.subscribe();
         let mut fails = 0u32;
         let mut online = false;
         let mut caps_at: Option<Instant> = None;
@@ -580,9 +699,22 @@ impl Shared {
                 }
             }
             self.publish().await;
-            tokio::select! {
-                _ = tokio::time::sleep(wait) => {}
-                _ = shutdown.changed() => break,
+            let sleep = tokio::time::sleep(wait);
+            tokio::pin!(sleep);
+            // Between polls, what the printer pushes over Foreman Connect goes out at once.
+            loop {
+                tokio::select! {
+                    _ = &mut sleep => break,
+                    _ = shutdown.changed() => return,
+                    r = pushed.recv() => match r {
+                        Ok(p) if p != id => {}
+                        Err(broadcast::error::RecvError::Closed) => {
+                            (&mut sleep).await;
+                            break;
+                        }
+                        _ => self.publish().await,
+                    },
+                }
             }
             if *shutdown.borrow() {
                 break;
@@ -591,8 +723,45 @@ impl Shared {
     }
 }
 
+/// Without a Connect link: what PrusaLink alone can't do.
+const NEEDS_CONNECT: &str = "PrusaLink's API only pauses, resumes and cancels prints: \
+     pair the printer with Foreman Connect (Settings > Printers) for G-code, jog, \
+     temperatures and dialogs";
+
 impl PrusaLinkDriver {
-    pub fn new(config: PrusaLinkConfig, bus_tx: Arc<broadcast::Sender<ServerEvent>>) -> Self {
+    /// G-code and dialog answers, over Foreman Connect.
+    async fn connect_command(&self, cmd: PrinterCommand, printing: bool) -> Result<(), AppError> {
+        let id = self.shared.config.printer_id;
+        let hub = &self.shared.connect;
+        if !hub.is_live(id) {
+            return Err(AppError::NotImplemented(NEEDS_CONNECT.into()));
+        }
+        if let PrinterCommand::DialogAction { dialog_id, button } = &cmd {
+            hub.execute(id, dialog_action(*dialog_id, button)).await?;
+            self.shared.publish().await;
+            return Ok(());
+        }
+        if printing && moves_machine(&cmd) {
+            return Err(AppError::InvalidInput(
+                "a print is running: the toolhead can't be moved now".into(),
+            ));
+        }
+        let lines = match command_gcode(&cmd) {
+            Some(lines) => lines?,
+            None => {
+                return Err(AppError::NotImplemented(
+                    "this command has no G-code on a Prusa printer".into(),
+                ))
+            }
+        };
+        hub.gcode(id, &lines).await
+    }
+
+    pub fn new(
+        config: PrusaLinkConfig,
+        bus_tx: Arc<broadcast::Sender<ServerEvent>>,
+        connect: Arc<ConnectHub>,
+    ) -> Self {
         let (shutdown_tx, _) = watch::channel(false);
         let http = Arc::new(PrusaHttp::new(&config.url, config.auth.clone()));
         let files = Arc::new(PrusaLinkFiles::new(Arc::clone(&http)));
@@ -604,6 +773,8 @@ impl PrusaLinkDriver {
                 state: RwLock::new(PrusaState::default()),
                 caps: RwLock::new(None),
                 last_published: Mutex::new(None),
+                material_poll: Mutex::new(MaterialPoll::default()),
+                connect,
             }),
             shutdown_tx,
             task: Mutex::new(None),
@@ -647,9 +818,7 @@ impl PrinterDriver for PrusaLinkDriver {
             s.job_id.filter(|_| s.running)
         };
         let Some(req) = command_request(&cmd, job_id) else {
-            return Err(AppError::NotImplemented(
-                "PrusaLink's API only pauses, resumes and cancels prints".into(),
-            ));
+            return self.connect_command(cmd, job_id.is_some()).await;
         };
         let (method, path) = req?;
         self.shared
@@ -692,7 +861,7 @@ impl PrinterDriver for PrusaLinkDriver {
     }
 
     async fn current_status(&self) -> Result<PrinterStatus, AppError> {
-        Ok(self.shared.state.read().await.to_status())
+        Ok(self.shared.status().await)
     }
 
     async fn set_active_spool(&self, _tool: u32, _spool_id: Option<i64>) -> Result<(), AppError> {

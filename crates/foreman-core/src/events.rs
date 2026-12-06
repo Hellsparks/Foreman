@@ -51,7 +51,7 @@ pub enum PrintEnd {
 }
 
 /// Temperature reading for one heater.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct TempReading {
     pub actual: f64,
@@ -153,6 +153,69 @@ pub struct PrinterStatus {
     /// Foreman is streaming this print line by line: it stops if the server stops.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub streamed_by_foreman: bool,
+    /// A dialog on the printer's screen that Foreman can answer (Prusa printers
+    /// linked through Foreman Connect): its text and buttons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub dialog: Option<Box<PrinterDialog>>,
+    /// The filament type the printer itself says is loaded (Prusa: PrusaLink
+    /// `telemetry.material`), apart from Foreman's spool assignment. `Some("")`:
+    /// it reports none loaded (`---`); None: it doesn't say. A Prusa checks the
+    /// file's filament against this at print start (dialog 13805).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub printer_material: Option<String>,
+}
+
+/// A dialog shown on the printer's own screen, answerable from Foreman.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PrinterDialog {
+    pub id: u32,
+    /// Prusa error / dialog code (e.g. `"13805"`).
+    pub code: Option<String>,
+    /// As the printer sent them; for a code-only dialog, from Prusa's error-code
+    /// list (`crate::prusa_errors`) when the code is in it.
+    pub title: Option<String>,
+    pub text: Option<String>,
+    /// Button names as the printer sends them (e.g. `"Continue"`, `"Ok"`).
+    pub buttons: Vec<String>,
+    /// Prusa's help page for the code (`https://help.prusa3d.com/en/<code>`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub help_url: Option<String>,
+}
+
+impl PrinterDialog {
+    /// Fill a missing title and text from Prusa's error-code list, and the help
+    /// link, from the code. What the printer sent is kept.
+    pub fn describe(&mut self) {
+        let Some(code) = self.code.clone() else {
+            return;
+        };
+        self.help_url = Some(crate::prusa_errors::help_url(&code));
+        if self.title.is_some() && self.text.is_some() {
+            return;
+        }
+        if let Some(e) = crate::prusa_errors::lookup(&code) {
+            self.title = self.title.take().or(Some(e.title));
+            self.text = self.text.take().or(Some(e.text));
+        }
+    }
+
+    /// One line for people: title and text, else "Printer message #<code>".
+    pub fn summary(&self) -> String {
+        let parts: Vec<&str> = [self.title.as_deref(), self.text.as_deref()]
+            .into_iter()
+            .flatten()
+            .filter(|s| !s.trim().is_empty())
+            .collect();
+        match (parts.is_empty(), self.code.as_deref()) {
+            (false, _) => parts.join(": "),
+            (true, Some(code)) => format!("Printer message #{code}"),
+            (true, None) => "A message on the printer's screen".to_owned(),
+        }
+    }
 }
 
 /// What triggered a connection event.

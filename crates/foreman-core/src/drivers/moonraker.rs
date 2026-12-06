@@ -170,6 +170,8 @@ impl CachedStatus {
             waiting_at_printer: false,
             tool_used_mm: Vec::new(),
             streamed_by_foreman: false,
+            dialog: None,
+            printer_material: None,
         }
     }
 
@@ -920,6 +922,11 @@ impl PrinterDriver for MoonrakerDriver {
 
     async fn send_command(&self, cmd: PrinterCommand) -> Result<(), AppError> {
         // Emergency stop uses its own Moonraker endpoint.
+        if matches!(cmd, PrinterCommand::DialogAction { .. }) {
+            return Err(AppError::NotImplemented(
+                "printer dialogs are answered on Prusa printers only".into(),
+            ));
+        }
         if matches!(cmd, PrinterCommand::EmergencyStop) {
             let url = format!("{}/printer/emergency_stop", self.config.url);
             self.moonraker_post(&url).await?;
@@ -954,7 +961,7 @@ impl PrinterDriver for MoonrakerDriver {
             }
             PrinterCommand::Macro { name } => name,
             PrinterCommand::Gcode { command } => command,
-            PrinterCommand::EmergencyStop => unreachable!(),
+            PrinterCommand::EmergencyStop | PrinterCommand::DialogAction { .. } => unreachable!(),
         };
 
         self.gcode_script_request(&gcode)
