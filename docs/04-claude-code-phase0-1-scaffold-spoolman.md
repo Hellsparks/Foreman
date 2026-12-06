@@ -139,6 +139,37 @@ Clients that must keep working: Moonraker `[spoolman]` (uses Spoolman's websocke
 ## Corrections log
 (Claude Code: record any place where this brief disagreed with upstream source, and what you did.)
 
+### Foreman Connect, first live run on MK4-emu — 2026-12-06
+
+`bash scripts/e2e-sim.sh mk4-emu` at a1bc52d, with MK4-emu (firmware 6.6.0+15528) paired over the websocket. Result: 21 PASS, 2 FAIL. Run folder `.dev-logs/scratch/e2e-mk4-emu-20261206-022115`.
+
+**Passed.** These steps worked live for the first time:
+- `connect-pair`: the printer's own token was kept.
+- `connect-linked`: the link is live over the websocket.
+- `connect-console`: M117 finished on the printer.
+- Bed target 35 shows up in the printer's telemetry.
+- The capabilities match a paired printer.
+
+**FAIL `connect-set-temp` (open).** Both `set_bed_temp` calls answered 204: first to 35, then back to 0. Every status poll for 10 s after the second call still showed target 35, and the printer's actual temperature stayed at 19.3 throughout, since the emulated bed doesn't heat. After the run, the dev server (PrusaLink poll) showed target 0.
+
+Likely cause, not yet verified: `ConnectView::apply` only updates the bed reading when a telemetry message carries `temp_bed`, and then reads `target_bed`. If the firmware only sends values that changed, a message carrying only `target_bed: 0` is dropped and the overlay keeps 35 over the poll. The next step is to log raw telemetry from MK4-emu and update the target on its own.
+
+**FAIL `printing` (open, the stuck-at-start issue from the PrusaLink entry).** The dialog that holds the print at start arrived over Connect:
+- `dialog_id` 1518091718, `code` "13805";
+- no title and no text;
+- buttons Change / Ok / Abort.
+
+Per the owner's rule, the e2e answers only the expected print-start dialog. It is recognised by its title or text naming filament or material, and anything else stops the run unanswered. This dialog carried only a code, so it was not answered. The run's cleanup cancelled Foreman's own job, and the printer was left idle, with no dialog and bed target 0.
+
+The firmware sends some dialogs as a code only, so the Live tab would show bare buttons. Foreman needs the code's text from Prusa's error-code list before a person, or the e2e, can tell what is being confirmed.
+
+What 13805 means is not confirmed: the buttons suggest a filament check at print start. The e2e should allow it by code once its meaning is confirmed.
+
+**Script fixes made in this run.**
+- `connect-mk4-emu.sh --stop-serve` used to delete the settings file. `e2e-sim.sh mk4-emu` needs that file for the printer's token, so the first pairing could not be used and the owner had to load a new file. `--stop-serve` now only stops serving, and a new `--delete-file` deletes the file.
+- Its `pkill -f "http.server 8443"` also matched the calling shell; it is now anchored to the `python3 -m http.server` process.
+- The e2e used to answer any dialog that had a Continue or Ok button. It now answers only the print-start dialog during the start wait. Any other dialog, such as the hotend fan warning the owner saw earlier, is reported with its code, text and buttons, and not answered. That warning did not appear in this run.
+
 ### Foreman Connect: full control of Prusa printers — 2026-12-05
 
 This corrects the PrusaLink entry below ("no G-code console, jog, temperatures…"). That entry still holds for PrusaLink's local API. But Prusa's firmware also speaks a second protocol, to Prusa Connect, and the server end of it is configurable, so Foreman can be that server itself. The owner asked for Mainsail-style control of Prusa printers without Prusa Connect running anywhere.

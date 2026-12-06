@@ -159,24 +159,39 @@ queue_item() { api GET /api/queue | jq -c --argjson i "$1" '[.lanes[].items[].it
 # Once the printer is set up (watch_waiting=1), it also stops at once when Foreman
 # reports the printer waiting for an answer on its own screen; $stuck says why.
 watch_waiting=0; stuck=""
-# Foreman Connect: a dialog on the printer's screen with a button that only goes on
-# (never Abort/Cancel/Stop) is answered through Foreman, as the Live tab would.
+# Foreman Connect: only the expected print-start dialog is answered through Foreman,
+# as the Live tab would: while a start is awaited (start_window=1), its title or text
+# is about filament/material, and it has a button that only goes on (never
+# Abort/Cancel/Stop). Any other dialog (e.g. a hotend fan warning) is NOT answered:
+# the run stops and reports its id, code, title, text and buttons.
+# Returns 0 answered, 1 no dialog, 3 unexpected dialog ($stuck says which).
+start_window=0
 answer_dialog() {
   [[ -n "$CONNECT_INI" ]] || return 1
-  local d btn
+  local d btn shown
   d="$(status | jq -c '.dialog // empty')"
   [[ -n "$d" ]] || return 1
+  shown="$(jq -c '{id, code, title, text, buttons}' <<<"$d")"
   btn="$(jq -r '.buttons as $b | (["Continue","Resume","Ok","OK","Yes","Done"] | map(select(. as $w | $b | index($w))) | .[0]) // empty' <<<"$d")"
-  [[ -n "$btn" ]] || return 1
+  if (( ! start_window )) || [[ -z "$btn" ]] \
+    || ! jq -e '((.title // "") + " " + (.text // "")) | test("filament|material"; "i")' <<<"$d" >/dev/null; then
+    printf '%s  %s -> not answered (unexpected)\n' "$(date +%T)" "$shown" >>"$RUN/dialogs.log"
+    stuck="unexpected dialog on the printer's screen, not answered: $shown"
+    return 3
+  fi
   api POST "/api/printers/$pid/commands/dialog" "$(jq -c --arg b "$btn" '{dialog_id: .id, button: $b}' <<<"$d")" >/dev/null
-  printf '%s  %s -> %s (HTTP %s)\n' "$(date +%T)" "$(jq -c '{id, code, title, text, buttons}' <<<"$d")" "$btn" "$(code)" >>"$RUN/dialogs.log"
+  printf '%s  %s -> %s (HTTP %s)\n' "$(date +%T)" "$shown" "$btn" "$(code)" >>"$RUN/dialogs.log"
   [[ "$(code)" == 2* ]] && dialogs_answered=$((dialogs_answered + 1))
   sleep 2
 }
 wait_for() {
-  local limit=$1; shift; local t0=$SECONDS
+  local limit=$1; shift; local t0=$SECONDS rc
   until "$@"; do
-    if (( watch_waiting )) && answer_dialog; then
+    rc=1
+    (( watch_waiting )) && { answer_dialog; rc=$?; }
+    if (( rc == 3 )); then
+      return 2
+    elif (( rc == 0 )); then
       :
     elif (( watch_waiting )) && [[ "$(status | jq -r '.waiting_at_printer // false')" == true ]]; then
       stuck="waiting at the printer: $(status | jq -c '{state, display_message}'); printer: $(host_state)"
@@ -189,8 +204,10 @@ wait_for() {
 # A started print must be printing within START_LIMIT seconds, else stop the run.
 START_LIMIT=60
 wait_start() {
-  wait_for "$START_LIMIT" "$@" && return 0
+  start_window=1
+  wait_for "$START_LIMIT" "$@" && { start_window=0; return 0; }
   local rc=$?
+  start_window=0
   [[ -z "$stuck" ]] && stuck="not printing ${START_LIMIT} s after the start: $(status | jq -c '{state, print_end, print_message, display_message}'); printer: $(host_state)"
   return "$rc"
 }

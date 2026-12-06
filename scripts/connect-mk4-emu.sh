@@ -5,7 +5,10 @@
 #   bash scripts/connect-mk4-emu.sh --unlink   forget the pairing (its token stops working)
 #   bash scripts/connect-mk4-emu.sh --serve    make a new settings file and serve it on the
 #                                              LAN (random URL) until --stop-serve
-#   bash scripts/connect-mk4-emu.sh --stop-serve  stop serving and delete the file
+#   bash scripts/connect-mk4-emu.sh --stop-serve  stop serving; the file stays, because
+#                                              `e2e-sim.sh mk4-emu` pairs its own server
+#                                              with the token in it
+#   bash scripts/connect-mk4-emu.sh --delete-file  delete the file (after the e2e run)
 #
 # Loading the file is the owner's step: put it on the emulator's USB drive, then on its
 # screen Settings > Network > Connect > Load Settings and switch Enabled on. PrusaLink's
@@ -18,10 +21,17 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BASE="http://127.0.0.1:9090"
 SERVE_DIR="$ROOT/.dev-logs/scratch/connect-ini"
 SERVE_PORT=8443   # the dev machine's firewall lets 8443 in from the LAN (plain HTTP here)
+# Anchored: a bare "http.server 8443" pattern also matches the shell that runs this.
+stop_serving() { pkill -f "^python3 -m http.server $SERVE_PORT " 2>/dev/null || true; }
 if [ "${1:-}" = "--stop-serve" ]; then
-  pkill -f "http.server $SERVE_PORT" 2>/dev/null || true
+  stop_serving
+  echo "stopped serving; the settings file stays for e2e-sim.sh mk4-emu (--delete-file after)"
+  exit 0
+fi
+if [ "${1:-}" = "--delete-file" ]; then
+  stop_serving
   rm -rf "$SERVE_DIR"
-  echo "stopped serving; settings file deleted"
+  echo "settings file deleted"
   exit 0
 fi
 curl -sf -m 3 "$BASE/api/health" >/dev/null || { echo "server not running on :9090"; exit 1; }
@@ -36,7 +46,7 @@ fi
 if [ "${1:-}" = "--serve" ]; then
   mk4_host="$(awk '/^\[/{s=($0=="[mk4-emu]");next} s&&$1=="url"{sub(/^[^=]*=[ \t]*/,"");gsub(/"/,"");print;exit}' "$ROOT/test-printers.local.toml" | sed -E 's#^https?://##; s#[:/].*##')"
   lan_ip="$(ip -4 route get "$mk4_host" | awk '{for(i=1;i<NF;i++) if($i=="src"){print $(i+1); exit}}')"
-  pkill -f "http.server $SERVE_PORT" 2>/dev/null || true
+  stop_serving
   rm -rf "$SERVE_DIR"
   dir="$SERVE_DIR/$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
   mkdir -p "$dir"
@@ -51,6 +61,6 @@ if [ "${1:-}" = "--serve" ]; then
   url="http://$lan_ip:$SERVE_PORT/${dir##*/}/prusa_printer_settings.ini"
   curl -sf -m 3 -o /dev/null "$url" || { echo "file server did not come up"; exit 1; }
   echo "download: $url"
-  echo "stop with: bash scripts/connect-mk4-emu.sh --stop-serve"
+  echo "stop serving with: bash scripts/connect-mk4-emu.sh --stop-serve (the file stays for the e2e run)"
 fi
 api "$BASE/api/printers/$id/connect" | jq -c --arg id "$id" '{printer: ($id | tonumber), paired, link, host, port, warning}'
