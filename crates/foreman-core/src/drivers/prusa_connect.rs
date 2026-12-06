@@ -132,6 +132,10 @@ pub struct ConnectView {
     pub state: String,
     pub nozzle: Option<TempReading>,
     pub bed: Option<TempReading>,
+    /// When a temperature or target last came in. The printer sends full telemetry
+    /// only now and then (MK4-emu: nothing for over a minute after a target
+    /// change), so a reading older than the PrusaLink poll must not hide it.
+    pub temps_at: Option<Instant>,
     pub axis: [Option<f64>; 3],
     pub print_fan_rpm: Option<f64>,
     pub progress: Option<f64>,
@@ -146,19 +150,54 @@ pub struct ConnectView {
     pub prusalink_password: Option<String>,
 }
 
+/// A temperature reading from a message's `actual` and `target` fields, either of
+/// which may be missing: the missing half comes from `prev` (a target with no
+/// reading yet has an unknown actual, so it waits for one). None when neither came.
+fn reading(
+    prev: Option<&TempReading>,
+    actual: Option<f64>,
+    target: Option<f64>,
+) -> Option<TempReading> {
+    match (actual, target, prev) {
+        (None, None, _) | (None, Some(_), None) => None,
+        (Some(actual), target, prev) => Some(TempReading {
+            actual,
+            target: target.or(prev.map(|p| p.target)).unwrap_or(0.0),
+        }),
+        (None, Some(target), Some(p)) => Some(TempReading {
+            actual: p.actual,
+            target,
+        }),
+    }
+}
+
 impl ConnectView {
     /// Merge a message (telemetry, or an event: it has `"event"`).
     pub fn apply(&mut self, v: &Value) {
         let f = |p: &str| v.pointer(p).and_then(Value::as_f64);
+        // A target that is sent counts, null meaning off (0); only a missing one is "not sent".
+        let tg = |x: Option<&Value>| x.map(|t| t.as_f64().unwrap_or(0.0));
         if let Some(s) = v.get("state").and_then(Value::as_str) {
             self.state = s.to_ascii_uppercase();
         }
-        // Telemetry: temperatures, positions, progress.
-        if let Some(t) = f("/temp_bed") {
-            self.bed = Some(TempReading {
-                actual: t,
-                target: f("/target_bed").unwrap_or(0.0),
-            });
+        // Telemetry: temperatures, positions, progress. A target may come without
+        // its temperature (and the other way round): keep the half not sent.
+        if let Some(b) = reading(
+            self.bed.as_ref(),
+            f("/temp_bed"),
+            tg(v.pointer("/target_bed")),
+        ) {
+            self.bed = Some(b);
+            self.temps_at = Some(Instant::now());
+        }
+        // Top-level nozzle fields (MK4 websocket telemetry); `tools` below wins.
+        if let Some(n) = reading(
+            self.nozzle.as_ref(),
+            f("/temp_nozzle"),
+            tg(v.pointer("/target_nozzle")),
+        ) {
+            self.nozzle = Some(n);
+            self.temps_at = Some(Instant::now());
         }
         if let Some(tools) = v.get("tools").and_then(Value::as_object) {
             // The active print head, else tool "0".
@@ -170,14 +209,14 @@ impl ConnectView {
                 })
                 .or_else(|| tools.get("0"));
             if let Some(h) = head {
-                if let Some(t) = h.get("nozzle_temp").and_then(Value::as_f64) {
-                    self.nozzle = Some(TempReading {
-                        actual: t,
-                        target: h
-                            .get("nozzle_target_temp")
-                            .and_then(Value::as_f64)
-                            .unwrap_or(0.0),
-                    });
+                let g = |k: &str| h.get(k).and_then(Value::as_f64);
+                if let Some(n) = reading(
+                    self.nozzle.as_ref(),
+                    g("nozzle_temp"),
+                    tg(h.get("nozzle_target_temp")),
+                ) {
+                    self.nozzle = Some(n);
+                    self.temps_at = Some(Instant::now());
                 }
                 self.print_fan_rpm = h.get("print_fan_rpm").and_then(Value::as_f64);
             }
@@ -229,6 +268,7 @@ impl ConnectView {
                         d.code = s("code");
                         d.title = s("title");
                         d.text = s("text");
+                        d.describe();
                     }
                 }
             }

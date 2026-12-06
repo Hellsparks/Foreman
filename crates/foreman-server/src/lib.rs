@@ -34,6 +34,7 @@ mod mcp;
 mod mcp_tests;
 mod native_ui;
 mod net;
+mod printer_dialogs;
 mod projects;
 #[cfg(test)]
 mod projects_tests;
@@ -388,6 +389,14 @@ pub async fn serve_with(
         bambu: Arc::new(api::bambu_accounts::BambuSignins::new()?),
         native_ui: Arc::default(),
     };
+    // Foreman's side of printer dialogs (a Prusa "wrong filament" check) in their
+    // Attention items.
+    app_state
+        .driver_manager
+        .set_dialog_context(Arc::new(printer_dialogs::ForemanDialogContext::new(
+            app_state.clone(),
+        )))
+        .await;
 
     // Library: catch up with files added/removed on disk, then purge old trash daily.
     {

@@ -44,6 +44,12 @@ export default function PrinterDialogBanner({
       </span>
       {dialog.title && <strong style={{ fontSize: 14 }}>{dialog.title}</strong>}
       {dialog.text && <span style={{ fontSize: 13, whiteSpace: "pre-wrap" }}>{dialog.text}</span>}
+      {!dialog.title && !dialog.text && dialog.code && <span style={{ fontSize: 13 }}>Printer message #{dialog.code}</span>}
+      {dialog.help_url && (
+        <a href={dialog.help_url} target="_blank" rel="noreferrer" style={{ fontSize: 12, color: "var(--fw-info)" }}>
+          Prusa help{dialog.code ? ` for #${dialog.code}` : ""}
+        </a>
+      )}
       <div style={{ display: "flex", gap: "var(--fw-space-2)", flexWrap: "wrap" }}>
         {dialog.buttons.map((b) => (
           <button

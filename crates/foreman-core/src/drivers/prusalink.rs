@@ -54,6 +54,14 @@ pub const POLL: Duration = Duration::from_secs(2);
 pub const LOST_AFTER: u32 = 3;
 /// How often capabilities are re-read while connected.
 const CAPS_REFRESH: Duration = Duration::from_secs(60);
+/// How often the loaded filament (`/api/printer`) is re-read.
+const MATERIAL_REFRESH: Duration = Duration::from_secs(10);
+
+#[derive(Debug, Default)]
+struct MaterialPoll {
+    at: Option<Instant>,
+    unsupported: bool,
+}
 
 #[derive(Debug, Clone)]
 pub struct PrusaLinkConfig {
@@ -256,6 +264,11 @@ pub struct PrusaState {
     pub state: String,
     pub nozzle: Option<TempReading>,
     pub bed: Option<TempReading>,
+    /// When a poll last brought temperatures (see [`with_connect`]).
+    pub temps_at: Option<Instant>,
+    /// Filament the printer says is loaded (`GET /api/printer` `telemetry.material`;
+    /// `""` for `---`, none loaded). v1 status doesn't carry it.
+    pub material: Option<String>,
     pub job_id: Option<i64>,
     /// The job the file details were read for.
     pub job_read: Option<i64>,
@@ -274,6 +287,19 @@ pub struct PrusaState {
 }
 
 impl PrusaState {
+    /// Merge a legacy `/api/printer` answer: only the loaded filament is read
+    /// (`"---"` = none loaded).
+    pub fn apply_printer(&mut self, v: &Value) {
+        if let Some(m) = v.pointer("/telemetry/material").and_then(Value::as_str) {
+            let m = m.trim();
+            self.material = Some(if m.chars().all(|c| c == '-') {
+                String::new()
+            } else {
+                m.to_owned()
+            });
+        }
+    }
+
     /// Merge a `/api/v1/status` answer.
     pub fn apply_status(&mut self, v: &Value) {
         self.synced = true;
@@ -284,8 +310,15 @@ impl PrusaState {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_ascii_uppercase();
-        self.nozzle = temp(f("temp_nozzle"), f("target_nozzle")).or(self.nozzle.take());
-        self.bed = temp(f("temp_bed"), f("target_bed")).or(self.bed.take());
+        let (nozzle, bed) = (
+            temp(f("temp_nozzle"), f("target_nozzle")),
+            temp(f("temp_bed"), f("target_bed")),
+        );
+        if nozzle.is_some() || bed.is_some() {
+            self.temps_at = Some(Instant::now());
+        }
+        self.nozzle = nozzle.or(self.nozzle.take());
+        self.bed = bed.or(self.bed.take());
         self.printer_message = p
             .pointer("/status_printer/message")
             .and_then(Value::as_str)
@@ -415,6 +448,7 @@ impl PrusaState {
             tool_used_mm: Vec::new(),
             streamed_by_foreman: false,
             dialog: None,
+            printer_material: self.material.clone(),
         }
     }
 
@@ -426,28 +460,34 @@ impl PrusaState {
 }
 
 /// The polled status with what the printer pushes over Foreman Connect laid on top:
-/// its temperatures (pushed every second or so, fresher than the poll) and the
-/// dialog on its screen, which Foreman can then answer. Print tracking stays with
-/// the PrusaLink poll.
-pub fn with_connect(mut status: PrinterStatus, view: &ConnectView) -> PrinterStatus {
+/// its temperatures, when they came in after the poll's (the printer sends full
+/// telemetry only now and then: an older Connect reading would hide a newer
+/// target, e.g. a bed set back to 0), and the dialog on its screen, which Foreman
+/// can then answer. Print tracking stays with the PrusaLink poll.
+/// `polled_temps_at`: when the poll last brought temperatures.
+pub fn with_connect(
+    mut status: PrinterStatus,
+    view: &ConnectView,
+    polled_temps_at: Option<Instant>,
+) -> PrinterStatus {
     if status.state == PrinterState::Offline {
         return status;
     }
-    if view.nozzle.is_some() {
-        status.nozzle = view.nozzle.clone();
-    }
-    if view.bed.is_some() {
-        status.bed = view.bed.clone();
+    let newer = match (view.temps_at, polled_temps_at) {
+        (Some(pushed), Some(polled)) => pushed > polled,
+        (Some(_), None) => true,
+        (None, _) => false,
+    };
+    if newer {
+        if view.nozzle.is_some() {
+            status.nozzle = view.nozzle.clone();
+        }
+        if view.bed.is_some() {
+            status.bed = view.bed.clone();
+        }
     }
     if let Some(d) = view.dialog.as_ref().filter(|d| !d.buttons.is_empty()) {
-        let text = [d.title.as_deref(), d.text.as_deref()]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(": ");
-        if !text.is_empty() {
-            status.display_message = Some(text);
-        }
+        status.display_message = Some(d.summary());
         status.waiting_at_printer = true;
         status.dialog = Some(Box::new(d.clone()));
     }
@@ -488,6 +528,8 @@ struct Shared {
     state: RwLock<PrusaState>,
     caps: RwLock<Option<PrinterCapabilities>>,
     last_published: Mutex<Option<String>>,
+    /// When `/api/printer` (loaded filament) was last read, and whether it exists.
+    material_poll: Mutex<MaterialPoll>,
     /// Foreman Connect: live telemetry and G-code when the printer is paired.
     connect: Arc<ConnectHub>,
 }
@@ -524,9 +566,12 @@ impl Shared {
     }
 
     async fn status(&self) -> PrinterStatus {
-        let status = self.state.read().await.to_status();
+        let (status, polled_temps_at) = {
+            let s = self.state.read().await;
+            (s.to_status(), s.temps_at)
+        };
         match self.connect.view(self.config.printer_id) {
-            Some(view) => with_connect(status, &view),
+            Some(view) => with_connect(status, &view, polled_temps_at),
             None => status,
         }
     }
@@ -583,7 +628,36 @@ impl Shared {
                 Err(e) => debug!(printer_id = self.config.printer_id, "prusalink job: {e}"),
             }
         }
+        self.poll_material().await;
         Ok(status)
+    }
+
+    /// The loaded filament, from the legacy `/api/printer` (v1 has no such field):
+    /// every [`MATERIAL_REFRESH`], and never again once the printer doesn't answer
+    /// it (a firmware without the legacy API).
+    async fn poll_material(&self) {
+        {
+            let mut m = self.material_poll.lock().await;
+            if m.unsupported || m.at.is_some_and(|t| t.elapsed() < MATERIAL_REFRESH) {
+                return;
+            }
+            m.at = Some(Instant::now());
+        }
+        match self.http.get_json("/api/printer").await {
+            Ok(Some(v)) => self.state.write().await.apply_printer(&v),
+            // Not there at all: stop asking. Any other failure: next time.
+            Ok(None) | Err(AppError::NotFound(_)) => {
+                debug!(
+                    printer_id = self.config.printer_id,
+                    "prusalink: no /api/printer, loaded filament unknown"
+                );
+                self.material_poll.lock().await.unsupported = true;
+            }
+            Err(e) => debug!(
+                printer_id = self.config.printer_id,
+                "prusalink /api/printer: {e}"
+            ),
+        }
     }
 
     async fn run(&self, mut shutdown: watch::Receiver<bool>) {
@@ -699,6 +773,7 @@ impl PrusaLinkDriver {
                 state: RwLock::new(PrusaState::default()),
                 caps: RwLock::new(None),
                 last_published: Mutex::new(None),
+                material_poll: Mutex::new(MaterialPoll::default()),
                 connect,
             }),
             shutdown_tx,

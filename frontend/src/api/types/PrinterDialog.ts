@@ -5,10 +5,19 @@
  */
 export type PrinterDialog = { id: number, 
 /**
- * Prusa error / dialog code (e.g. `"04101"`).
+ * Prusa error / dialog code (e.g. `"13805"`).
  */
-code: string | null, title: string | null, text: string | null, 
+code: string | null, 
+/**
+ * As the printer sent them; for a code-only dialog, from Prusa's error-code
+ * list (`crate::prusa_errors`) when the code is in it.
+ */
+title: string | null, text: string | null, 
 /**
  * Button names as the printer sends them (e.g. `"Continue"`, `"Ok"`).
  */
-buttons: Array<string>, };
+buttons: Array<string>, 
+/**
+ * Prusa's help page for the code (`https://help.prusa3d.com/en/<code>`).
+ */
+help_url?: string, };

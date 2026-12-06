@@ -69,6 +69,7 @@ fn dialogs_come_and_go() {
             title: Some("Filament runout".into()),
             text: Some("Load filament".into()),
             buttons: vec!["Continue".into(), "Abort".into()],
+            help_url: Some("https://help.prusa3d.com/en/04101".into()),
         }
     );
     // Telemetry keeps the dialog while its id is there.
@@ -86,6 +87,40 @@ fn dialogs_come_and_go() {
     assert_eq!(
         v.dialog.as_ref().map(|d| (d.id, d.buttons.len())),
         Some((4, 0))
+    );
+}
+
+/// MK4-emu, 2026-12-06: the print-start dialog came as a code only.
+#[test]
+fn code_only_dialog_gets_prusas_text_and_help_link() {
+    let mut v = ConnectView::default();
+    v.apply(&json!({
+        "data": {"code": "13805", "buttons": ["Change", "Ok", "Abort"]},
+        "dialog_id": 1518091718u32, "state": "ATTENTION", "event": "STATE_CHANGED"
+    }));
+    let d = v.dialog.clone().expect("dialog");
+    assert_eq!(d.title.as_deref(), Some("Warning"));
+    assert_eq!(
+        d.text.as_deref(),
+        Some("A filament specified in the G-code is either not loaded or wrong type.")
+    );
+    assert_eq!(
+        d.help_url.as_deref(),
+        Some("https://help.prusa3d.com/en/13805")
+    );
+    assert_eq!(d.buttons, ["Change", "Ok", "Abort"]);
+    // A code not in Prusa's list: no text, the code and link stay.
+    let mut v = ConnectView::default();
+    v.apply(&json!({
+        "data": {"code": "13999", "buttons": ["Ok"]},
+        "dialog_id": 2, "state": "ATTENTION", "event": "STATE_CHANGED"
+    }));
+    let d = v.dialog.clone().expect("dialog");
+    assert_eq!((d.title.clone(), d.text.clone()), (None, None));
+    assert_eq!(d.summary(), "Printer message #13999");
+    assert_eq!(
+        d.help_url.as_deref(),
+        Some("https://help.prusa3d.com/en/13999")
     );
 }
 

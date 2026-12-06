@@ -103,4 +103,11 @@ streamed_by_foreman: boolean,
  * A dialog on the printer's screen that Foreman can answer (Prusa printers
  * linked through Foreman Connect): its text and buttons.
  */
-dialog?: PrinterDialog, };
+dialog?: PrinterDialog, 
+/**
+ * The filament type the printer itself says is loaded (Prusa: PrusaLink
+ * `telemetry.material`), apart from Foreman's spool assignment. `Some("")`:
+ * it reports none loaded (`---`); None: it doesn't say. A Prusa checks the
+ * file's filament against this at print start (dialog 13805).
+ */
+printer_material?: string, };

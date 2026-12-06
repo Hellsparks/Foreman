@@ -598,7 +598,8 @@ fn connect_view_lays_temps_and_dialog_over_the_poll() {
         "data": {"title": "Filament runout", "text": "Load filament", "buttons": ["Continue"]},
         "dialog_id": 4, "state": "ATTENTION", "event": "STATE_CHANGED"
     }));
-    let st = with_connect(s.to_status(), &view);
+    // The pushed temperatures came after the poll's.
+    let st = with_connect(s.to_status(), &view, s.temps_at);
     assert_eq!(
         st.nozzle.as_ref().map(|t| (t.actual, t.target)),
         Some((214.6, 215.0))
@@ -614,7 +615,75 @@ fn connect_view_lays_temps_and_dialog_over_the_poll() {
         Some((4, vec!["Continue".to_owned()]))
     );
     // Offline over PrusaLink: nothing is laid over it.
-    let st = with_connect(PrusaState::default().to_status(), &view);
+    let st = with_connect(PrusaState::default().to_status(), &view, None);
     assert_eq!(st.state, PrinterState::Offline);
     assert!(st.dialog.is_none());
+}
+
+/// MK4-emu, 2026-12-06: bed target 35 then 0. The printer's last full telemetry
+/// still said 35 a minute later; PrusaLink's poll said 0. The newer reading wins.
+#[test]
+fn connect_temps_older_than_the_poll_do_not_hide_it() {
+    let mut view = ConnectView::default();
+    view.apply(&json!({"temp_bed": 19.3, "target_bed": 35.0, "state": "IDLE"}));
+    let mut s = PrusaState::default();
+    s.apply_status(&json!({"printer": {"state": "IDLE", "temp_bed": 19.3, "target_bed": 0.0}}));
+    let st = with_connect(s.to_status(), &view, s.temps_at);
+    assert_eq!(st.bed.as_ref().map(|t| t.target), Some(0.0));
+    // Telemetry after that poll wins again (target set to 0 over Connect too).
+    view.apply(&json!({"temp_bed": 20.0, "target_bed": 0.0, "state": "IDLE"}));
+    let st = with_connect(s.to_status(), &view, s.temps_at);
+    assert_eq!(
+        st.bed.as_ref().map(|t| (t.actual, t.target)),
+        Some((20.0, 0.0))
+    );
+}
+
+#[test]
+fn connect_target_only_update_keeps_the_last_actual() {
+    let mut view = ConnectView::default();
+    // A target before any reading: actual unknown, nothing to show yet.
+    view.apply(&json!({"target_bed": 35.0, "state": "IDLE"}));
+    assert!(view.bed.is_none());
+    view.apply(&json!({"temp_bed": 19.3, "target_bed": 35.0, "state": "IDLE"}));
+    let first = view.temps_at;
+    // Target only, set to 0: the target changes, the last actual stays.
+    view.apply(&json!({"target_bed": 0.0, "state": "IDLE"}));
+    assert_eq!(
+        view.bed.as_ref().map(|t| (t.actual, t.target)),
+        Some((19.3, 0.0))
+    );
+    assert!(view.temps_at >= first);
+    // Temperature only: the last target stays.
+    view.apply(&json!({"temp_bed": 21.0, "state": "IDLE"}));
+    assert_eq!(
+        view.bed.as_ref().map(|t| (t.actual, t.target)),
+        Some((21.0, 0.0))
+    );
+    // Nozzle from the top-level fields (MK4 websocket telemetry), target 0 kept as 0.
+    view.apply(&json!({"temp_nozzle": 19.0, "target_nozzle": 0.0, "state": "IDLE"}));
+    assert_eq!(
+        view.nozzle.as_ref().map(|t| (t.actual, t.target)),
+        Some((19.0, 0.0))
+    );
+    // A message without temperatures changes nothing.
+    let at = view.temps_at;
+    view.apply(&json!({"state": "IDLE"}));
+    assert_eq!(view.temps_at, at);
+    assert_eq!(view.bed.as_ref().map(|t| t.target), Some(0.0));
+}
+
+/// Legacy `/api/printer` on MK4-emu: `telemetry.material` is `---` with nothing loaded.
+#[test]
+fn printer_reported_material_from_the_legacy_api() {
+    let mut s = PrusaState::default();
+    s.apply_status(&json!({"printer": {"state": "IDLE"}}));
+    assert_eq!(s.to_status().printer_material, None);
+    s.apply_printer(&json!({"telemetry": {"material": "---", "temp-bed": 19.3}}));
+    assert_eq!(s.to_status().printer_material.as_deref(), Some(""));
+    s.apply_printer(&json!({"telemetry": {"material": "PETG"}}));
+    assert_eq!(s.to_status().printer_material.as_deref(), Some("PETG"));
+    // An answer without the field keeps what was known.
+    s.apply_printer(&json!({"telemetry": {}}));
+    assert_eq!(s.to_status().printer_material.as_deref(), Some("PETG"));
 }

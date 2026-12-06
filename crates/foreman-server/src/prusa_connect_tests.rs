@@ -353,3 +353,88 @@ async fn only_prusa_printers_pair() {
     let (st, _, _) = call(&app, "POST", "/p/register", &[], Some(json!({"sn": "x"}))).await;
     assert_eq!(st, StatusCode::OK);
 }
+
+/// MK4-emu, 2026-12-06: the print-start dialog came over Connect as a code only
+/// (13805, buttons Change / Ok / Abort). It becomes an Attention item with Prusa's
+/// text, the code with its help link and Foreman's context; Foreman answers nothing
+/// by itself (the printer's next poll gets no command).
+#[tokio::test]
+async fn code_only_dialog_becomes_an_attention_item_and_is_never_answered() {
+    use foreman_core::events::{PrinterState, PrinterStatus, ServerEvent};
+    let (_dir, app, state, key, id) = setup().await;
+    state
+        .driver_manager
+        .set_dialog_context(std::sync::Arc::new(
+            crate::printer_dialogs::ForemanDialogContext::new(state.clone()),
+        ))
+        .await;
+    let api = [("x-api-key", key.as_str())];
+    let token = "AbCdEf0123456789XyZw";
+    let auth = [("Token", token), ("Fingerprint", "fp")];
+    let uri = format!("/api/printers/{id}/connect");
+    let (st, _, _) = call(&app, "POST", &uri, &api, Some(json!({"token": token}))).await;
+    assert_eq!(st, StatusCode::OK);
+
+    // The printer shows the dialog (STATE_CHANGED with only a code).
+    let ev = json!({"data": {"code": "13805", "buttons": ["Change", "Ok", "Abort"]},
+        "dialog_id": 1518091718u32, "state": "ATTENTION", "event": "STATE_CHANGED"});
+    let (st, _, _) = call(&app, "POST", "/p/events", &auth, Some(ev)).await;
+    assert_eq!(st, StatusCode::NO_CONTENT);
+    let view = state.driver_manager.connect.view(id).expect("view");
+    let d = view.dialog.clone().expect("dialog");
+    assert_eq!(
+        d.text.as_deref(),
+        Some("A filament specified in the G-code is either not loaded or wrong type.")
+    );
+
+    // What the PrusaLink driver publishes with that view laid over its poll.
+    let status = PrinterStatus {
+        state: PrinterState::Idle,
+        filename: Some("Foreman_mk4_tiny.gcode".into()),
+        printer_material: Some(String::new()),
+        waiting_at_printer: true,
+        display_message: Some(d.summary()),
+        dialog: Some(Box::new(d)),
+        ..Default::default()
+    };
+    let _ = state.bus_tx.send(ServerEvent::PrinterStatus {
+        printer_id: id,
+        status,
+    });
+    let mut item = Value::Null;
+    for _ in 0..40 {
+        let (_, _, b) = call(&app, "GET", "/api/attention", &api, None).await;
+        if let Some(i) = json_of(&b).as_array().and_then(|a| {
+            a.iter()
+                .find(|i| i["kind"] == "waiting" && i["printer_id"] == id)
+        }) {
+            item = i.clone();
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        item["title"], "MK4 is waiting for an answer on its screen",
+        "{item}"
+    );
+    let body = item["body"].as_str().unwrap_or("");
+    assert_eq!(
+        body.lines().collect::<Vec<_>>(),
+        [
+            "Warning: A filament specified in the G-code is either not loaded or wrong type.",
+            "Code 13805: https://help.prusa3d.com/en/13805",
+            "Foreman_mk4_tiny.gcode names no filament · Foreman has no spool assigned on tool 0 · the printer reports no filament loaded",
+        ],
+        "{body}"
+    );
+
+    // Nothing was sent to the printer: its next poll gets no command.
+    let tel = json!({"temp_bed": 22.0, "dialog_id": 1518091718u32, "state": "ATTENTION"});
+    let (st, _, b) = call(&app, "POST", "/p/telemetry", &auth, Some(tel)).await;
+    assert_eq!(
+        st,
+        StatusCode::NO_CONTENT,
+        "{}",
+        String::from_utf8_lossy(&b)
+    );
+}

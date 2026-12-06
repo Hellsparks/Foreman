@@ -23,7 +23,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{sync::Arc, time::Duration};
 use tokio::sync::mpsc;
-use tracing::{debug, info};
+use tracing::{debug, info, trace};
 
 use crate::state::AppState;
 
@@ -207,6 +207,8 @@ async fn run_ws(socket: WebSocket, hub: Arc<ConnectHub>, printer_id: i64) {
 }
 
 fn message(hub: &ConnectHub, printer_id: i64, bytes: &[u8]) {
+    // RUST_LOG=foreman_server::api::prusa_connect=trace shows what the printer sends.
+    trace!(printer_id, msg = %String::from_utf8_lossy(bytes), "connect: websocket message");
     match serde_json::from_slice::<Value>(bytes) {
         Ok(v) => hub.on_message(printer_id, LinkMode::Websocket, &v),
         Err(e) => debug!(printer_id, "connect: unreadable message: {e}"),
