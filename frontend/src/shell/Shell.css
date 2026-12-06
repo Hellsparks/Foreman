@@ -644,13 +644,15 @@ body {
 
   /* Header: page title + search icon + bell (doc 06 §1, §3). No Send, no
      window controls, no keyboard hint (those are desktop). A page may put its
-     own header buttons in .topbar__actions (they replace the global search). */
+     own header buttons in .topbar__actions; a page search there replaces
+     the global search (the command palette). Other buttons (the Attention
+     bell, a page menu) don't: the palette stays reachable on every page. */
   .topbar {
     gap: var(--fw-space-2);
     padding: 0 var(--fw-space-2) 0 var(--fw-space-4);
   }
 
-  .topbar__actions:not(:empty) ~ .topbar__search-toggle {
+  .topbar__actions:has(.topbar__psearch-btn) ~ .topbar__search-toggle {
     display: none;
   }
 
