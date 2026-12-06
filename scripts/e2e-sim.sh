@@ -168,6 +168,8 @@ watch_waiting=0; stuck=""
 # text and buttons.
 # Returns 0 answered, 1 no dialog, 3 unexpected dialog ($stuck says which).
 EXPECTED_DIALOG=13805
+# Seconds a Connect dialog may lag behind the poll's ATTENTION (see wait_for).
+DIALOG_GRACE=20
 start_window=0
 answer_dialog() {
   [[ -n "$CONNECT_INI" ]] || return 1
@@ -188,17 +190,22 @@ answer_dialog() {
   sleep 2
 }
 wait_for() {
-  local limit=$1; shift; local t0=$SECONDS rc
+  local limit=$1; shift; local t0=$SECONDS rc waiting_since=""
   until "$@"; do
     rc=1
     (( watch_waiting )) && { answer_dialog; rc=$?; }
     if (( rc == 3 )); then
       return 2
     elif (( rc == 0 )); then
-      :
+      waiting_since=""
     elif (( watch_waiting )) && [[ "$(status | jq -r '.waiting_at_printer // false')" == true ]]; then
-      stuck="waiting at the printer: $(status | jq -c '{state, display_message}'); printer: $(host_state)"
-      return 2
+      # Over Connect, PrusaLink's poll can report ATTENTION before the dialog's
+      # event arrives: give the dialog DIALOG_GRACE seconds to show up.
+      [[ -z "$waiting_since" ]] && waiting_since=$SECONDS
+      if [[ -z "$CONNECT_INI" ]] || (( SECONDS - waiting_since >= DIALOG_GRACE )); then
+        stuck="waiting at the printer: $(status | jq -c '{state, display_message, dialog}'); printer: $(host_state)"
+        return 2
+      fi
     fi
     (( SECONDS - t0 > limit )) && return 1
     sleep 3
