@@ -40,6 +40,9 @@ mod projects_tests;
 mod scheduler;
 #[cfg(test)]
 mod scheduler_tests;
+mod search;
+#[cfg(test)]
+mod search_tests;
 pub mod setup;
 #[cfg(test)]
 mod setup_tests;
@@ -864,6 +867,8 @@ fn api_routes() -> Router<AppState> {
         .route("/api/setup/slicer-key", post(api::setup::slicer_key))
         .route("/api/setup/backup", post(api::setup::backup))
         .route("/api/printers", get(api::printers::list_printers))
+        // Command palette (docs/02, docs/03)
+        .route("/api/search", get(api::search::search))
         // Library
         .route("/api/library", get(api::library::list))
         .route("/api/library/trash", get(api::library::list_trash))
