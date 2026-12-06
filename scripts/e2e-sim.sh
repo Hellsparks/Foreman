@@ -159,28 +159,31 @@ queue_item() { api GET /api/queue | jq -c --argjson i "$1" '[.lanes[].items[].it
 # Once the printer is set up (watch_waiting=1), it also stops at once when Foreman
 # reports the printer waiting for an answer on its own screen; $stuck says why.
 watch_waiting=0; stuck=""
-# Foreman Connect: only the expected print-start dialog is answered through Foreman,
-# as the Live tab would: while a start is awaited (start_window=1), its title or text
-# is about filament/material, and it has a button that only goes on (never
-# Abort/Cancel/Stop). Any other dialog (e.g. a hotend fan warning) is NOT answered:
-# the run stops and reports its id, code, title, text and buttons.
+# Foreman Connect: the e2e (only the e2e; the product never answers a printer dialog
+# by itself) answers exactly one dialog, the expected print-start filament check:
+# code 13805 (MK4 "Print preview wrong filament": the file's filament isn't loaded on
+# the printer), with "Ok" (print anyway), while a start is awaited (start_window=1).
+# It is logged as answered. Any other dialog (e.g. a hotend fan warning), or 13805
+# outside a start, is NOT answered: the run stops and reports its id, code, title,
+# text and buttons.
 # Returns 0 answered, 1 no dialog, 3 unexpected dialog ($stuck says which).
+EXPECTED_DIALOG=13805
 start_window=0
 answer_dialog() {
   [[ -n "$CONNECT_INI" ]] || return 1
-  local d btn shown
+  local d shown
   d="$(status | jq -c '.dialog // empty')"
   [[ -n "$d" ]] || return 1
   shown="$(jq -c '{id, code, title, text, buttons}' <<<"$d")"
-  btn="$(jq -r '.buttons as $b | (["Continue","Resume","Ok","OK","Yes","Done"] | map(select(. as $w | $b | index($w))) | .[0]) // empty' <<<"$d")"
-  if (( ! start_window )) || [[ -z "$btn" ]] \
-    || ! jq -e '((.title // "") + " " + (.text // "")) | test("filament|material"; "i")' <<<"$d" >/dev/null; then
+  if (( ! start_window )) \
+    || ! jq -e --arg c "$EXPECTED_DIALOG" '.code == $c and (.buttons | index("Ok"))' <<<"$d" >/dev/null; then
     printf '%s  %s -> not answered (unexpected)\n' "$(date +%T)" "$shown" >>"$RUN/dialogs.log"
     stuck="unexpected dialog on the printer's screen, not answered: $shown"
     return 3
   fi
-  api POST "/api/printers/$pid/commands/dialog" "$(jq -c --arg b "$btn" '{dialog_id: .id, button: $b}' <<<"$d")" >/dev/null
-  printf '%s  %s -> %s (HTTP %s)\n' "$(date +%T)" "$shown" "$btn" "$(code)" >>"$RUN/dialogs.log"
+  api POST "/api/printers/$pid/commands/dialog" "$(jq -c '{dialog_id: .id, button: "Ok"}' <<<"$d")" >/dev/null
+  printf '%s  %s -> Ok (HTTP %s): expected print-start check %s answered by the e2e\n' \
+    "$(date +%T)" "$shown" "$(code)" "$EXPECTED_DIALOG" >>"$RUN/dialogs.log"
   [[ "$(code)" == 2* ]] && dialogs_answered=$((dialogs_answered + 1))
   sleep 2
 }
