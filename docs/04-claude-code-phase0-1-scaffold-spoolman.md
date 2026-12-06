@@ -139,6 +139,51 @@ Clients that must keep working: Moonraker `[spoolman]` (uses Spoolman's websocke
 ## Corrections log
 (Claude Code: record any place where this brief disagreed with upstream source, and what you did.)
 
+### Prusa dialogs, printer-reported filament, bed target — 2026-12-06 (second MK4-emu run)
+
+This follows up the two open FAILs in the entry below, on the owner's list.
+
+**Dialog codes, from Prusa's own list.** Prusa-Error-Codes (`yaml/buddy-error-codes.yaml`, commit `27d6a27`) is GPL v3 with no version pinned. Under GPL §14 any version may be chosen, so it is compatible with Foreman's GPL-3.0-or-later.
+
+It is vendored unmodified in `crates/foreman-core/assets/prusa-error-codes/`, with its LICENSE, a NOTICE, SHA256SUMS, and entries in THIRD_PARTY_NOTICES.md and the README. It is compiled in (`foreman_core::prusa_errors`).
+
+A code is `XXYZZ`, where `XX` is the decimal of upstream's `Printer` id (13 = MK4). 13805 is `PRINT_PREVIEW_WRONG_FILAMENT`: "A filament specified in the G-code is either not loaded or wrong type." This matches help.prusa3d.com/en/13805 as the owner gave it: Change = load another filament, Ok = print anyway, Abort = cancel.
+
+- A dialog that arrives as a code only gets Prusa's title and text, plus a help.prusa3d.com link. A code not in the list shows as "Printer message #<code>".
+- The "waiting" Attention item carries the text, the code with its link, and Foreman's context, and is updated when a new dialog comes. The UI shows the printer's own buttons, read live from its status. Only a person presses them; the product never answers a dialog itself.
+
+**Why Send didn't warn before 13805.** Send's verdict only compared the file with the spool assigned in Foreman: E2E PLA on tool 0, file wants PLA, so "ready". An MK4 checks the file against the filament it has itself registered as loaded. MK4-emu reports `---` (none): legacy `/api/printer` `telemetry.material`, and the same in Connect telemetry; v1 status has no such field.
+
+Fix: the PrusaLink driver reads `/api/printer` every 10 s and stops asking on a 404. The new `PrinterStatus.printer_material` carries it, and the Ready reason now says "⚠ printer reports no filament loaded (file wants PLA): it asks on its screen at start".
+
+It is a warning, not a block, because the printer offers "print anyway". For 13805 the Attention item adds Foreman's side, for example: "Foreman_mk4_tiny.gcode wants PLA · Foreman has spool #1 … (PLA …) on tool 0 · the printer reports no filament loaded". The test G-code's header says `; filament_type = PLA` (no colour), and MK4-emu has no filament loaded on its screen.
+
+**connect-set-temp: cause confirmed, fixed.** The guess in the entry below (a target-only message being dropped) was wrong; MK4-emu never sent a target on its own.
+
+`scripts/connect-bed-probe.sh` traced the raw websocket messages:
+- the printer sends full telemetry only now and then, about 10 s after a change while the bed temperature moves, and nothing for over 60 s after the 0 target;
+- PrusaLink's poll had target 0 all along;
+- Foreman's overlay always put the last Connect reading over the fresher poll.
+
+A Connect temperature reading now wins only when it is newer than the poll's. A target or temperature sent alone keeps the other half (unit tests for target-only updates and target 0).
+
+**e2e (only the e2e answers a dialog).** It expects code 13805 explicitly while waiting for a start, answers it with Ok, and logs that it did. Any other dialog stops the run unanswered.
+
+Over Connect, the dialog's event came 0.42 s after the poll reported ATTENTION. One run checked in that gap and failed, so the e2e now gives a Connect dialog 20 s to arrive.
+
+**Runs at 7215329** (e2e grace from 03e323f):
+
+`e2e-sim.sh mk4-emu`, run `e2e-mk4-emu-20261206-025109`: 22 PASS, 1 FAIL.
+- `connect-set-temp` PASS.
+- `check-ready` showed the new filament warning.
+- 13805 was answered Ok by the e2e (logged), and `printing` PASS.
+- **FAIL `progress-moves` (open, owner).** 15 s into the print MK4-emu showed code **13828**, "Warning: Hotend fan not spinning. Check it for possible debris, then inspect the wiring.", buttons **[Ok]**. As agreed it was not answered.
+- The run's cleanup sent cancel for its own job (204), but the printer stays paused on that job while the warning is open. It is left for the owner.
+
+`e2e-sim.sh` (Sim): 22 PASS, 0 FAIL.
+
+**Seen, not fixed.** A dialog's text and buttons only come with its `STATE_CHANGED` event. After Foreman restarts (or the printer reconnects) while a dialog is open, the item shows no text until the next event. The hotend fan warning on the dev server shows this now.
+
 ### Foreman Connect, first live run on MK4-emu — 2026-12-06
 
 `bash scripts/e2e-sim.sh mk4-emu` at a1bc52d, with MK4-emu (firmware 6.6.0+15528) paired over the websocket. Result: 21 PASS, 2 FAIL. Run folder `.dev-logs/scratch/e2e-mk4-emu-20261206-022115`.
