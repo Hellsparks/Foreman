@@ -108,7 +108,7 @@ export default function Swatches({
     );
 
   return (
-    <div className="tl-cal">
+    <div className="sw-page">
       <div className="sw-wrap">
         <section className="tl-sec sw-form">
           <h2 className="tl-h2">Swatch text</h2>
@@ -167,7 +167,7 @@ export default function Swatches({
         </section>
       </div>
 
-      <section className="tl-sec">
+      <section className="tl-sec sw-batch">
         <h2 className="tl-h2">Several at once</h2>
         <p className="tl-muted tl-small">Tick filaments to get one STL each, with their default text, in a zip.</p>
         <div className="tl-row">
@@ -181,19 +181,18 @@ export default function Swatches({
             </button>
           )}
         </div>
-        <ul className="tl-list ex-list">
+        <ul className="tl-list sw-batch__list">
           {shown.map((r) => (
-            <li key={r.id} className="tl-list__row">
-              <label className="tl-check ex-check">
+            <li key={r.id} className="sw-batch__row">
+              <label className="tl-check sw-batch__check" title={`${r.swatch_line1} / ${r.swatch_line2}`}>
                 <input type="checkbox" checked={batch.has(r.id)} onChange={() => toggle(r.id)} />
                 <span className="ex-dot" style={r.colours[0] ? ({ "--sw-colour": `#${r.colours[0]}` } as React.CSSProperties) : undefined} aria-hidden="true" />
-                <span>{label(r)}</span>
+                <span className="sw-batch__name">{label(r)}</span>
+                <span className="tl-mono tl-small tl-fg--muted">#{r.id}</span>
               </label>
-              <span className="tl-mono tl-small tl-fg--muted">
-                {r.swatch_line1} / {r.swatch_line2}
-              </span>
             </li>
           ))}
+          {shown.length === 0 && <li className="sw-batch__row tl-muted tl-small">No filament matches “{q}”.</li>}
         </ul>
       </section>
     </div>

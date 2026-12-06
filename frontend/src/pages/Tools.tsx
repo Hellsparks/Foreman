@@ -41,7 +41,7 @@ export default function Tools() {
   const onError = useCallback((e: string | null) => setError(e), []);
 
   return (
-    <div className="tl">
+    <div className={`tl${tab === "swatch" && filamentRecords && rows !== null ? " tl--fill" : ""}`}>
       <PageHeader className="tl-head" title="Tools" section={TABS.find(([id]) => id === tab)?.[1]}>
         <EdgePanel side="left" label="Tools sections" storageKey="tools.sections">
         <div role="tablist" aria-label="Tools" className="tl-tabs">
