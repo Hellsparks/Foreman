@@ -106,7 +106,27 @@
 .tl-fg--warn { color: var(--fw-warning); }
 .tl-fg--muted { color: var(--fw-muted); }
 
-/* Swatches + Export (5.5) */
+/* Swatches + Export (5.5). Wide: form + preview on the left, "Several at
+   once" a window-high column on the right whose list scrolls by itself, so
+   the page doesn't. Narrow: everything stacks, the list capped at 60vh. */
+.sw-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--fw-space-4); align-items: start; min-width: 0; }
+.sw-batch { min-height: 0; }
+.sw-batch .sw-search { max-width: none; flex: 1 1 200px; }
+.sw-batch__list { max-height: 60vh; overflow-y: auto; overscroll-behavior: contain; }
+.sw-batch__row { padding: 0 var(--fw-space-3); border-bottom: var(--fw-border-width) solid var(--fw-border); }
+.sw-batch__row:last-child { border-bottom: 0; }
+.sw-batch__row.tl-muted { padding-block: var(--fw-space-2); }
+.sw-batch__check { min-height: 34px; display: flex; align-items: center; gap: var(--fw-space-2); min-width: 0; cursor: pointer; }
+.sw-batch__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (min-width: 1100px) {
+  /* The page fills the work area exactly; the two columns scroll inside it. */
+  .tl--fill { height: 100%; min-height: 360px; }
+  .tl--fill > .sw-page { flex: 1 1 0; min-height: 0; grid-template-rows: minmax(0, 1fr); }
+  .sw-page { grid-template-columns: minmax(0, 1fr) clamp(320px, 26vw, 420px); }
+  .sw-page > .sw-wrap { max-height: 100%; overflow-y: auto; align-content: flex-start; }
+  .sw-batch { grid-column: 2; grid-row: 1; max-height: 100%; }
+  .sw-batch__list { flex: 1 1 auto; max-height: none; min-height: 120px; }
+}
 .sw-wrap { display: flex; flex-wrap: wrap; gap: var(--fw-space-4); }
 .sw-form { flex: 1 1 320px; }
 .sw-preview { flex: 1 1 360px; align-items: center; justify-content: center; background: var(--fw-surface); }
