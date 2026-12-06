@@ -160,32 +160,37 @@ queue_item() { api GET /api/queue | jq -c --argjson i "$1" '[.lanes[].items[].it
 # reports the printer waiting for an answer on its own screen; $stuck says why.
 watch_waiting=0; stuck=""
 # Foreman Connect: the e2e (only the e2e; the product never answers a printer dialog
-# by itself) answers exactly one dialog, the expected print-start filament check:
-# code 13805 (MK4 "Print preview wrong filament": the file's filament isn't loaded on
-# the printer), with "Ok" (print anyway), while a start is awaited (start_window=1).
-# It is logged as answered. Any other dialog (e.g. a hotend fan warning), or 13805
-# outside a start, is NOT answered: the run stops and reports its id, code, title,
-# text and buttons.
+# by itself) answers exactly two expected MK4-emu dialogs, each with "Ok", logged:
+#   13805  print-start filament check (the file's filament isn't loaded on the
+#          printer; "Ok" = print anyway), only while a start is awaited (start_window=1).
+#   13828  "Hotend fan not spinning": an emulator artifact (the emulated fan reports no
+#          RPM), shows up a few seconds into the print; any time.
+# Any other dialog, or 13805 outside a start, is NOT answered: the run stops and
+# reports its id, code, title, text and buttons.
 # Returns 0 answered, 1 no dialog, 3 unexpected dialog ($stuck says which).
-EXPECTED_DIALOG=13805
 # Seconds a Connect dialog may lag behind the poll's ATTENTION (see wait_for).
 DIALOG_GRACE=20
 start_window=0
 answer_dialog() {
   [[ -n "$CONNECT_INI" ]] || return 1
-  local d shown
+  local d shown code why
   d="$(status | jq -c '.dialog // empty')"
   [[ -n "$d" ]] || return 1
   shown="$(jq -c '{id, code, title, text, buttons}' <<<"$d")"
-  if (( ! start_window )) \
-    || ! jq -e --arg c "$EXPECTED_DIALOG" '.code == $c and (.buttons | index("Ok"))' <<<"$d" >/dev/null; then
+  code="$(jq -r '.code // ""' <<<"$d")"
+  why=""
+  if jq -e '.buttons | index("Ok")' <<<"$d" >/dev/null; then
+    if [[ "$code" == 13805 ]] && (( start_window )); then why="print-start filament check"
+    elif [[ "$code" == 13828 ]]; then why="hotend fan warning, MK4-emu artifact"; fi
+  fi
+  if [[ -z "$why" ]]; then
     printf '%s  %s -> not answered (unexpected)\n' "$(date +%T)" "$shown" >>"$RUN/dialogs.log"
     stuck="unexpected dialog on the printer's screen, not answered: $shown"
     return 3
   fi
   api POST "/api/printers/$pid/commands/dialog" "$(jq -c '{dialog_id: .id, button: "Ok"}' <<<"$d")" >/dev/null
-  printf '%s  %s -> Ok (HTTP %s): expected print-start check %s answered by the e2e\n' \
-    "$(date +%T)" "$shown" "$(code)" "$EXPECTED_DIALOG" >>"$RUN/dialogs.log"
+  printf '%s  %s -> Ok (HTTP %s): expected %s (%s) answered by the e2e\n' \
+    "$(date +%T)" "$shown" "$(code)" "$code" "$why" >>"$RUN/dialogs.log"
   [[ "$(code)" == 2* ]] && dialogs_answered=$((dialogs_answered + 1))
   sleep 2
 }

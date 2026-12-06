@@ -55,3 +55,9 @@ bash scripts/e2e-sim.sh mk4-emu              # with the file present: the run ta
 
 The file (with its token) stays in `.dev-logs/scratch/connect-ini/` (gitignored) while
 the e2e run needs it; `--stop-serve` deletes it.
+
+## MK4-emu quirks
+
+- **Hotend fan warning (code 13828, "Hotend fan not spinning. Check it for possible debris, then inspect the wiring.", button Ok).** An emulator artifact: the emulated hotend fan reports no RPM, so the firmware raises this about 15 s into every print and pauses it in ATTENTION. `bash scripts/e2e-sim.sh mk4-emu` expects it, answers Ok through Foreman and logs it (`dialogs.log`), the same as the print-start filament check 13805. Any other dialog still fails the run.
+- **No filament loaded (13805).** The emulator reports its filament as `---`, so every print of a file that names a filament asks "Print preview wrong filament" first.
+- A dialog's text and buttons reach Foreman only with the printer's event. After Foreman restarts while a dialog is open, the status shows the dialog id but no text or buttons until the next event.
