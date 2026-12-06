@@ -16,6 +16,7 @@ pub mod printer_paths;
 pub mod printers;
 pub mod projects;
 pub mod queue;
+pub mod search;
 pub mod send;
 pub mod setup;
 pub mod spools;

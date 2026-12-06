@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { useNavigate, useOutletContext } from "react-router-dom";
+import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import type { ShellContext } from "../shell/Shell";
 import { useEventStream } from "../hooks/useEventStream";
 import {
@@ -170,6 +170,29 @@ export default function Filament() {
     setPanel(null);
     closeInspector();
   };
+
+  // Deep links (command palette): ?tab=filaments, ?spool=42, ?filament=7,
+  // ?new=spool. Handled once, then cleared so the same link works again.
+  const [params, setParams] = useSearchParams();
+  useEffect(() => {
+    if (!params.size) return;
+    const t = params.get("tab");
+    const spool = Number(params.get("spool"));
+    const fil = Number(params.get("filament"));
+    if (t && TABS.some(([id]) => id === t)) setTab(t as Tab);
+    if (spool > 0) {
+      setTab("spools");
+      show({ kind: "spool", id: spool });
+    } else if (fil > 0) {
+      setTab("filaments");
+      show({ kind: "filament", id: fil });
+    } else if (params.get("new") === "spool") {
+      show({ kind: "new-spool", filamentId: null });
+    }
+    setParams({}, { replace: true });
+    // show() only sets state; running once per link is the point.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params]);
 
   return (
     <div className="fil-page">

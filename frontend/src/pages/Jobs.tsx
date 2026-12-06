@@ -1,7 +1,7 @@
 /** Jobs page (docs/ui-ref/Jobs.dc.html). Queue board (task 3.5); History and Stats
  *  (task 3.6, JobsHistory.tsx). */
-import { useMemo, useState } from "react";
-import { useOutletContext } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { useOutletContext, useSearchParams } from "react-router-dom";
 import type { QueueLane } from "../api/queue";
 import type { ShellContext } from "../shell/Shell";
 import { EdgePanel, PageHeader, ToastStack, useToasts } from "../ui";
@@ -16,6 +16,22 @@ export default function Jobs() {
   const [tab, setTab] = useState<Tab>("queue");
   const { board, loadErr, load } = useQueueBoard();
   const { toasts, addToast, removeToast } = useToasts();
+
+  // Deep links (command palette): ?tab=history, ?job=12 (opens it in History).
+  // Handled once, then cleared so the same link works again.
+  const [params, setParams] = useSearchParams();
+  const [openJob, setOpenJob] = useState<{ id: number } | null>(null);
+  useEffect(() => {
+    if (!params.size) return;
+    const t = params.get("tab");
+    const job = Number(params.get("job"));
+    if (t === "queue" || t === "history" || t === "stats") setTab(t);
+    if (job > 0) {
+      setTab("history");
+      setOpenJob({ id: job });
+    }
+    setParams({}, { replace: true });
+  }, [params, setParams]);
 
   const lanes = board?.lanes ?? [];
   const allCards = lanes.flatMap((l) => l.items);
@@ -69,7 +85,7 @@ export default function Jobs() {
         </EdgePanel>
       </PageHeader>
 
-      {tab === "history" && <JobsHistory notify={addToast} />}
+      {tab === "history" && <JobsHistory notify={addToast} openJob={openJob} />}
       {tab === "stats" && <JobsStats />}
 
       {tab === "queue" && (

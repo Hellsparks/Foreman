@@ -244,6 +244,12 @@ foreman-server (Rust) ──JSON lines over stdio──▶ foreman-bambu-helper 
 
 **Phase 3 done =** upload from OrcaSlicer → Library → Send → prints on a mock printer → job recorded, filament deducted once, Attention asks to clear the plate, next fleet-queue job starts after "Plate cleared".
 
+### 3.7 Command palette (docs/02 Global + Backend implications, docs/03)
+Added 2026-12-06: v1 in doc 02, but no task existed; the top-bar field was the session-1 placeholder.
+- [x] `GET /api/search?q=&limit=` across printers, Library files (any format), spools (`#42`), filaments, projects, jobs, service tasks; each hit carries the route that opens it. Spools and filaments are skipped (and listed in `unavailable`) when filament tracking is off or Spoolman is down.
+- [x] Ctrl+K / top-bar field → palette (native `<dialog>`, combobox + grouped listbox, ↑/↓/Enter/Escape), actions ("Send…", "Add spool", "New project", "Add printer", go-to pages, Settings sections, "Mark <task> done" with Undo), recent items when empty. Phone: the palette fills the screen (the Search page).
+- [x] Deep links so every hit opens its record: `/filament?spool=`, `/filament?tab=…&filament=`, `/filament?new=spool`, `/library?file=`, `/jobs?tab=history&job=` (plus the existing `/service?task=`, `/projects/:id`, `/printer/:id`).
+
 ---
 
 ### Backlog (Phase 4)
@@ -288,6 +294,13 @@ Bambu Cloud is Phase 2C (D11). Sessions 26–30 can be pulled forward by the own
 
 ## Corrections log
 (Claude Code: record any place where this brief disagreed with upstream source or reality, and what you did.)
+
+### Command palette (3.7) — 2026-12-06
+
+- **Action registry lives in the frontend** (`shell/paletteLogic.ts`), not behind the search endpoint as doc 02's "Backend implications" line suggests: every action is a route or a shell command (Send), so the server has nothing to add. "Mark <task> done" is offered for each service-task hit and calls the existing done endpoint with Undo.
+- **Phone search icon:** the rule "page header buttons replace the global search" hid it on every page, because the Attention bell always sits in that slot; phones had no way to search. Now only a page's own search (`HeaderSearch`, e.g. Library) replaces it.
+- **Native dialog close events are queued:** after Escape + quick Ctrl+K, the old close event arrived while the palette was open again and shut it (and each forced close queued the next). The palette now handles `cancel` itself and ignores a `close` event while the dialog is open. `scripts/palette-check.cjs` (headless, real key presses) covers it.
+- **Verification:** `search_tests.rs` (kinds, links, `#id` exact first, per-kind limit, auth); `paletteLogic.test.ts`; `node scripts/palette-check.cjs`: 21 PASS at 1600 × 1000 and 390 × 844, several runs in a row; in the desktop app: printer, job (History inspector), spool (#1 before #11), file (Library folder + inspector) and Add spool opened from the palette.
 
 ### Gaps 1 — 2026-11-13 (release prep)
 

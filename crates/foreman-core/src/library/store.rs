@@ -630,6 +630,35 @@ impl LibraryStore {
         Ok(out)
     }
 
+    /// Live files of any format (models too) anywhere in the Library whose path
+    /// holds every word of `query` (case ignored), newest first, at most `limit`.
+    /// For the command palette.
+    pub async fn search_files(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<LibraryEntry>, AppError> {
+        let rows = sqlx::query(select_entries!(
+            "WHERE e.kind = 'file' AND e.deleted_at IS NULL ORDER BY e.added_at DESC, e.id DESC"
+        ))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db)?;
+        let words: Vec<String> = query.split_whitespace().map(|w| w.to_lowercase()).collect();
+        let mut out = Vec::new();
+        for r in &rows {
+            let e = entry_from_row(r)?;
+            let path = e.path.to_lowercase();
+            if words.iter().all(|w| path.contains(w.as_str())) {
+                out.push(e);
+                if out.len() >= limit {
+                    break;
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// Top-level trashed entries, newest first.
     pub async fn list_trash(&self) -> Result<Vec<LibraryEntry>, AppError> {
         let rows = sqlx::query(select_entries!(

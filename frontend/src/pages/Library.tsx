@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent, KeyboardEvent, MouseEvent, ReactNode } from "react";
-import { useOutletContext } from "react-router-dom";
+import { useOutletContext, useSearchParams } from "react-router-dom";
 import type { ShellContext } from "../shell/Shell";
 import { useEventStream } from "../hooks/useEventStream";
 import { useSignedUrl } from "../hooks/useSignedUrl";
@@ -389,6 +389,27 @@ export default function Library() {
     setCreating(false);
     setBulkArm(false);
   };
+  // Deep link (command palette): ?file=12 opens the file's folder with the file
+  // selected (its inspector open). Handled once, then cleared.
+  const [params, setParams] = useSearchParams();
+  useEffect(() => {
+    const id = Number(params.get("file"));
+    if (!params.size) return;
+    setParams({}, { replace: true });
+    if (!(id > 0)) return;
+    // No cleanup guard: clearing the params re-runs this effect, which must
+    // not cancel the lookup it started.
+    lib.details(id).then(
+      (d) => {
+        go({ kind: "library", path: parentOf(d.entry.path) });
+        setSelKey(`lib:${d.entry.path}`);
+      },
+      (e) => setNotice(`Could not open file #${id}: ${e instanceof Error ? e.message : String(e)}`),
+    );
+    // go() reads the current trail; this runs once per link.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params]);
+
   const upTarget: Where | null =
     where.kind === "library" && where.path
       ? { kind: "library", path: parentOf(where.path) }

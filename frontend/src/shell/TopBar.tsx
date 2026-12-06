@@ -1,6 +1,7 @@
 import { useFilament } from "../filament/policy";
 import { IS_TAURI, WindowControls, onTitleBarMouseDown } from "./window";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import CommandPalette from "./CommandPalette";
 import { useLocation } from "react-router-dom";
 import { useSend } from "../send/SendProvider";
 import type { ConnectionState } from "../hooks/useEventStream";
@@ -34,13 +35,28 @@ export default function TopBar({ connectionState: _connectionState }: TopBarProp
   const { openSend } = useSend();
   const { pathname } = useLocation();
   const phone = usePhone();
-  // Phone only: the search field is a button until tapped (see Shell.css).
+  // The field opens the command palette; on phone the search icon does.
   const [searchOpen, setSearchOpen] = useState(false);
+  const [palette, setPalette] = useState<{ open: boolean; seed: string }>({ open: false, seed: "" });
+  const openPalette = (seed = "") => setPalette({ open: true, seed });
   const { spools } = useFilament();
   const searchScope = spools ? "printers, files, spools" : "printers, files";
   const searchRef = useRef<HTMLInputElement>(null);
 
+  // Ctrl+K (⌘K on macOS) anywhere opens the palette.
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPalette((p) => (p.open ? p : { open: true, seed: "" }));
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   return (
+    <>
     <header
       className="topbar"
       role="banner"
@@ -73,13 +89,28 @@ export default function TopBar({ connectionState: _connectionState }: TopBarProp
           <circle cx="11" cy="11" r="7" />
           <path d="M20 20l-4-4" />
         </svg>
+        {/* Opens the palette: a click, Enter/↓/Space, or the first typed
+            character (carried over). Read-only so the text lives in one place. */}
         <input
           type="search"
           className="topbar__search-input"
           placeholder={`Search ${searchScope}…${phone ? "" : " or type a command"}`}
           aria-keyshortcuts="Control+k"
+          aria-haspopup="dialog"
+          readOnly
           ref={searchRef}
           onBlur={() => setSearchOpen(false)}
+          onClick={() => openPalette()}
+          onKeyDown={(e) => {
+            if (palette.open || e.ctrlKey || e.metaKey || e.altKey) return;
+            if (e.key === "Enter" || e.key === "ArrowDown" || e.key === " ") {
+              e.preventDefault();
+              openPalette();
+            } else if (e.key.length === 1) {
+              e.preventDefault();
+              openPalette(e.key);
+            }
+          }}
         />
         <kbd className="topbar__kbd">Ctrl K</kbd>
       </label>
@@ -92,12 +123,8 @@ export default function TopBar({ connectionState: _connectionState }: TopBarProp
         type="button"
         className="topbar__search-toggle"
         aria-label="Search"
-        aria-expanded={searchOpen}
-        onClick={() => {
-          setSearchOpen(true);
-          // The field is display:none until the state applies.
-          requestAnimationFrame(() => searchRef.current?.focus());
-        }}
+        aria-haspopup="dialog"
+        onClick={() => openPalette()}
       >
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
           <circle cx="11" cy="11" r="7" />
@@ -136,5 +163,8 @@ export default function TopBar({ connectionState: _connectionState }: TopBarProp
       {/* Window controls — Tauri only */}
       {IS_TAURI && <WindowControls />}
     </header>
+    {/* Outside the header: its mousedown starts a window drag. */}
+    <CommandPalette open={palette.open} seed={palette.seed} onClose={() => setPalette((p) => ({ ...p, open: false }))} />
+    </>
   );
 }
