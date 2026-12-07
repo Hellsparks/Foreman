@@ -204,6 +204,10 @@ pub async fn snapshot(State(state): State<AppState>, Path(id): Path<i64>) -> imp
             };
         }
     }
+    // A Bambu over LAN: one frame from its JPEG stream, proxied (the access code stays here).
+    if let Some(r) = crate::bambu_camera::snapshot(&state, id).await {
+        return r;
+    }
     let Some(snapshot_url) = state.driver_manager.get_snapshot_url(id).await else {
         return (
             StatusCode::NOT_FOUND,

@@ -70,8 +70,9 @@ pub trait SchedEnv: Send + Sync + 'static {
     /// Copy the Library file to the printer; returns the path to start and the name
     /// to show.
     async fn upload(&self, printer_id: i64, file_id: i64) -> Result<Uploaded, AppError>;
-    /// Start printing a file already on the printer.
-    async fn start(&self, printer_id: i64, name: &str) -> Result<(), AppError>;
+    /// Start printing a file already on the printer (`file_id`: the Library file it
+    /// came from, for what a Bambu needs: its plate's filaments matched to slots).
+    async fn start(&self, printer_id: i64, file_id: i64, name: &str) -> Result<(), AppError>;
     /// Take `grams` off a Spoolman spool (Foreman-reported usage, 3.6).
     async fn deduct(&self, spool_id: i64, grams: f64) -> Result<(), AppError>;
     /// Record on a Spoolman filament that its swatch has been printed.
@@ -156,14 +157,22 @@ impl SchedEnv for LiveEnv {
         })
     }
 
-    async fn start(&self, printer_id: i64, name: &str) -> Result<(), AppError> {
+    async fn start(&self, printer_id: i64, file_id: i64, name: &str) -> Result<(), AppError> {
         let driver = self
             .drivers
             .get_driver(printer_id)
             .await
             .ok_or_else(|| AppError::Driver("no driver for printer".into()))?;
+        // Queued prints start plate 1 with the default options.
+        let mut opts = foreman_core::driver::StartOptions::default();
+        let printer = repo::printer::get(&self.pool, printer_id).await?;
+        if printer.firmware == foreman_core::domain::FirmwareKind::Bambu {
+            let meta = self.file_meta(file_id).await?;
+            let status = self.drivers.get_status(printer_id).await;
+            opts = crate::bambu_send::resolve(&printer, &meta, status.as_ref(), opts)?;
+        }
         driver
-            .start_print(name)
+            .start_print_with(name, &opts)
             .await
             .map_err(|e| AppError::Driver(format!("start_print failed: {e}")))
     }
@@ -541,7 +550,7 @@ impl Scheduler {
             self.changed(Some(printer_id));
             return Ok(());
         }
-        if let Err(e) = self.env.start(printer_id, &up.path).await {
+        if let Err(e) = self.env.start(printer_id, file_id, &up.path).await {
             let msg = e.to_string();
             repo::queue::transition(
                 &self.pool,

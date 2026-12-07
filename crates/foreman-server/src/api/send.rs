@@ -55,6 +55,51 @@ pub struct SendRequest {
     /// The file swaps filament by hand (M600); send / queue it anyway.
     #[serde(default)]
     pub accept_manual_swaps: bool,
+    /// Bambu: the plate of a multi-plate 3MF to print (1-based; default 1).
+    #[serde(default)]
+    pub plate: Option<u32>,
+    /// Bambu: filaments assigned to slots by hand. Filaments not listed are matched
+    /// by what each slot reports.
+    #[serde(default)]
+    pub slots: Vec<SlotPick>,
+    /// Bambu: auto bed levelling before the print (default on).
+    #[serde(default)]
+    pub bed_levelling: Option<bool>,
+    /// Bambu: flow calibration before the print (default off).
+    #[serde(default)]
+    pub flow_cali: Option<bool>,
+    /// Bambu: record a timelapse (default off).
+    #[serde(default)]
+    pub timelapse: Option<bool>,
+}
+
+/// One filament of the file assigned to a slot on a Bambu printer.
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct SlotPick {
+    /// Filament index in the file (0-based: filament 1 is 0).
+    pub tool: u32,
+    /// AMS slot (`ams_id * 4 + tray`), or 254 for the external spool.
+    pub slot: u32,
+}
+
+impl SendRequest {
+    fn start_options(&self) -> foreman_core::driver::StartOptions {
+        let d = foreman_core::driver::StartOptions::default();
+        foreman_core::driver::StartOptions {
+            plate: self.plate,
+            slots: self.slots.iter().map(|s| (s.tool, s.slot)).collect(),
+            bed_levelling: self.bed_levelling.unwrap_or(d.bed_levelling),
+            flow_cali: self.flow_cali.unwrap_or(d.flow_cali),
+            timelapse: self.timelapse.unwrap_or(d.timelapse),
+        }
+    }
+}
+
+/// `GET /api/send/check/{file_id}` query.
+#[derive(Debug, Deserialize)]
+pub struct CheckQuery {
+    /// Bambu: check the file as this plate (1-based).
+    pub plate: Option<u32>,
 }
 
 /// Successful `print_now` response.
@@ -145,8 +190,12 @@ pub async fn files(
 pub async fn check_file(
     State(state): State<AppState>,
     Path(file_id): Path<i64>,
+    Query(q): Query<CheckQuery>,
 ) -> Result<Json<Vec<CompatResult>>, (StatusCode, Json<serde_json::Value>)> {
-    let meta = get_file_meta(&state, file_id).await.map_err(api_err)?;
+    let meta = get_file_meta(&state, file_id)
+        .await
+        .map_err(api_err)?
+        .for_plate(q.plate);
 
     let snapshots = build_snapshots(&state).await;
     let results = compat::check_all(&meta, &snapshots);
@@ -258,7 +307,9 @@ async fn print_now(
     }
 
     // 1. Fetch file details.
-    let meta = get_file_meta(&state, req.file_id).await.map_err(api_err)?;
+    let file_meta = get_file_meta(&state, req.file_id).await.map_err(api_err)?;
+    // A multi-plate 3MF is checked as the plate it will print.
+    let meta = file_meta.for_plate(req.plate);
 
     // 2. Run compatibility check.
     let snap = build_snapshot_for(&state, printer_id)
@@ -291,6 +342,47 @@ async fn print_now(
                 })),
             ));
         }
+    }
+
+    // 2b. A Bambu needs its plate's filaments matched to loaded slots before anything
+    // is uploaded; a filament nothing loaded can feed stops here, with the reason.
+    let start_opts = crate::bambu_send::resolve(
+        &snap.printer,
+        &file_meta,
+        snap.status.as_ref(),
+        req.start_options(),
+    )
+    .map_err(|e| {
+        (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": e.to_string(), "reason": e.to_string() })),
+        )
+    })?;
+    // A dry run on a Bambu writes nothing to its SD card: it reports the plan instead.
+    if req.dry_run && snap.printer.firmware == foreman_core::domain::FirmwareKind::Bambu {
+        let mapping = foreman_core::drivers::bambu_control::build_mapping(&start_opts.slots);
+        let name = state
+            .library
+            .get(req.file_id)
+            .await
+            .map(|e| e.name)
+            .map_err(api_err)?;
+        return Ok((
+            StatusCode::OK,
+            Json(SendResult {
+                ok: true,
+                message: format!(
+                    "Dry run: nothing uploaded. Would print plate {} of {name} with ams_mapping {:?} (use_ams {}); start command not sent",
+                    start_opts.plate.unwrap_or(1),
+                    mapping.array,
+                    mapping.use_ams
+                ),
+                dry_run: true,
+                file: name,
+                printer_id: Some(printer_id),
+                queue: None,
+            }),
+        ));
     }
 
     // 3. Read the file from the Library.
@@ -356,12 +448,15 @@ async fn print_now(
             )
         })?;
     state.scheduler.expect_start(printer_id).await;
-    driver.start_print(&start_path).await.map_err(|e| {
-        (
-            StatusCode::BAD_GATEWAY,
-            Json(json!({ "error": format!("start_print failed: {e}") })),
-        )
-    })?;
+    driver
+        .start_print_with(&start_path, &start_opts)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({ "error": format!("start_print failed: {e}") })),
+            )
+        })?;
 
     info!(printer_id, file = %dest_name, path = %start_path, "print_now: print started");
 

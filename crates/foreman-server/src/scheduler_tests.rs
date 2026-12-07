@@ -111,7 +111,7 @@ impl SchedEnv for MockEnv {
             name,
         })
     }
-    async fn start(&self, printer_id: i64, name: &str) -> Result<(), AppError> {
+    async fn start(&self, printer_id: i64, _file_id: i64, name: &str) -> Result<(), AppError> {
         self.lock().starts.push((printer_id, name.to_owned()));
         let sched = self
             .report_on_start
@@ -1295,6 +1295,7 @@ mod jobs {
                 plate_clear: Some(true),
                 auto_start_from_queue: None,
                 usage_reporter: Some(UsageReporter::Foreman),
+                lan_developer_mode: None,
             },
         )
         .await

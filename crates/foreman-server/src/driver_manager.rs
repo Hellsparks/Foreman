@@ -97,6 +97,9 @@ const CLOUD_PATH_ID: i64 = -1;
 /// Attention kind: the printer waits for an answer on its own screen.
 pub const WAITING_ATTENTION: &str = "waiting";
 
+/// Attention kind for a Bambu's active HMS messages.
+pub const HMS_ATTENTION: &str = "hms";
+
 impl DriverManager {
     pub fn new(bus_tx: Arc<broadcast::Sender<ServerEvent>>, pool: SqlitePool) -> Arc<Self> {
         Self::with_health_loop(bus_tx, pool, true)
@@ -253,6 +256,14 @@ impl DriverManager {
                                     .await;
                             } else if status.state != PrinterState::Offline {
                                 mgr2.clear_attention(printer_id, WAITING_ATTENTION).await;
+                            }
+
+                            // ── Bambu HMS messages: a code and a link, nothing answered ──
+                            // Kept while it is offline (not known to have cleared).
+                            if !status.hms_codes.is_empty() {
+                                mgr2.raise_hms(printer_id, &status.hms_codes).await;
+                            } else if status.state != PrinterState::Offline {
+                                mgr2.clear_attention(printer_id, HMS_ATTENTION).await;
                             }
                         }
                         Ok(_) => {}
@@ -558,6 +569,53 @@ impl DriverManager {
                 info!(printer_id, att_id, "waiting-at-printer attention raised");
             }
             Err(e) => warn!(printer_id, "raise waiting attention: {e}"),
+        }
+    }
+
+    /// "Printer message <code>" for the printer's active HMS codes (docs/12 step 5):
+    /// Bambu's own code format and a link to its index. Foreman never answers a printer
+    /// prompt, so there is no action. Raised once while the codes stay.
+    async fn raise_hms(&self, printer_id: i64, codes: &[foreman_core::events::HmsCode]) {
+        let key = (printer_id, HMS_ATTENTION.to_owned());
+        if self.open_attention.read().await.contains_key(&key) {
+            return;
+        }
+        let texts: Vec<String> = codes
+            .iter()
+            .map(|c| foreman_core::drivers::bambu_control::hms_code_string(c.attr, c.code))
+            .collect();
+        let (title, body) = foreman_core::drivers::bambu_control::message_text(&texts);
+        let name = self
+            .printer_name(printer_id)
+            .await
+            .unwrap_or_else(|| format!("Printer {printer_id}"));
+        let title = format!("{name}: {title}");
+        match foreman_core::repo::attention::raise(
+            &self.pool,
+            Some(printer_id),
+            HMS_ATTENTION,
+            &title,
+            Some(&body),
+        )
+        .await
+        {
+            Ok(raised) => {
+                let item = raised.item;
+                let att_id = item.id;
+                self.open_attention.write().await.insert(key, att_id);
+                let _ = self.bus_tx.send(ServerEvent::attention_raised(
+                    raised.created,
+                    AttentionItemEvent {
+                        id: att_id,
+                        printer_id: Some(printer_id),
+                        kind: HMS_ATTENTION.to_owned(),
+                        title: item.title,
+                        body: item.body,
+                    },
+                ));
+                info!(printer_id, att_id, "HMS attention raised");
+            }
+            Err(e) => warn!(printer_id, "raise HMS attention: {e}"),
         }
     }
 
@@ -1067,6 +1125,8 @@ impl DriverManager {
                     access_code,
                     tls_fingerprint: printer.tls_fingerprint.clone(),
                     pool: self.pool.clone(),
+                    firmware: printer.bambu_firmware.clone(),
+                    developer_mode: printer.lan_developer_mode,
                 };
                 info!(printer_id = printer.id, name = %printer.name, "starting bambu driver");
                 Arc::new(BambuDriver::new(config, Arc::clone(&self.bus_tx)))
@@ -1624,6 +1684,76 @@ mod tests {
         // Answered on the screen: printing again, cleared.
         send(make_status(PrinterState::Printing));
         assert!(until(0).await.is_empty(), "cleared once it moved on");
+    }
+
+    /// A Bambu's HMS codes raise one "Printer message <code>" item with Bambu's code
+    /// format and the link; it stays while offline and clears when the codes are gone.
+    #[tokio::test]
+    async fn hms_codes_raise_a_printer_message_item() {
+        let tmp = TempDir::new().unwrap();
+        let db = ForemanDb::connect(&tmp.path().join("test.db"))
+            .await
+            .unwrap();
+        let (tx, _) = broadcast::channel::<ServerEvent>(256);
+        let tx = Arc::new(tx);
+        sqlx::query(
+            "INSERT INTO printer (id, name, firmware, tags, created_at, updated_at) \
+             VALUES (997, 'A1', 'bambu', '[]', '2026-01-01', '2026-01-01')",
+        )
+        .execute(&db.pool)
+        .await
+        .unwrap();
+        let _mgr = DriverManager::new(Arc::clone(&tx), db.pool.clone());
+        let items = |pool: sqlx::SqlitePool| async move {
+            foreman_core::repo::attention::list_active(&pool)
+                .await
+                .unwrap()
+                .into_iter()
+                .filter(|i| i.printer_id == Some(997) && i.kind == HMS_ATTENTION)
+                .map(|i| (i.title, i.body.unwrap_or_default()))
+                .collect::<Vec<_>>()
+        };
+        let until = |want: usize| {
+            let pool = db.pool.clone();
+            async move {
+                for _ in 0..100 {
+                    if items(pool.clone()).await.len() == want {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                items(pool).await
+            }
+        };
+        let send = |status: PrinterStatus| {
+            tx.send(ServerEvent::PrinterStatus {
+                printer_id: 997,
+                status,
+            })
+            .unwrap();
+        };
+        let hms = |attr: u32, code: u32| foreman_core::events::HmsCode { attr, code };
+
+        send(PrinterStatus {
+            hms_codes: vec![hms(0x0300_0100, 0x0001_0007), hms(0x0500_0200, 0x0002_0001)],
+            ..make_status(PrinterState::Paused)
+        });
+        let got = until(1).await;
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].0, "A1: Printer message 0300-0100-0001-0007 (+1)");
+        assert!(got[0].1.contains("0500-0200-0002-0001"));
+        assert!(got[0].1.contains("wiki.bambulab.com"));
+        // More updates while it lasts: still one item. Offline keeps it.
+        send(PrinterStatus {
+            hms_codes: vec![hms(0x0300_0100, 0x0001_0007)],
+            ..make_status(PrinterState::Paused)
+        });
+        send(make_status(PrinterState::Offline));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(items(db.pool.clone()).await.len(), 1);
+        // The codes are gone: cleared.
+        send(make_status(PrinterState::Idle));
+        assert!(until(0).await.is_empty(), "cleared with the codes");
     }
 
     #[tokio::test]
