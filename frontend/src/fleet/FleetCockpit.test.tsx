@@ -75,6 +75,8 @@ const printer = (id: number, name: string, st: PrinterStatus, o: Partial<Printer
   access_code: null,
   tags: [],
   hardened_nozzle: false,
+  lan_developer_mode: false,
+  bambu_firmware: null,
   sort_order: id,
   fail_after_checks: 3,
   return_after_secs: 60,

@@ -139,6 +139,10 @@ export interface PrinterWithStatus {
   camera_url?: string | null;
   tags: string[];
   hardened_nozzle: boolean;
+  /** Bambu: LAN Developer Mode ticked by the owner. */
+  lan_developer_mode: boolean;
+  /** Bambu: firmware the printer reported (get_version), if read yet. */
+  bambu_firmware: string | null;
   sort_order: number;
   fail_after_checks: number;
   return_after_secs: number;
@@ -357,6 +361,8 @@ export const api = {
       fail_after_checks: number;
       return_after_secs: number;
       hardened_nozzle: boolean;
+      /** Bambu: the printer is in LAN Developer Mode, so control is allowed on any firmware. */
+      lan_developer_mode: boolean;
       tags: string[];
       sort_order: number;
       primary_url: string | null;
@@ -379,6 +385,8 @@ export const api = {
     return res.blob();
   },
   /** Camera snapshot path — turn into an <img src> with `useSignedUrl`; `t` busts the cache. */
+  /** Live camera (MJPEG, Bambu over LAN): the server proxies it, the access code stays there. */
+  streamPath: (id: number) => `/api/printers/${id}/stream`,
   snapshotPath: (id: number, t?: number) => `/api/printers/${id}/snapshot${t ? `?t=${t}` : ""}`,
   /** List active (uncleared) attention items. */
   listAttention: () => get<AttentionItem[]>("/api/attention"),

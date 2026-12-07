@@ -121,7 +121,8 @@ export const transfers = {
 
 export const send = {
   /** Compatibility check: returns per-printer verdicts for a library file. */
-  check: (fileId: number) => request<CompatResult[]>("GET", `/api/send/check/${fileId}`),
+  check: (fileId: number, plate?: number) =>
+    request<CompatResult[]>("GET", `/api/send/check/${fileId}${plate ? `?plate=${plate}` : ""}`),
   /** Send's file step: recent / matching print files with a compat summary (≤ 20 rows). */
   files: (q: string, limit = 12) =>
     request<SendFile[]>("GET", `/api/send/files?q=${encodeURIComponent(q)}&limit=${limit}`),
@@ -134,6 +135,13 @@ export const send = {
     dry_run?: boolean;
     /** The file swaps filament by hand (M600); send it anyway. */
     accept_manual_swaps?: boolean;
+    /** Bambu: plate of a multi-plate 3MF (1-based). */
+    plate?: number;
+    /** Bambu: filament (0-based) → slot (ams*4+tray, 254 = external); unlisted ones match by what the slot reports. */
+    slots?: { tool: number; slot: number }[];
+    bed_levelling?: boolean;
+    flow_cali?: boolean;
+    timelapse?: boolean;
   }) =>
     request<SendResult>("POST", "/api/send", body),
 };
