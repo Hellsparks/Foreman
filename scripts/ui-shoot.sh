@@ -9,6 +9,7 @@
 # script writes.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+source "$ROOT/scripts/lib-nice.sh"
 LOGS="$ROOT/.dev-logs"
 PORT="${FOREMAN__PORT:-9090}"
 BASE="http://127.0.0.1:$PORT"
@@ -36,7 +37,7 @@ for _ in $(seq 1 120); do
 done
 echo "health: $(curl -sf --max-time 2 "$BASE/api/health")"
 
-BASE="$BASE" node "$SCRIPT" 2>&1 | tee "$LOGS/ui-shoot.log"
+BASE="$BASE" "${NICE[@]}" node "$SCRIPT" 2>&1 | tee "$LOGS/ui-shoot.log"
 rc=${PIPESTATUS[0]}
 echo "ui-shoot: script exit $rc; server stopped"
 exit "$rc"

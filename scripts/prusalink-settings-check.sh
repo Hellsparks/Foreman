@@ -9,6 +9,7 @@
 # Output: PASS/FAIL lines; screenshots in .dev-logs/prusalink-settings/.
 set -u
 ROOT="$(git rev-parse --show-toplevel)"
+source "$ROOT/scripts/lib-nice.sh"
 PORT="${CHECK_PORT:-9193}"
 BASE="http://127.0.0.1:$PORT"
 RUN="$ROOT/.dev-logs/scratch/prusalink-settings-$(date +%Y%m%d-%H%M%S)"
@@ -18,7 +19,7 @@ mkdir -p "$RUN/data" "$RUN/spoolman"
 val() { awk -v s="[$1]" -v k="$2" '/^\[/{in_s=($0==s);next} in_s&&$1==k{sub(/^[^=]*=[ \t]*/,"");gsub(/^"|"$/,"");print;exit}' "$TOML"; }
 
 curl -s -m 1 "$BASE/api/health" >/dev/null && { echo "FAIL port $PORT in use"; exit 1; }
-cargo build -q -p foreman-server --manifest-path "$ROOT/Cargo.toml" 2>&1 | grep -E "^error" && exit 1
+"${NICE[@]}" cargo build -q -p foreman-server --manifest-path "$ROOT/Cargo.toml" 2>&1 | grep -E "^error" && exit 1
 FOREMAN__DATA_DIR="$RUN/data" FOREMAN__PORT="$PORT" FOREMAN__HOST=127.0.0.1 \
   FOREMAN_CONFIG_FILE="$RUN/config.toml" SPOOLMAN_DIR_DATA="$RUN/spoolman" \
   SPOOLMAN_PORT=$((PORT + 1)) setsid "$BIN" >"$RUN/server.log" 2>&1 </dev/null &
