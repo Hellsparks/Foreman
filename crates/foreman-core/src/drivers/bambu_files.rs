@@ -100,11 +100,22 @@ impl PrinterStorage for BambuStorage {
         blocking(move || {
             let mut ftp = ftps_connect_sync(&host, &code)?;
             let target = format!("/{dir}");
-            let lines = ftp.list(Some(&target)).map_err(|e| {
-                // A folder that does not exist yet (/foreman/ before the first send).
-                AppError::Driver(format!("ftps list {target}: {e}"))
-            });
+            let lines = ftp
+                .list(Some(&target))
+                .map_err(|e| (e.to_string(), target.clone()));
             let _ = ftp.quit();
+            // /foreman/ does not exist before the first send: the card answers 550.
+            // That is an empty folder, not an error.
+            let lines = match lines {
+                Err((msg, t)) if t == format!("/{FOREMAN_DIR}") && msg.contains("550") => {
+                    return Ok(Vec::new());
+                }
+                Err((msg, t)) => {
+                    return Err(AppError::Driver(format!("ftps list {t}: {msg}")));
+                }
+                Ok(l) => Ok(l),
+            };
+            let lines: Result<Vec<String>, AppError> = lines;
             let mut out = Vec::new();
             for line in lines? {
                 let Ok(f) = suppaftp::list::File::try_from(line.as_str()) else {
