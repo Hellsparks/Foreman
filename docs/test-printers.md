@@ -31,3 +31,28 @@ never prints them. It checks:
 `--octoprint-key` creates Foreman's OctoPrint API key first (login, then the appkeys
 plugin's `generate` for app "Foreman") and writes it to the toml, if `api_key` is still
 empty.
+
+## Bambu A1 (real, firmware 01.04)
+
+Real hardware at `10.0.0.249`, downgraded by the owner to firmware 01.04.00.00, before
+Bambu's Authorization Control (A-series 01.05.00.00). Read-only probe, 2026-12-07; access
+code and serial live only in `test-printers.local.toml` `[bambu-a1]`. Nothing was moved,
+heated, printed, uploaded, downloaded or changed.
+
+- **MQTT** (TLS 8883, user `bblp`, self-signed cert): connects, subscribes to
+  `device/<serial>/report`; `pushall` and `get_version` are answered (`result: success`).
+  Idle (`gcode_state` IDLE), 0.4 stainless nozzle, SD card present, Wi-Fi -56 dBm.
+- **Modules** (`get_version`): ota 01.04.00.00, esp32 01.11.33.55 (AP05), mc 00.00.29.76
+  (MC02), th 00.00.07.69 (TH01), `ams_f1/0` 00.00.07.94 (AMS_F102): an **AMS Lite** is
+  attached (humidity field present, 4 tray slots in `ams`).
+- **Cloud**: not visible over LAN. The report has no cloud or bind field; `ipcam.tutk_server`
+  is `disable`. Whether Bambu's cloud connection is also up could not be told from here.
+- **FTPS** (implicit TLS 990, `bblp`): the SD root lists (226): folders `logger image recorder
+  ipcam cache model timelapse corelogger`, a few `.gcode.3mf` files, and an
+  `offline-ota-...-v01.04.00.00` zip. No transfer was made.
+- **Camera** (TLS 6000, 80-byte auth packet, then 16-byte frame header + JPEG): one 1080p
+  JPEG frame, 176,879 bytes.
+- **Control proof**: `system.get_access_code` (OpenBambuAPI `docs/mqtt.md`, system
+  commands), published once to `device/<serial>/request`. Answered `result: success`,
+  `reason: success`, so control commands are accepted on 01.04 (no -3120 / 403 rejection).
+  It changes nothing; the reply carries the access code, so never log it.
