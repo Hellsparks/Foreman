@@ -385,3 +385,59 @@ fn cert_fingerprint_is_consistent() {
     assert_eq!(fp1, fp2);
     assert_eq!(fp1.len(), 64); // SHA-256 = 32 bytes = 64 hex chars
 }
+
+/// The MQTT link comes back by itself: a broker that drops every connection is
+/// retried (backoff 2 s) until it answers, and `disconnect` ends the retries.
+#[tokio::test]
+async fn reconnects_after_the_broker_drops_the_link() {
+    use foreman_core::{
+        db::ForemanDb,
+        driver::PrinterDriver,
+        drivers::bambu::{BambuConfig, BambuDriver},
+        events::ServerEvent,
+    };
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    use std::time::Duration;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let accepted = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&accepted);
+    tokio::spawn(async move {
+        while let Ok((sock, _)) = listener.accept().await {
+            counter.fetch_add(1, Ordering::SeqCst);
+            drop(sock);
+        }
+    });
+
+    let tmp = tempfile::TempDir::new().unwrap();
+    let db = ForemanDb::connect(&tmp.path().join("t.db")).await.unwrap();
+    let (bus_tx, _rx) = tokio::sync::broadcast::channel::<ServerEvent>(16);
+    let driver = BambuDriver::new(
+        BambuConfig {
+            printer_id: 1,
+            host: format!("127.0.0.1:{port}"),
+            serial: "03900000000".into(),
+            access_code: "12345678".into(),
+            tls_fingerprint: None,
+            pool: db.pool.clone(),
+            firmware: Some("01.04.00.00".into()),
+            developer_mode: false,
+        },
+        Arc::new(bus_tx),
+    );
+    let _ = driver.connect().await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert!(
+        accepted.load(Ordering::SeqCst) >= 2,
+        "the driver should retry after a drop, saw {} connection(s)",
+        accepted.load(Ordering::SeqCst)
+    );
+    driver.disconnect().await.unwrap();
+    let after = accepted.load(Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(accepted.load(Ordering::SeqCst), after, "no retries after disconnect");
+}
