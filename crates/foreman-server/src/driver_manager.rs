@@ -99,6 +99,18 @@ pub const WAITING_ATTENTION: &str = "waiting";
 
 impl DriverManager {
     pub fn new(bus_tx: Arc<broadcast::Sender<ServerEvent>>, pool: SqlitePool) -> Arc<Self> {
+        Self::with_health_loop(bus_tx, pool, true)
+    }
+
+    /// `new`, with the path health-check loop (Task 3) optional. The loop probes every
+    /// path on a real 2 s timer, so a test that drives failover by hand turns it off:
+    /// otherwise the loop races the test's own fail counts (`switch_to_path` starts a
+    /// driver, which the loop then probes on an unreachable address).
+    pub(crate) fn with_health_loop(
+        bus_tx: Arc<broadcast::Sender<ServerEvent>>,
+        pool: SqlitePool,
+        health_loop: bool,
+    ) -> Arc<Self> {
         let mgr = Arc::new(Self {
             drivers: RwLock::new(HashMap::new()),
             bus_tx: Arc::clone(&bus_tx),
@@ -338,7 +350,7 @@ impl DriverManager {
         }
 
         // ── Task 3: path health-check + failover ─────────────────────────────
-        {
+        if health_loop {
             let mgr4 = Arc::clone(&mgr);
             tokio::spawn(async move {
                 let mut interval = tokio::time::interval(Duration::from_secs(2));
@@ -1937,7 +1949,9 @@ mod tests {
 
         let (tx, _) = broadcast::channel::<ServerEvent>(256);
         let tx = Arc::new(tx);
-        let mgr = DriverManager::new(Arc::clone(&tx), db.pool.clone());
+        // No background health loop: these tests drive the failover steps by hand, so
+        // nothing runs on a timer and the result doesn't depend on how fast the machine is.
+        let mgr = DriverManager::with_health_loop(Arc::clone(&tx), db.pool.clone(), false);
 
         // Insert a printer with quick failover settings.
         sqlx::query(
