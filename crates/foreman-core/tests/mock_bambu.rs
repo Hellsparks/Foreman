@@ -439,5 +439,9 @@ async fn reconnects_after_the_broker_drops_the_link() {
     driver.disconnect().await.unwrap();
     let after = accepted.load(Ordering::SeqCst);
     tokio::time::sleep(Duration::from_secs(3)).await;
-    assert_eq!(accepted.load(Ordering::SeqCst), after, "no retries after disconnect");
+    assert_eq!(
+        accepted.load(Ordering::SeqCst),
+        after,
+        "no retries after disconnect"
+    );
 }
