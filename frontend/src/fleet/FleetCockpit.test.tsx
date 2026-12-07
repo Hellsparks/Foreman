@@ -23,7 +23,7 @@ import FleetCockpitPhone from "./FleetCockpitPhone";
 (globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
 const FULL: PrinterFeatures = {
-  native_ui: false,
+  native_ui: false, speed_levels: false, fans: false, console_send_only: false,
   watch_only: false,
   console: true,
   macros: true,
@@ -61,7 +61,7 @@ const status = (state: PrinterStatus["state"], extra: Partial<PrinterStatus> = {
   print_end_guessed: false,
   waiting_at_printer: false,
   tool_used_mm: [],
-  streamed_by_foreman: false,
+  streamed_by_foreman: false, tray_identity: [],
   ...extra,
 });
 

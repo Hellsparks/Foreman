@@ -107,6 +107,38 @@ pub enum PrinterCommand {
     Gcode { command: String },
     /// Emergency stop.
     EmergencyStop,
+    /// Print speed preset 1-4: silent, standard, sport, ludicrous (Bambu).
+    SetSpeedLevel { level: u8 },
+    /// Fan speed, 0-100 %. `fan`: `part`, `aux` or `chamber` (Bambu).
+    SetFan { fan: String, percent: u8 },
+}
+
+/// How a print is started, beyond the file: what a Bambu needs (`project_file`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartOptions {
+    /// Plate of a multi-plate 3MF (1-based). `None` = 1.
+    pub plate: Option<u32>,
+    /// File filament index → slot (AMS `ams_id * 4 + tray`, 254 = external spool).
+    /// Empty = match by what is loaded.
+    pub slots: Vec<(u32, u32)>,
+    /// Auto bed levelling before the print.
+    pub bed_levelling: bool,
+    /// Flow calibration before the print.
+    pub flow_cali: bool,
+    /// Record a timelapse.
+    pub timelapse: bool,
+}
+
+impl Default for StartOptions {
+    fn default() -> Self {
+        Self {
+            plate: None,
+            slots: Vec::new(),
+            bed_levelling: true,
+            flow_cali: false,
+            timelapse: false,
+        }
+    }
 }
 
 /// A file entry on the printer's storage.
@@ -154,6 +186,13 @@ pub trait PrinterDriver: Send + Sync + 'static {
 
     /// Start printing a file already on the printer.
     async fn start_print(&self, path: &str) -> Result<(), AppError>;
+
+    /// [`start_print`](Self::start_print) with the options Send collected (plate, filament
+    /// slots, levelling...). Drivers that have none ignore them.
+    async fn start_print_with(&self, path: &str, opts: &StartOptions) -> Result<(), AppError> {
+        let _ = opts;
+        self.start_print(path).await
+    }
 
     /// Get the current status snapshot.
     async fn current_status(&self) -> Result<PrinterStatus, AppError>;

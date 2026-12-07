@@ -363,30 +363,17 @@ fn replay_real_a1_fixture() {
 
 #[test]
 fn serial_to_model() {
-    assert_eq!(model_from_serial("00W12345678"), Some("A1"));
-    assert_eq!(model_from_serial("01S12345678"), Some("A1 Mini"));
+    use foreman_core::drivers::bambu::model_from_serial;
+    // The owner's A1 is 039, both P1Ss are 01P (ha-bambulab's serial table).
+    assert_eq!(model_from_serial("03912345678"), Some("A1"));
+    assert_eq!(model_from_serial("03012345678"), Some("A1 Mini"));
+    assert_eq!(model_from_serial("01P12345678"), Some("P1S"));
+    assert_eq!(model_from_serial("01S12345678"), Some("P1P"));
     assert_eq!(model_from_serial("00M12345678"), Some("X1 Carbon"));
-    assert_eq!(model_from_serial("01P12345678"), Some("P1P"));
-    assert_eq!(model_from_serial("03P12345678"), Some("P1S"));
-    assert_eq!(model_from_serial("03912345678"), Some("A1")); // newer A1 prefix
+    assert_eq!(model_from_serial("00W12345678"), Some("X1"));
+    assert_eq!(model_from_serial("03W12345678"), Some("X1E"));
     assert_eq!(model_from_serial("ZZZ12345678"), None);
     assert_eq!(model_from_serial("AB"), None);
-}
-
-fn model_from_serial(serial: &str) -> Option<&'static str> {
-    if serial.len() < 3 {
-        return None;
-    }
-    match &serial[..3] {
-        "00M" => Some("X1 Carbon"),
-        "00W" => Some("A1"),
-        "01P" => Some("P1P"),
-        "01S" => Some("A1 Mini"),
-        "03P" => Some("P1S"),
-        "030" => Some("X1E"),
-        "039" => Some("A1"),
-        _ => None,
-    }
 }
 
 #[test]

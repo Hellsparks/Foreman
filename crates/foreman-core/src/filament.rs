@@ -445,6 +445,8 @@ mod tests {
             auto_start_from_queue: true,
             usage_reporter: Default::default(),
             bambu_account_id: None,
+            bambu_firmware: None,
+            lan_developer_mode: false,
             created_at: chrono::Utc::now(),
             updated_at: chrono::Utc::now(),
         }

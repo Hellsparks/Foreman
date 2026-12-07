@@ -68,4 +68,14 @@ usage_reporter: UsageReporter,
 /**
  * Bambu Cloud account this printer belongs to (doc 07 §B); None = LAN only.
  */
-bambu_account_id: number | null, created_at: string, updated_at: string, };
+bambu_account_id: number | null, 
+/**
+ * Bambu: the firmware version the printer last reported (`get_version`, module
+ * `ota`). Control over LAN depends on it (docs/12).
+ */
+bambu_firmware: string | null, 
+/**
+ * Bambu: the owner ticked "LAN Developer Mode" on the printer, which allows
+ * LAN control on firmware above the authorization cutoff.
+ */
+lan_developer_mode: boolean, created_at: string, updated_at: string, };

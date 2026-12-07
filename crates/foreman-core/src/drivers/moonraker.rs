@@ -161,6 +161,7 @@ impl CachedStatus {
             remaining_time: None,
             fans: None,
             ams_trays: Vec::new(),
+            tray_identity: Vec::new(),
             hms_codes: Vec::new(),
             print_end: self.print_end,
             print_message: self.print_message.clone(),
@@ -955,6 +956,11 @@ impl PrinterDriver for MoonrakerDriver {
             PrinterCommand::Macro { name } => name,
             PrinterCommand::Gcode { command } => command,
             PrinterCommand::EmergencyStop => unreachable!(),
+            PrinterCommand::SetSpeedLevel { .. } | PrinterCommand::SetFan { .. } => {
+                return Err(AppError::NotImplemented(
+                    "speed levels and named fans are Bambu commands".into(),
+                ))
+            }
         };
 
         self.gcode_script_request(&gcode)

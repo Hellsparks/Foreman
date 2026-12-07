@@ -1,0 +1,317 @@
+//! A Bambu printer's SD card over implicit FTPS (port 990), as [`PrinterStorage`].
+//!
+//! Foreman writes and deletes only inside `/foreman/` on the card: anything else on
+//! it (the owner's files, the OTA zip, logs) is read-only here. Every send gets its
+//! own unique name, so nothing is ever overwritten.
+
+use std::{
+    io::Read,
+    path::Path,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
+};
+
+use async_trait::async_trait;
+use futures_util::stream;
+
+use super::bambu::ftps_connect_sync;
+use crate::{
+    error::AppError,
+    storage::{clean_path, ByteStream, PrinterStorage, StorageEntry},
+};
+
+/// The only folder on the SD card Foreman writes to.
+pub const FOREMAN_DIR: &str = "foreman";
+
+pub struct BambuStorage {
+    host: String,
+    access_code: String,
+}
+
+impl BambuStorage {
+    pub fn new(host: String, access_code: String) -> Self {
+        Self { host, access_code }
+    }
+}
+
+/// `path` cleaned, and refused unless it is inside `foreman/` (the folder itself
+/// is not a file to write or delete).
+pub fn foreman_path(path: &str) -> Result<String, AppError> {
+    let p = clean_path(path)?;
+    match p.strip_prefix(FOREMAN_DIR) {
+        Some(rest) if rest.starts_with('/') && rest.len() > 1 => Ok(p),
+        _ => Err(AppError::InvalidInput(format!(
+            "Foreman only writes inside /{FOREMAN_DIR}/ on the printer's SD card, not {path:?}"
+        ))),
+    }
+}
+
+/// A unique name on the card for `name`: letters, digits and `._-` only, with a short
+/// random tail before the extension(s) (`knob.gcode.3mf` → `knob-1a2b3c4d.gcode.3mf`).
+pub fn unique_name(name: &str) -> String {
+    let clean: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let (stem, ext) = match clean.find('.') {
+        Some(i) => (&clean[..i], &clean[i..]),
+        None => (clean.as_str(), ""),
+    };
+    let stem: String = stem.chars().take(48).collect();
+    let tail = uuid::Uuid::new_v4().simple().to_string();
+    format!("{stem}-{}{ext}", &tail[..8])
+}
+
+/// A reader that counts the bytes it hands out.
+struct Counting<R> {
+    inner: R,
+    count: Arc<AtomicU64>,
+}
+
+impl<R: Read> Read for Counting<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.count.fetch_add(n as u64, Ordering::Relaxed);
+        Ok(n)
+    }
+}
+
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, AppError> + Send + 'static,
+) -> Result<T, AppError> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| AppError::Driver(format!("ftps task: {e}")))?
+}
+
+#[async_trait]
+impl PrinterStorage for BambuStorage {
+    async fn list_dir(&self, path: &str) -> Result<Vec<StorageEntry>, AppError> {
+        let dir = clean_path(path)?;
+        let (host, code) = (self.host.clone(), self.access_code.clone());
+        blocking(move || {
+            let mut ftp = ftps_connect_sync(&host, &code)?;
+            let target = format!("/{dir}");
+            let lines = ftp.list(Some(&target)).map_err(|e| {
+                // A folder that does not exist yet (/foreman/ before the first send).
+                AppError::Driver(format!("ftps list {target}: {e}"))
+            });
+            let _ = ftp.quit();
+            let mut out = Vec::new();
+            for line in lines? {
+                let Ok(f) = suppaftp::list::File::try_from(line.as_str()) else {
+                    continue;
+                };
+                let name = f.name().to_owned();
+                if name.starts_with('.') || name.is_empty() {
+                    continue;
+                }
+                let modified = f
+                    .modified()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs_f64())
+                    .unwrap_or(0.0);
+                out.push(StorageEntry {
+                    path: crate::storage::join(&dir, &name),
+                    name,
+                    is_dir: f.is_directory(),
+                    size: f.size() as u64,
+                    modified,
+                    meta: None,
+                });
+            }
+            Ok(out)
+        })
+        .await
+    }
+
+    async fn upload(
+        &self,
+        dest: &str,
+        src: &Path,
+        progress: Arc<AtomicU64>,
+    ) -> Result<(), AppError> {
+        let dest = foreman_path(dest)?;
+        let src = src.to_owned();
+        let (host, code) = (self.host.clone(), self.access_code.clone());
+        blocking(move || {
+            let file = std::fs::File::open(&src)
+                .map_err(|e| AppError::Internal(format!("open {}: {e}", src.display())))?;
+            let mut ftp = ftps_connect_sync(&host, &code)?;
+            // The folder may not exist yet; "already exists" is not an error.
+            let _ = ftp.mkdir(format!("/{FOREMAN_DIR}"));
+            let mut reader = Counting {
+                inner: file,
+                count: progress,
+            };
+            let r = ftp
+                .put_file(format!("/{dest}"), &mut reader)
+                .map_err(|e| AppError::Driver(format!("ftps upload: {e}")));
+            let _ = ftp.quit();
+            r.map(|_| ())
+        })
+        .await
+    }
+
+    /// Always stored under a fresh unique name in `/foreman/`; returns its path on the
+    /// card (`/foreman/<name>`), which is what the start command needs.
+    async fn upload_to_print(
+        &self,
+        dest: &str,
+        src: &Path,
+        progress: Arc<AtomicU64>,
+    ) -> Result<String, AppError> {
+        let base = dest.rsplit('/').next().unwrap_or(dest);
+        let stored = format!("{FOREMAN_DIR}/{}", unique_name(base));
+        self.upload(&stored, src, progress).await?;
+        Ok(format!("/{stored}"))
+    }
+
+    async fn download(
+        &self,
+        path: &str,
+        dest: &Path,
+        progress: Arc<AtomicU64>,
+    ) -> Result<u64, AppError> {
+        let (_, body) = self.read_stream(path).await?;
+        use futures_util::StreamExt as _;
+        let mut body = body;
+        let mut out = tokio::fs::File::create(dest)
+            .await
+            .map_err(|e| AppError::Internal(e.to_string()))?;
+        let mut total = 0u64;
+        while let Some(chunk) = body.next().await {
+            let chunk = chunk?;
+            tokio::io::AsyncWriteExt::write_all(&mut out, &chunk)
+                .await
+                .map_err(|e| AppError::Internal(e.to_string()))?;
+            total += chunk.len() as u64;
+            progress.store(total, Ordering::Relaxed);
+        }
+        Ok(total)
+    }
+
+    async fn read_stream(&self, path: &str) -> Result<(Option<u64>, ByteStream), AppError> {
+        let p = clean_path(path)?;
+        let (host, code) = (self.host.clone(), self.access_code.clone());
+        let bytes = blocking(move || {
+            let mut ftp = ftps_connect_sync(&host, &code)?;
+            let r = ftp
+                .retr_as_buffer(&format!("/{p}"))
+                .map_err(|e| AppError::Driver(format!("ftps download: {e}")));
+            let _ = ftp.quit();
+            r.map(|c| c.into_inner())
+        })
+        .await?;
+        let len = bytes.len() as u64;
+        let s: ByteStream = Box::pin(stream::once(async move { Ok(bytes) }));
+        Ok((Some(len), s))
+    }
+
+    async fn delete_file(&self, path: &str) -> Result<(), AppError> {
+        let p = foreman_path(path)?;
+        let (host, code) = (self.host.clone(), self.access_code.clone());
+        blocking(move || {
+            let mut ftp = ftps_connect_sync(&host, &code)?;
+            let r = ftp
+                .rm(format!("/{p}"))
+                .map_err(|e| AppError::Driver(format!("ftps delete: {e}")));
+            let _ = ftp.quit();
+            r
+        })
+        .await
+    }
+
+    async fn delete_dir(&self, _path: &str) -> Result<(), AppError> {
+        Err(AppError::InvalidInput(
+            "Foreman deletes single files in /foreman/ only, never folders on the SD card".into(),
+        ))
+    }
+
+    async fn mkdir(&self, path: &str) -> Result<(), AppError> {
+        let p = clean_path(path)?;
+        if p != FOREMAN_DIR && foreman_path(&p).is_err() {
+            return Err(AppError::InvalidInput(format!(
+                "Foreman only creates folders inside /{FOREMAN_DIR}/"
+            )));
+        }
+        let (host, code) = (self.host.clone(), self.access_code.clone());
+        blocking(move || {
+            let mut ftp = ftps_connect_sync(&host, &code)?;
+            let r = ftp.mkdir(format!("/{p}"));
+            let _ = ftp.quit();
+            // "Already exists" answers with an error too.
+            let _ = r;
+            Ok(())
+        })
+        .await
+    }
+
+    async fn move_entry(&self, _from: &str, _to: &str) -> Result<(), AppError> {
+        Err(AppError::NotImplemented(
+            "the SD card has no move; upload again".into(),
+        ))
+    }
+
+    async fn copy_entry(&self, _from: &str, _to: &str) -> Result<(), AppError> {
+        Err(AppError::NotImplemented(
+            "the SD card has no copy; upload again".into(),
+        ))
+    }
+
+    async fn active_file(&self) -> Result<Option<String>, AppError> {
+        Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn writes_are_confined_to_the_foreman_folder() {
+        assert_eq!(
+            foreman_path("foreman/a.gcode.3mf").unwrap(),
+            "foreman/a.gcode.3mf"
+        );
+        assert_eq!(
+            foreman_path("/foreman/sub/a.3mf").unwrap(),
+            "foreman/sub/a.3mf"
+        );
+        for bad in [
+            "",
+            "foreman",
+            "foreman/",
+            "foremanx/a.3mf",
+            "cache/a.3mf",
+            "offline-ota.zip",
+            "foreman/../model/a.3mf",
+            "/",
+        ] {
+            assert!(foreman_path(bad).is_err(), "{bad:?} must be refused");
+        }
+    }
+
+    #[test]
+    fn names_are_safe_and_unique() {
+        let a = unique_name("Knob (v2) é.gcode.3mf");
+        let b = unique_name("Knob (v2) é.gcode.3mf");
+        assert_ne!(a, b);
+        assert!(
+            a.starts_with("Knob__v2___-") && a.ends_with(".gcode.3mf"),
+            "{a}"
+        );
+        assert!(a
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)));
+        assert!(unique_name(&"x".repeat(200)).len() < 70);
+    }
+}

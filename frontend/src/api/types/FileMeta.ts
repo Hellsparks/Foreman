@@ -19,7 +19,12 @@ printer_settings_id: string | null,
 /**
  * Bambu printer model code from `slice_info.config` (e.g. `N2S` = A1 mini).
  */
-printer_model_id: string | null, nozzle_diameter: number | null, print_time_secs: number | null, layer_count: number | null, bed_width: number | null, bed_depth: number | null, filament_settings_id: string | null, suggested_spool_id: number | null, tools: Array<ToolUsage>, plates: Array<PlateSummary>, 
+printer_model_id: string | null, nozzle_diameter: number | null, 
+/**
+ * The bed (build plate) the slice was made for, as the slicer names it
+ * (Bambu 3MF `curr_bed_type`, e.g. `Textured PEI Plate`).
+ */
+bed_type: string | null, print_time_secs: number | null, layer_count: number | null, bed_width: number | null, bed_depth: number | null, filament_settings_id: string | null, suggested_spool_id: number | null, tools: Array<ToolUsage>, plates: Array<PlateSummary>, 
 /**
  * tool | ams | change.
  */

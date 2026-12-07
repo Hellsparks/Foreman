@@ -401,6 +401,7 @@ impl PrusaState {
             remaining_time: self.time_left.map(|t| t.max(0.0) as u32),
             fans: None,
             ams_trays: Vec::new(),
+            tray_identity: Vec::new(),
             hms_codes: Vec::new(),
             print_end: self.print_end,
             print_message: self.print_message.clone(),
