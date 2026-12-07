@@ -16,6 +16,7 @@ set -u
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT" || exit 2
+source "$ROOT/scripts/lib-nice.sh"
 
 PRINTERS=0
 KEEP=0
@@ -304,7 +305,7 @@ printer_checks() { # label id
 
 # Run a command inside frontend/ (subshell, so the script's cwd is untouched).
 fe() (
-  cd "$ROOT/frontend" && "$@"
+  cd "$ROOT/frontend" && "${NICE[@]}" "$@"
 )
 
 # --- run ---------------------------------------------------------------------
@@ -312,9 +313,9 @@ fe() (
 printf '%-18s %-4s %7s  %s\n' STEP RESULT TIME DETAIL
 
 step stop-server stop_server
-step fmt cargo fmt --all -- --check
-step clippy cargo clippy "${WS_FLAGS[@]}" --all-targets -- -D warnings
-step test cargo test --all "${WS_FLAGS[@]}"
+step fmt "${NICE[@]}" cargo fmt --all -- --check
+step clippy "${NICE[@]}" cargo clippy "${WS_FLAGS[@]}" --all-targets -- -D warnings
+step test "${NICE[@]}" cargo test --all "${WS_FLAGS[@]}"
 
 if [ ! -d frontend/node_modules ]; then
   step frontend-deps fe npm ci
@@ -325,7 +326,7 @@ step frontend-build fe npx --no-install vite build
 step window-chrome fe npm run test:window-chrome
 step frontend-test fe npm test
 
-if step server-build cargo build -p foreman-server; then
+if step server-build "${NICE[@]}" cargo build -p foreman-server; then
   if step server-start start_server; then
     step server-commit check_commit
     if [ $PRINTERS -eq 1 ]; then
