@@ -315,3 +315,92 @@ mod tests {
         assert!(unique_name(&"x".repeat(200)).len() < 70);
     }
 }
+
+#[cfg(test)]
+mod storage_policy_tests {
+    use super::*;
+    use std::sync::atomic::AtomicU64;
+
+    /// A card nobody answers on: a refusal by policy comes back as `InvalidInput` /
+    /// `NotImplemented` without a connection; anything allowed gets as far as
+    /// connecting and fails there, as a `Driver` error.
+    fn card() -> BambuStorage {
+        BambuStorage::new("127.0.0.1:1".into(), "00000000".into())
+    }
+    const OTA: &str = "offline-ota-n2s_v01.04.00.00-20241210144933.zip";
+
+    fn refused<T: std::fmt::Debug>(r: Result<T, AppError>) -> bool {
+        matches!(
+            r,
+            Err(AppError::InvalidInput(_)) | Err(AppError::NotImplemented(_))
+        )
+    }
+    fn reached_the_card<T: std::fmt::Debug>(r: Result<T, AppError>) -> bool {
+        matches!(r, Err(AppError::Driver(_)))
+    }
+
+    #[tokio::test]
+    async fn write_rename_and_delete_outside_foreman_are_refused() {
+        let s = card();
+        let tmp = std::env::temp_dir().join("bambu-policy-unused");
+        for p in [
+            "",
+            "model",
+            OTA,
+            "Blank_plate_1.gcode.3mf",
+            "foreman", // the folder itself
+            "foreman/",
+            "foreman/../model/x",
+            "../foreman/x",
+            "foreman-test/x",
+        ] {
+            assert!(
+                refused(s.upload(p, &tmp, Arc::new(AtomicU64::new(0))).await),
+                "upload {p:?}"
+            );
+            assert!(refused(s.delete_file(p).await), "delete {p:?}");
+            assert!(refused(s.delete_dir(p).await), "delete dir {p:?}");
+        }
+        // Rename / move / copy never happen, inside /foreman/ either.
+        for (a, b) in [
+            (OTA, "foreman/x.zip"),
+            ("foreman/a.3mf", "foreman/b.3mf"),
+            ("foreman/a.3mf", "model/a.3mf"),
+        ] {
+            assert!(refused(s.move_entry(a, b).await), "move {a:?}");
+            assert!(refused(s.copy_entry(a, b).await), "copy {a:?}");
+        }
+        // Folders only inside /foreman/.
+        for p in ["", "model", OTA, "timelapse/x"] {
+            assert!(refused(s.mkdir(p).await), "mkdir {p:?}");
+        }
+        // upload_to_print always lands in /foreman/, whatever name it is given.
+        // (It reaches the card, which here is not there.)
+        let r = s
+            .upload_to_print("../../model/x.gcode.3mf", &tmp, Arc::new(AtomicU64::new(0)))
+            .await;
+        assert!(!refused(r), "upload_to_print is confined, not refused");
+    }
+
+    #[tokio::test]
+    async fn listing_and_download_are_allowed_anywhere() {
+        let s = card();
+        for p in ["", "model", "foreman", OTA, "Blank_plate_1.gcode.3mf"] {
+            assert!(reached_the_card(s.list_dir(p).await), "list {p:?}");
+        }
+        for p in [OTA, "Blank_plate_1.gcode.3mf", "foreman/a.gcode.3mf"] {
+            assert!(
+                reached_the_card(s.read_stream(p).await.map(|_| ())),
+                "read {p:?}"
+            );
+            let out = std::env::temp_dir().join("bambu-policy-dl");
+            assert!(
+                reached_the_card(s.download(p, &out, Arc::new(AtomicU64::new(0))).await),
+                "download {p:?}"
+            );
+        }
+        // Paths that escape the card are refused even for reading.
+        assert!(refused(s.list_dir("../etc").await));
+        assert!(refused(s.read_stream("../etc/passwd").await.map(|_| ())));
+    }
+}

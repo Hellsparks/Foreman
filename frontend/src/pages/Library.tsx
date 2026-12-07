@@ -25,6 +25,9 @@ import { OVERLAY_INSPECTOR_QUERY, usePhone } from "../hooks/useMediaQuery";
 import { useSend } from "../send/SendProvider";
 import "./Library.css";
 
+/** What a printer's browsable storage is called. */
+const storageLabel = (p?: { firmware?: string }) => (p?.firmware === "bambu" ? "Bambu · SD card" : "Moonraker · gcodes");
+
 /** Library page — one browser for the Library and each Klipper printer's G-code storage. */
 
 type Where =
@@ -443,7 +446,7 @@ export default function Library() {
     where.kind === "library"
       ? "FOREMAN LIBRARY · ON THE SERVER"
       : where.kind === "printer"
-        ? `${printerName(where.id).toUpperCase()} · MOONRAKER · GCODES`
+        ? `${printerName(where.id).toUpperCase()} · ${storageLabel(printers.find((p) => p.printer_id === where.id)).toUpperCase()}`
         : `TRASH · KEPT ${trashDays} DAYS`;
   const whereLabel = (w: Where) =>
     w.kind === "library"
@@ -1086,7 +1089,7 @@ export default function Library() {
               <span className="fw-loc-name">Trash</span>
             </button>
             <span>PRINTERS</span>
-            {printers.length === 0 && <span style={{ letterSpacing: 0 }}>No Klipper printers yet.</span>}
+            {printers.length === 0 && <span style={{ letterSpacing: 0 }}>No printers with browsable storage yet.</span>}
             {printers.map((p) => {
               const w: Where = { kind: "printer", id: p.printer_id, path: "" };
               const s = sftp[p.printer_id];
@@ -1099,7 +1102,7 @@ export default function Library() {
                     <span className="fw-loc-name">
                       {p.name}
                       <br />
-                      <span className="fw-loc-sub">{p.browsable ? "Moonraker · gcodes" : "not connected"}</span>
+                      <span className="fw-loc-sub">{p.browsable ? storageLabel(p) : "not connected"}</span>
                     </span>
                   </button>
                   <button

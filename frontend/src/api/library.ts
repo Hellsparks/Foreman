@@ -20,6 +20,7 @@ export type OnConflict = "ask" | "keep_both" | "replace" | "skip";
 export interface PrinterLocation {
   printer_id: number;
   name: string;
+  firmware?: string;
   browsable: boolean;
   state: string | null;
   printing_file: string | null;
