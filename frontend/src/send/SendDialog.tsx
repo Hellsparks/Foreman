@@ -15,7 +15,7 @@ import { spools as spoolsApi } from "../api/spools";
 import type { PrinterState } from "../api/types/PrinterState";
 import { usePhone } from "../hooks/useMediaQuery";
 import { useSignedUrl } from "../hooks/useSignedUrl";
-import { FilamentPicker, StatusChip, type FilamentOption } from "../ui";
+import { Checkbox, FilamentPicker, StatusChip, type FilamentOption } from "../ui";
 import { OverlayPortal } from "../ui/Popover";
 import {
   BADGE,
@@ -332,15 +332,9 @@ function PrinterStep({
         {isPlated && (
           <fieldset className="sd-bambu" aria-label="Bambu print options">
             <legend className="sd-label">Bambu options</legend>
-            <label className="sd-check">
-              <input type="checkbox" checked={levelling} onChange={(e) => setLevelling(e.target.checked)} /> Bed levelling
-            </label>
-            <label className="sd-check">
-              <input type="checkbox" checked={flowCali} onChange={(e) => setFlowCali(e.target.checked)} /> Flow calibration
-            </label>
-            <label className="sd-check">
-              <input type="checkbox" checked={timelapse} onChange={(e) => setTimelapse(e.target.checked)} /> Timelapse
-            </label>
+            <Checkbox checked={levelling} onChange={setLevelling}>Bed levelling</Checkbox>
+            <Checkbox checked={flowCali} onChange={setFlowCali}>Flow calibration</Checkbox>
+            <Checkbox checked={timelapse} onChange={setTimelapse}>Timelapse</Checkbox>
             <p className="sd-note">Filaments go to the slots that report a matching material and colour.</p>
           </fieldset>
         )}
