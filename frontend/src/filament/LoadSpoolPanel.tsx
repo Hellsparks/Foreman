@@ -4,6 +4,7 @@
  * Reference: docs/ui-ref/Printer.dc.html lines 459–487 (load panel).
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Checkbox from "../ui/Checkbox";
 import {
   grams,
   materialLabel,
@@ -321,10 +322,9 @@ export default function LoadSpoolPanel({
 
           {blocked && (
             <div className="load-override">
-              <label className="load-override__check">
-                <input type="checkbox" checked={override} onChange={(e) => setOverride(e.target.checked)} />
+              <Checkbox className="load-override__check" checked={override} onChange={setOverride}>
                 <span>Load anyway. I know why the guard blocks this.</span>
-              </label>
+              </Checkbox>
               {override && (
                 <label className="fil-field">
                   <span className="fil-field__label">Reason (saved in the audit log)</span>

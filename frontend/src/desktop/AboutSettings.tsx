@@ -8,6 +8,7 @@ import { api } from "../api/client";
 import type { HealthResponse } from "../api/types/HealthResponse";
 import { IS_TAURI } from "../shell/window";
 import Button from "../ui/Button";
+import Checkbox from "../ui/Checkbox";
 import ExternalLink from "../ui/ExternalLink";
 import { desktop, type AppInfo, type DesktopPrefs } from "./bridge";
 import { useRoute } from "./route";
@@ -47,13 +48,12 @@ export function AppSettings() {
         <p className="auth__hint">{error || "Loading…"}</p>
       ) : (
         <div className="dk-stack">
-          <label className="auth__check">
-            <input
-              type="checkbox"
-              checked={prefs.keep_running}
-              disabled={!prefs.tray_available}
-              onChange={(e) => apply(desktop.setKeepRunning(e.target.checked))}
-            />
+          <Checkbox
+            className="auth__check"
+            checked={prefs.keep_running}
+            disabled={!prefs.tray_available}
+            onChange={(v) => apply(desktop.setKeepRunning(v))}
+          >
             <span>
               Keep running in the background
               <span className="auth__hint">
@@ -64,9 +64,8 @@ export function AppSettings() {
                   (prefs.local_in_use ? " On by default while this computer is the server." : " Off by default when connected to another server.")}
               </span>
             </span>
-          </label>
-          <label className="auth__check">
-            <input type="checkbox" checked={prefs.autostart} onChange={(e) => apply(desktop.setAutostart(e.target.checked))} />
+          </Checkbox>
+          <Checkbox className="auth__check" checked={prefs.autostart} onChange={(v) => apply(desktop.setAutostart(v))}>
             <span>
               Start with the computer
               <span className="auth__hint">
@@ -75,15 +74,14 @@ export function AppSettings() {
                 then it starts hidden in the tray.
               </span>
             </span>
-          </label>
+          </Checkbox>
           {prefs.gpu_rendering_applies && (
-            <label className="auth__check">
-              <input
-                type="checkbox"
-                checked={prefs.gpu_rendering}
-                disabled={prefs.gpu_rendering_env}
-                onChange={(e) => apply(desktop.setGpuRendering(e.target.checked))}
-              />
+            <Checkbox
+              className="auth__check"
+              checked={prefs.gpu_rendering}
+              disabled={prefs.gpu_rendering_env}
+              onChange={(v) => apply(desktop.setGpuRendering(v))}
+            >
               <span>
                 GPU rendering
                 <span className="auth__hint"> Turn off if the window is blank or freezes (some NVIDIA drivers).</span>
@@ -95,7 +93,7 @@ export function AppSettings() {
                       : " Takes effect on restart."}
                 </span>
               </span>
-            </label>
+            </Checkbox>
           )}
           {error && (
             <div role="alert" className="auth__alert">
@@ -116,20 +114,19 @@ function BetaUpdates() {
   }, []);
   if (!prefs) return error ? <span className="auth__hint auth__hint--warn">{error}</span> : null;
   return (
-    <label className="auth__check">
-      <input
-        type="checkbox"
-        checked={prefs.update_channel === "beta"}
-        onChange={(e) =>
-          void desktop
-            .setUpdateChannel(e.target.checked ? "beta" : "stable")
-            .then((next) => {
-              setPrefs(next);
-              setError("");
-            })
-            .catch((err) => setError(errText(err)))
-        }
-      />
+    <Checkbox
+      className="auth__check"
+      checked={prefs.update_channel === "beta"}
+      onChange={(beta) =>
+        void desktop
+          .setUpdateChannel(beta ? "beta" : "stable")
+          .then((next) => {
+            setPrefs(next);
+            setError("");
+          })
+          .catch((err) => setError(errText(err)))
+      }
+    >
       <span>
         Beta updates
         <span className="auth__hint">
@@ -139,7 +136,7 @@ function BetaUpdates() {
         </span>
         {error && <span className="auth__hint auth__hint--warn"> {error}</span>}
       </span>
-    </label>
+    </Checkbox>
   );
 }
 

@@ -3,6 +3,7 @@
  * catalogue, for every filament or a ticked selection.
  */
 import { useMemo, useState } from "react";
+import Checkbox from "../ui/Checkbox";
 import { exportsApi, type ExportRow } from "../api/exports";
 import { exportSummary, label, matches, plural } from "./exportLogic";
 
@@ -115,11 +116,10 @@ export default function Exports({ rows, onError }: { rows: ExportRow[]; onError:
         <ul className="tl-list ex-list">
           {shown.map((r) => (
             <li key={r.id} className="tl-list__row">
-              <label className="tl-check ex-check">
-                <input type="checkbox" checked={selected.has(r.id)} onChange={() => toggle(r.id)} />
+              <Checkbox compact className="tl-check ex-check" checked={selected.has(r.id)} onChange={() => toggle(r.id)}>
                 <span className="ex-dot" style={r.colours[0] ? ({ "--sw-colour": `#${r.colours[0]}` } as React.CSSProperties) : undefined} aria-hidden="true" />
                 <span>{label(r)}</span>
-              </label>
+              </Checkbox>
               <span className="tl-mono tl-small tl-fg--muted">
                 {r.orca.inherits.replace(" @System", "")}
                 {r.orca.bambu_filament_id && ` · ${r.orca.bambu_filament_id}`}

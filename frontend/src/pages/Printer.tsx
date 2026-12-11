@@ -5,7 +5,7 @@ import { api, viaPath } from "../api/client";
 import type { PrinterWithStatus, PrinterCapabilities, MacroFavourite, PrinterPath, PathTestResult } from "../api/client";
 import type { PrinterStatus } from "../api/types/PrinterStatus";
 import type { ShellContext } from "../shell/Shell";
-import { StatusChip, SectionLabel, Button, PhoneSheet, EdgePanel, HeaderActions, Menu, ToastStack, useToasts } from "../ui";
+import { StatusChip, SectionLabel, Button, Checkbox, PhoneSheet, EdgePanel, HeaderActions, Menu, ToastStack, useToasts } from "../ui";
 import { createPortal } from "react-dom";
 import { TOPBAR_SLOT_ID } from "../shell/TopBar";
 import { FilesTab, SshSettings, TerminalTab } from "./PrinterFiles";
@@ -1577,26 +1577,14 @@ function PrinterConfigTab({
             </div>
           ))
         )}
-        <label style={{ display: "flex", alignItems: "center", gap: 10, minHeight: "var(--fw-control-h)" }}>
-          <input
-            type="checkbox"
-            checked={hardenedNozzle}
-            onChange={(e) => setHardenedNozzle(e.target.checked)}
-            style={{ width: 20, height: 20, accentColor: "var(--fw-accent-hover)" }}
-          />
+        <Checkbox checked={hardenedNozzle} onChange={setHardenedNozzle}>
           Hardened nozzle (abrasive filaments allowed)
-        </label>
+        </Checkbox>
         {printer.firmware === "bambu" && (
           <>
-            <label style={{ display: "flex", alignItems: "center", gap: 10, minHeight: "var(--fw-control-h)" }}>
-              <input
-                type="checkbox"
-                checked={developerMode}
-                onChange={(e) => setDeveloperMode(e.target.checked)}
-                style={{ width: 20, height: 20, accentColor: "var(--fw-accent-hover)" }}
-              />
+            <Checkbox checked={developerMode} onChange={setDeveloperMode}>
               LAN Developer Mode (this printer has it switched on)
-            </label>
+            </Checkbox>
             <p style={{ color: "var(--fw-text-muted)", margin: 0 }}>
               Firmware {printer.bambu_firmware ?? "not read yet"}.{" "}
               {printer.control_unsupported ?? "Foreman can control this printer over LAN."}

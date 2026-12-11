@@ -27,7 +27,7 @@ import {
   type TaskView,
 } from "../api/maintenance";
 import { useEventStream } from "../hooks/useEventStream";
-import { EmptyState, FilterBar, PageHeader } from "../ui";
+import { Checkbox, EmptyState, FilterBar, PageHeader } from "../ui";
 import type { ShellContext } from "../shell/Shell";
 import { ToastStack, useToasts } from "../ui";
 import "./Service.css";
@@ -528,19 +528,17 @@ function NewTaskPanel({ printers, printerId, onClose, onCreated, onError }: {
           ))}
         </select>
       </label>
-      <label className="svc-check">
-        <input type="checkbox" checked={startNow} onChange={(e) => setStartNow(e.target.checked)} />
+      <Checkbox className="svc-check" checked={startNow} onChange={setStartNow}>
         <span>Just serviced — start counting from now (otherwise the printer's whole job history counts)</span>
-      </label>
+      </Checkbox>
 
       <section className="svc-box">
         <h3>Common tasks</h3>
         {templates.map((t) => (
-          <label key={t.key} className="svc-check">
-            <input type="checkbox" checked={picked.has(t.key)}
-              onChange={(e) => setPicked((s) => { const n = new Set(s); if (e.target.checked) n.add(t.key); else n.delete(t.key); return n; })} />
+          <Checkbox key={t.key} className="svc-check" checked={picked.has(t.key)}
+            onChange={(v) => setPicked((s) => { const n = new Set(s); if (v) n.add(t.key); else n.delete(t.key); return n; })}>
             <span><b>{t.name}</b> <span className="svc-row__meta">every {everyText(t)}</span></span>
-          </label>
+          </Checkbox>
         ))}
         <button type="button" className="svc-btn svc-btn--small" disabled={picked.size === 0} onClick={() => void addTemplates()}>
           Add {picked.size || ""} selected

@@ -2,7 +2,7 @@
  * Settings → Appearance: theme file import/export, custom.css, longest labels.
  */
 import { useRef, useState } from "react";
-import { Button, SectionLabel } from "../ui";
+import { Button, Checkbox, SectionLabel } from "../ui";
 import { saveBlob } from "../api/client";
 import {
   applyTheme,
@@ -133,18 +133,17 @@ export default function ThemeSettings() {
 
       <fieldset className="ths__group">
         <legend className="ths__legend">Custom CSS</legend>
-        <label className="ths__check">
-          <input
-            type="checkbox"
-            checked={customCss}
-            onChange={(e) => {
-              setCustomCss(e.target.checked);
-              setCustomCssState(e.target.checked);
-              announceThemeApplied();
-            }}
-          />
+        <Checkbox
+          className="ths__check"
+          checked={customCss}
+          onChange={(on) => {
+            setCustomCss(on);
+            setCustomCssState(on);
+            announceThemeApplied();
+          }}
+        >
           Load <code>custom.css</code> from the server's data folder
-        </label>
+        </Checkbox>
         <p className="ths__help">
           Unsupported: it loads after the theme and can break any screen. Updates may change the class names
           it relies on. Turn it off here if something looks wrong.

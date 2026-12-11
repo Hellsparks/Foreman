@@ -6,7 +6,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { setupApi, type ChecklistItem, type SetupOverview, type SlicerKeyResult } from "../api/setup";
-import { Button } from "../ui";
+import { Button, Checkbox } from "../ui";
 import { checklistHeading } from "./setupLogic";
 
 function errText(e: unknown): string {
@@ -37,10 +37,9 @@ export function BackupOffer({
 }) {
   return (
     <div className="su-panel">
-      <label className="su-toggle">
-        <input type="checkbox" className="su-check" checked={enabled} onChange={(e) => onEnabled(e.target.checked)} />
+      <Checkbox className="su-toggle" checked={enabled} onChange={onEnabled}>
         <span>Back up daily at 03:00, keep the last 7</span>
-      </label>
+      </Checkbox>
       <label className="su-field">
         <span>Folder on this machine</span>
         <input className="auth__input auth__mono" value={dir} onChange={(e) => onDir(e.target.value)} />

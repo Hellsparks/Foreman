@@ -4,6 +4,7 @@
  * The STL is built on the server (crates/foreman-swatch); the preview is to scale.
  */
 import { useEffect, useMemo, useState } from "react";
+import Checkbox from "../ui/Checkbox";
 import { exportsApi, type ExportRow, type SwatchFit } from "../api/exports";
 import { BANDS, label, luminance, matches, pctX, pctY, plural, TEXT_X } from "./exportLogic";
 
@@ -184,12 +185,17 @@ export default function Swatches({
         <ul className="tl-list sw-batch__list">
           {shown.map((r) => (
             <li key={r.id} className="sw-batch__row">
-              <label className="tl-check sw-batch__check" title={`${r.swatch_line1} / ${r.swatch_line2}`}>
-                <input type="checkbox" checked={batch.has(r.id)} onChange={() => toggle(r.id)} />
+              <Checkbox
+                compact
+                className="tl-check sw-batch__check"
+                title={`${r.swatch_line1} / ${r.swatch_line2}`}
+                checked={batch.has(r.id)}
+                onChange={() => toggle(r.id)}
+              >
                 <span className="ex-dot" style={r.colours[0] ? ({ "--sw-colour": `#${r.colours[0]}` } as React.CSSProperties) : undefined} aria-hidden="true" />
                 <span className="sw-batch__name">{label(r)}</span>
                 <span className="tl-mono tl-small tl-fg--muted">#{r.id}</span>
-              </label>
+              </Checkbox>
             </li>
           ))}
           {shown.length === 0 && <li className="sw-batch__row tl-muted tl-small">No filament matches “{q}”.</li>}

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import Checkbox from "../ui/Checkbox";
 import { AuthShell } from "../auth/AuthScreens";
 import { addressKind, reportedKind, sameAddress, timeAgo, withPort } from "./addresses";
 import { desktop, type Found, type LocalConfig, type Probe, type SavedServer } from "./bridge";
@@ -171,8 +172,7 @@ export function LocalView({
             <span className="auth__mono" style={{ fontSize: 13 }}>{cfg?.data_dir ?? "…"}</span>
           </div>
         </section>
-        <label className="auth__check connect__lan">
-          <input type="checkbox" checked={lan} onChange={(e) => setLan(e.target.checked)} />
+        <Checkbox className="auth__check connect__lan" checked={lan} onChange={setLan}>
           <span>
             <b>Let other devices connect</b>
             <br />
@@ -180,7 +180,7 @@ export function LocalView({
               Phone, another PC, Tailscale. Needs an admin password; without it the server only answers this computer.
             </span>
           </span>
-        </label>
+        </Checkbox>
         {error && <Notice tone="bad" title="✖ The built-in server did not start" body={error} />}
         <div className="auth__actions">
           <button type="button" className="auth__btn" onClick={onBack}>

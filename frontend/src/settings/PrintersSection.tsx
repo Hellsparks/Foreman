@@ -1,5 +1,6 @@
 /** Settings → Printers: connection paths, failover, auth, remove. */
 import { useEffect, useState } from "react";
+import Checkbox from "../ui/Checkbox";
 import { api, viaPath } from "../api/client";
 import { setupApi } from "../api/setup";
 import type { PrinterWithStatus, PrinterPath, PathTestResult } from "../api/client";
@@ -676,10 +677,9 @@ function SettingsPrinterConfigForm({ printer }: { printer: PrinterWithStatus }) 
               {loginTesting ? "Testing…" : "Test login"}
             </button>
             {savedPw && !password && (
-              <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12, color: "var(--fw-muted)" }}>
-                <input type="checkbox" checked={forgetPw} onChange={(e) => setForgetPw(e.target.checked)} />
+              <Checkbox compact style={{ fontSize: 12, color: "var(--fw-muted)" }} checked={forgetPw} onChange={setForgetPw}>
                 Remove the saved password on save (use the API key)
-              </label>
+              </Checkbox>
             )}
             {loginMsg && (
               <span
