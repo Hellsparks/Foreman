@@ -73,6 +73,27 @@ type Pending = Arc<Mutex<HashMap<String, oneshot::Sender<ctl::CmdReply>>>>;
 /// How long a published command waits for the printer's echo.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(8);
 
+/// How long a start with no echo waits for the printer to leave IDLE.
+const JOB_START_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// Wait until `gcode_state` is PREPARE, SLICING or RUNNING; `false` after `timeout`.
+async fn wait_job_started(
+    status: &RwLock<CachedStatus>,
+    timeout: Duration,
+    poll: Duration,
+) -> bool {
+    let end = Instant::now() + timeout;
+    loop {
+        if ctl::job_started(status.read().await.gcode_state.as_deref()) {
+            return true;
+        }
+        if Instant::now() >= end {
+            return false;
+        }
+        tokio::time::sleep(poll).await;
+    }
+}
+
 /// A command waiting for the connection loop to publish it.
 struct Outbound {
     payload: Value,
@@ -861,7 +882,12 @@ impl BambuDriver {
     /// then for the printer's echo (`result`/`reason`, same `sequence_id`). A refusal
     /// is an error with the printer's reason. No echo in time is logged, not an error:
     /// whether every firmware answers every command is not proven.
-    async fn publish(&self, mut payload: Value, qos1: bool) -> Result<(), AppError> {
+    async fn publish(&self, payload: Value, qos1: bool) -> Result<(), AppError> {
+        self.publish_replied(payload, qos1).await.map(|_| ())
+    }
+
+    /// [`Self::publish`], telling whether the printer answered (`true`) or stayed silent.
+    async fn publish_replied(&self, mut payload: Value, qos1: bool) -> Result<bool, AppError> {
         if !self.online.load(Ordering::SeqCst) {
             return Err(AppError::Driver("the printer is offline".into()));
         }
@@ -909,17 +935,17 @@ impl BambuDriver {
             return Err(e);
         }
         let (Some(id), Some(rx)) = (id, reply_rx) else {
-            return Ok(());
+            return Ok(false);
         };
         match tokio::time::timeout(REPLY_TIMEOUT, rx).await {
             Ok(Ok(reply)) => match reply.refusal() {
                 Some(why) => Err(AppError::Driver(why)),
-                None => Ok(()),
+                None => Ok(true),
             },
             _ => {
                 self.pending.lock().await.remove(&id);
                 warn!(printer_id, %command, sequence_id = %id, "bambu: no reply from the printer");
-                Ok(())
+                Ok(false)
             }
         }
     }
@@ -1454,20 +1480,24 @@ impl PrinterDriver for BambuDriver {
                 return Err(AppError::Driver(format!("start refused: {why}")));
             }
         }
-        let stem = rel
-            .rsplit('/')
-            .next()
-            .unwrap_or(&rel)
-            .trim_end_matches(".3mf")
-            .trim_end_matches(".gcode");
+        // ha-bambulab: `subtask_name = os.path.basename(filepath)`, extension included.
+        let name = rel.rsplit('/').next().unwrap_or(&rel);
         // The file is already on the SD card: `file:///sdcard/foreman/<name>`.
         let payload = ctl::project_file(
             &format!("file:///sdcard/{rel}"),
-            stem,
+            name,
             opts,
             &ctl::build_mapping(&opts.slots),
         );
-        self.publish(payload, true).await
+        let replied = self.publish_replied(payload, true).await?;
+        if !replied {
+            // No echo to trust: the printer has to show the job by leaving IDLE.
+            if !wait_job_started(&self.status, JOB_START_TIMEOUT, Duration::from_millis(500)).await
+            {
+                return Err(AppError::Driver("printer didn't start the job".into()));
+            }
+        }
+        Ok(())
     }
 
     async fn current_status(&self) -> Result<PrinterStatus, AppError> {
@@ -1479,6 +1509,26 @@ impl PrinterDriver for BambuDriver {
 mod end_state_tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn a_start_with_no_echo_needs_the_printer_to_leave_idle() {
+        use std::sync::Arc;
+        let st = Arc::new(RwLock::new(CachedStatus::default()));
+        st.write()
+            .await
+            .merge_report(&json!({"gcode_state": "IDLE"}));
+        let none =
+            wait_job_started(&st, Duration::from_millis(120), Duration::from_millis(10)).await;
+        assert!(!none, "still IDLE: the job did not start");
+        let st2 = st.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            st2.write()
+                .await
+                .merge_report(&json!({"gcode_state": "PREPARE"}));
+        });
+        assert!(wait_job_started(&st, Duration::from_millis(500), Duration::from_millis(10)).await);
+    }
 
     #[test]
     fn a_start_is_blocked_from_the_reported_state() {

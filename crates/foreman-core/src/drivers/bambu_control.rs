@@ -298,11 +298,19 @@ pub fn project_file(
         "layer_inspect": false,
         "use_ams": mapping.use_ams,
     }});
-    // Without the AMS the key is left out, not sent empty.
-    if mapping.use_ams {
-        v["print"]["ams_mapping"] = json!(mapping.array);
-    }
+    // Without the AMS ha-bambulab keeps its template's `[0]` (commands.py
+    // PRINT_PROJECT_FILE_TEMPLATE, utils.py build_print_project_file_command).
+    v["print"]["ams_mapping"] = if mapping.use_ams {
+        json!(mapping.array)
+    } else {
+        json!([0])
+    };
     v
+}
+
+/// `gcode_state` values that show the printer took a job.
+pub fn job_started(gcode_state: Option<&str>) -> bool {
+    matches!(gcode_state, Some("PREPARE" | "SLICING" | "RUNNING"))
 }
 
 /// The printer's answer to one request. The report topic echoes the command with the
@@ -773,15 +781,27 @@ mod tests {
         );
         // No extra calibration rides along with a print.
         assert_eq!(p["vibration_cali"], false);
-        // External holder only: use_ams false and no ams_mapping key at all.
+        // External holder only: use_ams false, ams_mapping [0] as ha-bambulab sends.
         let v = project_file(
             "file:///sdcard/foreman/a.gcode.3mf",
-            "a",
+            "a.gcode.3mf",
             &opts,
             &build_mapping(&[(0, EXTERNAL_SLOT)]),
         );
         assert_eq!(v["print"]["use_ams"], false);
-        assert!(v["print"].get("ams_mapping").is_none());
+        assert_eq!(v["print"]["ams_mapping"], json!([0]));
+        assert_eq!(v["print"]["subtask_name"], "a.gcode.3mf");
+    }
+
+    #[test]
+    fn only_preparing_slicing_or_running_means_the_job_started() {
+        for s in ["PREPARE", "SLICING", "RUNNING"] {
+            assert!(job_started(Some(s)), "{s}");
+        }
+        for s in ["IDLE", "FINISH", "FAILED", "PAUSE", "CREATED"] {
+            assert!(!job_started(Some(s)), "{s}");
+        }
+        assert!(!job_started(None));
     }
 
     #[test]
