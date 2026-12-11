@@ -305,6 +305,71 @@ pub fn project_file(
     v
 }
 
+/// The printer's answer to one request. The report topic echoes the command with the
+/// same `sequence_id` and adds `result` and (not always) `reason`
+/// (OpenBambuAPI mqtt.md, "Report structure").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CmdReply {
+    pub kind: String,
+    pub command: String,
+    pub sequence_id: String,
+    pub result: String,
+    pub reason: String,
+}
+
+impl CmdReply {
+    /// `Some(text)` when the printer did not accept the command. `result` is case
+    /// insensitive; `success` is the only acceptance.
+    pub fn refusal(&self) -> Option<String> {
+        if self.result.eq_ignore_ascii_case("success") {
+            return None;
+        }
+        let why = match (
+            self.reason.is_empty(),
+            self.reason.eq_ignore_ascii_case("success"),
+        ) {
+            (false, false) => self.reason.clone(),
+            _ => self.result.clone(),
+        };
+        Some(format!("the printer refused {}: {why}", self.command))
+    }
+}
+
+/// An echoed command with a `result`, from a report payload (`{"print": {...}}`).
+/// Status pushes carry a `command` and `sequence_id` too but no `result`: not replies.
+pub fn parse_reply(payload: &Value) -> Option<CmdReply> {
+    let (kind, body) = payload
+        .as_object()?
+        .iter()
+        .find(|(_, v)| v.get("command").is_some() && v.get("result").is_some())?;
+    let text = |k: &str| match body.get(k) {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Null) | None => String::new(),
+        Some(v) => v.to_string(),
+    };
+    Some(CmdReply {
+        kind: kind.clone(),
+        command: text("command"),
+        sequence_id: text("sequence_id"),
+        result: text("result"),
+        reason: text("reason"),
+    })
+}
+
+/// Give a request its own `sequence_id` (a string, "incremented by 1 on each command",
+/// mqtt.md) so its reply can be told apart. Returns the id, or `None` when the payload
+/// has no command object.
+pub fn stamp_sequence(payload: &mut Value, seq: u64) -> Option<String> {
+    let id = seq.to_string();
+    let (_, body) = payload
+        .as_object_mut()?
+        .iter_mut()
+        .find(|(_, v)| v.get("command").is_some())?;
+    body.as_object_mut()?
+        .insert("sequence_id".into(), Value::String(id.clone()));
+    Some(id)
+}
+
 /// Why a start must not be published now: only an IDLE or FINISH printer (or a FAILED
 /// one with no HMS error, the resting state after a cancel) takes a `project_file`,
 /// and never while an HMS error or prompt is pending. `None` = go ahead.
@@ -717,6 +782,45 @@ mod tests {
         );
         assert_eq!(v["print"]["use_ams"], false);
         assert!(v["print"].get("ams_mapping").is_none());
+    }
+
+    #[test]
+    fn replies_are_parsed_and_refusals_carry_the_reason() {
+        let ok = json!({"print": {"command": "project_file", "sequence_id": "7",
+            "result": "SUCCESS", "reason": "success"}});
+        let r = parse_reply(&ok).expect("a reply");
+        assert_eq!(
+            (r.command.as_str(), r.sequence_id.as_str()),
+            ("project_file", "7")
+        );
+        assert_eq!(r.refusal(), None);
+        let bad = json!({"print": {"command": "project_file", "sequence_id": "8",
+            "result": "fail", "reason": "0500-4002"}});
+        assert_eq!(
+            parse_reply(&bad).and_then(|r| r.refusal()).as_deref(),
+            Some("the printer refused project_file: 0500-4002")
+        );
+        let no_reason =
+            json!({"system": {"command": "ledctrl", "sequence_id": 9, "result": "fail"}});
+        let r = parse_reply(&no_reason).expect("a reply");
+        assert_eq!(r.sequence_id, "9");
+        assert_eq!(
+            r.refusal().as_deref(),
+            Some("the printer refused ledctrl: fail")
+        );
+        // A status push has a command but no result: not a reply.
+        assert!(
+            parse_reply(&json!({"print": {"command": "push_status", "sequence_id": "1"}}))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_request_gets_its_own_sequence_id() {
+        let mut p = project_file("u", "n", &StartOptions::default(), &build_mapping(&[]));
+        assert_eq!(stamp_sequence(&mut p, 42).as_deref(), Some("42"));
+        assert_eq!(p["print"]["sequence_id"], "42");
+        assert_eq!(stamp_sequence(&mut json!({}), 1), None);
     }
 
     #[test]

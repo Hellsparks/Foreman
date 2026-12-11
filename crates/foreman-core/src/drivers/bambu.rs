@@ -18,7 +18,8 @@
 //! - Bambu wiki: wiki.bambulab.com/en/knowledge-sharing/developer-resources
 //! - ha-bambulab: github.com/greghesp/ha-bambulab (Home Assistant integration)
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -65,6 +66,12 @@ pub struct BambuConfig {
     /// The owner ticked "LAN Developer Mode" on the printer.
     pub developer_mode: bool,
 }
+
+/// Requests published and not yet answered, by `sequence_id`.
+type Pending = Arc<Mutex<HashMap<String, oneshot::Sender<ctl::CmdReply>>>>;
+
+/// How long a published command waits for the printer's echo.
+const REPLY_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// A command waiting for the connection loop to publish it.
 struct Outbound {
@@ -823,6 +830,9 @@ pub struct BambuDriver {
     cmd_rx: Arc<Mutex<mpsc::UnboundedReceiver<Outbound>>>,
     /// The MQTT session is up (commands fail fast when it is not).
     online: Arc<AtomicBool>,
+    /// Published requests waiting for their reply, and the next `sequence_id`.
+    pending: Pending,
+    seq: AtomicU64,
     /// The firmware version: the stored one until `get_version` answers.
     firmware: Arc<RwLock<Option<String>>>,
 }
@@ -842,28 +852,75 @@ impl BambuDriver {
             cmd_tx,
             cmd_rx: Arc::new(Mutex::new(cmd_rx)),
             online: Arc::new(AtomicBool::new(false)),
+            pending: Arc::new(Mutex::new(HashMap::new())),
+            seq: AtomicU64::new(1),
         }
     }
 
-    /// Publish one payload through the connection loop and wait until it went out.
-    async fn publish(&self, payload: Value, qos1: bool) -> Result<(), AppError> {
+    /// Publish one payload through the connection loop and wait until it went out,
+    /// then for the printer's echo (`result`/`reason`, same `sequence_id`). A refusal
+    /// is an error with the printer's reason. No echo in time is logged, not an error:
+    /// whether every firmware answers every command is not proven.
+    async fn publish(&self, mut payload: Value, qos1: bool) -> Result<(), AppError> {
         if !self.online.load(Ordering::SeqCst) {
             return Err(AppError::Driver("the printer is offline".into()));
         }
+        let printer_id = self.config.printer_id;
+        let seq = self.seq.fetch_add(1, Ordering::SeqCst);
+        let id = ctl::stamp_sequence(&mut payload, seq);
+        let command = payload
+            .as_object()
+            .and_then(|o| o.values().find_map(|v| v.get("command")))
+            .and_then(|c| c.as_str())
+            .unwrap_or("?")
+            .to_string();
+        let reply_rx = match &id {
+            Some(id) => {
+                let (tx, rx) = oneshot::channel();
+                self.pending.lock().await.insert(id.clone(), tx);
+                Some(rx)
+            }
+            None => None,
+        };
+        info!(printer_id, %command, sequence_id = ?id, "bambu: request published");
         let (done, rx) = oneshot::channel();
-        self.cmd_tx
+        let sent = self
+            .cmd_tx
             .send(Outbound {
                 payload,
                 qos1,
                 done,
             })
-            .map_err(|_| AppError::Driver("the connection loop has stopped".into()))?;
-        match tokio::time::timeout(Duration::from_secs(10), rx).await {
-            Ok(Ok(r)) => r,
-            Ok(Err(_)) => Err(AppError::Driver("the connection dropped".into())),
-            Err(_) => Err(AppError::Driver(
-                "the printer did not take the command".into(),
-            )),
+            .map_err(|_| AppError::Driver("the connection loop has stopped".into()));
+        let went = match sent {
+            Ok(()) => match tokio::time::timeout(Duration::from_secs(10), rx).await {
+                Ok(Ok(r)) => r,
+                Ok(Err(_)) => Err(AppError::Driver("the connection dropped".into())),
+                Err(_) => Err(AppError::Driver(
+                    "the printer did not take the command".into(),
+                )),
+            },
+            Err(e) => Err(e),
+        };
+        if let Err(e) = went {
+            if let Some(id) = &id {
+                self.pending.lock().await.remove(id);
+            }
+            return Err(e);
+        }
+        let (Some(id), Some(rx)) = (id, reply_rx) else {
+            return Ok(());
+        };
+        match tokio::time::timeout(REPLY_TIMEOUT, rx).await {
+            Ok(Ok(reply)) => match reply.refusal() {
+                Some(why) => Err(AppError::Driver(why)),
+                None => Ok(()),
+            },
+            _ => {
+                self.pending.lock().await.remove(&id);
+                warn!(printer_id, %command, sequence_id = %id, "bambu: no reply from the printer");
+                Ok(())
+            }
         }
     }
 
@@ -892,6 +949,7 @@ impl BambuDriver {
         let cmd_rx = Arc::clone(&self.cmd_rx);
         let online = Arc::clone(&self.online);
         let firmware = Arc::clone(&self.firmware);
+        let pending = Arc::clone(&self.pending);
         let mut shutdown_rx = self.shutdown_tx.subscribe();
 
         tokio::spawn(async move {
@@ -918,6 +976,7 @@ impl BambuDriver {
                     &cmd_rx,
                     &online,
                     &firmware,
+                    &pending,
                     &mut shutdown_rx,
                 )
                 .await
@@ -980,6 +1039,7 @@ impl BambuDriver {
         cmd_rx: &Mutex<mpsc::UnboundedReceiver<Outbound>>,
         online: &AtomicBool,
         firmware: &RwLock<Option<String>>,
+        pending: &Pending,
         shutdown_rx: &mut watch::Receiver<bool>,
     ) -> Result<(), AppError> {
         let report_topic = format!("device/{serial}/report");
@@ -1135,6 +1195,23 @@ impl BambuDriver {
                                     continue;
                                 }
                             };
+
+                            // The echo of a request: logged, and handed to the waiting
+                            // publish (matched by sequence_id).
+                            if let Some(reply) = ctl::parse_reply(&payload) {
+                                info!(
+                                    printer_id,
+                                    kind = %reply.kind,
+                                    command = %reply.command,
+                                    sequence_id = %reply.sequence_id,
+                                    result = %reply.result,
+                                    reason = %reply.reason,
+                                    "bambu: reply"
+                                );
+                                if let Some(tx) = pending.lock().await.remove(&reply.sequence_id) {
+                                    let _ = tx.send(reply);
+                                }
+                            }
 
                             // `get_version` answer: the firmware, kept for the proof.
                             if let Some(v) = payload
