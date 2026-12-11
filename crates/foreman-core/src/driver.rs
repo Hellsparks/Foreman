@@ -41,6 +41,10 @@ pub struct PrinterCapabilities {
     /// None when the component is not configured or unknown.
     #[serde(default)]
     pub spoolman_connected: Option<bool>,
+    /// The Spoolman server Moonraker's `[spoolman]` section points at (`server.config`),
+    /// as written there. None when not configured or not read yet.
+    #[serde(default)]
+    pub spoolman_url: Option<String>,
     /// Moonraker's active spool id (`server.spoolman.get_spool_id`).
     #[serde(default)]
     #[ts(type = "number | null")]

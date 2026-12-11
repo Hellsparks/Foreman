@@ -176,7 +176,19 @@ pub async fn update(
         )
         .into());
     }
+    let sets_weight = req.remaining_weight.is_some() || req.used_weight.is_some();
+    let before = if sets_weight {
+        db::find_by_id(&state.db.pool, id)
+            .await
+            .ok()
+            .map(|s| s.used_weight)
+    } else {
+        None
+    };
     let spool = db::update(&state.db.pool, id, &req).await?;
+    if let Some(before) = before {
+        state.usage_hook.set(spool.id, before, spool.used_weight);
+    }
     crate::ws::broadcast(&state.event_tx, "updated", "spool", spool.id, &spool);
     Ok(Json(spool))
 }
@@ -201,6 +213,10 @@ pub async fn use_spool(
         )
         .into());
     }
+    let before = db::find_by_id(&state.db.pool, id)
+        .await
+        .ok()
+        .map(|s| s.used_weight);
     let spool = if let Some(w) = req.use_weight {
         db::use_weight(&state.db.pool, id, w).await?
     } else if let Some(l) = req.use_length {
@@ -211,6 +227,9 @@ pub async fn use_spool(
         )
         .into());
     };
+    if let Some(before) = before {
+        state.usage_hook.used(spool.id, before, spool.used_weight);
+    }
     crate::ws::broadcast(&state.event_tx, "updated", "spool", spool.id, &spool);
     Ok(Json(spool))
 }
@@ -221,7 +240,14 @@ pub async fn measure_spool(
     Path(id): Path<i64>,
     Json(req): Json<SpoolMeasureRequest>,
 ) -> ApiResult<Json<SpoolResponse>> {
+    let before = db::find_by_id(&state.db.pool, id)
+        .await
+        .ok()
+        .map(|s| s.used_weight);
     let spool = db::measure(&state.db.pool, id, req.weight).await?;
+    if let Some(before) = before {
+        state.usage_hook.set(spool.id, before, spool.used_weight);
+    }
     crate::ws::broadcast(&state.event_tx, "updated", "spool", spool.id, &spool);
     Ok(Json(spool))
 }

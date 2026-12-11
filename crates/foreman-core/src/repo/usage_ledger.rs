@@ -210,10 +210,38 @@ pub async fn add(
     range: Range,
     note: Option<&str>,
 ) -> Result<LedgerRow, AppError> {
+    add_row(pool, job_id, tool, spool_id, kind, range, note, 0.0).await
+}
+
+/// Like [`add`], for a change Spoolman already holds (the host called `/use`, a weight
+/// was typed in): the row starts fully applied, so it is never pushed a second time.
+pub async fn add_applied(
+    pool: &SqlitePool,
+    job_id: Option<i64>,
+    tool: u32,
+    spool_id: i64,
+    kind: LedgerKind,
+    range: Range,
+    note: Option<&str>,
+) -> Result<LedgerRow, AppError> {
+    add_row(pool, job_id, tool, spool_id, kind, range, note, range.best).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn add_row(
+    pool: &SqlitePool,
+    job_id: Option<i64>,
+    tool: u32,
+    spool_id: i64,
+    kind: LedgerKind,
+    range: Range,
+    note: Option<&str>,
+    applied_best: f64,
+) -> Result<LedgerRow, AppError> {
     let t = now();
     let res = sqlx::query(
         "INSERT INTO usage_ledger (key, job_id, tool, spool_id, kind, grams_best, grams_min, grams_max, \
-         applied_best, note, created_at, updated_at) VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)",
+         applied_best, note, created_at, updated_at) VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(job_id)
     .bind(i64::from(tool))
@@ -222,6 +250,7 @@ pub async fn add(
     .bind(range.best)
     .bind(range.min)
     .bind(range.max)
+    .bind(applied_best)
     .bind(note)
     .bind(&t)
     .bind(&t)

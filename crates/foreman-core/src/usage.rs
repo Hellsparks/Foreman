@@ -216,6 +216,77 @@ pub fn is_wide(left: &Range, s: &UsageSettings) -> bool {
     spread > s.wide_grams || (left.best > 0.0 && spread > s.wide_fraction * left.best)
 }
 
+/// Which ledger row kind closes a tool of a job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Closing {
+    /// The print finished: reconcile live use to the estimate.
+    Reconcile,
+    /// Cancelled, failed or lost: what it had used when it stopped.
+    Stop,
+    /// Counted grams (Foreman streamed it).
+    Measured,
+}
+
+/// What Foreman knows when a job ends.
+#[derive(Debug, Clone, Copy)]
+pub struct EndFacts {
+    /// Who reported usage for this job.
+    pub usage: crate::host_spool::FilamentUsage,
+    pub end: crate::domain::JobEnd,
+    /// Whether the printer confirmed how it ended.
+    pub confirmed: crate::domain::OutcomeConfirmed,
+    /// Progress at the end (0–1), when the printer gave one for this job.
+    pub progress: Option<f64>,
+    /// The last progress confirmed while printing.
+    pub last_progress: Option<f64>,
+    /// Grams Foreman counted from the stream, when it has them.
+    pub measured_grams: Option<f64>,
+}
+
+/// The closing range of a tool with `estimate` grams, and the kind of row it is. `None`
+/// when Foreman does not deduct for this job (the host reports, or tracking is off).
+/// This is the doc 11 table.
+pub fn closing_plan(estimate: f64, f: &EndFacts, s: &UsageSettings) -> Option<(Range, Closing)> {
+    use crate::domain::{JobEnd, OutcomeConfirmed};
+    use crate::host_spool::FilamentUsage as U;
+    if matches!(f.usage, U::HostLive | U::None) {
+        return None;
+    }
+    if f.usage == U::ForemanStream {
+        if let Some(grams) = f.measured_grams {
+            return Some((
+                used_range(estimate, Basis::Measured { grams }, s),
+                Closing::Measured,
+            ));
+        }
+    }
+    let unknown = |last_progress| {
+        Some((
+            used_range(estimate, Basis::StoppedUnknown { last_progress }, s),
+            Closing::Stop,
+        ))
+    };
+    match (f.end, f.confirmed) {
+        (JobEnd::Complete, OutcomeConfirmed::Finished) => {
+            Some((used_range(estimate, Basis::Finished, s), Closing::Reconcile))
+        }
+        // The end was guessed (connection lost). Seen at the very end, it most likely
+        // finished; anywhere else the range runs from the last confirmed point to all.
+        (JobEnd::Complete, _) if f.last_progress.is_some_and(|p| p >= 0.95) => {
+            Some((used_range(estimate, Basis::Finished, s), Closing::Reconcile))
+        }
+        (JobEnd::Complete | JobEnd::Running, _) => unknown(f.last_progress),
+        (JobEnd::Cancelled | JobEnd::Error, OutcomeConfirmed::Unknown) => unknown(f.last_progress),
+        (JobEnd::Cancelled | JobEnd::Error, _) => match f.progress.or(f.last_progress) {
+            Some(p) => Some((
+                used_range(estimate, Basis::Stopped { progress: p }, s),
+                Closing::Stop,
+            )),
+            None => unknown(None),
+        },
+    }
+}
+
 /// Grams to deduct live, as progress moves: every 1 g or 1 % of the tool's estimate,
 /// whichever is larger.
 pub fn live_step_grams(estimate: f64) -> f64 {
@@ -499,6 +570,134 @@ mod tests {
             },
             &tight
         ));
+    }
+
+    // ---- closing a job's tool ----
+
+    use crate::domain::{JobEnd, OutcomeConfirmed};
+    use crate::host_spool::FilamentUsage as U;
+
+    fn facts(usage: U, end: JobEnd, confirmed: OutcomeConfirmed) -> EndFacts {
+        EndFacts {
+            usage,
+            end,
+            confirmed,
+            progress: None,
+            last_progress: None,
+            measured_grams: None,
+        }
+    }
+
+    fn plan(f: &EndFacts) -> Option<(Range, Closing)> {
+        closing_plan(100.0, f, &s())
+    }
+
+    #[test]
+    fn host_live_and_off_never_deduct() {
+        for u in [U::HostLive, U::None] {
+            for end in [JobEnd::Complete, JobEnd::Cancelled, JobEnd::Error] {
+                let f = facts(u, end, OutcomeConfirmed::Finished);
+                assert_eq!(plan(&f), None, "{u:?} {end:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_finished_print_reconciles_to_the_estimate() {
+        for u in [U::ForemanProgress, U::EndOnly] {
+            let f = facts(u, JobEnd::Complete, OutcomeConfirmed::Finished);
+            let (r, k) = plan(&f).expect("plan");
+            assert_range(r, 100.0, 95.0, 105.0);
+            assert_eq!(k, Closing::Reconcile);
+        }
+    }
+
+    #[test]
+    fn a_cancel_or_failure_at_a_confirmed_progress_is_progress_plus_minus() {
+        for end in [JobEnd::Cancelled, JobEnd::Error] {
+            let f = EndFacts {
+                progress: Some(0.5),
+                ..facts(U::ForemanProgress, end, OutcomeConfirmed::Failed)
+            };
+            let (r, k) = plan(&f).expect("plan");
+            assert_range(r, 50.0, 40.0, 60.0);
+            assert_eq!(k, Closing::Stop);
+        }
+        // The end status carried no progress: the last one confirmed while printing.
+        let f = EndFacts {
+            last_progress: Some(0.17),
+            ..facts(
+                U::ForemanProgress,
+                JobEnd::Cancelled,
+                OutcomeConfirmed::Failed,
+            )
+        };
+        let (r, _) = plan(&f).expect("plan");
+        assert_range(r, 17.0, 7.0, 27.0);
+    }
+
+    #[test]
+    fn a_stop_with_no_progress_at_all_is_zero_to_everything() {
+        let f = facts(
+            U::ForemanProgress,
+            JobEnd::Cancelled,
+            OutcomeConfirmed::Failed,
+        );
+        let (r, k) = plan(&f).expect("plan");
+        assert_range(r, 50.0, 0.0, 100.0);
+        assert_eq!(k, Closing::Stop);
+    }
+
+    #[test]
+    fn connection_lost_runs_from_the_last_confirmed_progress_to_everything() {
+        let f = EndFacts {
+            last_progress: Some(0.4),
+            ..facts(U::ForemanProgress, JobEnd::Error, OutcomeConfirmed::Unknown)
+        };
+        let (r, k) = plan(&f).expect("plan");
+        assert_range(r, 70.0, 40.0, 100.0);
+        assert_eq!(k, Closing::Stop);
+        // A guessed "complete" seen at 30 % is not a finished print…
+        let f = EndFacts {
+            last_progress: Some(0.3),
+            ..facts(
+                U::ForemanProgress,
+                JobEnd::Complete,
+                OutcomeConfirmed::Unknown,
+            )
+        };
+        assert_range(plan(&f).expect("plan").0, 65.0, 30.0, 100.0);
+        // …at 98 % it is.
+        let f = EndFacts {
+            last_progress: Some(0.98),
+            ..facts(
+                U::ForemanProgress,
+                JobEnd::Complete,
+                OutcomeConfirmed::Unknown,
+            )
+        };
+        assert_range(plan(&f).expect("plan").0, 100.0, 95.0, 105.0);
+    }
+
+    #[test]
+    fn a_streamed_print_counts_what_went_through() {
+        let f = EndFacts {
+            measured_grams: Some(37.0),
+            ..facts(
+                U::ForemanStream,
+                JobEnd::Cancelled,
+                OutcomeConfirmed::Failed,
+            )
+        };
+        let (r, k) = plan(&f).expect("plan");
+        assert_range(r, 37.0, 36.63, 37.37);
+        assert_eq!(k, Closing::Measured);
+        // Connection dropped, nothing counted: back to the progress table.
+        let lost = EndFacts {
+            last_progress: Some(0.2),
+            ..facts(U::ForemanStream, JobEnd::Error, OutcomeConfirmed::Unknown)
+        };
+        assert_range(plan(&lost).expect("plan").0, 60.0, 20.0, 100.0);
     }
 
     #[test]
