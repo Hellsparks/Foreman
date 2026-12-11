@@ -497,6 +497,11 @@ pub fn match_slots(
         let want = t.material.as_deref().unwrap_or("");
         let mut best: Option<(bool, f64, u32)> = None;
         for tr in trays {
+            // The external holder reports the last filament set for it, loaded or
+            // not: unconfirmed, so never a match on its own (only by the user's pick).
+            if tr.slot == EXTERNAL_SLOT {
+                continue;
+            }
             let have = tr.material.as_deref().unwrap_or("");
             if !crate::filament::materials_match(want, have) {
                 continue;
@@ -716,6 +721,23 @@ mod tests {
         let m = match_slots(&[tool(0, "PLA", "#FF0000")], &trays, &[(0, 2)]).unwrap();
         assert_eq!(m, vec![(0, 2)]);
         assert!(match_slots(&[tool(0, "PLA", "#FF0000")], &trays, &[(0, 3)]).is_err());
+    }
+
+    #[test]
+    fn the_external_holder_is_never_matched_on_its_own() {
+        // Slot 254 reports grey PLA, an exact colour match, but is unconfirmed.
+        let trays = [
+            tray(2, "PLA", "C12E1E"),
+            tray(EXTERNAL_SLOT, "PLA", "FF0000"),
+        ];
+        let m = match_slots(&[tool(0, "PLA", "#FF0000")], &trays, &[]).unwrap();
+        assert_eq!(m, vec![(0, 2)]);
+        // With only the holder reporting, nothing matches.
+        let only = [tray(EXTERNAL_SLOT, "PLA", "FF0000")];
+        assert!(match_slots(&[tool(0, "PLA", "#FF0000")], &only, &[]).is_err());
+        // The user can still pick it.
+        let m = match_slots(&[tool(0, "PLA", "#FF0000")], &only, &[(0, EXTERNAL_SLOT)]).unwrap();
+        assert_eq!(m, vec![(0, EXTERNAL_SLOT)]);
     }
 
     #[test]

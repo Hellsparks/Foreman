@@ -874,7 +874,14 @@ impl BambuDriver {
             cmd_rx: Arc::new(Mutex::new(cmd_rx)),
             online: Arc::new(AtomicBool::new(false)),
             pending: Arc::new(Mutex::new(HashMap::new())),
-            seq: AtomicU64::new(1),
+            // Seeded from the clock (seconds, fits the printer's 32-bit field), so a
+            // fresh run never repeats an id the printer has already seen.
+            seq: AtomicU64::new(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(1),
+            ),
         }
     }
 
