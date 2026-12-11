@@ -139,6 +139,20 @@ Clients that must keep working: Moonraker `[spoolman]` (uses Spoolman's websocke
 ## Corrections log
 (Claude Code: record any place where this brief disagreed with upstream source, and what you did.)
 
+### Filament engine (doc 11 "Usage", "Uncertainty", "Rules", build order step 2) — 2026-12-12
+
+Built and unit/integration-tested. **Not run on the simulators**: Sim, MK4-emu, OctoPrint-sim and Ender3-sim (10.0.0.11) did not answer on any port from 2026-12-12 on (the box pings, every simulator port times out; `scripts/test-printers-probe.sh` FAILs all four). So `e2e-sim.sh` (Sim with/without Moonraker spoolman, OctoPrint-sim with/without plugin, Ender3 lost connection) and the Send "might not be enough" shot are **untested**, and the OctoPrint plugin case is untested. `scripts/usage-check.sh` covers what needs no printer (below).
+
+- **One reporter per job, stored at job start** (`decide_reporter`, `FilamentUsage`: host_live / foreman_stream / foreman_progress / end_only / none). It replaces `resolve_reporter` and `deduct_once`. A job never changes reporter.
+- **Moonraker pointed at "another Spoolman" is detected with the `server.config` RPC** (`[spoolman] server`), because `server.spoolman.status` only says connected or not. Connected with an unknown URL is treated as Foreman, as before. Another URL means foreman_progress plus the Attention item "Point it at Foreman". OctoPrint's equivalent (`spoolman_elsewhere`) already existed.
+- **Ledger** (migration 0028 `usage_ledger`): one idempotent row per deduction, unique key `job:<id>:tool:<n>:<kind>`; the `live` row is one cumulative row that only moves forward; the closing row (`reconcile`/`stop`/`measured`) is the correction against it, so rows sum to the final range. A `reweigh` row resets the range (rows since the latest reweigh). Spoolman and Foreman use separate SQLite files, so each row carries `applied_best` and pending rows are applied once, also after a restart (`recover`). Existing `done` job deductions were migrated as applied rows with min = max = best, so nothing is counted twice.
+- **Unknown progress / connection lost:** the spec gives the range est×(last p … 1) only. The best estimate is the midpoint est×(p+1)/2. A "complete" the host guessed at ≥ 95 % last progress counts as finished.
+- **Old expectation changed:** a guessed cancel at 50 % used to deduct 6.25 g (the lower end). It now deducts best 9.38 g, range 6.25–12.5 g, live step 6.25 g then +3.13 g.
+- **"Not enough" is now a Block** when need > max (it was a Warn); min < need ≤ max is a Warn "Might not be enough - reweigh to be sure", overridable. Reservations, shopping list and project fit use the guaranteed minimum.
+- **Prints started outside Foreman** record the job and deduct nothing until the owner answers "Which spool did this use, and roughly how much?" in Attention (`usage_attribute:<job>`, once per job).
+- **Spoolman compatibility, checked with real requests against 7912** (`scripts/usage-check.sh`): `PUT /spool/{id}/use` (Moonraker, OctoPrint-Spoolman) lands as a `measured` row with a small error; `PATCH remaining_weight` and `PUT /measure` land as a `reweigh` row and reset the range; the range lives in the spool extra fields `remaining_min` / `remaining_max` (float, g), which Spoolman accepts and returns as JSON-encoded strings, and which are removed again when the range is 0. Two oddities, both harmless to Moonraker: the PATCH response carries the extras from before the reweigh (the hook runs after it is built; a GET is right), and a spool created with `remaining_weight` below the filament weight starts with that much already used.
+- **Tracking Off** hides the usage-accuracy settings (nothing is counted).
+
 ### Bambu LAN control driver — 2026-12-07
 
 Checked against OpenBambuAPI `mqtt.md` and the owner's A1 (firmware 01.04, `docs/test-printers.md`). Not yet run live on the printer: every item marked *live check* needs the owner's "A1 go".
