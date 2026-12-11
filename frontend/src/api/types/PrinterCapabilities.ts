@@ -53,6 +53,11 @@ printer_model: string | null,
  */
 spoolman_connected: boolean | null, 
 /**
+ * The Spoolman server Moonraker's `[spoolman]` section points at (`server.config`),
+ * as written there. None when not configured or not read yet.
+ */
+spoolman_url: string | null, 
+/**
  * Moonraker's active spool id (`server.spoolman.get_spool_id`).
  */
 spoolman_spool_id: number | null, 

@@ -119,6 +119,8 @@ export function spoolOptions(cands: LoadCandidate[], material: string | null): F
       colours: c.spool.multi_color_hexes.length ? c.spool.multi_color_hexes : c.spool.color_hex ? [c.spool.color_hex] : [],
       colour_kind: c.spool.multi_color_direction === "longitudinal" ? "longitudinal" : c.spool.multi_color_hexes.length ? "coaxial" : null,
       grams_left: c.spool.remaining_weight,
+      grams_min: c.spool.remaining_min,
+      grams_max: c.spool.remaining_max,
     }));
 }
 

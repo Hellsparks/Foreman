@@ -5,7 +5,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { useEventStream } from "../hooks/useEventStream";
-import { grams, materialLabel, SPOOL_TOPICS, spools, type LoadedSlot } from "../api/spools";
+import { grams, leftLabel, materialLabel, SPOOL_TOPICS, spools, type LoadedSlot } from "../api/spools";
 import LoadSpoolPanel from "./LoadSpoolPanel";
 import SpoolSwatch from "./SpoolSwatch";
 import "./filament.css";
@@ -50,6 +50,11 @@ export default function PrinterSpoolsTab({ printerId }: { printerId: number }) {
           </p>
         )}
         {error && <p className="fil-note fil-note--bad" role="alert">{error}</p>}
+        {slots?.[0]?.usage_hint && (
+          <p className="fil-muted" role="note" style={{ fontSize: "var(--fw-font-size)" }}>
+            {slots[0].usage_hint}
+          </p>
+        )}
         <div className="pspools__grid">
           {(slots ?? []).map((s) => {
             const sp = s.spool;
@@ -64,7 +69,7 @@ export default function PrinterSpoolsTab({ printerId }: { printerId: number }) {
                   ? s.tray.material ?? "Unknown"
                   : "Empty";
             const sub = sp
-              ? `${grams(sp.remaining_weight)} of ${grams(sp.initial_weight)} left · ${materialLabel(sp)}`
+              ? `${leftLabel(sp)} of ${grams(sp.initial_weight)} left · ${materialLabel(sp)}${s.usage_label ? ` · ${s.usage_label}` : ""}`
               : s.tray
                 ? // The printer gives a remaining % only for spools it read by RFID.
                   s.tray.remaining != null

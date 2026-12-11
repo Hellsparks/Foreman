@@ -255,8 +255,11 @@ pub struct SpoolOption {
     /// Remaining minus what queued jobs and other projects reserve.
     pub free: f64,
     pub reserved: f64,
-    /// `free ≥ need`.
+    /// `free ≥ need`, counting the spool's guaranteed minimum.
     pub fits: bool,
+    /// Not guaranteed, but within the spool's range: "Might not be enough - reweigh to
+    /// be sure".
+    pub might_not_fit: bool,
     /// The spool's material matches what the plate files were sliced for.
     pub material_ok: bool,
     /// 0 = same colour as the slot's preferred one; `null` = no preference.
@@ -352,7 +355,10 @@ impl Stock {
             .filter(|sp| !sp.archived)
             .map(|sp| {
                 let r = self.reserved.get(&sp.id).copied().unwrap_or(0.0);
-                let free = sp.remaining_weight.unwrap_or(0.0) - r;
+                // Free grams by the guaranteed minimum; "might fit" when only the
+                // best guess or the top of the range would cover it.
+                let free = sp.guaranteed() - r;
+                let most = sp.left().map_or(0.0, |l| l.max) - r;
                 let sp_hex = sp
                     .color_hex
                     .clone()
@@ -361,6 +367,7 @@ impl Stock {
                     free,
                     reserved: r,
                     fits: free >= need,
+                    might_not_fit: free < need && most >= need,
                     material_ok: materials.is_empty()
                         || materials
                             .iter()

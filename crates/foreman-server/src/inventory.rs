@@ -171,7 +171,8 @@ pub async fn reservations(
     let remaining: HashMap<i64, f64> = spools
         .iter()
         .filter(|s| !s.archived)
-        .map(|s| (s.id, s.remaining_weight.unwrap_or(0.0).max(0.0)))
+        // Reservations count with what is certainly there (the range's low end).
+        .map(|s| (s.id, s.guaranteed()))
         .collect();
     Ok(inventory::reservations(&jobs, &slots, &remaining))
 }
@@ -244,10 +245,11 @@ pub fn row(
         .collect();
     let grams = gsum(mine.iter().filter_map(|s| s.remaining_weight));
     let grams_reserved = gsum(mine.iter().filter_map(|s| reserved.get(&s.id).copied()));
-    let stock =
-        inventory::usable(mine.iter().map(|s| {
-            s.remaining_weight.unwrap_or(0.0) - reserved.get(&s.id).copied().unwrap_or(0.0)
-        }));
+    // The shopping list counts the guaranteed minimum, not the best guess.
+    let stock = inventory::usable(
+        mine.iter()
+            .map(|s| s.guaranteed() - reserved.get(&s.id).copied().unwrap_or(0.0)),
+    );
     let target = t.target.clamp(0, MAX_TARGET as i64) as u32;
     let buy_below = t.buy_below.clamp(0, target as i64) as u32;
     let (status, buy) = inventory::stock_status(stock, target, buy_below);

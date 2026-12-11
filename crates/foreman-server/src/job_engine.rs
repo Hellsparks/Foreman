@@ -20,17 +20,18 @@
 
 use chrono::Utc;
 use foreman_core::{
-    compat::PrinterSnapshot,
-    domain::{
-        FirmwareKind, Job, JobEnd, JobOutcome, JobTool, OutcomeConfirmed, QueueItem, UsageReporter,
-    },
+    domain::{FirmwareKind, Job, JobEnd, JobOutcome, JobTool, OutcomeConfirmed, QueueItem},
     error::AppError,
     events::{PrintEnd, PrinterState, PrinterStatus, ServerEvent},
-    host_spool::FilamentUsage,
+    host_spool::{
+        decide_reporter, moonraker_link, FilamentUsage, HostSpoolLink, ReporterDecision,
+        ReporterFacts,
+    },
     repo::{
         self,
         job::{JobClose, NewJob},
     },
+    usage::EndFacts,
 };
 use serde_json::json;
 use tokio::sync::broadcast;
@@ -45,43 +46,14 @@ pub const NO_REPORTER: &str = "none";
 /// Foreman's Spoolman (`filament.usage = host_live`).
 pub const OCTOPRINT_REPORTER: &str = "octoprint";
 
-/// Who reports this printer's filament use, given its setting and live link.
-/// `host_reports`: the host's Spoolman plugin reports to this Foreman (OctoPrint).
-pub fn resolve_reporter(snap: &PrinterSnapshot, host_reports: bool) -> &'static str {
-    match (&snap.printer.firmware, snap.printer.usage_reporter) {
-        (_, UsageReporter::Foreman) => "foreman",
-        // OctoPrint: only when its plugin reports to this Foreman; else Foreman deducts.
-        (FirmwareKind::Octoprint, _) if host_reports => OCTOPRINT_REPORTER,
-        (FirmwareKind::Octoprint, _) => "foreman",
-        // PrusaLink knows nothing about spools: Foreman deducts (doc 11,
-        // `foreman_progress`), whatever the setting says.
-        (FirmwareKind::Prusalink, _) => "foreman",
-        // Marlin knows nothing about spools either: Foreman deducts, counted while
-        // it streams (`foreman_stream`) or from SD progress (`foreman_progress`).
-        (FirmwareKind::MarlinTcp, _) => "foreman",
-        (_, UsageReporter::Moonraker) => "moonraker",
-        (_, UsageReporter::Auto) => {
-            let linked = snap.printer.firmware == FirmwareKind::Moonraker
-                && snap
-                    .caps
-                    .as_ref()
-                    .and_then(|c| c.spoolman_connected)
-                    .unwrap_or(false);
-            if linked {
-                "moonraker"
-            } else {
-                "foreman"
-            }
-        }
-    }
-}
-
-/// `filament.usage` (doc 11) for a job's reporter.
-pub fn usage_source(reporter: &str) -> FilamentUsage {
-    match reporter {
-        "moonraker" | OCTOPRINT_REPORTER => FilamentUsage::HostLive,
-        NO_REPORTER => FilamentUsage::None,
-        _ => FilamentUsage::ForemanProgress,
+/// The `job.usage_reporter` name for a decided reporter: who tells the spool what was
+/// used (`moonraker` / `octoprint` for the host, `foreman`, or `none`).
+pub fn reporter_name(usage: FilamentUsage, firmware: Option<&FirmwareKind>) -> &'static str {
+    match usage {
+        FilamentUsage::HostLive if firmware == Some(&FirmwareKind::Octoprint) => OCTOPRINT_REPORTER,
+        FilamentUsage::HostLive => "moonraker",
+        FilamentUsage::None => NO_REPORTER,
+        _ => "foreman",
     }
 }
 
@@ -133,14 +105,7 @@ pub async fn job_started(
         Some(s) => s.printer.name.clone(),
         None => repo::printer::get(pool, printer_id).await?.name,
     };
-    let host_reports = env
-        .host_spool(printer_id)
-        .await
-        .is_some_and(|h| h.reports_to_foreman());
-    let mut reporter = snap
-        .as_ref()
-        .map(|s| resolve_reporter(s, host_reports))
-        .unwrap_or("foreman");
+    let host_link = env.host_spool(printer_id).await;
     let file_id = file_id.or(queue_item.map(|q| q.file_id));
     let meta = match file_id {
         Some(id) => env.file_meta(id).await.ok(),
@@ -213,11 +178,18 @@ pub async fn job_started(
             }
         }
         // Moonraker's [spoolman] link tracks one active spool, so it can't report a
-        // job that uses several. Foreman deducts per slot instead, and Moonraker's
-        // active spool is released so the same filament isn't counted twice.
+        // job that uses several. Foreman deducts per slot instead (the reporter
+        // decision below), and Moonraker's active spool is released so the same
+        // filament isn't counted twice.
         let multi = is_multi_slot(&tools);
-        if multi && reporter == "moonraker" {
-            reporter = "foreman";
+        let moonraker_reports = snap.as_ref().is_some_and(|s| {
+            s.printer.firmware == FirmwareKind::Moonraker
+                && s.caps
+                    .as_ref()
+                    .and_then(|c| c.spoolman_connected)
+                    .unwrap_or(false)
+        });
+        if multi && moonraker_reports {
             match env.release_active_spool(printer_id).await {
                 Ok(()) => info!(
                     printer_id,
@@ -280,7 +252,6 @@ pub async fn job_started(
     } else {
         // Filament tracking is Off: the job keeps the file's grams for history
         // and statistics, names no spool, and nothing is deducted.
-        reporter = NO_REPORTER;
         for t in tools.iter_mut() {
             t.spool_id = None;
         }
@@ -294,22 +265,50 @@ pub async fn job_started(
         None => None,
     };
     let swatch_filament_id = crate::exports::swatch_filament_of(&name);
-    // Marlin streamed by Foreman: the extrusion is counted exactly (`foreman_stream`).
-    // A print the printer runs from its SD card (started there, or SD mode) is not.
-    let mut usage = usage_source(reporter);
-    if usage == FilamentUsage::ForemanProgress {
-        if let Some(s) = snap
-            .as_ref()
-            .filter(|s| s.printer.firmware == FirmwareKind::MarlinTcp)
-        {
-            let streaming = s.status.as_ref().is_some_and(|st| st.streamed_by_foreman);
-            let sent_to_stream =
-                file_id.is_some() && foreman_core::host_spool::marlin_streams(&s.printer);
-            if streaming || sent_to_stream {
-                usage = FilamentUsage::ForemanStream;
-            }
+    // One reporter per job, decided now and stored on the job; never changed mid-job.
+    // Marlin streamed by Foreman counts the extrusion exactly (`foreman_stream`); a
+    // print the printer runs from its SD card (started there, or SD mode) does not.
+    let own = env.own_spoolman().await;
+    let (decision, firmware) = match &snap {
+        Some(s) => {
+            let caps = s.caps.as_ref();
+            let streamed = s.printer.firmware == FirmwareKind::MarlinTcp
+                && (s.status.as_ref().is_some_and(|st| st.streamed_by_foreman)
+                    || (file_id.is_some() && foreman_core::host_spool::marlin_streams(&s.printer)));
+            let facts = ReporterFacts {
+                firmware: s.printer.firmware.clone(),
+                setting: s.printer.usage_reporter,
+                tracking: env.filament_mode().tracks_spools(),
+                moonraker: moonraker_link(
+                    caps.and_then(|c| c.spoolman_connected),
+                    caps.and_then(|c| c.spoolman_url.as_deref()),
+                    &own,
+                ),
+                octoprint: host_link
+                    .as_ref()
+                    .map(|h| h.link.clone())
+                    .unwrap_or(HostSpoolLink::NoPlugin),
+                multi_slot: is_multi_slot(&tools),
+                streamed_by_foreman: streamed,
+                reports_progress: s.printer.firmware != FirmwareKind::Duet,
+            };
+            (decide_reporter(&facts), Some(s.printer.firmware.clone()))
         }
-    }
+        // A printer we have no snapshot of: Foreman counts, as it always did.
+        None => (
+            ReporterDecision {
+                usage: if env.filament_mode().tracks_spools() {
+                    FilamentUsage::ForemanProgress
+                } else {
+                    FilamentUsage::None
+                },
+                point_at_foreman: false,
+            },
+            None,
+        ),
+    };
+    let usage = decision.usage;
+    let reporter = reporter_name(usage, firmware.as_ref());
     let (job, created) = repo::job::open_exclusive(
         pool,
         &NewJob {
@@ -334,7 +333,43 @@ pub async fn job_started(
         );
         return Ok(job);
     }
-    info!(job = job.id, printer_id, file = %job.file_name, reporter, "job started");
+    info!(
+        job = job.id,
+        printer_id,
+        file = %job.file_name,
+        reporter,
+        usage = usage.as_str(),
+        "job started"
+    );
+    // Moonraker reporting to another Spoolman: ask to point it at Foreman (OctoPrint's
+    // item comes from `host_link`). The counted estimate stands in meanwhile.
+    if firmware == Some(FirmwareKind::Moonraker) {
+        let kind = crate::usage_engine::KIND_POINT_AT_FOREMAN;
+        if decision.point_at_foreman {
+            let url = snap
+                .as_ref()
+                .and_then(|s| s.caps.as_ref())
+                .and_then(|c| c.spoolman_url.clone())
+                .unwrap_or_else(|| "another Spoolman".into());
+            let title = format!(
+                "{}: Moonraker reports filament to {url} - point it at Foreman ({})",
+                job.printer_name,
+                own.suggested_url()
+            );
+            crate::usage_engine::raise(pool, bus, Some(printer_id), kind, &title, None, None).await;
+        } else {
+            crate::usage_engine::clear(pool, bus, Some(printer_id), kind).await;
+        }
+    }
+    // A print Foreman did not send: recorded, nothing deducted; ask which spool and how much.
+    if job.file_id.is_none()
+        && matches!(
+            usage,
+            FilamentUsage::ForemanProgress | FilamentUsage::ForemanStream | FilamentUsage::EndOnly
+        )
+    {
+        crate::usage_engine::ask_attribution(pool, bus, &job).await;
+    }
     emit(bus, printer_id, "started", job.id);
     Ok(job)
 }
@@ -360,17 +395,23 @@ pub fn end_of(status: &PrinterStatus) -> JobEnd {
     }
 }
 
-/// Share of the planned filament this print used (1.0 for a full print).
-fn used_fraction(end: JobEnd, status: &PrinterStatus, planned_mm: Option<f64>) -> f64 {
-    if end == JobEnd::Complete {
-        return 1.0;
-    }
+/// How far the print got, when the printer says (extruded length against the plan,
+/// else its progress).
+fn progress_of(status: &PrinterStatus, planned_mm: Option<f64>) -> Option<f64> {
     let by_mm = status
         .filament_used_mm
         .zip(planned_mm)
         .filter(|(_, p)| *p > 0.0)
         .map(|(u, p)| u / p);
-    by_mm.or(status.progress).unwrap_or(0.0).clamp(0.0, 1.0)
+    by_mm.or(status.progress).map(|p| p.clamp(0.0, 1.0))
+}
+
+/// Share of the planned filament this print used (1.0 for a full print).
+fn used_fraction(end: JobEnd, status: &PrinterStatus, planned_mm: Option<f64>) -> f64 {
+    if end == JobEnd::Complete {
+        return 1.0;
+    }
+    progress_of(status, planned_mm).unwrap_or(0.0)
 }
 
 /// Close the printer's running job and deduct filament once. Returns the job (or
@@ -478,76 +519,36 @@ pub async fn job_ended(
             ),
         }
     }
-    deduct_once(pool, env, job.id, &job.usage_reporter, tools).await?;
+    // What Foreman deducts is settled from the ledger: exactly once per job and tool.
+    let report = crate::usage_engine::EndReport {
+        facts: Some(EndFacts {
+            usage: crate::usage_engine::usage_of(&job),
+            end,
+            confirmed: outcome_confirmed(status),
+            progress: progress_of(&seen, planned_mm),
+            last_progress: job.progress_confirmed,
+            measured_grams: None,
+        }),
+        measured: measured
+            .map(|mm| {
+                tools
+                    .iter()
+                    .map(|t| {
+                        let used = mm.get(t.index as usize).copied().unwrap_or(0.0);
+                        (t.index, round2(grams_from_mm(used, t.material.as_deref())))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+    };
+    let closed_job = repo::job::get(pool, job.id).await?;
+    crate::usage_engine::settle_job(pool, env, &closed_job, tools, &report).await?;
     // Maintenance counters accrue from the job just closed.
     if let Err(e) = crate::maintenance::evaluate_printer(pool, bus, printer_id).await {
         warn!(printer_id, "maintenance evaluate: {e}");
     }
     emit(bus, printer_id, "ended", job.id);
     Ok(Some(repo::job::get(pool, job.id).await?))
-}
-
-/// Deduct the job's used grams from its spools, at most once per job.
-pub async fn deduct_once(
-    pool: &sqlx::SqlitePool,
-    env: &dyn SchedEnv,
-    job_id: i64,
-    reporter: &str,
-    mut tools: Vec<JobTool>,
-) -> Result<(), AppError> {
-    if !repo::job::claim_deduction(pool, job_id).await? {
-        info!(
-            job = job_id,
-            "deduction already claimed; not deducting again"
-        );
-        return Ok(());
-    }
-    if reporter == NO_REPORTER {
-        info!(job = job_id, "filament tracking off; nothing deducted");
-        return repo::job::finish_deduction(pool, job_id, &tools, "skipped").await;
-    }
-    // OctoPrint-Spoolman reports per tool, so only Moonraker hands multi-slot jobs back.
-    if reporter == "moonraker" && is_multi_slot(&tools) {
-        // Never left to Moonraker: it tracks one spool. (job_started already
-        // switches these to Foreman; this guards rows written before 5.2.)
-        warn!(
-            job = job_id,
-            reporter, "multi-filament job: deducting per slot in Foreman instead"
-        );
-    } else if reporter != "foreman" {
-        info!(
-            job = job_id,
-            reporter, "filament use reported by the printer; Foreman does not deduct"
-        );
-        return repo::job::finish_deduction(pool, job_id, &tools, "skipped").await;
-    }
-    for t in tools.iter_mut() {
-        let (Some(spool), Some(g)) = (t.spool_id, t.grams_used) else {
-            continue;
-        };
-        if g <= 0.0 {
-            continue;
-        }
-        match env.deduct(spool, g).await {
-            Ok(()) => {
-                t.grams_deducted = g;
-                info!(
-                    job = job_id,
-                    spool,
-                    grams = g,
-                    tool = t.index,
-                    "filament deducted"
-                );
-            }
-            Err(e) => warn!(
-                job = job_id,
-                spool,
-                grams = g,
-                "filament deduction failed: {e}"
-            ),
-        }
-    }
-    repo::job::finish_deduction(pool, job_id, &tools, "done").await
 }
 
 /// Grams of 1.75 mm filament for a length, at the material's density (PLA's 1.24
@@ -604,6 +605,9 @@ mod bambu_spool_tests {
             tray: None,
             writable: true,
             read_only_reason: None,
+            usage: None,
+            usage_label: None,
+            usage_hint: None,
         }
     }
 

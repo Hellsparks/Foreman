@@ -1,6 +1,6 @@
 /** Printer card pieces shared by the phone Fleet grid and the desktop cockpit. */
 import { api, type PrinterWithStatus } from "../api/client";
-import type { LoadedSlot } from "../api/spools";
+import { leftLabel, type LoadedSlot } from "../api/spools";
 import type { PrinterStatus } from "../api/types/PrinterStatus";
 import type { MenuItem, Tone } from "../ui";
 import { nativeUiTarget } from "../nativeUi/NativeUiHost";
@@ -22,6 +22,8 @@ export interface ChipData {
   hex: string | undefined;
   label: string;
   empty: boolean;
+  /** How the spool's use is known: "measured by Klipper", "estimated from progress", … */
+  source?: string;
 }
 
 /** What a status chip shows: `waiting` while the printer waits for an answer on its
@@ -84,11 +86,12 @@ export function amsChips(status: PrinterStatus | null | undefined, fw: string, s
     return klipper.map((s) => ({
       hex: s.spool?.color_hex ? `#${s.spool.color_hex}` : undefined,
       label: s.spool
-        ? `${s.label} #${s.spool.id} ${s.spool.material ?? ""} ${Math.round(s.spool.remaining_weight ?? 0)} g`.replace(/\s+/g, " ")
+        ? `${s.label} #${s.spool.id} ${s.spool.material ?? ""} ${leftLabel({ ...s.spool, remaining_weight: s.spool.remaining_weight ?? 0 })}`.replace(/\s+/g, " ")
         : s.spool_id != null
           ? `${s.label} #${s.spool_id}`
           : `${s.label} no spool`,
       empty: !s.spool?.color_hex,
+      source: s.spool ? s.usage_label ?? undefined : undefined,
     }));
   }
   if (!status) return [];

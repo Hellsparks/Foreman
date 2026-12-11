@@ -98,6 +98,18 @@ fn jog_gcode(x: Option<f64>, y: Option<f64>, z: Option<f64>, speed: Option<f64>)
     format!("G91\n{mv}\nG90")
 }
 
+/// `[spoolman] server:` from a `server.config` result (`{"config": {"spoolman": {...}}}`;
+/// older Moonraker nests it under `"config"` once more).
+pub(crate) fn spoolman_server_of(result: &Value) -> Option<String> {
+    let cfg = result.get("config").unwrap_or(result);
+    cfg.get("spoolman")
+        .and_then(|s| s.get("server"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
 /// Config objects read at connect (and after Klippy restarts) for capabilities.
 fn config_query_params() -> Value {
     json!({
@@ -545,7 +557,14 @@ impl MoonrakerDriver {
 
         // 6) [spoolman] link (errors "method not found" when not configured).
         let spoolman_id = rpc_id;
+        rpc_id += 1;
         ws_send_rpc(&mut ws_tx, spoolman_id, "server.spoolman.status", None).await?;
+
+        // 7) Moonraker's own config: which Spoolman its [spoolman] section points at
+        // (the status call only says "connected"), so a link to another Spoolman than
+        // this Foreman's can be told from one that reports here.
+        let moonraker_config_id = rpc_id;
+        ws_send_rpc(&mut ws_tx, moonraker_config_id, "server.config", None).await?;
 
         // Throttle: max 2 status events per second.
         let min_interval = Duration::from_millis(500);
@@ -709,6 +728,11 @@ impl MoonrakerDriver {
                     } else if id == macros_id {
                         // Parse macro names from printer.objects.list.
                         Self::parse_macros(&result, capabilities).await;
+                    } else if id == moonraker_config_id {
+                        let url = spoolman_server_of(&result);
+                        let mut caps = capabilities.write().await;
+                        caps.get_or_insert_with(PrinterCapabilities::default).spoolman_url = url.clone();
+                        debug!(printer_id, ?url, "moonraker: [spoolman] server");
                     } else if id == spoolman_id {
                         let connected = result.get("spoolman_connected").and_then(|v| v.as_bool());
                         let spool = result.get("spool_id").and_then(|v| v.as_i64());

@@ -193,7 +193,7 @@ export default function FilamentPicker({ options, value, onChange, labelledBy, l
         </div>
         <ul ref={list} id={listId} role="listbox" aria-label="Filaments" className="fp-list">
           {shown.map((o) => {
-            const g = gramsText(o.grams_left, o.spool_count);
+            const g = gramsText(o.grams_left, o.spool_count, o.grams_min, o.grams_max);
             return (
               <li
                 key={o.id}

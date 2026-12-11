@@ -31,4 +31,11 @@ describe("filament picker", () => {
     expect(gramsText(null, null)).toBeNull();
     expect(gramsText(750)).toBe("750 g");
   });
+
+  it("shows a spool's range next to its best estimate", () => {
+    expect(gramsText(450, 1, 440, 460)).toBe("≈ 450 g (440-460)");
+    expect(gramsText(1450, 1, 1440, 1460)).toBe("≈ 1,450 g (1,440-1,460)");
+    expect(gramsText(450, 1, 450, 450)).toBe("450 g");
+    expect(gramsText(450, 1, null, null)).toBe("450 g");
+  });
 });

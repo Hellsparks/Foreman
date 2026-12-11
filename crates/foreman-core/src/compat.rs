@@ -848,10 +848,23 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
     // Enough filament left on the loaded spool?
     for t in &file.tools {
         if let (Some(g), Some(sp)) = (t.grams, snap.spool_for(t.index)) {
-            if let Some(left) = sp.remaining_weight {
-                if left < g {
-                    reason.push_str(&format!(" · only {left:.0} g left, needs {g:.0} g"));
-                    quick_fix = Some("Load a fuller spool".into());
+            if let Some(left) = sp.left() {
+                // By the guaranteed minimum: more than it can hold is not enough, between
+                // the minimum and the maximum it might not be.
+                match crate::usage::enough(g, &left) {
+                    crate::usage::Enough::No => {
+                        reason
+                            .push_str(&format!(" · only {:.0} g left, needs {g:.0} g", left.best));
+                        quick_fix = Some("Load a fuller spool".into());
+                    }
+                    crate::usage::Enough::Maybe => {
+                        reason.push_str(&format!(
+                            " · might not be enough: {} left, needs {g:.0} g",
+                            crate::usage::range_label(&left)
+                        ));
+                        quick_fix.get_or_insert_with(|| "Reweigh the spool to be sure".into());
+                    }
+                    crate::usage::Enough::Yes => {}
                 }
             }
         }
@@ -1258,6 +1271,9 @@ mod tests {
             tray: None,
             writable: true,
             read_only_reason: None,
+            usage: None,
+            usage_label: None,
+            usage_hint: None,
         }
     }
 

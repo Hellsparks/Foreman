@@ -20,6 +20,7 @@ import {
   type SpoolOption,
   type TemplateView,
 } from "../api/projects";
+import { leftLabel } from "../api/spools";
 import LibraryPicker from "./LibraryPicker";
 import { choicesFor, entrySlots, groupMaterials, groupSlots, memberId, type Assign, type PickedFile } from "./grouping";
 import Thumb, { Dot } from "./Thumb";
@@ -506,7 +507,7 @@ export default function ProjectNew() {
                         <b>{spoolLabel(o)}</b>
                         <br />
                         <span className="prj-muted">
-                          {[o.loaded.length ? `Loaded · ${o.loaded.join(", ")}` : o.spool.location, `${Math.round(o.spool.remaining_weight ?? 0)} g left`, o.reserved ? `${Math.round(o.reserved)} g reserved elsewhere` : null]
+                          {[o.loaded.length ? `Loaded · ${o.loaded.join(", ")}` : o.spool.location, `${leftLabel({ ...o.spool, remaining_weight: o.spool.remaining_weight ?? 0 })} left${o.might_not_fit ? " - might not be enough, reweigh to be sure" : ""}`, o.reserved ? `${Math.round(o.reserved)} g reserved elsewhere` : null]
                             .filter(Boolean)
                             .join(" · ")}
                         </span>

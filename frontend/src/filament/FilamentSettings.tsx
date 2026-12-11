@@ -8,6 +8,7 @@ import { Link } from "react-router-dom";
 import { trackingApi, type FilamentMode, type FilamentSettings as Settings, type SwitchPreview } from "../api/tracking";
 import Button from "../ui/Button";
 import Checkbox from "../ui/Checkbox";
+import UsageAccuracy from "./UsageAccuracy";
 import { useFilament } from "./policy";
 
 const MODES: { mode: FilamentMode; title: string; means: string }[] = [
@@ -169,6 +170,7 @@ export default function FilamentSettings() {
 
       {note && <p className="auth__hint auth__hint--ok" role="status">✓ {note}</p>}
       {error && <p className="auth__hint auth__hint--warn" role="alert">⚠ {error}</p>}
+      {current !== "off" && <UsageAccuracy />}
     </section>
   );
 }
