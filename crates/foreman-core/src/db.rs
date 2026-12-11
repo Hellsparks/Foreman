@@ -277,6 +277,10 @@ pub const MIGRATIONS: &[Migration] = &[
         id: "0027_bambu_lan_control",
         sql: include_str!("../migrations/0027_bambu_lan_control.sql"),
     },
+    Migration {
+        id: "0028_usage_ledger",
+        sql: include_str!("../migrations/0028_usage_ledger.sql"),
+    },
 ];
 
 /// Schema level of this build: the legacy level plus one per [`MIGRATIONS`] entry.
@@ -491,6 +495,11 @@ pub(crate) async fn reset_to_pre_tracking(pool: &SqlitePool, version: u32) {
         .execute(pool)
         .await
         .expect("undo 0023 table");
+    // 0028_usage_ledger
+    sqlx::query("DROP TABLE IF EXISTS usage_ledger")
+        .execute(pool)
+        .await
+        .expect("undo 0028 table");
     const UNDO_COLUMNS: &[(&str, &str)] = &[
         ("job", "usage_source"),
         ("job", "progress_confirmed"),

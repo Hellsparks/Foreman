@@ -174,9 +174,11 @@ pub fn remaining_range(remaining_best: f64, entries: &[Range]) -> Range {
         0.0
     };
     // Worst case: every entry used as much as it could have (low end of what is left)
-    // or as little (high end).
-    let more: f64 = entries.iter().map(|e| (e.max - e.best).max(0.0)).sum();
-    let less: f64 = entries.iter().map(|e| (e.best - e.min).max(0.0)).sum();
+    // or as little (high end). Summed, not clamped per entry: a job's closing row is a
+    // correction against its live row, and only the two together are a range.
+    let sum = |f: fn(&Range) -> f64| entries.iter().map(f).sum::<f64>();
+    let more = (sum(|e| e.max) - sum(|e| e.best)).max(0.0);
+    let less = (sum(|e| e.best) - sum(|e| e.min)).max(0.0);
     Range {
         best,
         min: (best - more).max(0.0),
