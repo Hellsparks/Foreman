@@ -192,6 +192,8 @@ pub(crate) struct CachedStatus {
     /// P1/A1 send deltas, so a subscriber that can't ask for `pushall` (cloud)
     /// may not know whether the printer is printing.
     pub(crate) state_known: bool,
+    /// The raw `gcode_state` of the last report that carried one.
+    gcode_state: Option<String>,
     nozzle_actual: f64,
     nozzle_target: f64,
     bed_actual: f64,
@@ -307,6 +309,7 @@ impl CachedStatus {
         // as Error when there are active HMS codes.
         if let Some(s) = print.get("gcode_state").and_then(|v| v.as_str()) {
             self.state_known = true;
+            self.gcode_state = Some(s.to_string());
             self.state = match s {
                 "RUNNING" | "PREPARE" => PrinterState::Printing,
                 "PAUSE" => PrinterState::Paused,
@@ -1368,16 +1371,21 @@ impl PrinterDriver for BambuDriver {
     async fn start_print_with(&self, path: &str, opts: &StartOptions) -> Result<(), AppError> {
         self.ensure_control().await?;
         let rel = crate::drivers::bambu_files::foreman_path(path)?;
+        {
+            let st = self.status.read().await;
+            if let Some(why) = ctl::start_blocker(st.gcode_state.as_deref(), st.hms_codes.len()) {
+                return Err(AppError::Driver(format!("start refused: {why}")));
+            }
+        }
         let stem = rel
             .rsplit('/')
             .next()
             .unwrap_or(&rel)
             .trim_end_matches(".3mf")
             .trim_end_matches(".gcode");
-        // `ftp://` + `/foreman/<name>`: the SD card root, as the reference shows
-        // (`ftp:///myfile.3mf`).
+        // The file is already on the SD card: `file:///sdcard/foreman/<name>`.
         let payload = ctl::project_file(
-            &format!("ftp:///{rel}"),
+            &format!("file:///sdcard/{rel}"),
             stem,
             opts,
             &ctl::build_mapping(&opts.slots),
@@ -1394,6 +1402,24 @@ impl PrinterDriver for BambuDriver {
 mod end_state_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_start_is_blocked_from_the_reported_state() {
+        let blocked =
+            |c: &CachedStatus| ctl::start_blocker(c.gcode_state.as_deref(), c.hms_codes.len());
+        let mut c = CachedStatus::default();
+        assert!(blocked(&c).is_some(), "no report yet");
+        c.merge_report(&json!({"gcode_state": "IDLE"}));
+        assert_eq!(blocked(&c), None);
+        c.merge_report(&json!({"gcode_state": "PREPARE"}));
+        assert!(blocked(&c).is_some(), "a printer that is preparing is busy");
+        c.merge_report(&json!({"gcode_state": "RUNNING"}));
+        assert!(blocked(&c).is_some());
+        c.merge_report(&json!({"gcode_state": "FINISH", "hms": [{"attr": 1, "code": 2}]}));
+        assert!(blocked(&c).is_some(), "HMS pending");
+        c.merge_report(&json!({"hms": []}));
+        assert_eq!(blocked(&c), None);
+    }
 
     #[test]
     fn finish_failed_and_cancel_are_told_apart() {

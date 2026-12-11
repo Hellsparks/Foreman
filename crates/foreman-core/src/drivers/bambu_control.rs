@@ -283,7 +283,7 @@ pub fn project_file(
     opts: &StartOptions,
     mapping: &Mapping,
 ) -> Value {
-    json!({"print": {
+    let mut v = json!({"print": {
         "sequence_id": "0",
         "command": "project_file",
         "param": format!("Metadata/plate_{}.gcode", opts.plate.unwrap_or(1)),
@@ -292,14 +292,33 @@ pub fn project_file(
         "file": "", "url": url, "md5": "",
         "timelapse": opts.timelapse,
         "bed_type": "auto",
-        "bed_levelling": opts.bed_levelling,
         "bed_leveling": opts.bed_levelling,
         "flow_cali": opts.flow_cali,
         "vibration_cali": false,
         "layer_inspect": false,
-        "ams_mapping": mapping.array,
         "use_ams": mapping.use_ams,
-    }})
+    }});
+    // Without the AMS the key is left out, not sent empty.
+    if mapping.use_ams {
+        v["print"]["ams_mapping"] = json!(mapping.array);
+    }
+    v
+}
+
+/// Why a start must not be published now: only an IDLE or FINISH printer (or a FAILED
+/// one with no HMS error, the resting state after a cancel) takes a `project_file`,
+/// and never while an HMS error or prompt is pending. `None` = go ahead.
+pub fn start_blocker(gcode_state: Option<&str>, hms_pending: usize) -> Option<String> {
+    match gcode_state {
+        None => Some("the printer has not reported its state yet".into()),
+        Some(s) if !matches!(s, "IDLE" | "FINISH" | "FAILED") => {
+            Some(format!("the printer is busy (gcode_state {s})"))
+        }
+        Some(_) if hms_pending > 0 => Some(format!(
+            "the printer has {hms_pending} HMS error(s) or prompt(s) pending"
+        )),
+        Some(_) => None,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -681,16 +700,35 @@ mod tests {
         assert_eq!(p["bed_type"], "auto");
         assert_eq!(p["ams_mapping"], json!([-1, -1, -1, 1]));
         assert_eq!(p["use_ams"], true);
-        assert_eq!(
-            (&p["bed_levelling"], &p["bed_leveling"]),
-            (&json!(true), &json!(true))
-        );
+        assert_eq!(p["bed_leveling"], true);
+        assert!(p.get("bed_levelling").is_none());
         assert_eq!(
             (&p["flow_cali"], &p["timelapse"]),
             (&json!(false), &json!(false))
         );
         // No extra calibration rides along with a print.
         assert_eq!(p["vibration_cali"], false);
+        // External holder only: use_ams false and no ams_mapping key at all.
+        let v = project_file(
+            "file:///sdcard/foreman/a.gcode.3mf",
+            "a",
+            &opts,
+            &build_mapping(&[(0, EXTERNAL_SLOT)]),
+        );
+        assert_eq!(v["print"]["use_ams"], false);
+        assert!(v["print"].get("ams_mapping").is_none());
+    }
+
+    #[test]
+    fn a_start_to_a_busy_printer_is_refused() {
+        assert_eq!(start_blocker(Some("IDLE"), 0), None);
+        assert_eq!(start_blocker(Some("FINISH"), 0), None);
+        assert_eq!(start_blocker(Some("FAILED"), 0), None);
+        for busy in ["RUNNING", "PREPARE", "PAUSE", "SLICING", "CREATED"] {
+            assert!(start_blocker(Some(busy), 0).is_some(), "{busy}");
+        }
+        assert!(start_blocker(None, 0).is_some());
+        assert!(start_blocker(Some("IDLE"), 1).is_some());
     }
 
     #[test]
