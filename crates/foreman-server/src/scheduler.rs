@@ -75,6 +75,16 @@ pub trait SchedEnv: Send + Sync + 'static {
     async fn start(&self, printer_id: i64, file_id: i64, name: &str) -> Result<(), AppError>;
     /// Take `grams` off a Spoolman spool (Foreman-reported usage, 3.6).
     async fn deduct(&self, spool_id: i64, grams: f64) -> Result<(), AppError>;
+    /// Recompute a spool's range (lowest / highest it could hold) from the usage ledger
+    /// and store it on the spool.
+    async fn refresh_spool_range(&self, _spool_id: i64) -> Result<(), AppError> {
+        Ok(())
+    }
+    /// This Foreman's Spoolman API address, to tell a host that reports here from one
+    /// that reports to another Spoolman.
+    async fn own_spoolman(&self) -> foreman_core::host_spool::OwnSpoolman {
+        foreman_core::host_spool::OwnSpoolman::default()
+    }
     /// Record on a Spoolman filament that its swatch has been printed.
     async fn mark_swatch_printed(&self, filament_id: i64) -> Result<(), AppError>;
     /// Clear Moonraker's active spool (its `[spoolman]` link) on a printer, so it
@@ -201,6 +211,21 @@ impl SchedEnv for LiveEnv {
 
     async fn release_active_spool(&self, printer_id: i64) -> Result<(), AppError> {
         crate::spools::set_slot(&self.drivers, self.tracking.spools(), printer_id, 0, None).await
+    }
+
+    async fn refresh_spool_range(&self, spool_id: i64) -> Result<(), AppError> {
+        let Some(sm) = self.tracking.spools() else {
+            return Ok(());
+        };
+        crate::usage_engine::refresh_range(&self.pool, sm, spool_id)
+            .await
+            .map(|_| ())
+    }
+
+    async fn own_spoolman(&self) -> foreman_core::host_spool::OwnSpoolman {
+        crate::host_link::own_spoolman(&self.tracking)
+            .await
+            .unwrap_or_default()
     }
 
     fn filament_mode(&self) -> foreman_core::tracking::FilamentMode {
@@ -723,6 +748,12 @@ impl Scheduler {
         if let (Some(p), true) = (p, new_step) {
             if let Err(e) = repo::job::record_progress(&self.pool, printer_id, p).await {
                 debug!(printer_id, "record progress: {e}");
+            }
+            // Foreman is this job's reporter: deduct live as progress moves.
+            if let Err(e) =
+                crate::usage_engine::on_progress(&self.pool, self.env.as_ref(), printer_id, p).await
+            {
+                debug!(printer_id, "live deduction: {e}");
             }
         }
         if new_estimate && !status.tool_estimates_mm.is_empty() {

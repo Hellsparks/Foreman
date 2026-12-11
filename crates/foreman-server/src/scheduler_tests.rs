@@ -714,10 +714,31 @@ mod jobs {
         // Repeats never deduct again: the same end event, and a direct retry.
         r.push(1, st(PrinterState::Idle, Some(PrintEnd::Complete)))
             .await;
-        job_engine::deduct_once(&r.pool, r.env.as_ref(), j.id, "foreman", j.tools.clone())
-            .await
-            .expect("retry");
+        let again = repo::job::get(&r.pool, j.id).await.expect("job");
+        let report = crate::usage_engine::report_from_row(&again);
+        crate::usage_engine::settle_job(
+            &r.pool,
+            r.env.as_ref(),
+            &again,
+            again.tools.clone(),
+            &report,
+        )
+        .await
+        .expect("retry");
         assert_eq!(r.deductions().len(), 1);
+        // A crash between "claimed" and "done" (state left pending) and a restart that
+        // settles the job again: the ledger rows are keyed, so nothing is deducted twice.
+        sqlx::query("UPDATE job SET deduct_state = 'pending' WHERE id = ?")
+            .bind(j.id)
+            .execute(&r.pool)
+            .await
+            .expect("simulate a crash");
+        crate::usage_engine::recover(&r.pool, r.env.as_ref()).await;
+        assert_eq!(r.deductions().len(), 1, "exactly once across a restart");
+        assert_eq!(
+            repo::job::deduct_state(&r.pool, j.id).await.expect("state"),
+            "done"
+        );
         assert_eq!(r.jobs().await.len(), 1);
 
         // Rating from the Attention item.
@@ -1070,11 +1091,296 @@ mod jobs {
             .await;
             let j = &r.jobs().await[0];
             assert_eq!(j.end, JobEnd::Cancelled);
-            assert_eq!(j.grams_deducted, 6.25);
-            assert_eq!(r.deductions(), vec![(7, 6.25)]);
+            // An end nobody confirmed: from the last confirmed progress (50 % of
+            // 12.5 g) up to the whole estimate; the best guess is the middle.
+            assert_eq!(j.grams_deducted, 9.38);
+            // 6.25 g live at 50 %, then the 3.13 g the closing row adds.
+            assert_eq!(r.deductions(), vec![(7, 6.25), (7, 3.13)]);
             assert_eq!(j.outcome_confirmed, Some(OutcomeConfirmed::Unknown));
             assert_eq!(j.progress_confirmed, Some(0.5));
+            let rows = repo::usage_ledger::for_job(&r.pool, j.id)
+                .await
+                .expect("ledger");
+            let sum = |f: fn(&repo::usage_ledger::LedgerRow) -> f64| {
+                (rows.iter().map(f).sum::<f64>() * 100.0).round() / 100.0
+            };
+            assert_eq!(
+                (
+                    sum(|r| r.range.best),
+                    sum(|r| r.range.min),
+                    sum(|r| r.range.max)
+                ),
+                (9.38, 6.25, 12.5),
+                "the ledger holds the range, not just the best guess"
+            );
         }
+    }
+
+    // ---- the filament engine (doc 11): live steps, ledger, outside prints ----
+
+    fn rows_sum(rows: &[repo::usage_ledger::LedgerRow]) -> (f64, f64, f64) {
+        let r2 = |v: f64| (v * 100.0).round() / 100.0;
+        (
+            r2(rows.iter().map(|r| r.range.best).sum()),
+            r2(rows.iter().map(|r| r.range.min).sum()),
+            r2(rows.iter().map(|r| r.range.max).sum()),
+        )
+    }
+
+    /// Foreman reports: it deducts live as progress moves (1 g or 1 %), duplicates of a
+    /// progress event change nothing, and the close brings the total to the estimate.
+    #[tokio::test]
+    async fn live_steps_then_the_close_deduct_the_estimate_exactly() {
+        let r = rig(None).await;
+        r.start_one().await;
+        r.push(1, progress(0.10)).await; // 1.25 g: first step
+        r.push(1, progress(0.15)).await; // 1.88 g: under a gram further
+        r.push(1, progress(0.30)).await; // 3.75 g
+        r.push(1, progress(0.30)).await; // duplicate event
+        let j = &r.jobs().await[0];
+        assert_eq!(j.usage_source.as_deref(), Some("foreman_progress"));
+        assert_eq!(
+            r.deductions(),
+            vec![(7, 1.25), (7, 2.5)],
+            "live, in steps; the duplicate and the small move deducted nothing"
+        );
+        r.push(1, st(PrinterState::Idle, Some(PrintEnd::Complete)))
+            .await;
+        let j = &r.jobs().await[0];
+        assert_eq!(j.grams_deducted, 12.5);
+        let total: f64 = r.deductions().iter().map(|d| d.1).sum();
+        assert!((total - 12.5).abs() < 1e-9, "deducted {total}");
+        // The ledger holds the finished range: the estimate ± the slicer's 5 %.
+        let rows = repo::usage_ledger::for_job(&r.pool, j.id)
+            .await
+            .expect("rows");
+        assert_eq!(rows_sum(&rows), (12.5, 11.88, 13.13));
+        assert_eq!(rows.len(), 2, "one live row, one closing row");
+        assert!(rows
+            .iter()
+            .all(|r| (r.applied_best - r.range.best).abs() < 1e-9));
+    }
+
+    /// Cancelled at a confirmed 40 %: estimate × (p ± 10 points), not the whole file.
+    #[tokio::test]
+    async fn a_cancel_at_a_confirmed_progress_deducts_that_share_with_its_range() {
+        let r = rig(None).await;
+        r.start_one().await;
+        r.push(1, progress(0.40)).await;
+        r.push(
+            1,
+            PrinterStatus {
+                progress: Some(0.40),
+                ..st(PrinterState::Idle, Some(PrintEnd::Cancelled))
+            },
+        )
+        .await;
+        let j = &r.jobs().await[0];
+        assert_eq!(j.end, JobEnd::Cancelled);
+        assert_eq!(j.grams_deducted, 5.0, "12.5 g × 40 %");
+        let rows = repo::usage_ledger::for_job(&r.pool, j.id)
+            .await
+            .expect("rows");
+        assert_eq!(rows_sum(&rows), (5.0, 3.75, 6.25));
+    }
+
+    /// Moonraker reporting to another Spoolman than Foreman's: Foreman counts the
+    /// estimate and asks the owner to point it at Foreman.
+    #[tokio::test]
+    async fn moonraker_pointed_at_another_spoolman_is_counted_and_flagged() {
+        let r = rig(None).await;
+        r.env.lock().caps.insert(
+            1,
+            PrinterCapabilities {
+                spoolman_connected: Some(true),
+                spoolman_url: Some("http://10.0.0.9:7912".into()),
+                ..Default::default()
+            },
+        );
+        r.start_one().await;
+        let j = &r.jobs().await[0];
+        assert_eq!(j.usage_source.as_deref(), Some("foreman_progress"));
+        assert_eq!(j.usage_reporter, "foreman");
+        let item = repo::attention::get_active_by_printer_kind(
+            &r.pool,
+            1,
+            crate::usage_engine::KIND_POINT_AT_FOREMAN,
+        )
+        .await
+        .expect("q")
+        .expect("point-it-at-Foreman item");
+        assert!(item.title.contains("10.0.0.9"), "{}", item.title);
+        r.push(1, st(PrinterState::Idle, Some(PrintEnd::Complete)))
+            .await;
+        assert_eq!(r.deductions(), vec![(7, 12.5)]);
+    }
+
+    /// host_live: nothing from Foreman, however progress moves; a `/use` call on the
+    /// Spoolman API is a measured row with the small error, applied already.
+    #[tokio::test]
+    async fn host_live_never_deducts_and_use_calls_are_measured_rows() {
+        let r = rig(None).await;
+        r.env.lock().caps.insert(
+            1,
+            PrinterCapabilities {
+                spoolman_connected: Some(true),
+                spoolman_spool_id: Some(7),
+                ..Default::default()
+            },
+        );
+        r.start_one().await;
+        r.push(1, progress(0.5)).await;
+        r.push(1, st(PrinterState::Idle, Some(PrintEnd::Complete)))
+            .await;
+        let j = &r.jobs().await[0];
+        assert_eq!(j.usage_source.as_deref(), Some("host_live"));
+        assert!(r.deductions().is_empty());
+        assert!(repo::usage_ledger::for_job(&r.pool, j.id)
+            .await
+            .expect("rows")
+            .is_empty());
+        // Moonraker's own /use call: 80 g on spool 7.
+        crate::usage_engine::record_use(&r.pool, 7, 10.0, 90.0)
+            .await
+            .expect("use");
+        let rows = repo::usage_ledger::for_spool(&r.pool, 7, 10)
+            .await
+            .expect("rows");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].kind, repo::usage_ledger::LedgerKind::Measured);
+        assert_eq!(rows_sum(&rows), (80.0, 79.2, 80.8));
+        assert_eq!(rows[0].applied_best, 80.0, "already in Spoolman");
+        assert!(repo::usage_ledger::pending(&r.pool)
+            .await
+            .expect("pending")
+            .is_empty());
+    }
+
+    /// A print started on the printer: the job is recorded, nothing is deducted and an
+    /// Attention item asks which spool and how much; the answer deducts once.
+    #[tokio::test]
+    async fn a_print_started_outside_foreman_asks_which_spool_and_deducts_on_the_answer() {
+        let r = rig(None).await;
+        r.push(1, progress(0.2)).await;
+        let j = r.jobs().await.remove(0);
+        assert_eq!(j.file_id, None);
+        let kind = format!("{}:{}", crate::usage_engine::KIND_ATTRIBUTE, j.id);
+        let item = repo::attention::get_active_by_printer_kind(&r.pool, 1, &kind)
+            .await
+            .expect("q")
+            .expect("which-spool item");
+        assert!(item.title.contains("which spool"), "{}", item.title);
+        assert_eq!(item.job_id, Some(j.id));
+        r.push(1, st(PrinterState::Idle, Some(PrintEnd::Complete)))
+            .await;
+        assert!(r.deductions().is_empty(), "nothing deducted on its own");
+        let (tx, _rx) = broadcast::channel(8);
+        for _ in 0..2 {
+            crate::usage_engine::attribute(&r.pool, r.env.as_ref(), &tx, j.id, 7, 20.0)
+                .await
+                .expect("attribute");
+        }
+        assert_eq!(
+            r.deductions(),
+            vec![(7, 20.0)],
+            "once, however often it is sent"
+        );
+        assert!(
+            repo::attention::get_active_by_printer_kind(&r.pool, 1, &kind)
+                .await
+                .expect("q")
+                .is_none()
+        );
+        let rows = repo::usage_ledger::for_job(&r.pool, j.id)
+            .await
+            .expect("rows");
+        assert_eq!(rows_sum(&rows), (20.0, 18.0, 22.0), "rough: ±10 %");
+    }
+
+    /// Bambu: each tool draws from the spool of the slot its start command named (the
+    /// stored mapping), whatever the matcher would pick; a partial print takes the
+    /// partial share from each, a full print the whole.
+    #[tokio::test]
+    async fn bambu_deducts_per_tray_from_the_stored_mapping() {
+        use foreman_core::{
+            domain::{JobEnd, JobTool, OutcomeConfirmed},
+            usage::EndFacts,
+        };
+        async fn run(r: &Rig, end: JobEnd, confirmed: OutcomeConfirmed, progress: Option<f64>) {
+            let tool = |index: u32, slot: u32, spool: Option<i64>, grams: f64| JobTool {
+                index,
+                material: Some("PLA".into()),
+                grams_planned: Some(grams),
+                spool_id: spool,
+                slot: Some(slot),
+                ..Default::default()
+            };
+            // Filament 0 → slot 3 (a manual pick), filament 1 → slot 1; filament 2 has
+            // no spool assigned to its slot.
+            let (job, _) = repo::job::open_exclusive(
+                &r.pool,
+                &repo::job::NewJob {
+                    printer_id: 1,
+                    printer_name: "A1".into(),
+                    file_id: Some(5),
+                    file_name: "multi.3mf".into(),
+                    queue_item_id: None,
+                    usage_reporter: "foreman".into(),
+                    tools: vec![
+                        tool(0, 3, Some(13), 10.0),
+                        tool(1, 1, Some(11), 20.0),
+                        tool(2, 2, None, 5.0),
+                    ],
+                    thumb_url: None,
+                    swatch_filament_id: None,
+                    usage_source: Some("foreman_progress".into()),
+                },
+            )
+            .await
+            .expect("job");
+            let report = crate::usage_engine::EndReport {
+                facts: Some(EndFacts {
+                    usage: foreman_core::host_spool::FilamentUsage::ForemanProgress,
+                    end,
+                    confirmed,
+                    progress,
+                    last_progress: progress,
+                    measured_grams: None,
+                }),
+                ..Default::default()
+            };
+            crate::usage_engine::settle_job(
+                &r.pool,
+                r.env.as_ref(),
+                &job,
+                job.tools.clone(),
+                &report,
+            )
+            .await
+            .expect("settle");
+        }
+        let full = rig(None).await;
+        run(
+            &full,
+            JobEnd::Complete,
+            OutcomeConfirmed::Finished,
+            Some(1.0),
+        )
+        .await;
+        assert_eq!(full.deductions(), vec![(13, 10.0), (11, 20.0)]);
+        let part = rig(None).await;
+        run(
+            &part,
+            JobEnd::Cancelled,
+            OutcomeConfirmed::Failed,
+            Some(0.5),
+        )
+        .await;
+        assert_eq!(
+            part.deductions(),
+            vec![(13, 5.0), (11, 10.0)],
+            "half of each, to the spool of its own slot; the spool-less slot takes nothing"
+        );
     }
 
     /// Marlin streamed by Foreman: the job records `foreman_stream`; a stream cut off
@@ -1220,20 +1526,14 @@ mod jobs {
         assert_eq!(r.deductions(), vec![(7, 11.71), (8, 11.56)]);
         assert_eq!(r.env.lock().released, vec![1]);
 
-        // An old row that still says "moonraker" is deducted by Foreman too.
-        let mut tools = j.tools.clone();
-        for t in tools.iter_mut() {
-            t.grams_deducted = 0.0;
-        }
-        sqlx::query("UPDATE job SET deduct_state = 'none' WHERE id = ?")
+        // Settling it again (a restart, a duplicate end event) deducts nothing more.
+        sqlx::query("UPDATE job SET deduct_state = 'pending' WHERE id = ?")
             .bind(j.id)
             .execute(&r.pool)
             .await
             .expect("reset");
-        job_engine::deduct_once(&r.pool, r.env.as_ref(), j.id, "moonraker", tools)
-            .await
-            .expect("deduct");
-        assert_eq!(r.deductions().len(), 4);
+        crate::usage_engine::recover(&r.pool, r.env.as_ref()).await;
+        assert_eq!(r.deductions().len(), 2, "each tool exactly once");
     }
 
     #[tokio::test]
@@ -1467,4 +1767,294 @@ async fn live_spoolman_deduction_updates_the_spool_and_broadcasts() {
     assert!(crate::scheduler::spoolman_deduct(&sm, 9999, 1.0)
         .await
         .is_err());
+}
+
+// ---------------------------------------------------------------------------
+// Spool ranges, reweigh and the Spoolman API hook (filament engine)
+// ---------------------------------------------------------------------------
+
+mod ranges {
+    use super::*;
+    use axum::{
+        body::Body,
+        http::{header, Request},
+    };
+    use foreman_core::{
+        repo::usage_ledger::{self as ledger, LedgerKind},
+        usage::Range,
+    };
+    use serde_json::{json, Value};
+    use spoolman_rs::{
+        config::{DbType, SpoolmanConfig},
+        db::{extra_field, filament, spool, Db},
+        models::{CreateFilamentRequest, CreateSpoolRequest},
+        state::AppState,
+    };
+    use tower::ServiceExt;
+
+    use crate::usage_engine;
+
+    /// A real Spoolman database with one 1000 g spool (and Foreman's default extra fields).
+    async fn real_spoolman() -> (tempfile::TempDir, AppState, i64) {
+        let dir = tempfile::TempDir::new().expect("tmp");
+        let cfg = SpoolmanConfig {
+            db_type: DbType::Sqlite,
+            db_host: None,
+            db_port: None,
+            db_name: None,
+            db_username: None,
+            db_password: None,
+            data_dir: dir.path().to_path_buf(),
+            logs_dir: dir.path().to_path_buf(),
+            backups_dir: dir.path().join("backups"),
+            host: "127.0.0.1".into(),
+            port: 0,
+            base_path: String::new(),
+            automatic_backup: false,
+        };
+        let db = Db::connect(&cfg).await.expect("spoolman db");
+        extra_field::ensure_foreman_defaults(&db.pool, &db.engine)
+            .await
+            .expect("defaults");
+        let f: CreateFilamentRequest =
+            serde_json::from_value(json!({"density": 1.24, "diameter": 1.75, "material": "PLA"}))
+                .expect("filament req");
+        let f = filament::create(&db.pool, &db.engine, &f)
+            .await
+            .expect("filament");
+        let s: CreateSpoolRequest =
+            serde_json::from_value(json!({"filament_id": f.id, "initial_weight": 1000.0}))
+                .expect("spool req");
+        let s = spool::create(&db.pool, &db.engine, &s)
+            .await
+            .expect("spool");
+        (dir, AppState::new(db, cfg), s.id)
+    }
+
+    async fn api(sm: &AppState, method: &str, uri: &str, body: Value) -> Value {
+        let app = spoolman_rs::api::router("").with_state(sm.clone());
+        let req = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .expect("request");
+        let res = app.oneshot(req).await.expect("response");
+        assert!(
+            res.status().is_success(),
+            "{method} {uri}: {}",
+            res.status()
+        );
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+            .await
+            .expect("body");
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+    }
+
+    async fn wait_for_rows(
+        pool: &sqlx::SqlitePool,
+        spool: i64,
+        n: usize,
+    ) -> Vec<ledger::LedgerRow> {
+        for _ in 0..100 {
+            let rows = ledger::for_spool(pool, spool, 50).await.expect("rows");
+            if rows.len() >= n {
+                return rows;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        ledger::for_spool(pool, spool, 50).await.expect("rows")
+    }
+
+    /// Two finished 100 g prints leave 800 g ± the slicer error, written to the spool the
+    /// Spoolman way (extra fields, JSON-encoded strings) while remaining_weight stays the
+    /// best estimate; a reweigh puts the spool at the entered weight and clears the range.
+    #[tokio::test]
+    async fn the_range_lives_in_extra_fields_and_a_reweigh_resets_it() {
+        let r = rig(None).await;
+        let (_d, sm, id) = real_spoolman().await;
+        let st = foreman_core::usage::UsageSettings::default();
+        for job in [1, 2] {
+            let fin =
+                foreman_core::usage::used_range(100.0, foreman_core::usage::Basis::Finished, &st);
+            let row = ledger::insert_once(
+                &r.pool,
+                &ledger::key(job, 0, LedgerKind::Reconcile),
+                Some(job),
+                0,
+                id,
+                LedgerKind::Reconcile,
+                fin,
+                None,
+            )
+            .await
+            .expect("row")
+            .expect("new");
+            crate::scheduler::spoolman_deduct(&sm, id, 100.0)
+                .await
+                .expect("deduct");
+            ledger::mark_applied(&r.pool, row.id, 100.0)
+                .await
+                .expect("applied");
+        }
+        let range = usage_engine::refresh_range(&r.pool, &sm, id)
+            .await
+            .expect("range");
+        assert_eq!((range.best, range.min, range.max), (800.0, 790.0, 810.0));
+        let s = spool::find_by_id(&sm.db.pool, id).await.expect("spool");
+        assert_eq!(
+            s.remaining_weight,
+            Some(800.0),
+            "remaining_weight is the best estimate"
+        );
+        assert_eq!(s.extra.get("remaining_min"), Some(&json!("790")));
+        assert_eq!(s.extra.get("remaining_max"), Some(&json!("810")));
+        let seen = usage_engine::range_from_extra(s.remaining_weight, &s.extra).expect("range");
+        assert_eq!((seen.best, seen.min, seen.max), (800.0, 790.0, 810.0));
+
+        // The owner weighs it: 784 g.
+        let after = usage_engine::reweigh(&r.pool, &sm, id, 784.0)
+            .await
+            .expect("reweigh");
+        assert_eq!((after.best, after.min, after.max), (784.0, 784.0, 784.0));
+        let s = spool::find_by_id(&sm.db.pool, id).await.expect("spool");
+        assert_eq!(s.remaining_weight, Some(784.0));
+        assert!(!s.extra.contains_key("remaining_min"), "{:?}", s.extra);
+        let rows = ledger::for_spool(&r.pool, id, 10).await.expect("rows");
+        assert_eq!(rows[0].kind, LedgerKind::Reweigh);
+        assert_eq!(
+            rows[0].range,
+            Range::exact(16.0),
+            "16 g more used than assumed"
+        );
+        // A bad number is refused and changes nothing.
+        assert!(usage_engine::reweigh(&r.pool, &sm, id, -1.0).await.is_err());
+    }
+
+    /// The real Spoolman API on 7912: a host's `PUT /use` becomes a measured row and a
+    /// direct `remaining_weight` PATCH becomes a reweigh row that resets the range.
+    #[tokio::test]
+    async fn use_calls_and_direct_weight_edits_on_the_api_reach_the_ledger() {
+        let r = rig(None).await;
+        let (_d, sm, id) = real_spoolman().await;
+        let (tx, _rx) = broadcast::channel(8);
+        usage_engine::start(
+            r.pool.clone(),
+            r.env.clone(),
+            Some(sm.clone()),
+            Arc::new(tx),
+        );
+
+        // Moonraker reports 80 g.
+        api(
+            &sm,
+            "PUT",
+            &format!("/api/v1/spool/{id}/use"),
+            json!({"use_weight": 80.0}),
+        )
+        .await;
+        let rows = wait_for_rows(&r.pool, id, 1).await;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].kind, LedgerKind::Measured);
+        assert_eq!(rows[0].range.best, 80.0);
+        assert!(
+            (rows[0].range.max - 80.8).abs() < 1e-9,
+            "{:?}",
+            rows[0].range
+        );
+        // The range reached the spool's extra fields.
+        let mut s = spool::find_by_id(&sm.db.pool, id).await.expect("spool");
+        for _ in 0..100 {
+            if s.extra.contains_key("remaining_min") {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            s = spool::find_by_id(&sm.db.pool, id).await.expect("spool");
+        }
+        assert_eq!(
+            s.extra.get("remaining_min"),
+            Some(&json!("919.2")),
+            "{:?}",
+            s.extra
+        );
+
+        // Someone types the weight in directly: a reweigh.
+        api(
+            &sm,
+            "PATCH",
+            &format!("/api/v1/spool/{id}"),
+            json!({"remaining_weight": 900.0}),
+        )
+        .await;
+        let rows = wait_for_rows(&r.pool, id, 2).await;
+        assert_eq!(rows[0].kind, LedgerKind::Reweigh, "{rows:?}");
+        let mut s = spool::find_by_id(&sm.db.pool, id).await.expect("spool");
+        for _ in 0..100 {
+            if !s.extra.contains_key("remaining_min") {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            s = spool::find_by_id(&sm.db.pool, id).await.expect("spool");
+        }
+        assert_eq!(s.remaining_weight, Some(900.0));
+        assert!(
+            !s.extra.contains_key("remaining_min"),
+            "range reset: {:?}",
+            s.extra
+        );
+        // Editing something else on the spool is not a reweigh.
+        api(
+            &sm,
+            "PATCH",
+            &format!("/api/v1/spool/{id}"),
+            json!({"comment": "x"}),
+        )
+        .await;
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert_eq!(
+            ledger::for_spool(&r.pool, id, 10)
+                .await
+                .expect("rows")
+                .len(),
+            2
+        );
+    }
+
+    /// Spoolman can't be reached when a closing row is written: the row waits in the
+    /// ledger and the next start pushes it, once.
+    #[tokio::test]
+    async fn rows_spoolman_never_received_are_pushed_once_at_start() {
+        let r = rig(None).await;
+        let row = ledger::insert_once(
+            &r.pool,
+            "job:9:tool:0:reconcile",
+            Some(9),
+            0,
+            7,
+            LedgerKind::Reconcile,
+            Range::exact(12.5),
+            None,
+        )
+        .await
+        .expect("row")
+        .expect("new");
+        assert_eq!(row.applied_best, 0.0);
+        assert_eq!(
+            usage_engine::apply_pending(&r.pool, r.env.as_ref())
+                .await
+                .expect("apply"),
+            1
+        );
+        assert_eq!(
+            usage_engine::apply_pending(&r.pool, r.env.as_ref())
+                .await
+                .expect("apply"),
+            0
+        );
+        assert_eq!(
+            r.env.lock().deductions.clone(),
+            vec![(7, 12.5)],
+            "pushed once"
+        );
+    }
 }

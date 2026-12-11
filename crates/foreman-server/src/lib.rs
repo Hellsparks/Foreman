@@ -60,6 +60,7 @@ pub mod tracking;
 #[cfg(test)]
 mod transfer_tests;
 mod transfers;
+pub mod usage_engine;
 
 use axum::{
     extract::DefaultBodyLimit,
@@ -426,6 +427,19 @@ pub async fn serve_with(
     let stop = tokio_util::sync::CancellationToken::new();
     tracking.set_shutdown(stop.clone());
     spawn_spoolman(&cfg, &spoolman).await;
+    // The usage ledger: settle what a restart interrupted, listen to the Spoolman API.
+    usage_engine::start(
+        app_state.foreman_db.pool.clone(),
+        Arc::new(scheduler::LiveEnv {
+            pool: app_state.foreman_db.pool.clone(),
+            drivers: app_state.driver_manager.clone(),
+            library: Arc::clone(&app_state.library),
+            tracking: Arc::clone(&tracking),
+            sent_slots: Default::default(),
+        }),
+        spoolman.get().cloned(),
+        Arc::clone(&tx),
+    );
     match tracking::serve_api(&app_state.foreman_db.pool, tracking.mode()).await {
         Ok(true) if spoolman.get().is_some() => {
             info!(
