@@ -7,6 +7,8 @@ mod backup;
 mod backup_tests;
 #[cfg(test)]
 mod bambu_accounts_tests;
+mod bambu_camera;
+mod bambu_send;
 mod calibration;
 #[cfg(test)]
 mod calibration_tests;
@@ -346,6 +348,7 @@ pub async fn serve_with(
             drivers: driver_manager.clone(),
             library: Arc::clone(&library),
             tracking: Arc::clone(&tracking),
+            sent_slots: Default::default(),
         }),
     );
     scheduler.spawn();
@@ -1214,6 +1217,7 @@ fn api_routes() -> Router<AppState> {
             put(api::printer_paths::update_printer),
         )
         .route("/api/printers/{id}/snapshot", get(api::printers::snapshot))
+        .route("/api/printers/{id}/stream", get(bambu_camera::stream))
         .route(
             "/api/printers/{id}/trust-new-cert",
             post(api::printers::trust_new_cert),

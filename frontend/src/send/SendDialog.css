@@ -464,3 +464,11 @@
   flex-direction: column;
   align-items: stretch;
 }
+
+.sd-bambu {
+  border: 0;
+  margin: var(--fw-space-3, 0.75rem) 0 0;
+  padding: 0;
+  display: grid;
+  gap: var(--fw-space-1, 0.25rem);
+}

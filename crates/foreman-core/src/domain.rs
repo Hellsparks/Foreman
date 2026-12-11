@@ -245,6 +245,14 @@ pub struct Printer {
     /// Bambu Cloud account this printer belongs to (doc 07 §B); None = LAN only.
     #[ts(type = "number | null")]
     pub bambu_account_id: Option<i64>,
+    /// Bambu: the firmware version the printer last reported (`get_version`, module
+    /// `ota`). Control over LAN depends on it (docs/12).
+    #[serde(default)]
+    pub bambu_firmware: Option<String>,
+    /// Bambu: the owner ticked "LAN Developer Mode" on the printer, which allows
+    /// LAN control on firmware above the authorization cutoff.
+    #[serde(default)]
+    pub lan_developer_mode: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -420,6 +428,10 @@ pub struct UpdatePrinter {
     #[serde(default)]
     #[ts(optional)]
     pub usage_reporter: Option<UsageReporter>,
+    /// Bambu: the owner ticked (or cleared) "LAN Developer Mode" on the printer.
+    #[serde(default)]
+    #[ts(optional)]
+    pub lan_developer_mode: Option<bool>,
 }
 
 // ---------------------------------------------------------------------------
@@ -778,6 +790,10 @@ pub struct FileMeta {
     /// Bambu printer model code from `slice_info.config` (e.g. `N2S` = A1 mini).
     pub printer_model_id: Option<String>,
     pub nozzle_diameter: Option<f64>,
+    /// The bed (build plate) the slice was made for, as the slicer names it
+    /// (Bambu 3MF `curr_bed_type`, e.g. `Textured PEI Plate`).
+    #[serde(default)]
+    pub bed_type: Option<String>,
     #[ts(type = "number | null")]
     pub print_time_secs: Option<i64>,
     pub layer_count: Option<u32>,
@@ -797,6 +813,21 @@ pub struct FileMeta {
 }
 
 impl FileMeta {
+    /// This file as one plate of a multi-plate 3MF (1-based): that plate's time,
+    /// filaments and grams. `None` or an unknown plate leaves the file as it is.
+    pub fn for_plate(&self, plate: Option<u32>) -> FileMeta {
+        let mut m = self.clone();
+        let Some(p) = plate.and_then(|n| self.plates.iter().find(|p| p.index == n)) else {
+            return m;
+        };
+        m.print_time_secs = p.print_time_secs.or(m.print_time_secs);
+        if !p.tools.is_empty() {
+            m.tools = p.tools.clone();
+            m.slots = slots_from_tools(&m.tools);
+        }
+        m
+    }
+
     /// The file's filament slots (falls back to its tools for old rows).
     pub fn filament_slots(&self) -> Vec<FilamentSlot> {
         if self.slots.is_empty() {
@@ -1032,6 +1063,11 @@ pub struct JobTool {
     pub grams_deducted: f64,
     #[ts(type = "number | null")]
     pub spool_id: Option<i64>,
+    /// Bambu: the AMS slot (`ams_id * 4 + tray`, 254 = external) this filament was sent to,
+    /// as in the `ams_mapping` the start command carried. Deduction follows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub slot: Option<u32>,
     /// The printer host's own estimate for this tool, mm (OctoPrint `/api/job`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

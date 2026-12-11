@@ -18,6 +18,11 @@ grams_used: number | null,
  */
 grams_deducted: number, spool_id: number | null, 
 /**
+ * Bambu: the AMS slot (`ams_id * 4 + tray`, 254 = external) this filament was sent to,
+ * as in the `ams_mapping` the start command carried. Deduction follows it.
+ */
+slot?: number, 
+/**
  * The printer host's own estimate for this tool, mm (OctoPrint `/api/job`).
  */
 mm_estimate?: number, };

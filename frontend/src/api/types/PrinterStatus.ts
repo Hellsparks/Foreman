@@ -5,6 +5,7 @@ import type { HmsCode } from "./HmsCode";
 import type { PrintEnd } from "./PrintEnd";
 import type { PrinterState } from "./PrinterState";
 import type { TempReading } from "./TempReading";
+import type { TrayIdentity } from "./TrayIdentity";
 
 /**
  * A printer status snapshot with temps, progress, and job info.
@@ -54,6 +55,10 @@ fans: FanSpeeds | null,
  * AMS / AMS-Lite trays loaded (Bambu).
  */
 ams_trays: Array<AmsTray>, 
+/**
+ * How the AMS identifies the spool in each loaded tray (Bambu).
+ */
+tray_identity: Array<TrayIdentity>, 
 /**
  * Active HMS error codes (Bambu).
  */

@@ -142,8 +142,18 @@ pub fn control_refusal(p: &Printer, reach: Reach) -> Option<(Verdict, &'static s
     if !reach.can_send() {
         return Some((Verdict::CloudOnly, CLOUD_ONLY));
     }
-    // Bambu over LAN stays read-only until signed / Developer-Mode dispatch exists.
-    (p.firmware == FirmwareKind::Bambu).then_some((Verdict::Unsupported, CLOUD_MODE))
+    // Bambu over LAN: control only when proven (docs/12): firmware below the series'
+    // authorization cutoff, or the owner ticked LAN Developer Mode. Else watch-only.
+    if p.firmware != FirmwareKind::Bambu {
+        return None;
+    }
+    crate::drivers::bambu_control::lan_control(
+        p.serial_number.as_deref(),
+        p.bambu_firmware.as_deref(),
+        p.lan_developer_mode,
+    )
+    .err()
+    .map(|reason| (Verdict::Unsupported, reason))
 }
 
 /// What the UI may offer on one printer, from its driver and active connection
@@ -181,6 +191,15 @@ pub struct PrinterFeatures {
     /// The printer's own web UI (Mainsail / Fluidd) can be opened in a Foreman
     /// window; `PrinterWithStatus.native_ui` says which and where.
     pub native_ui: bool,
+    /// Print speed presets 1-4 (silent … ludicrous).
+    #[serde(default)]
+    pub speed_levels: bool,
+    /// Named fans (part, aux, chamber) with a percentage.
+    #[serde(default)]
+    pub fans: bool,
+    /// The console sends G-code but the printer never answers with text (Bambu).
+    #[serde(default)]
+    pub console_send_only: bool,
 }
 
 /// A Klipper printer's own web UI, for "Open Mainsail" / "Open Fluidd".
@@ -317,6 +336,7 @@ pub fn printer_features(
     let klipper = p.firmware == FirmwareKind::Moonraker;
     let octoprint = p.firmware == FirmwareKind::Octoprint;
     let prusalink = p.firmware == FirmwareKind::Prusalink;
+    let bambu = p.firmware == FirmwareKind::Bambu;
     // PrusaLink's API starts, pauses, resumes and cancels prints, nothing more:
     // no G-code, jog, motors, extruder or temperatures.
     let machine = cmds && !prusalink;
@@ -353,6 +373,9 @@ pub fn printer_features(
         // Klipper's / OctoPrint's / PrusaLink's web UI over LAN only, and only where
         // one answered.
         native_ui: (klipper || octoprint || prusalink) && lan && has_native_ui,
+        speed_levels: cmds && bambu,
+        fans: cmds && bambu,
+        console_send_only: machine && bambu,
     }
 }
 
@@ -603,6 +626,24 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
             actions: SendActions::default(),
             group: SendGroup::Cannot,
         };
+    }
+    // A file a Bambu can never print: not a sliced 3MF, or sliced for another model.
+    // (Another nozzle is the generic nozzle check below.)
+    if p.firmware == FirmwareKind::Bambu {
+        if let Some(reason) =
+            crate::drivers::bambu_control::file_refusal(file, p.serial_number.as_deref())
+        {
+            return CompatResult {
+                printer_id: id,
+                printer_name: name,
+                verdict: Verdict::Unsupported,
+                reason,
+                quick_fix: None,
+                filament: fil,
+                actions: SendActions::default(),
+                group: SendGroup::Cannot,
+            };
+        }
     }
     if *state == PrinterState::Offline {
         return CompatResult {
@@ -936,6 +977,8 @@ mod tests {
             auto_start_from_queue: true,
             usage_reporter: Default::default(),
             bambu_account_id: None,
+            bambu_firmware: None,
+            lan_developer_mode: false,
             created_at: chrono::Utc::now(),
             updated_at: chrono::Utc::now(),
         }
@@ -1251,15 +1294,17 @@ mod tests {
                 terminal: true,
                 send: true,
                 native_ui: true,
+                speed_levels: false,
+                fans: false,
+                console_send_only: false,
             }
         );
         assert!(!printer_features(&p, Reach::Lan, false, true).webcam);
         // No web UI answered: no button.
         assert!(!printer_features(&p, Reach::Lan, true, false).native_ui);
 
-        // Bambu over LAN: the server refuses every command (control_refusal) and the
-        // driver implements none, so only what is watched; no SSH; camera if reported;
-        // never a native web UI, whatever the probe said.
+        // Bambu over LAN without proof of control (no firmware known): only what is
+        // watched; no SSH; camera if reported; never a native web UI.
         p.firmware = FirmwareKind::Bambu;
         let b = printer_features(&p, Reach::Lan, false, true);
         assert_eq!(
@@ -1270,6 +1315,31 @@ mod tests {
             }
         );
         assert!(printer_features(&p, Reach::Lan, true, true).webcam);
+        // Proven (an A1 below the cutoff): print control, temperatures, jog, a send-only
+        // console, speed levels, fans and Send; still no SSH, macros or babystep.
+        p.serial_number = Some("03900000000".into());
+        p.bambu_firmware = Some("01.04.00.00".into());
+        let proven = printer_features(&p, Reach::Lan, true, true);
+        assert_eq!(
+            proven,
+            PrinterFeatures {
+                watch_only: false,
+                console: true,
+                jog: true,
+                motors_off: true,
+                extruder: true,
+                set_temps: true,
+                print_control: true,
+                webcam: true,
+                send: true,
+                speed_levels: true,
+                fans: true,
+                console_send_only: true,
+                ..PrinterFeatures::default()
+            }
+        );
+        p.serial_number = None;
+        p.bambu_firmware = None;
 
         // Cloud only: watch-only, and no camera even if one is known.
         let c = printer_features(&p, Reach::Cloud, true, true);
@@ -1517,10 +1587,39 @@ mod tests {
         let mut bambu = idle_klipper(vec![]);
         bambu.printer.firmware = FirmwareKind::Bambu;
         let r = check(&meta, &bambu);
+        // No serial, no firmware: nothing proves control.
         assert_eq!(
             (r.verdict, r.reason.as_str()),
-            (Verdict::Unsupported, CLOUD_MODE)
+            (
+                Verdict::Unsupported,
+                crate::drivers::bambu_control::NEEDS_DEVELOPER_MODE
+            )
         );
+
+        // An A1 (serial 039…) on 01.04 is proven controllable; on 01.07 it is not,
+        // unless the owner ticked LAN Developer Mode.
+        bambu.printer.serial_number = Some("03900000000".into());
+        bambu.printer.bambu_firmware = Some("01.04.00.00".into());
+        assert_eq!(control_refusal(&bambu.printer, Reach::Lan), None);
+        assert!(printer_features(&bambu.printer, Reach::Lan, false, false).send);
+        bambu.printer.bambu_firmware = Some("01.07.00.00".into());
+        assert!(control_refusal(&bambu.printer, Reach::Lan).is_some());
+        assert!(printer_features(&bambu.printer, Reach::Lan, false, false).watch_only);
+        bambu.printer.lan_developer_mode = true;
+        assert_eq!(control_refusal(&bambu.printer, Reach::Lan), None);
+        // Firmware not reported yet: watch-only.
+        bambu.printer.lan_developer_mode = false;
+        bambu.printer.bambu_firmware = None;
+        assert_eq!(
+            control_refusal(&bambu.printer, Reach::Lan).map(|(_, r)| r),
+            Some(crate::drivers::bambu_control::FIRMWARE_UNKNOWN)
+        );
+        // Both P1S printers (01P…) on a recent firmware: watch-only.
+        bambu.printer.serial_number = Some("01P00000000".into());
+        bambu.printer.bambu_firmware = Some("01.09.00.00".into());
+        assert!(printer_features(&bambu.printer, Reach::Lan, false, false).watch_only);
+        bambu.printer.serial_number = None;
+        bambu.printer.bambu_firmware = None;
 
         // Same printer, reachable only over Bambu Cloud: watch, can't send.
         bambu.reach = Reach::Cloud;

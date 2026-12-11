@@ -62,4 +62,16 @@ send: boolean,
  * The printer's own web UI (Mainsail / Fluidd) can be opened in a Foreman
  * window; `PrinterWithStatus.native_ui` says which and where.
  */
-native_ui: boolean, };
+native_ui: boolean, 
+/**
+ * Print speed presets 1-4 (silent … ludicrous).
+ */
+speed_levels: boolean, 
+/**
+ * Named fans (part, aux, chamber) with a percentage.
+ */
+fans: boolean, 
+/**
+ * The console sends G-code but the printer never answers with text (Bambu).
+ */
+console_send_only: boolean, };

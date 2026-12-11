@@ -159,7 +159,15 @@ export default function Printer() {
   // Webcam
   const [activeCam, setActiveCam] = useState(0);
   const [camTs, setCamTs] = useState(Date.now());
-  const camSrc = useSignedUrl(printerId && printer?.capabilities.webcam ? api.snapshotPath(printerId, camTs) : null);
+  // A Bambu over LAN streams (the server holds the one camera session); others refresh a snapshot.
+  const liveCam = printer?.firmware === "bambu" && printer.reach === "lan";
+  const camSrc = useSignedUrl(
+    printerId && printer?.capabilities.webcam
+      ? liveCam
+        ? api.streamPath(printerId)
+        : api.snapshotPath(printerId, camTs)
+      : null,
+  );
 
   // Cancel dialog
   const [cancelOpen, setCancelOpen] = useState(false);
@@ -455,9 +463,12 @@ export default function Printer() {
           <CamOverlay label="Console" onClose={() => setConsoleOpen(() => false)} width={340}>
               <div className="console-output" ref={consoleRef}>
                 {consoleLines.length === 0
-                  ? "Ready — type a G-code command below."
+                  ? can?.console_send_only
+                    ? "Send-only: commands are sent, but this printer never replies."
+                    : "Ready — type a G-code command below."
                   : consoleLines.join("\n")}
               </div>
+              {can?.console_send_only && <p className="console-note">Send-only — no replies from the printer.</p>}
               <div className="console-input">
                 <label style={{ position: "absolute", width: 1, height: 1, overflow: "hidden" }}>G-code command</label>
                 <input
@@ -944,6 +955,7 @@ function PrinterConfigTab({
   const [failAfter, setFailAfter] = useState(printer.fail_after_checks ?? 3);
   const [returnAfter, setReturnAfter] = useState(printer.return_after_secs ?? 60);
   const [hardenedNozzle, setHardenedNozzle] = useState(printer.hardened_nozzle);
+  const [developerMode, setDeveloperMode] = useState(printer.lan_developer_mode);
   const [authValue, setAuthValue] = useState(
     printer.firmware === "bambu" ? (printer.access_code ?? "") : (printer.api_key ?? "")
   );
@@ -1055,6 +1067,7 @@ function PrinterConfigTab({
         fail_after_checks: failAfter,
         return_after_secs: returnAfter,
         hardened_nozzle: hardenedNozzle,
+        ...(printer.firmware === "bambu" ? { lan_developer_mode: developerMode } : {}),
         ...(printer.firmware === "bambu"
           ? { access_code: authValue }
           : { api_key: authValue }),
@@ -1573,6 +1586,23 @@ function PrinterConfigTab({
           />
           Hardened nozzle (abrasive filaments allowed)
         </label>
+        {printer.firmware === "bambu" && (
+          <>
+            <label style={{ display: "flex", alignItems: "center", gap: 10, minHeight: "var(--fw-control-h)" }}>
+              <input
+                type="checkbox"
+                checked={developerMode}
+                onChange={(e) => setDeveloperMode(e.target.checked)}
+                style={{ width: 20, height: 20, accentColor: "var(--fw-accent-hover)" }}
+              />
+              LAN Developer Mode (this printer has it switched on)
+            </label>
+            <p style={{ color: "var(--fw-text-muted)", margin: 0 }}>
+              Firmware {printer.bambu_firmware ?? "not read yet"}.{" "}
+              {printer.control_unsupported ?? "Foreman can control this printer over LAN."}
+            </p>
+          </>
+        )}
       </section>
       </div>
     </div>

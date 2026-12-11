@@ -5,6 +5,8 @@ export interface LiveSections {
   /** "Watch only" banner + status panel (state, progress, AMS). */
   watch: boolean;
   console: boolean;
+  /** The console sends G-code but the printer never replies (Bambu). */
+  console_send_only: boolean;
   macros: boolean;
   /** Temperature targets, presets and Off buttons (read-outs always show). */
   setTemps: boolean;
@@ -26,6 +28,7 @@ export function liveSections(c: PrinterFeatures): LiveSections {
   return {
     watch: c.watch_only,
     console: c.console,
+    console_send_only: c.console_send_only,
     macros: c.macros,
     setTemps: c.set_temps,
     toolhead,

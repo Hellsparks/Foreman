@@ -82,6 +82,19 @@ pub struct AmsTray {
     pub remaining: Option<u8>,
 }
 
+/// What the AMS knows about the spool in one tray (doc 11 "identity").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct TrayIdentity {
+    /// Same numbering as [`AmsTray::slot`].
+    pub slot: u32,
+    /// `rfid`: a Bambu spool the AMS read (a unique tag); `reported`: material and
+    /// colour only, as the user set them on the printer.
+    pub identity: String,
+    /// The RFID tag's unique id (`tray_uuid`) for an `rfid` tray.
+    pub tray_uuid: Option<String>,
+}
+
 /// A raw HMS (Health Management System) code from the printer.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -118,6 +131,9 @@ pub struct PrinterStatus {
     /// AMS / AMS-Lite trays loaded (Bambu).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ams_trays: Vec<AmsTray>,
+    /// How the AMS identifies the spool in each loaded tray (Bambu).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tray_identity: Vec<TrayIdentity>,
     /// Active HMS error codes (Bambu).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hms_codes: Vec<HmsCode>,
