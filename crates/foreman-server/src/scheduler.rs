@@ -170,6 +170,8 @@ impl SchedEnv for LiveEnv {
             let meta = self.file_meta(file_id).await?;
             let status = self.drivers.get_status(printer_id).await;
             opts = crate::bambu_send::resolve(&printer, &meta, status.as_ref(), opts)?;
+            let abs = self.library.file_path(file_id).await?;
+            opts = crate::bambu_send::with_md5(&printer, &abs, opts).await?;
         }
         driver
             .start_print_with(name, &opts)

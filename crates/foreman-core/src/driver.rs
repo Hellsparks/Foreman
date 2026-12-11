@@ -127,6 +127,8 @@ pub struct StartOptions {
     pub flow_cali: bool,
     /// Record a timelapse.
     pub timelapse: bool,
+    /// Bambu: MD5 of the file being started (hex). A `project_file` always carries it.
+    pub md5: Option<String>,
 }
 
 impl Default for StartOptions {
@@ -137,6 +139,7 @@ impl Default for StartOptions {
             bed_levelling: true,
             flow_cali: false,
             timelapse: false,
+            md5: None,
         }
     }
 }

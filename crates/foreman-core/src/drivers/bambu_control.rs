@@ -275,11 +275,14 @@ pub fn payloads_for(
 /// `print.project_file` (mqtt.md "print.project_file"): start a sliced plate that is on
 /// the printer's SD card. `url` is the file's place as the printer sees it; `param` is
 /// the plate's G-code inside the 3MF. `bed_type` is always `auto` for local prints
-/// (the doc). The doc spells the levelling key `bed_levelling`; Bambu Studio and
-/// ha-bambulab write `bed_leveling`, so both are sent (unknown keys are ignored).
+/// (the doc). The doc spells the levelling key `bed_levelling`; ha-bambulab writes
+/// `bed_leveling`, which the A1 accepted, so only that one is sent. `md5` is the
+/// file's real MD5 and `ams_mapping2` repeats `ams_mapping` as `{ams_id, slot_id}`:
+/// both were in the cloud's own echo and in the A1 start that worked (2026-12-11).
 pub fn project_file(
     url: &str,
     subtask_name: &str,
+    md5: &str,
     opts: &StartOptions,
     mapping: &Mapping,
 ) -> Value {
@@ -289,7 +292,7 @@ pub fn project_file(
         "param": format!("Metadata/plate_{}.gcode", opts.plate.unwrap_or(1)),
         "project_id": "0", "profile_id": "0", "task_id": "0", "subtask_id": "0",
         "subtask_name": subtask_name,
-        "file": "", "url": url, "md5": "",
+        "file": "", "url": url, "md5": md5.to_ascii_uppercase(),
         "timelapse": opts.timelapse,
         "bed_type": "auto",
         "bed_leveling": opts.bed_levelling,
@@ -298,13 +301,13 @@ pub fn project_file(
         "layer_inspect": false,
         "use_ams": mapping.use_ams,
     }});
-    // Without the AMS ha-bambulab keeps its template's `[0]` (commands.py
-    // PRINT_PROJECT_FILE_TEMPLATE, utils.py build_print_project_file_command).
-    v["print"]["ams_mapping"] = if mapping.use_ams {
-        json!(mapping.array)
-    } else {
-        json!([0])
-    };
+    v["print"]["ams_mapping"] = json!(mapping.array);
+    v["print"]["ams_mapping2"] = mapping
+        .array2
+        .iter()
+        .map(|(ams_id, slot_id)| json!({"ams_id": ams_id, "slot_id": slot_id}))
+        .collect::<Vec<_>>()
+        .into();
     v
 }
 
@@ -468,6 +471,8 @@ pub const EXTERNAL_SLOT: u32 = 254;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mapping {
     pub array: Vec<i32>,
+    /// The same as `array`, written as (`ams_id`, `slot_id`) pairs: `ams_mapping2`.
+    pub array2: Vec<(i32, i32)>,
     pub use_ams: bool,
 }
 
@@ -544,9 +549,32 @@ pub fn build_mapping(assigned: &[(u32, u32)]) -> Mapping {
     }
     let use_ams = assigned.iter().any(|(_, s)| *s != EXTERNAL_SLOT);
     if !use_ams {
-        array.clear();
+        // The external-holder form: ha-bambulab's PRINT_PROJECT_FILE_TEMPLATE (commands.py)
+        // keeps `use_ams: false` with `ams_mapping: [0]`; the holder is addressed as
+        // ams_id 255, slot_id 0 (coordinator.py `_external_spool_filament_setting_ids`,
+        // SWITCH_AMS_TEMPLATE in commands.py). Not yet proven on the A1.
+        return Mapping {
+            array: vec![0],
+            array2: vec![(255, 0)],
+            use_ams,
+        };
     }
-    Mapping { array, use_ams }
+    // `ams_mapping2` is `ams_mapping` as {ams_id, slot_id}: the worked A1 start carried
+    // `[2]` with `[{ams_id: 0, slot_id: 2}]`. A filament the plate doesn't use (-1) has no
+    // cited form; it is written as 255/255 (unproven).
+    let array2 = array
+        .iter()
+        .map(|v| match *v {
+            v if v < 0 => (255, 255),
+            254 => (255, 0),
+            v => (v / 4, v % 4),
+        })
+        .collect();
+    Mapping {
+        array,
+        array2,
+        use_ams,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -741,33 +769,42 @@ mod tests {
     }
 
     #[test]
-    fn mapping_is_indexed_by_filament_and_external_needs_none() {
+    fn mapping_is_indexed_by_filament_and_external_has_its_own_form() {
         // Plate 2 of a project uses only filament 4 (index 3), from slot 1.
         let m = build_mapping(&[(3, 1)]);
         assert_eq!(
             m,
             Mapping {
                 array: vec![-1, -1, -1, 1],
+                array2: vec![(255, 255), (255, 255), (255, 255), (0, 1)],
                 use_ams: true
             }
         );
         let m = build_mapping(&[(0, 0), (1, 2)]);
         assert_eq!(m.array, vec![0, 2]);
-        // External holder only: no AMS.
+        assert_eq!(m.array2, vec![(0, 0), (0, 2)]);
+        // AMS Lite slot 2 is the one the A1 accepted: [2] / {ams_id 0, slot_id 2}.
+        let m = build_mapping(&[(0, 2)]);
+        assert_eq!((m.array, m.array2), (vec![2], vec![(0, 2)]));
+        // A second AMS: global slot 5 is ams 1, slot 1.
+        assert_eq!(build_mapping(&[(0, 5)]).array2, vec![(1, 1)]);
+        // External holder only: use_ams false, ha-bambulab's [0], holder = ams_id 255.
         let m = build_mapping(&[(0, EXTERNAL_SLOT)]);
         assert_eq!(
             m,
             Mapping {
-                array: vec![],
+                array: vec![0],
+                array2: vec![(255, 0)],
                 use_ams: false
             }
         );
-        // Mixed: the external holder is 254 in the array.
+        // Mixed: the external holder is 254 in the array, 255/0 in ams_mapping2.
         let m = build_mapping(&[(0, 1), (1, EXTERNAL_SLOT)]);
         assert_eq!(
             m,
             Mapping {
                 array: vec![1, 254],
+                array2: vec![(0, 1), (255, 0)],
                 use_ams: true
             }
         );
@@ -785,6 +822,7 @@ mod tests {
         let v = project_file(
             "ftp:///foreman/a.gcode.3mf",
             "a",
+            "3ff628923e7bc1720a6d328ae39ea122",
             &opts,
             &build_mapping(&[(3, 1)]),
         );
@@ -792,6 +830,7 @@ mod tests {
         assert_eq!(p["command"], "project_file");
         assert_eq!(p["param"], "Metadata/plate_2.gcode");
         assert_eq!(p["url"], "ftp:///foreman/a.gcode.3mf");
+        assert_eq!(p["md5"], "3FF628923E7BC1720A6D328AE39EA122");
         assert_eq!(p["bed_type"], "auto");
         assert_eq!(p["ams_mapping"], json!([-1, -1, -1, 1]));
         assert_eq!(p["use_ams"], true);
@@ -807,12 +846,53 @@ mod tests {
         let v = project_file(
             "file:///sdcard/foreman/a.gcode.3mf",
             "a.gcode.3mf",
+            "00",
             &opts,
             &build_mapping(&[(0, EXTERNAL_SLOT)]),
         );
         assert_eq!(v["print"]["use_ams"], false);
         assert_eq!(v["print"]["ams_mapping"], json!([0]));
+        assert_eq!(
+            v["print"]["ams_mapping2"],
+            json!([{"ams_id": 255, "slot_id": 0}])
+        );
         assert_eq!(v["print"]["subtask_name"], "a.gcode.3mf");
+    }
+
+    #[test]
+    fn the_payload_that_started_the_a1_is_reproduced_field_for_field() {
+        // 2026-12-11 20:28: echoed result=success, then PREPARE -> RUNNING. Only the
+        // folder differs from what Foreman sends (/cache there, /foreman/ here).
+        let opts = StartOptions {
+            plate: Some(1),
+            bed_levelling: true,
+            flow_cali: false,
+            timelapse: false,
+            ..Default::default()
+        };
+        let mut v = project_file(
+            "file:///sdcard/cache/knob_foreman_test.gcode.3mf",
+            "knob_foreman_test.gcode.3mf",
+            "3FF628923E7BC1720A6D328AE39EA122",
+            &opts,
+            &build_mapping(&[(0, 2)]),
+        );
+        stamp_sequence(&mut v, 1797020905);
+        assert_eq!(
+            v,
+            json!({"print": {
+                "sequence_id": "1797020905", "command": "project_file",
+                "param": "Metadata/plate_1.gcode",
+                "project_id": "0", "profile_id": "0", "task_id": "0", "subtask_id": "0",
+                "subtask_name": "knob_foreman_test.gcode.3mf",
+                "file": "", "url": "file:///sdcard/cache/knob_foreman_test.gcode.3mf",
+                "md5": "3FF628923E7BC1720A6D328AE39EA122",
+                "timelapse": false, "bed_type": "auto", "bed_leveling": true,
+                "flow_cali": false, "vibration_cali": false, "layer_inspect": false,
+                "use_ams": true, "ams_mapping": [2],
+                "ams_mapping2": [{"ams_id": 0, "slot_id": 2}]
+            }})
+        );
     }
 
     #[test]
@@ -859,7 +939,13 @@ mod tests {
 
     #[test]
     fn a_request_gets_its_own_sequence_id() {
-        let mut p = project_file("u", "n", &StartOptions::default(), &build_mapping(&[]));
+        let mut p = project_file(
+            "u",
+            "n",
+            "00",
+            &StartOptions::default(),
+            &build_mapping(&[]),
+        );
         assert_eq!(stamp_sequence(&mut p, 42).as_deref(), Some("42"));
         assert_eq!(p["print"]["sequence_id"], "42");
         assert_eq!(stamp_sequence(&mut json!({}), 1), None);

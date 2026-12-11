@@ -48,6 +48,19 @@ pub fn resolve(
     Ok(opts)
 }
 
+/// `opts` with the MD5 of the library file filled in for a Bambu printer (every
+/// `project_file` carries it); any other printer gets them back unchanged.
+pub async fn with_md5(
+    printer: &Printer,
+    file: &std::path::Path,
+    mut opts: StartOptions,
+) -> Result<StartOptions, AppError> {
+    if printer.firmware == FirmwareKind::Bambu {
+        opts.md5 = Some(foreman_core::drivers::bambu_files::file_md5(file).await?);
+    }
+    Ok(opts)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

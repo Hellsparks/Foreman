@@ -91,6 +91,7 @@ impl SendRequest {
             bed_levelling: self.bed_levelling.unwrap_or(d.bed_levelling),
             flow_cali: self.flow_cali.unwrap_or(d.flow_cali),
             timelapse: self.timelapse.unwrap_or(d.timelapse),
+            md5: None,
         }
     }
 }
@@ -390,6 +391,10 @@ async fn print_now(
     let abs_path = state
         .library
         .file_path(req.file_id)
+        .await
+        .map_err(api_err)?;
+    // A Bambu start carries the file's MD5.
+    let start_opts = crate::bambu_send::with_md5(&snap.printer, &abs_path, start_opts)
         .await
         .map_err(api_err)?;
 

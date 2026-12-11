@@ -1489,10 +1489,15 @@ impl PrinterDriver for BambuDriver {
         }
         // ha-bambulab: `subtask_name = os.path.basename(filepath)`, extension included.
         let name = rel.rsplit('/').next().unwrap_or(&rel);
+        // Every `project_file` carries the file's real MD5 (the cloud's own echo does).
+        let md5 = opts.md5.as_deref().ok_or_else(|| {
+            AppError::InvalidInput("a Bambu start needs the file's md5 (internal)".into())
+        })?;
         // The file is already on the SD card: `file:///sdcard/foreman/<name>`.
         let payload = ctl::project_file(
             &format!("file:///sdcard/{rel}"),
             name,
+            md5,
             opts,
             &ctl::build_mapping(&opts.slots),
         );

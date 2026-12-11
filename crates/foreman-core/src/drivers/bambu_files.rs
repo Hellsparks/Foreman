@@ -15,6 +15,7 @@ use std::{
 
 use async_trait::async_trait;
 use futures_util::stream;
+use tracing::info;
 
 use super::bambu::ftps_connect_sync;
 use crate::{
@@ -48,26 +49,33 @@ pub fn foreman_path(path: &str) -> Result<String, AppError> {
     }
 }
 
-/// A unique name on the card for `name`: letters, digits and `._-` only, with a short
-/// random tail before the extension(s) (`knob.gcode.3mf` → `knob-1a2b3c4d.gcode.3mf`).
-pub fn unique_name(name: &str) -> String {
-    let clean: String = name
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
-                c
-            } else {
-                '_'
+/// The name a file gets on the card: `foreman-<first 12 hex of its MD5>.gcode.3mf`.
+/// The same content always gets the same name, so an identical file is found, not sent again.
+pub fn card_name(md5: &str) -> String {
+    let prefix: String = md5.chars().take(12).collect::<String>().to_lowercase();
+    format!("foreman-{prefix}.gcode.3mf")
+}
+
+/// MD5 of a local file, lowercase hex, read in chunks.
+pub async fn file_md5(path: &Path) -> Result<String, AppError> {
+    let path = path.to_owned();
+    blocking(move || {
+        let mut f = std::fs::File::open(&path)
+            .map_err(|e| AppError::Internal(format!("open {}: {e}", path.display())))?;
+        let mut ctx = md5::Context::new();
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            let n = f
+                .read(&mut buf)
+                .map_err(|e| AppError::Internal(format!("read {}: {e}", path.display())))?;
+            if n == 0 {
+                break;
             }
-        })
-        .collect();
-    let (stem, ext) = match clean.find('.') {
-        Some(i) => (&clean[..i], &clean[i..]),
-        None => (clean.as_str(), ""),
-    };
-    let stem: String = stem.chars().take(48).collect();
-    let tail = uuid::Uuid::new_v4().simple().to_string();
-    format!("{stem}-{}{ext}", &tail[..8])
+            ctx.consume(&buf[..n]);
+        }
+        Ok(format!("{:x}", ctx.finalize()))
+    })
+    .await
 }
 
 /// A reader that counts the bytes it hands out.
@@ -172,16 +180,31 @@ impl PrinterStorage for BambuStorage {
         .await
     }
 
-    /// Always stored under a fresh unique name in `/foreman/`; returns its path on the
-    /// card (`/foreman/<name>`), which is what the start command needs.
+    /// Stored in `/foreman/` as `foreman-<md5 prefix>.gcode.3mf`; an identical file (same
+    /// name and size) already there is reused, not uploaded again. Returns its path on
+    /// the card (`/foreman/<name>`), which is what the start command needs.
     async fn upload_to_print(
         &self,
-        dest: &str,
+        _dest: &str,
         src: &Path,
         progress: Arc<AtomicU64>,
     ) -> Result<String, AppError> {
-        let base = dest.rsplit('/').next().unwrap_or(dest);
-        let stored = format!("{FOREMAN_DIR}/{}", unique_name(base));
+        let name = card_name(&file_md5(src).await?);
+        let stored = format!("{FOREMAN_DIR}/{name}");
+        let size = tokio::fs::metadata(src)
+            .await
+            .map_err(|e| AppError::Internal(format!("stat {}: {e}", src.display())))?
+            .len();
+        if let Ok(entries) = self.list_dir(FOREMAN_DIR).await {
+            if entries
+                .iter()
+                .any(|e| e.name == name && !e.is_dir && e.size == size)
+            {
+                info!(%name, size, "bambu: identical file already in /foreman/, not uploaded again");
+                progress.store(size, Ordering::Relaxed);
+                return Ok(format!("/{stored}"));
+            }
+        }
         self.upload(&stored, src, progress).await?;
         Ok(format!("/{stored}"))
     }
@@ -312,18 +335,23 @@ mod tests {
     }
 
     #[test]
-    fn names_are_safe_and_unique() {
-        let a = unique_name("Knob (v2) é.gcode.3mf");
-        let b = unique_name("Knob (v2) é.gcode.3mf");
-        assert_ne!(a, b);
-        assert!(
-            a.starts_with("Knob__v2___-") && a.ends_with(".gcode.3mf"),
-            "{a}"
-        );
+    fn the_card_name_follows_the_content() {
+        let a = card_name("3FF628923E7BC1720A6D328AE39EA122");
+        assert_eq!(a, "foreman-3ff628923e7b.gcode.3mf");
+        assert_eq!(a, card_name("3ff628923e7bc1720a6d328ae39ea122"));
+        assert_ne!(a, card_name("900150983cd24fb0d6963f7d28e17f72"));
         assert!(a
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)));
-        assert!(unique_name(&"x".repeat(200)).len() < 70);
+    }
+
+    #[tokio::test]
+    async fn file_md5_is_the_real_md5() {
+        let p = std::env::temp_dir().join("foreman-md5-test.bin");
+        std::fs::write(&p, b"abc").unwrap();
+        let m = file_md5(&p).await;
+        let _ = std::fs::remove_file(&p);
+        assert_eq!(m.unwrap(), "900150983cd24fb0d6963f7d28e17f72");
     }
 }
 
