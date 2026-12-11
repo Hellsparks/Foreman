@@ -13,6 +13,7 @@ import {
   colourKind,
   grams,
   leftFraction,
+  leftLabel,
   LOW_GRAMS,
   materialLabel,
   SPOOL_TOPICS,
@@ -368,7 +369,7 @@ export default function Filament() {
                             />
                           </div>
                           <div className={`fil-left${isLow ? " fil-left--low" : ""}`}>
-                            {grams(s.remaining_weight)}
+                            {leftLabel(s)}
                             {isLow ? " · low" : ""}
                           </div>
                         </td>
@@ -409,6 +410,11 @@ export default function Filament() {
               onLoad={() => show({ kind: "load", id: cur.spool.id })}
               onEdit={() => show({ kind: "edit", id: cur.spool.id })}
               onEditFilament={() => show({ kind: "filament", id: cur.spool.filament_id })}
+              onReweigh={async (g) => {
+                await spools.reweigh(cur.spool.id, g);
+                setToast(`Reweighed #${cur.spool.id}: ${Math.round(g)} g left, range cleared`);
+                await load();
+              }}
               onClone={async (n) => {
                 const made = await filamentApi.cloneSpool(cur.spool.id, n);
                 setToast(`Cloned #${cur.spool.id}: ${made.map((m) => `#${m.id}`).join(", ")}`);
@@ -704,6 +710,7 @@ function SpoolInspector({
   onLoad,
   onEdit,
   onEditFilament,
+  onReweigh,
   onClone,
   onArchive,
 }: {
@@ -712,6 +719,8 @@ function SpoolInspector({
   onLoad: () => void;
   onEdit: () => void;
   onEditFilament: () => void;
+  /** The owner weighed it: grams of filament now on the spool. */
+  onReweigh: (grams: number) => Promise<void>;
   onClone: (n: number) => Promise<void>;
   onArchive: (archived: boolean) => Promise<void>;
 }) {
@@ -720,10 +729,27 @@ function SpoolInspector({
   const [archErr, setArchErr] = useState<string | null>(null);
   const [cloneN, setCloneN] = useState<number | null>(null);
   const [cloneBusy, setCloneBusy] = useState(false);
+  const [weighed, setWeighed] = useState("");
+  const [weighBusy, setWeighBusy] = useState(false);
   useEffect(() => {
     setConfirmArchive(false);
     setCloneN(null);
+    setWeighed("");
   }, [s.id]);
+  const weighedGrams = weighed.trim() === "" ? NaN : Number(weighed);
+  const reweigh = async () => {
+    if (!Number.isFinite(weighedGrams) || weighedGrams < 0) return;
+    setWeighBusy(true);
+    setArchErr(null);
+    try {
+      await onReweigh(weighedGrams);
+      setWeighed("");
+    } catch (e) {
+      setArchErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setWeighBusy(false);
+    }
+  };
   const clone = async () => {
     if (cloneN == null) return;
     setCloneBusy(true);
@@ -785,7 +811,7 @@ function SpoolInspector({
           <div className={`fil-bar__fill${isLow ? " fil-bar__fill--low" : ""}`} style={{ width: `${Math.round(leftFraction(s) * 100)}%` }} />
         </div>
         <div className="spool-insp__split">
-          <span className={isLow ? "fil-left--low" : undefined}>{grams(s.remaining_weight)} left</span>
+          <span className={isLow ? "fil-left--low" : undefined}>{leftLabel(s)} left</span>
           <span className="fil-sub">used {grams(s.used_weight)}</span>
           <span className="fil-sub">of {grams(s.initial_weight)}</span>
         </div>
@@ -834,6 +860,34 @@ function SpoolInspector({
         <p className="fil-muted">It stays loaded on {row.loaded.map((l) => `${l.printer_name} ${l.label}`).join(", ")} until you unload it.</p>
       )}
       {archErr && <p className="fil-note fil-note--bad" role="alert">{archErr}</p>}
+
+      <section aria-label="Reweigh" className="spool-insp__box">
+        <h3>Reweigh</h3>
+        <span className="fil-sub">
+          {s.remaining_min != null && s.remaining_max != null
+            ? `Foreman's estimate is ${leftLabel(s)}. Weigh the filament and enter it to make it exact.`
+            : "Weigh the filament on the spool and enter it here; the estimate becomes exact."}
+        </span>
+        {row.loaded[0]?.usage_label && <span className="fil-sub">Use is {row.loaded[0].usage_label}.</span>}
+        <div style={{ display: "flex", gap: "var(--fw-space-2)", alignItems: "center" }}>
+          <input
+            className="fil-input"
+            type="number"
+            inputMode="decimal"
+            min={0}
+            step="any"
+            aria-label="Filament left, in grams"
+            placeholder="g left"
+            value={weighed}
+            onChange={(e) => setWeighed(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && void reweigh()}
+            style={{ width: 110 }}
+          />
+          <button type="button" className="fil-btn" disabled={weighBusy || !Number.isFinite(weighedGrams) || weighedGrams < 0} onClick={() => void reweigh()}>
+            {weighBusy ? "Saving…" : "Reweigh"}
+          </button>
+        </div>
+      </section>
 
       <section aria-label="Weigh" className="spool-insp__box">
         <div style={{ display: "flex", alignItems: "center", gap: "var(--fw-space-2)" }}>

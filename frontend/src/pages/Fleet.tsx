@@ -463,7 +463,7 @@ export function PrinterCard({
       {chips.length > 0 && (
         <div className="fleet-card__chips">
           {chips.map((c, i) => (
-            <span key={i} className="fleet-card__chip">
+            <span key={i} className="fleet-card__chip" title={c.source}>
               <Swatch
                 kind={c.empty ? "empty" : "solid"}
                 color={c.hex}
@@ -592,6 +592,7 @@ function PrinterInspector({
                 size={20}
               />
               <span className="fleet-insp__chip-label">{c.label}</span>
+              {c.source && <span className="fleet-insp__job-sub"> · {c.source}</span>}
             </div>
           ))}
           {canLoad ? (

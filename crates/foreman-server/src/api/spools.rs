@@ -72,6 +72,9 @@ pub struct LoadedAt {
     pub printer_name: String,
     pub tool: u32,
     pub label: String,
+    /// How its use is known on that printer ("measured by Klipper", …).
+    #[ts(optional)]
+    pub usage_label: Option<String>,
 }
 
 impl From<&LoadedSlot> for LoadedAt {
@@ -81,6 +84,7 @@ impl From<&LoadedSlot> for LoadedAt {
             printer_name: s.printer_name.clone(),
             tool: s.tool,
             label: s.label.clone(),
+            usage_label: s.usage_label.clone(),
         }
     }
 }

@@ -8,7 +8,9 @@ import { useNavigate } from "react-router-dom";
 import { api, type AttentionItem } from "../api/client";
 import { FAIL_REASONS, jobs, type JobOutcome } from "../api/jobs";
 import { queue } from "../api/queue";
+import { attributeJobOf, wideSpoolOf } from "../api/usage";
 import { StatusChip } from "../ui";
+import AttributeRow from "./AttributeRow";
 import { relTime } from "../ui/relTime";
 import { attentionSymbol, attentionTone, attentionWord, isService, serviceTask } from "./attentionLogic";
 import "./Attention.css";
@@ -71,6 +73,10 @@ export default function AttentionList({ items, printerNames = {}, onResolved, on
     if (isService(item.kind)) {
       acts.push({ label: "Open in Service", primary: true, run: () => go(`/service?task=${serviceTask(item.kind)}`) });
     }
+    const wide = wideSpoolOf(item.kind);
+    if (wide != null) {
+      acts.push({ label: "Reweigh…", primary: true, run: () => go(`/filament?spool=${wide}`) });
+    }
     if (item.printer_id != null) {
       const pid = item.printer_id;
       acts.push({ label: "Open printer", run: () => go(`/printer/${pid}`) });
@@ -126,6 +132,9 @@ export default function AttentionList({ items, printerNames = {}, onResolved, on
                       </button>
                     ))}
                 </div>
+              )}
+              {attributeJobOf(item.kind) != null && (
+                <AttributeRow jobId={attributeJobOf(item.kind) ?? 0} onDone={() => onResolved(item.id)} />
               )}
               <div className="attn-card__actions">
                 {actionsFor(item).map((a) => (

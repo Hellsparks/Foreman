@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { ATTENTION_PREFIX } from "../api/maintenance";
 import { relTime } from "../ui/relTime";
-import { attentionTone, attentionWord, groupsOf, isService, serviceTask } from "./attentionLogic";
+import type { SpoolRow } from "../api/spools";
+import { attentionTone, attentionWord, groupsOf, isService, serviceTask, spoolPickOptions } from "./attentionLogic";
 
 describe("attentionLogic", () => {
   it("names and tones", () => {
@@ -18,6 +19,45 @@ describe("attentionLogic", () => {
       { group: "Clear plate", n: 1 },
       { group: "Service", n: 1 },
     ]);
+  });
+});
+
+describe("filament usage items", () => {
+  const spool = (id: number, last: string | null, over: Record<string, unknown> = {}) =>
+    ({
+      spool: {
+        id,
+        name: `Spool ${id}`,
+        vendor: "Acme",
+        material: "PLA",
+        modifier: null,
+        color_hex: "112233",
+        multi_color_hexes: [],
+        multi_color_direction: null,
+        remaining_weight: 450,
+        remaining_min: 440,
+        remaining_max: 460,
+        archived: false,
+        last_used: last,
+        ...over,
+      },
+      loaded: [],
+    }) as unknown as SpoolRow;
+
+  it("is a Filament chip", () => {
+    expect(attentionWord("usage_attribute:42")).toBe("Filament");
+    expect(attentionWord("usage_wide:7")).toBe("Filament");
+    expect(attentionWord("usage_point_at_foreman")).toBe("Filament");
+  });
+
+  it("offers live spools, the most recently used first, with their range", () => {
+    const o = spoolPickOptions([
+      spool(1, "2026-12-01T10:00:00Z"),
+      spool(2, "2026-12-09T10:00:00Z"),
+      spool(3, null, { archived: true }),
+    ]);
+    expect(o.map((x) => x.id)).toEqual([2, 1]);
+    expect(o[0]).toMatchObject({ name: "#2 Spool 2", material: "PLA", grams_left: 450, grams_min: 440, grams_max: 460, colours: ["112233"] });
   });
 });
 

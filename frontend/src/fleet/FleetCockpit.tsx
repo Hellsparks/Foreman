@@ -259,7 +259,7 @@ function CockpitCard({
         {chips.length > 0 && (
           <div className="cockpit-card__chips">
             {chips.map((c, i) => (
-              <span key={i} className="cockpit-card__chip">
+              <span key={i} className="cockpit-card__chip" title={c.source}>
                 <Swatch kind={c.empty ? "empty" : "solid"} color={c.hex} size={14} />
                 {c.label}
               </span>

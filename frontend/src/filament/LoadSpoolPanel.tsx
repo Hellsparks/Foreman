@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Checkbox from "../ui/Checkbox";
 import {
-  grams,
+  leftLabel,
   materialLabel,
   spools,
   whereLabel,
@@ -303,7 +303,7 @@ export default function LoadSpoolPanel({
                       <span className={`fil-tag fil-tag--${t.tone}`}>{t.text}</span>
                     </span>
                     <span className="load-cand__sub">
-                      {materialLabel(c.spool)} · {grams(c.spool.remaining_weight)} ·{" "}
+                      {materialLabel(c.spool)} · {leftLabel(c.spool)} ·{" "}
                       {c.loaded.length ? `loaded on ${c.loaded.map((l) => l.printer_name).join(", ")}` : whereLabel(c.spool, [])}
                       {c.spool.vendor ? ` · ${c.spool.vendor}` : ""}
                     </span>

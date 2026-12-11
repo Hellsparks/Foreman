@@ -3,4 +3,8 @@
 /**
  * Where a spool is loaded.
  */
-export type LoadedAt = { printer_id: number, printer_name: string, tool: number, label: string, };
+export type LoadedAt = { printer_id: number, printer_name: string, tool: number, label: string, 
+/**
+ * How its use is known on that printer ("measured by Klipper", …).
+ */
+usage_label?: string, };
