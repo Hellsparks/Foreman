@@ -525,6 +525,15 @@
   white-space: pre-line;
 }
 
+/* "Send-only": a Bambu never answers a console command. */
+.console-note {
+  font-family: var(--fw-font-mono);
+  font-size: 11px;
+  color: var(--fw-text);
+  opacity: 0.75;
+  margin: var(--fw-space-1) 0 0;
+}
+
 .console-input {
   display: flex;
   gap: var(--fw-space-2);
