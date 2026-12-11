@@ -452,7 +452,10 @@ async fn print_now(
                 Json(json!({ "error": "no driver for printer" })),
             )
         })?;
-    state.scheduler.expect_start(printer_id).await;
+    state
+        .scheduler
+        .expect_start(printer_id, start_opts.slots.clone())
+        .await;
     driver
         .start_print_with(&start_path, &start_opts)
         .await

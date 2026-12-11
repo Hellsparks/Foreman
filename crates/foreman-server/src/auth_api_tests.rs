@@ -63,6 +63,7 @@ pub(crate) async fn app(dir: &tempfile::TempDir, with_admin: bool) -> (Router, A
             drivers: driver_manager.clone(),
             library: Arc::clone(&library),
             tracking: Arc::clone(&tracking),
+            sent_slots: Default::default(),
         }),
     );
     let state = AppState {

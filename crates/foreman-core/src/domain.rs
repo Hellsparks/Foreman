@@ -1063,6 +1063,11 @@ pub struct JobTool {
     pub grams_deducted: f64,
     #[ts(type = "number | null")]
     pub spool_id: Option<i64>,
+    /// Bambu: the AMS slot (`ams_id * 4 + tray`, 254 = external) this filament was sent to,
+    /// as in the `ams_mapping` the start command carried. Deduction follows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub slot: Option<u32>,
     /// The printer host's own estimate for this tool, mm (OctoPrint `/api/job`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

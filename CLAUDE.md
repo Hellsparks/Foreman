@@ -12,6 +12,7 @@
 - Never write a secret (e.g. signing key password) to a file; secrets go to the password manager and GitHub secrets only.
 - Window chrome (`frontend/src/shell/window/`, `crates/foreman-desktop/capabilities/default.json`) is protected; if its tests fail after a layout change, fix the layout.
 - Builds run niced (`nice -n 19 ionice -c3`) with the limits in `.cargo/config.toml`. Never run two builds/check-alls at once. Never raise these limits. (Scripts already do this via `scripts/lib-nice.sh`; for a bare `cargo`/`npm` run, prefix it yourself.)
+- Never chain edit/format/commit in one command. Run the commit as its own step only after the previous step succeeded.
 - Max 3 attempts per failure, then stop and paste the actual error.
 - Never control the owner's mouse, keyboard or screen (xdotool, ydotool, input injection, screen automation). Test through headless browsers, the app's inspector or test hooks only.
 - On Sim, never cancel or touch a job you didn't start. If Sim is busy, wait for it or tell the owner.

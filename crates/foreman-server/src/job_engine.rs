@@ -166,6 +166,7 @@ pub async fn job_started(
                         grams_used: None,
                         grams_deducted: 0.0,
                         spool_id: s.spool_id,
+                        slot: None,
                         mm_estimate: s.mm,
                     })
                     .collect();
@@ -183,6 +184,7 @@ pub async fn job_started(
                     grams_used: None,
                     grams_deducted: 0.0,
                     spool_id: t.spool_id,
+                    slot: None,
                     mm_estimate: t.mm,
                 })
                 .collect()
@@ -243,16 +245,16 @@ pub async fn job_started(
                 _ => {}
             }
         }
-        // A Bambu draws each file filament from the slot Send matched it to (same
-        // matcher, same trays); the spool assigned in Foreman to that slot is the one
-        // deducted from. A slot picked by hand in Send isn't recorded here, so a pick
-        // that differs from the matcher's would charge the matcher's slot.
+        // A Bambu draws each file filament from the slot its start command named (the
+        // ams_mapping actually sent, a manual pick in Send included). The job stores that
+        // slot per tool, and the spool assigned in Foreman to it is the one deducted from.
+        // The matcher is never re-run here; a print started on the printer has no
+        // recorded mapping and so no spool.
         if let Some(s) = snap
             .as_ref()
             .filter(|s| s.printer.firmware == FirmwareKind::Bambu)
         {
-            let trays = s.status.as_ref().map(|st| &st.ams_trays[..]).unwrap_or(&[]);
-            assign_bambu_spools(&mut tools, trays, &s.loaded);
+            assign_bambu_spools(&mut tools, &env.sent_slots(printer_id), &s.loaded);
         }
         // Spools assigned per tool (OctoPrint: in its Spoolman plugin or in Foreman;
         // PrusaLink: in Foreman) fill the tools the file didn't name a spool for.
@@ -563,36 +565,25 @@ fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }
 
-/// Name the spool each Bambu job tool draws from: the file filament is matched to a slot
-/// the way Send matches it, and the spool assigned to that slot (if any) fills the tool
-/// unless the file already named one.
+/// Record, per Bambu job tool, the slot the start command sent it to (`sent`: file
+/// filament index → slot, the `ams_mapping` as sent) and fill the tool's spool from the
+/// spool assigned to that slot, unless the file already named one. Nothing is matched
+/// here: the mapping is whatever was sent.
 fn assign_bambu_spools(
     tools: &mut [JobTool],
-    trays: &[foreman_core::events::AmsTray],
+    sent: &[(u32, u32)],
     loaded: &[foreman_core::filament::LoadedSlot],
 ) {
-    let usage: Vec<foreman_core::domain::ToolUsage> = tools
-        .iter()
-        .filter(|t| t.material.is_some())
-        .map(|t| foreman_core::domain::ToolUsage {
-            index: t.index,
-            material: t.material.clone(),
-            colour: t.colour.clone(),
-            ..Default::default()
-        })
-        .collect();
-    let Ok(matched) = foreman_core::drivers::bambu_control::match_slots(&usage, trays, &[]) else {
-        return;
-    };
-    for (index, slot) in matched {
-        let spool = loaded
-            .iter()
-            .find(|l| l.tool == slot)
-            .and_then(|l| l.spool_id);
-        if let (Some(t), Some(sp)) = (tools.iter_mut().find(|t| t.index == index), spool) {
-            if t.spool_id.is_none() {
-                t.spool_id = Some(sp);
-            }
+    for &(index, slot) in sent {
+        let Some(t) = tools.iter_mut().find(|t| t.index == index) else {
+            continue;
+        };
+        t.slot = Some(slot);
+        if t.spool_id.is_none() {
+            t.spool_id = loaded
+                .iter()
+                .find(|l| l.tool == slot)
+                .and_then(|l| l.spool_id);
         }
     }
 }
@@ -600,16 +591,7 @@ fn assign_bambu_spools(
 #[cfg(test)]
 mod bambu_spool_tests {
     use super::*;
-    use foreman_core::{events::AmsTray, filament::LoadedSlot};
-
-    fn tray(slot: u32, colour: &str) -> AmsTray {
-        AmsTray {
-            slot,
-            color: Some(colour.into()),
-            material: Some("PLA".into()),
-            remaining: None,
-        }
-    }
+    use foreman_core::filament::LoadedSlot;
 
     fn slot(tool: u32, spool_id: Option<i64>) -> LoadedSlot {
         LoadedSlot {
@@ -634,36 +616,41 @@ mod bambu_spool_tests {
         }
     }
 
-    #[test]
-    fn the_spool_of_the_matched_slot_is_the_one_deducted_from() {
-        // The A1's real trays: red PLA sits in slot 2; a spool is assigned there.
-        let trays = [
-            tray(0, "FFFFFF"),
-            tray(1, "0086D6"),
-            tray(2, "C12E1E"),
-            tray(3, "FF6A13"),
-        ];
-        let loaded = [slot(0, Some(10)), slot(2, Some(99)), slot(3, None)];
-        let mut tools = vec![red()];
-        assign_bambu_spools(&mut tools, &trays, &loaded);
-        assert_eq!(tools[0].spool_id, Some(99));
+    /// Spools are assigned to slots 0, 2 and 3 (slot 2 holds the matching red PLA).
+    fn loaded() -> Vec<LoadedSlot> {
+        vec![slot(0, Some(10)), slot(2, Some(99)), slot(3, Some(33))]
     }
 
     #[test]
-    fn no_spool_on_the_slot_or_one_the_file_named_is_left_alone() {
-        let trays = [tray(2, "C12E1E")];
+    fn the_spool_of_the_slot_that_was_sent_is_charged() {
+        // Sent to slot 2 (what the matcher would pick): slot 2's spool.
         let mut tools = vec![red()];
-        assign_bambu_spools(&mut tools, &trays, &[slot(2, None)]);
-        assert_eq!(tools[0].spool_id, None);
+        assign_bambu_spools(&mut tools, &[(0, 2)], &loaded());
+        assert_eq!((tools[0].slot, tools[0].spool_id), (Some(2), Some(99)));
+    }
+
+    #[test]
+    fn a_manual_pick_is_charged_not_the_slot_the_matcher_would_choose() {
+        // The matcher would pick slot 2 for this red PLA; Send was told slot 3.
+        let mut tools = vec![red()];
+        assign_bambu_spools(&mut tools, &[(0, 3)], &loaded());
+        assert_eq!((tools[0].slot, tools[0].spool_id), (Some(3), Some(33)));
+    }
+
+    #[test]
+    fn no_mapping_no_spool_and_a_file_named_spool_wins() {
+        // A print started on the printer: nothing was sent, nothing is charged.
+        let mut tools = vec![red()];
+        assign_bambu_spools(&mut tools, &[], &loaded());
+        assert_eq!((tools[0].slot, tools[0].spool_id), (None, None));
+        // A slot with no spool assigned.
+        assign_bambu_spools(&mut tools, &[(0, 1)], &loaded());
+        assert_eq!((tools[0].slot, tools[0].spool_id), (Some(1), None));
         let mut tools = vec![JobTool {
             spool_id: Some(5),
             ..red()
         }];
-        assign_bambu_spools(&mut tools, &trays, &[slot(2, Some(99))]);
+        assign_bambu_spools(&mut tools, &[(0, 2)], &loaded());
         assert_eq!(tools[0].spool_id, Some(5), "the file's own spool wins");
-        // The external holder never matches on its own, so its spool is not charged.
-        let mut tools = vec![red()];
-        assign_bambu_spools(&mut tools, &[tray(254, "C12E1E")], &[slot(254, Some(7))]);
-        assert_eq!(tools[0].spool_id, None);
     }
 }

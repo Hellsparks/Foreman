@@ -99,6 +99,15 @@ pub trait SchedEnv: Send + Sync + 'static {
     ) -> Option<foreman_core::host_spool::HostSpoolState> {
         None
     }
+    /// Bambu: remember the file filament → AMS slot mapping a start command was sent
+    /// with, so the job that opens for it records the slots actually used.
+    fn record_sent_slots(&self, _printer_id: i64, _slots: Vec<(u32, u32)>) {}
+    /// The mapping recorded for the print now starting on `printer_id` (empty: none).
+    fn sent_slots(&self, _printer_id: i64) -> Vec<(u32, u32)> {
+        Vec::new()
+    }
+    /// Forget it when the print ends, so a print started on the printer never inherits it.
+    fn forget_sent_slots(&self, _printer_id: i64) {}
 }
 
 /// The real environment: drivers + Library.
@@ -108,6 +117,8 @@ pub struct LiveEnv {
     pub library: Arc<LibraryStore>,
     /// The built-in Spoolman and the filament tracking mode.
     pub tracking: Arc<crate::tracking::Tracking>,
+    /// Slots each printer's current start was sent with (see `record_sent_slots`).
+    pub sent_slots: std::sync::Mutex<HashMap<i64, Vec<(u32, u32)>>>,
 }
 
 #[async_trait]
@@ -172,6 +183,7 @@ impl SchedEnv for LiveEnv {
             opts = crate::bambu_send::resolve(&printer, &meta, status.as_ref(), opts)?;
             let abs = self.library.file_path(file_id).await?;
             opts = crate::bambu_send::with_md5(&printer, &abs, opts).await?;
+            self.record_sent_slots(printer_id, opts.slots.clone());
         }
         driver
             .start_print_with(name, &opts)
@@ -193,6 +205,29 @@ impl SchedEnv for LiveEnv {
 
     fn filament_mode(&self) -> foreman_core::tracking::FilamentMode {
         self.tracking.mode()
+    }
+
+    fn record_sent_slots(&self, printer_id: i64, slots: Vec<(u32, u32)>) {
+        self.sent_slots
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(printer_id, slots);
+    }
+
+    fn sent_slots(&self, printer_id: i64) -> Vec<(u32, u32)> {
+        self.sent_slots
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&printer_id)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn forget_sent_slots(&self, printer_id: i64) {
+        self.sent_slots
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&printer_id);
     }
 
     async fn host_spool(
@@ -733,8 +768,9 @@ impl Scheduler {
 
     /// Print now is about to send a start command: watch whether the printer
     /// actually starts (a job that never runs is closed as an error).
-    pub async fn expect_start(&self, printer_id: i64) {
+    pub async fn expect_start(&self, printer_id: i64, slots: Vec<(u32, u32)>) {
         self.seen_running.lock().await.insert(printer_id, false);
+        self.env.record_sent_slots(printer_id, slots);
     }
 
     /// Foreman just sent the start command: open the job with the Library file.
@@ -796,6 +832,7 @@ impl Scheduler {
                 None
             }
         };
+        self.env.forget_sent_slots(printer_id);
         // W9: a finished print counts for its project plate (and may close the project).
         if let Some(item) = &item {
             let printer_name = repo::printer::get(&self.pool, printer_id)

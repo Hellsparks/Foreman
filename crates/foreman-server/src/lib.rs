@@ -348,6 +348,7 @@ pub async fn serve_with(
             drivers: driver_manager.clone(),
             library: Arc::clone(&library),
             tracking: Arc::clone(&tracking),
+            sent_slots: Default::default(),
         }),
     );
     scheduler.spawn();
