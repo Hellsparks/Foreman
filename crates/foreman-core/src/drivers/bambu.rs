@@ -273,7 +273,12 @@ impl CachedStatus {
             tray_identity: self.tray_identity.clone(),
             hms_codes: self.hms_codes.clone(),
             print_end: self.print_end,
-            print_message: self.print_error.map(|c| format!("print_error {c:#010X}")),
+            // The printer's cancel code is a confirmation, not an error: `print_end`
+            // says cancelled, so no error text goes on the status or the job.
+            print_message: self
+                .print_error
+                .filter(|c| *c != BAMBU_CANCELLED)
+                .map(|c| format!("print_error {c:#010X}")),
             filament_used_mm: None,
             tool_estimates_mm: Vec::new(),
             print_end_guessed: false,
@@ -1579,6 +1584,8 @@ mod end_state_tests {
             (c.state.clone(), c.print_end),
             (PrinterState::Idle, Some(PrintEnd::Cancelled))
         );
+        // The cancel code is not shown as an error text.
+        assert_eq!(c.to_printer_status().print_message, None);
 
         // Cancel code arriving after the FAILED state still counts as a cancel.
         c.merge_report(&json!({"gcode_state": "RUNNING", "print_error": 0}));
