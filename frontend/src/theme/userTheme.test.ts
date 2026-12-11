@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import sampleTheme from "../../public/themes/compact-rounded.json?raw";
+import wrayth from "../../public/themes/wrayth.json?raw";
 import { contrastRatio, contrastWarnings, parseTheme, themeCss, TOKENS } from "./userTheme";
 
 const ok = (text: string) => {
@@ -72,6 +73,14 @@ describe("contrast", () => {
     expect(w.some((x) => x.includes("text on background") && x.includes("4.5:1"))).toBe(true);
     const f = contrastWarnings({ "--fw-focus": "#CCCCCC" }, resolve);
     expect(f.some((x) => x.includes("focus outline") && x.includes("3:1"))).toBe(true);
+  });
+
+  it("ships the Wrayth theme: valid, and readable against its own colours", () => {
+    const r = parseTheme(wrayth);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.theme.name).toBe("Wrayth");
+    expect(contrastWarnings(r.theme.tokens, (t) => r.theme.tokens[t] ?? "#000000")).toEqual([]);
   });
 
   it("covers every colour token in the catalogue with a valid kind", () => {

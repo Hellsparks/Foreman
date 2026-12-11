@@ -1,0 +1,31 @@
+{
+  "name": "Wrayth",
+  "description": "Dark cyberpunk, after bowenbride/wrayth (Circuit preset): square corners, hairline borders, teal signal, red accent, JetBrains Mono and Chakra Petch when installed.",
+  "tokens": {
+    "--fw-radius": "0",
+    "--fw-border-width": "1px",
+    "--fw-font-body": "\"JetBrains Mono\", \"DejaVu Sans Mono\", Consolas, monospace",
+    "--fw-font-mono": "\"JetBrains Mono\", \"DejaVu Sans Mono\", Consolas, monospace",
+    "--fw-font-size": "13px",
+    "--fw-line-height": "1.45",
+    "--fw-background": "#0B0D10",
+    "--fw-surface": "#0F1318",
+    "--fw-raised": "#151B22",
+    "--fw-text": "#C9D1D9",
+    "--fw-muted": "#7D8894",
+    "--fw-border": "#2A323C",
+    "--fw-accent": "#FF3B45",
+    "--fw-accent-hover": "#FF616A",
+    "--fw-on-accent": "#05070A",
+    "--fw-button-hover": "#1E252D",
+    "--fw-focus": "#4FC3C9",
+    "--fw-success": "#4FC3C9",
+    "--fw-warning": "#E8E03A",
+    "--fw-danger": "#FF3B45",
+    "--fw-info": "#4FC3C9",
+    "--fw-success-bg": "#0F2326",
+    "--fw-warning-bg": "#26240C",
+    "--fw-danger-bg": "#2B1013",
+    "--fw-info-bg": "#0F2326"
+  }
+}
