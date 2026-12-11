@@ -328,6 +328,20 @@ pub struct ReporterDecision {
     pub point_at_foreman: bool,
 }
 
+/// How a spool's usage is known, for the label next to its weight ("measured by Klipper").
+/// `None` when nothing is tracked.
+pub fn usage_label(firmware: &FirmwareKind, usage: FilamentUsage) -> Option<&'static str> {
+    match usage {
+        FilamentUsage::HostLive if *firmware == FirmwareKind::Octoprint => {
+            Some("measured by OctoPrint")
+        }
+        FilamentUsage::HostLive => Some("measured by Klipper"),
+        FilamentUsage::ForemanStream => Some("counted while streaming"),
+        FilamentUsage::ForemanProgress | FilamentUsage::EndOnly => Some("estimated from progress"),
+        FilamentUsage::None => None,
+    }
+}
+
 /// One reporter per job; the host reports itself (`host_live`) only when it reports to
 /// this Foreman, and then Foreman never deducts.
 pub fn decide_reporter(f: &ReporterFacts) -> ReporterDecision {
@@ -770,6 +784,32 @@ mod tests {
             };
             assert_eq!(d(&f), (FilamentUsage::None, false), "{fw:?}");
         }
+    }
+
+    #[test]
+    fn usage_labels_say_how_the_use_is_known() {
+        let l = usage_label;
+        assert_eq!(
+            l(&FirmwareKind::Moonraker, FilamentUsage::HostLive),
+            Some("measured by Klipper")
+        );
+        assert_eq!(
+            l(&FirmwareKind::Octoprint, FilamentUsage::HostLive),
+            Some("measured by OctoPrint")
+        );
+        assert_eq!(
+            l(&FirmwareKind::MarlinTcp, FilamentUsage::ForemanStream),
+            Some("counted while streaming")
+        );
+        assert_eq!(
+            l(&FirmwareKind::Prusalink, FilamentUsage::ForemanProgress),
+            Some("estimated from progress")
+        );
+        assert_eq!(
+            l(&FirmwareKind::Duet, FilamentUsage::EndOnly),
+            Some("estimated from progress")
+        );
+        assert_eq!(l(&FirmwareKind::Bambu, FilamentUsage::None), None);
     }
 
     #[test]

@@ -605,6 +605,9 @@ mod bambu_spool_tests {
             tray: None,
             writable: true,
             read_only_reason: None,
+            usage: None,
+            usage_label: None,
+            usage_hint: None,
         }
     }
 

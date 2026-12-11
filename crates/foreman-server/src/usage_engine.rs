@@ -359,30 +359,7 @@ fn enc_num(v: f64) -> Value {
     Value::String(round2(v).to_string())
 }
 
-fn dec_num(extra: &Map<String, Value>, key: &str) -> Option<f64> {
-    extra
-        .get(key)
-        .and_then(Value::as_str)
-        .and_then(|s| s.parse::<f64>().ok())
-}
-
-/// The range of a spool as Spoolman clients see it: `remaining_weight` is the best
-/// estimate; `remaining_min` / `remaining_max` (spool extra fields) hold the ends,
-/// absent when there is no range.
-pub fn range_from_extra(remaining: Option<f64>, extra: &Map<String, Value>) -> Option<Range> {
-    let best = remaining?;
-    match (
-        dec_num(extra, "remaining_min"),
-        dec_num(extra, "remaining_max"),
-    ) {
-        (Some(min), Some(max)) if max >= min => Some(Range {
-            best,
-            min: min.min(best),
-            max: max.max(best),
-        }),
-        _ => Some(Range::exact(best)),
-    }
-}
+pub use foreman_core::usage::range_from_extra;
 
 /// Recompute a spool's range from the ledger and write it to the spool's extra fields.
 pub async fn refresh_range(

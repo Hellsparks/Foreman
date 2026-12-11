@@ -921,6 +921,13 @@ fn api_routes() -> Router<AppState> {
         .route("/api/spools/loaded", get(api::spools::loaded))
         .route("/api/spools/locations", get(api::filaments::locations))
         .route("/api/spools/{id}", patch(api::spools::edit))
+        .route("/api/spools/{id}/reweigh", post(api::usage::reweigh))
+        .route("/api/spools/{id}/usage", get(api::usage::spool_usage))
+        .route("/api/jobs/{id}/attribute", post(api::usage::attribute))
+        .route(
+            "/api/settings/usage",
+            get(api::usage::get_settings).put(api::usage::put_settings),
+        )
         .route("/api/spools/{id}/clone", post(api::filaments::clone_spool))
         // Filaments + vendors (4.2)
         .route("/api/filament/catalogue", get(api::filaments::catalogue))

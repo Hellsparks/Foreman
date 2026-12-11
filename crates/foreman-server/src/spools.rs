@@ -10,6 +10,9 @@ use foreman_core::{
     error::AppError,
     events::PrinterState,
     filament::{self, ams_slot_label, GuardInput, GuardWarning, JobNeed, LoadedSlot, SpoolFacts},
+    host_spool::{
+        classify, decide_reporter, moonraker_link, FilamentUsage, HostSpoolLink, ReporterFacts,
+    },
     materials, repo,
 };
 use library_meta::MetaSource;
@@ -96,6 +99,12 @@ pub fn facts(s: &SpoolResponse) -> SpoolFacts {
         },
         multi_color_hexes: if multi.len() > 1 { multi } else { vec![] },
         remaining_weight: s.remaining_weight,
+        remaining_min: foreman_core::usage::range_from_extra(s.remaining_weight, &s.extra)
+            .filter(|r| r.spread() > 0.0)
+            .map(|r| r.min),
+        remaining_max: foreman_core::usage::range_from_extra(s.remaining_weight, &s.extra)
+            .filter(|r| r.spread() > 0.0)
+            .map(|r| r.max),
         initial_weight: s.initial_weight.or(f.weight),
         used_weight: s.used_weight,
         spool_weight: s.spool_weight.or(f.spool_weight),
@@ -155,7 +164,7 @@ pub fn sort_recent_first(v: &mut [SpoolFacts]) {
 // ---------------------------------------------------------------------------
 
 /// Which spool sits in which slot of `printer`.
-pub async fn slots_for(
+async fn slots_raw(
     drivers: &DriverManager,
     sm: Option<&Spoolman>,
     printer: &Printer,
@@ -194,6 +203,9 @@ pub async fn slots_for(
                 tray: None,
                 writable,
                 read_only_reason: reason,
+                usage: None,
+                usage_label: None,
+                usage_hint: None,
             }]
         }
         FirmwareKind::Bambu => {
@@ -276,12 +288,75 @@ pub async fn slots_for(
                     tray: None,
                     writable,
                     read_only_reason: reason,
+                    usage: None,
+                    usage_label: None,
+                    usage_hint: None,
                 });
             }
             out
         }
         _ => vec![],
     }
+}
+
+/// Who reports this printer's filament use, as a job started now would decide it.
+pub async fn usage_for(
+    drivers: &DriverManager,
+    sm: Option<&Spoolman>,
+    printer: &Printer,
+) -> (FilamentUsage, Option<String>) {
+    let caps = drivers.get_capabilities(printer.id).await;
+    let own = sm.map(crate::host_link::own_from).unwrap_or_default();
+    let octoprint = caps
+        .as_ref()
+        .map(|c| classify(&c.host_spool_plugins, &own).link)
+        .unwrap_or(HostSpoolLink::NoPlugin);
+    let usage = decide_reporter(&ReporterFacts {
+        firmware: printer.firmware.clone(),
+        setting: printer.usage_reporter,
+        tracking: sm.is_some(),
+        moonraker: moonraker_link(
+            caps.as_ref().and_then(|c| c.spoolman_connected),
+            caps.as_ref().and_then(|c| c.spoolman_url.as_deref()),
+            &own,
+        ),
+        octoprint: octoprint.clone(),
+        multi_slot: false,
+        streamed_by_foreman: foreman_core::host_spool::marlin_streams(printer),
+        reports_progress: printer.firmware != FirmwareKind::Duet,
+    })
+    .usage;
+    // OctoPrint without the plugin: say how to get exact live tracking.
+    let hint = (printer.firmware == FirmwareKind::Octoprint
+        && sm.is_some()
+        && octoprint == HostSpoolLink::NoPlugin)
+        .then(|| {
+            format!(
+                "Estimated from progress. Install OctoPrint-Spoolman and point it at Foreman ({}) for exact live tracking.",
+                own.suggested_url()
+            )
+        });
+    (usage, hint)
+}
+
+/// Which spool sits in which slot of `printer`, with how its use is known.
+pub async fn slots_for(
+    drivers: &DriverManager,
+    sm: Option<&Spoolman>,
+    printer: &Printer,
+) -> Vec<LoadedSlot> {
+    let mut slots = slots_raw(drivers, sm, printer).await;
+    if slots.is_empty() {
+        return slots;
+    }
+    let (usage, hint) = usage_for(drivers, sm, printer).await;
+    let label = foreman_core::host_spool::usage_label(&printer.firmware, usage);
+    for s in slots.iter_mut() {
+        s.usage = Some(usage);
+        s.usage_label = label.map(str::to_owned);
+        s.usage_hint = hint.clone();
+    }
+    slots
 }
 
 /// OctoPrint-Spoolman on this printer reports to this Foreman's Spoolman.
@@ -317,6 +392,9 @@ fn bambu_slot(
         // Foreman's own assignment: changing it never touches the printer.
         writable: true,
         read_only_reason: None,
+        usage: None,
+        usage_label: None,
+        usage_hint: None,
     }
 }
 

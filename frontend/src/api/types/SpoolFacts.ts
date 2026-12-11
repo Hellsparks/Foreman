@@ -32,7 +32,19 @@ multi_color_hexes: Array<string>,
 /**
  * `coaxial` (coextruded, side by side) or `longitudinal` (gradient).
  */
-multi_color_direction: string | null, remaining_weight: number | null, initial_weight: number | null, used_weight: number, spool_weight: number | null, location: string | null, lot_nr: string | null, price: number | null, diameter: number, 
+multi_color_direction: string | null, 
+/**
+ * The best estimate of what is left, g.
+ */
+remaining_weight: number | null, 
+/**
+ * The least it could be (guaranteed minimum), g; `None` when there is no range.
+ */
+remaining_min?: number, 
+/**
+ * The most it could be, g; `None` when there is no range.
+ */
+remaining_max?: number, initial_weight: number | null, used_weight: number, spool_weight: number | null, location: string | null, lot_nr: string | null, price: number | null, diameter: number, 
 /**
  * Filament nozzle temperature, °C.
  */

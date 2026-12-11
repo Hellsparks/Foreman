@@ -287,6 +287,39 @@ pub fn closing_plan(estimate: f64, f: &EndFacts, s: &UsageSettings) -> Option<(R
     }
 }
 
+/// "450 g" for an exact amount, "≈ 450 g (440-460)" when there is a range.
+pub fn range_label(r: &Range) -> String {
+    if r.spread() < 0.5 {
+        format!("{:.0} g", r.best)
+    } else {
+        format!("≈ {:.0} g ({:.0}-{:.0})", r.best, r.min, r.max)
+    }
+}
+
+/// The range of a spool as Spoolman clients see it: `remaining_weight` is the best
+/// estimate; `remaining_min` / `remaining_max` (spool extra fields, JSON-encoded numbers
+/// as Spoolman stores extras) hold the ends, absent when there is no range.
+pub fn range_from_extra(
+    remaining: Option<f64>,
+    extra: &serde_json::Map<String, serde_json::Value>,
+) -> Option<Range> {
+    let best = remaining?;
+    let num = |key: &str| {
+        extra
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .and_then(|s| s.parse::<f64>().ok())
+    };
+    match (num("remaining_min"), num("remaining_max")) {
+        (Some(min), Some(max)) if max >= min => Some(Range {
+            best,
+            min: min.min(best),
+            max: max.max(best),
+        }),
+        _ => Some(Range::exact(best)),
+    }
+}
+
 /// Grams to deduct live, as progress moves: every 1 g or 1 % of the tool's estimate,
 /// whichever is larger.
 pub fn live_step_grams(estimate: f64) -> f64 {
