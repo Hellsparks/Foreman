@@ -2,7 +2,7 @@
 //!
 //! - [`LoadedSlot`]: which spool sits in which tool / AMS slot of a printer.
 //!   Klipper: Moonraker's active spool (its `[spoolman]` link), tool 0 only.
-//!   Bambu: the AMS trays the printer reports, read-only (cloud mode).
+//!   Bambu: the AMS trays the printer reports; the spool in a slot is assigned in Foreman.
 //! - [`guard`]: checks a spool against a printer slot before it is loaded and
 //!   returns warnings with a severity and a plain-language reason. Blocking
 //!   warnings need an explicit override with a reason (written to `audit_log`
@@ -183,10 +183,6 @@ pub fn ams_slot_label(slot: u32) -> String {
         format!("AMS {} · slot {}", slot / 4 + 1, slot % 4 + 1)
     }
 }
-
-/// Why a Bambu tray can't be changed from Foreman.
-pub const BAMBU_READ_ONLY: &str =
-    "Bambu trays are set on the printer. Read-only while the printer is in cloud mode.";
 
 // ---------------------------------------------------------------------------
 // Guard

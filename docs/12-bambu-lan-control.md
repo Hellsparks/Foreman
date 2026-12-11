@@ -55,5 +55,7 @@ style) is parked in future ideas.
 2. Driver - #67: dispatch proven. Verified: camera + Send UI (headless, 7562ecc), plate gate +
    job record (job 41). Still to verify live: pause/resume (with the slot-2 spool assigned,
    so it also checks the foreman_progress deduction), cancel. External holder later.
+   AMS slots take a spool assigned in Foreman (`printer_spool`, tool = slot; the printer is not
+   told). A job charges the spool of the slot the matcher picks for each file filament.
 3. After the filament engine: AMS Lite identity, slot events, auto-assign, per-tray usage.
 4. Later: P1Ss only if the owner moves them to Developer Mode or old firmware.

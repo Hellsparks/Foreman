@@ -63,6 +63,13 @@ const shot = (page, name) => page.screenshot({ path: path.join(OUT, name) });
   ok(await hint.isVisible().catch(() => false), "console placeholder says commands are sent without replies");
   await shot(page, "printer-camera-console.png");
 
+  // ---- 1b. Spools tab: the AMS slots take a spool assigned in Foreman ----
+  await page.getByRole("tab", { name: "Spools" }).or(page.getByRole("button", { name: "Spools", exact: true })).first().click().catch(() => {});
+  await page.waitForTimeout(1500);
+  ok(await page.getByText("AMS 1 · slot 3").first().isVisible().catch(() => false), "Spools tab lists the AMS slots");
+  ok(!(await page.getByText("Read-only while the printer is in cloud mode").first().isVisible().catch(() => false)), "no 'read-only' note on the Bambu slots");
+  await shot(page, "printer-spools.png");
+
   // ---- 2. Send dialog: plate picker + Bambu options ----
   await page.goto(`${BASE}/fleet`, { waitUntil: "domcontentloaded" });
   await page.getByRole("button", { name: /^\s*send\b/i }).first().click().catch(() => {});

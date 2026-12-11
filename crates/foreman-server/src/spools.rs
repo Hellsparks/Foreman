@@ -2,17 +2,14 @@
 //! slot, the filament guard's inputs, and load / unload.
 //!
 //! Klipper: Moonraker's active spool (its `[spoolman]` link), tool 0 only.
-//! Bambu: AMS trays as the printer reports them, read-only (cloud mode).
+//! Bambu: AMS trays as the printer reports them; the spool in a slot is assigned in Foreman.
 
 use foreman_core::{
     compat::PrinterSnapshot,
     domain::{FirmwareKind, Printer},
     error::AppError,
     events::PrinterState,
-    filament::{
-        self, ams_slot_label, GuardInput, GuardWarning, JobNeed, LoadedSlot, SpoolFacts,
-        BAMBU_READ_ONLY,
-    },
+    filament::{self, ams_slot_label, GuardInput, GuardWarning, JobNeed, LoadedSlot, SpoolFacts},
     materials, repo,
 };
 use library_meta::MetaSource;
@@ -204,13 +201,28 @@ pub async fn slots_for(
             let caps = drivers.get_capabilities(printer.id).await;
             let trays = status.map(|s| s.ams_trays).unwrap_or_default();
             let n = caps.and_then(|c| c.ams_slot_count).unwrap_or(0);
+            // The spool in a slot is assigned in Foreman (`printer_spool`, tool = slot
+            // number): the A1's AMS Lite has no RFID to tell Foreman which spool it is.
+            let assigned = repo::printer_spool::list(drivers.pool(), printer.id)
+                .await
+                .unwrap_or_else(|e| {
+                    warn!(printer_id = printer.id, "assigned spools: {e}");
+                    Vec::new()
+                });
             let mut slots: Vec<LoadedSlot> = Vec::new();
-            for slot in 0..n {
+            let mut numbers: Vec<u32> = (0..n).collect();
+            numbers.extend(trays.iter().map(|t| t.slot).filter(|s| *s >= n));
+            for slot in numbers {
                 let tray = trays.iter().find(|t| t.slot == slot).cloned();
-                slots.push(bambu_slot(printer, slot, tray));
-            }
-            for t in trays.iter().filter(|t| t.slot >= n) {
-                slots.push(bambu_slot(printer, t.slot, Some(t.clone())));
+                let spool_id = assigned.iter().find(|(t, _)| *t == slot).map(|(_, s)| *s);
+                let spool = match (sm, spool_id) {
+                    (Some(sm), Some(id)) => spool(sm, id)
+                        .await
+                        .map_err(|e| warn!(printer_id = printer.id, "spool #{id}: {e}"))
+                        .ok(),
+                    _ => None,
+                };
+                slots.push(bambu_slot(printer, slot, tray, spool_id, spool));
             }
             slots
         }
@@ -291,17 +303,20 @@ fn bambu_slot(
     printer: &Printer,
     slot: u32,
     tray: Option<foreman_core::events::AmsTray>,
+    spool_id: Option<i64>,
+    spool: Option<SpoolFacts>,
 ) -> LoadedSlot {
     LoadedSlot {
         printer_id: printer.id,
         printer_name: printer.name.clone(),
         tool: slot,
         label: ams_slot_label(slot),
-        spool_id: None,
-        spool: None,
+        spool_id,
+        spool,
         tray,
-        writable: false,
-        read_only_reason: Some(BAMBU_READ_ONLY.into()),
+        // Foreman's own assignment: changing it never touches the printer.
+        writable: true,
+        read_only_reason: None,
     }
 }
 
@@ -470,6 +485,17 @@ pub async fn set_slot(
     let firmware = repo::printer::get(drivers.pool(), printer_id)
         .await?
         .firmware;
+    if firmware == FirmwareKind::Bambu {
+        // The slot's spool is assigned in Foreman; the printer is not told.
+        repo::printer_spool::set(drivers.pool(), printer_id, tool, spool_id).await?;
+        info!(
+            printer_id,
+            tool,
+            ?spool_id,
+            "spool assigned in Foreman (Bambu slot)"
+        );
+        return Ok(());
+    }
     if matches!(
         firmware,
         FirmwareKind::Octoprint | FirmwareKind::Prusalink | FirmwareKind::MarlinTcp
