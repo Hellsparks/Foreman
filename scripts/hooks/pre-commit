@@ -1,0 +1,7 @@
+#!/bin/sh
+# Foreman pre-commit: stop the commit when the Rust code is not formatted.
+# Installed by scripts/install-hooks.sh (git config core.hooksPath scripts/hooks).
+if ! nice -n 19 cargo fmt --all -- --check >/dev/null 2>&1; then
+  echo "pre-commit: cargo fmt --check failed. Run 'cargo fmt --all', re-stage, commit again." >&2
+  exit 1
+fi

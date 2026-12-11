@@ -24,6 +24,6 @@ echo "--- compat check"
 curl -s "${H[@]}" "$BASE/api/send/check/$FID?plate=1"; echo
 
 DRY=true; [ "$MODE" = go ] && DRY=false
-BODY="{\"file_id\":$FID,\"printer_id\":$PID,\"mode\":\"print_now\",\"plate_confirm\":true,\"dry_run\":$DRY,\"plate\":1,\"slots\":[{\"tool\":0,\"slot\":254}]}"
+BODY="{\"file_id\":$FID,\"printer_id\":$PID,\"mode\":\"print_now\",\"plate_confirm\":true,\"dry_run\":$DRY,\"plate\":1}"
 echo "--- send (dry_run=$DRY)"
 curl -s "${H[@]}" -X POST -H 'Content-Type: application/json' -d "$BODY" "$BASE/api/send"; echo
