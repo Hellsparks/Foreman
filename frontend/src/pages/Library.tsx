@@ -20,7 +20,7 @@ import {
   type TransferInfo,
 } from "../api/library";
 import { kindLabel } from "../api/projects";
-import { EdgePanel, HeaderActions, HeaderSearch, OverflowMenu } from "../ui";
+import { Checkbox, EdgePanel, HeaderActions, HeaderSearch, OverflowMenu } from "../ui";
 import { OVERLAY_INSPECTOR_QUERY, usePhone } from "../hooks/useMediaQuery";
 import { useSend } from "../send/SendProvider";
 import "./Library.css";
@@ -1027,10 +1027,9 @@ export default function Library() {
           <div className="fw-browser-banner fw-browser-banner--warn" role="alertdialog" aria-label="Name conflict">
             <span>{conflictText}</span>
             {c.conflicts.length - c.idx > 1 && (
-              <label>
-                <input type="checkbox" checked={c.applyAll} onChange={(e) => setConflict({ ...c, applyAll: e.target.checked })} />
+              <Checkbox compact checked={c.applyAll} onChange={(v) => setConflict({ ...c, applyAll: v })}>
                 Apply to all
-              </label>
+              </Checkbox>
             )}
             <button type="button" className="fb-button fb-small" onClick={() => resolve("keep_both")}>
               Keep both

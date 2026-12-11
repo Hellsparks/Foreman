@@ -7,6 +7,7 @@ import type { McpSettings as McpSettingsDto } from "../api/types/McpSettings";
 import type { McpTool } from "../api/types/McpTool";
 import type { McpToolClass } from "../api/types/McpToolClass";
 import Button from "../ui/Button";
+import Checkbox from "../ui/Checkbox";
 import { clientSnippets, effectiveTools, mcpUrl, preferredBase } from "./mcpLogic";
 
 const CLASS_LABEL: Record<McpToolClass, string> = {
@@ -201,12 +202,11 @@ function KeyAccess({
       </div>
       {open && (
         <div className="mcp__panel">
-          <label className="auth__check">
-            <input
-              type="checkbox"
-              checked={draft.allow_destructive}
-              onChange={(e) => setDraft({ ...draft, allow_destructive: e.target.checked })}
-            />
+          <Checkbox
+            className="auth__check"
+            checked={draft.allow_destructive}
+            onChange={(v) => setDraft({ ...draft, allow_destructive: v })}
+          >
             <span>
               Allow destructive tools
               <span className="auth__hint" style={{ display: "block" }}>
@@ -214,7 +214,7 @@ function KeyAccess({
                 assistant to confirm the plate is clear.
               </span>
             </span>
-          </label>
+          </Checkbox>
           <label className="mcp__rate">
             <span>Requests per minute</span>
             <input
@@ -234,20 +234,20 @@ function KeyAccess({
                 .map((t) => {
                   const locked = cls === "destructive" && !draft.allow_destructive;
                   return (
-                    <label key={t.name} className={`auth__check mcp__tool${locked ? " mcp__tool--off" : ""}`}>
-                      <input
-                        type="checkbox"
-                        disabled={locked}
-                        checked={allowed.has(t.name)}
-                        onChange={(e) => toggleTool(t.name, e.target.checked)}
-                      />
+                    <Checkbox
+                      key={t.name}
+                      className={`auth__check mcp__tool${locked ? " mcp__tool--off" : ""}`}
+                      disabled={locked}
+                      checked={allowed.has(t.name)}
+                      onChange={(v) => toggleTool(t.name, v)}
+                    >
                       <span>
                         <span className="auth__mono">{t.name}</span>
                         <span className="auth__hint" style={{ display: "block" }}>
                           {t.description}
                         </span>
                       </span>
-                    </label>
+                    </Checkbox>
                   );
                 })}
             </fieldset>

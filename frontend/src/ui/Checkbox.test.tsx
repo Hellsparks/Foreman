@@ -35,6 +35,17 @@ describe("Checkbox", () => {
     expect(input?.closest("label")).toBe(label);
   });
 
+  it("keeps layout classes, compact mode and an aria-label for label-less cells", () => {
+    act(() =>
+      root.render(
+        <Checkbox checked={false} onChange={() => {}} className="row-x" compact aria-label="Any colour may feed A" />,
+      ),
+    );
+    const label = host.querySelector("label");
+    expect(label?.className).toBe("fw-control fw-control--check ui-check--compact row-x");
+    expect(host.querySelector("input")?.getAttribute("aria-label")).toBe("Any colour may feed A");
+  });
+
   it("reports the new value when clicked", () => {
     act(() => root.render(<Demo />));
     const input = host.querySelector("input") as HTMLInputElement;

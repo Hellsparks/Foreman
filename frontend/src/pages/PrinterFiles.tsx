@@ -5,7 +5,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { api, ApiError } from "../api/client";
 import type { FilesInfo, PrinterSsh, SftpEntry, ShellMacro, TextFile } from "../api/client";
-import { ToastStack, useToasts } from "../ui";
+import { Checkbox, ToastStack, useToasts } from "../ui";
 import { useSignedUrl } from "../hooks/useSignedUrl";
 import "./PrinterFiles.css";
 
@@ -1014,15 +1014,14 @@ function SshTerminal({ printerId }: { printerId: number }) {
               <option value="all">All SSH printers</option>
             </select>
           </label>
-          <label className="pf-snipform__check">
-            <input
-              type="checkbox"
-              checked={form.ask}
-              disabled={DANGER_RE.test(form.commands)}
-              onChange={() => setForm({ ...form, ask: !form.ask })}
-            />
+          <Checkbox
+            className="pf-snipform__check"
+            checked={form.ask}
+            disabled={DANGER_RE.test(form.commands)}
+            onChange={(v) => setForm({ ...form, ask: v })}
+          >
             Ask before running
-          </label>
+          </Checkbox>
           <button
             type="button"
             className="pf-btn--primary"

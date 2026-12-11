@@ -15,7 +15,7 @@ import type { ShellContext } from "../shell/Shell";
 import { SPOOL_TOPICS, spools, type LoadedSlot } from "../api/spools";
 import LoadSpoolPanel from "../filament/LoadSpoolPanel";
 import { useFilament } from "../filament/policy";
-import { StatusChip, ProgressBar, Swatch, Menu, PageHeader } from "../ui";
+import { Checkbox, StatusChip, ProgressBar, Swatch, Menu, PageHeader } from "../ui";
 import { useSignedUrl } from "../hooks/useSignedUrl";
 import { usePhone } from "../hooks/useMediaQuery";
 import { everyText, maintenanceApi, type TaskTemplate } from "../api/maintenance";
@@ -842,23 +842,23 @@ function AddPrinterForm({ onSubmit }: { onSubmit: (data: AddPrinterData) => Prom
         <fieldset className="fleet__form-tasks">
           <legend className="fleet__form-label">Service tasks to start with (optional)</legend>
           {templates.map((t) => (
-            <label key={t.key} className="fleet__form-task">
-              <input
-                type="checkbox"
-                checked={picked.has(t.key)}
-                onChange={(e) =>
-                  setPicked((s) => {
-                    const n = new Set(s);
-                    if (e.target.checked) n.add(t.key);
-                    else n.delete(t.key);
-                    return n;
-                  })
-                }
-              />
+            <Checkbox
+              key={t.key}
+              className="fleet__form-task"
+              checked={picked.has(t.key)}
+              onChange={(v) =>
+                setPicked((s) => {
+                  const n = new Set(s);
+                  if (v) n.add(t.key);
+                  else n.delete(t.key);
+                  return n;
+                })
+              }
+            >
               <span>
                 {t.name} <span className="fleet__form-task-every">· every {everyText(t)}</span>
               </span>
-            </label>
+            </Checkbox>
           ))}
         </fieldset>
       )}

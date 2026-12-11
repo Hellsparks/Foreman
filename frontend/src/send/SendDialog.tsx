@@ -456,10 +456,9 @@ function PrinterRow({
       </div>
       <p className="sd-row__reason">{r.reason}</p>
       {r.actions.needs_plate_confirm && buttons.includes("print_now") && (
-        <label className="sd-check">
-          <input type="checkbox" checked={plateOk} onChange={(e) => onPlate(e.target.checked)} />
+        <Checkbox checked={plateOk} onChange={onPlate}>
           Plate is clear: I removed the last print
-        </label>
+        </Checkbox>
       )}
       {(fixText || buttons.length > 0) && (
         <div className="sd-row__actions">

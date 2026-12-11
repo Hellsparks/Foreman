@@ -26,7 +26,7 @@ import {
   type VendorRow,
 } from "../api/filaments";
 import { ColourSwatch } from "./SpoolSwatch";
-import { ExternalLink, safeHref } from "../ui";
+import { Checkbox, ExternalLink, safeHref } from "../ui";
 
 type SecId = "fil" | "col" | "prt" | "ext";
 const ORDER: SecId[] = ["fil", "col", "prt", "ext"];
@@ -251,11 +251,10 @@ export function FilamentSections({
             Saved as <code>{materialFull(d.material, d.mods)}</code>. Modifiers go in the material_modifier field.
           </span>
         </div>
-        <label className={`ff-abr${d.abrasive ? " ff-abr--on" : ""}`}>
-          <input type="checkbox" checked={d.abrasive} onChange={() => set({ abrasive: !d.abrasive })} />
+        <Checkbox className={`ff-abr${d.abrasive ? " ff-abr--on" : ""}`} checked={d.abrasive} onChange={(v) => set({ abrasive: v })}>
           <span>Abrasive · needs a hardened nozzle</span>
           {abrHits.length > 0 && <span className="fil-sub">auto: {abrHits.join(", ")}</span>}
-        </label>
+        </Checkbox>
         {dup && (
           <div className="fil-note fil-note--info">
             You already have “{[dup.vendor, dup.name].filter(Boolean).join(" ")}”.{" "}
@@ -500,13 +499,12 @@ export default function FilamentPanel({
         folded={!isNew}
       />
       {filament && (
-        <label className="fil-sw__toggle">
-          <input type="checkbox" checked={filament.swatch_printed} disabled={busy} onChange={(e) => void markSwatch(e.target.checked)} />
+        <Checkbox className="fil-sw__toggle" checked={filament.swatch_printed} disabled={busy} onChange={(v) => void markSwatch(v)}>
           <span>
             Swatch printed
             <span className="fil-sub">{swatchLabel(filament)} · saved at once</span>
           </span>
-        </label>
+        </Checkbox>
       )}
       {error && (
         <p className="fil-note fil-note--bad" role="alert">

@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { backupApi, type BackupEntry, type BackupOverview, type BackupSettingsDto, type InspectResult } from "../api/backup";
 import Button from "../ui/Button";
+import Checkbox from "../ui/Checkbox";
 import { useFilament } from "../filament/policy";
 import { compareRows, countsLine, fmtBytes, fmtWhen, scheduleText, WEEKDAYS } from "./backupLogic";
 import "./Backup.css";
@@ -165,20 +166,18 @@ export default function BackupSettings() {
           </label>
         </div>
 
-        <label className="auth__check">
-          <input type="checkbox" checked={draft.include_library} onChange={(e) => set({ include_library: e.target.checked })} />
+        <Checkbox className="auth__check" checked={draft.include_library} onChange={(v) => set({ include_library: v })}>
           <span>
             Include Library files{" "}
             <span className="auth__hint">
               (adds {ov.library_files} files, {fmtBytes(ov.library_bytes)} to every backup)
             </span>
           </span>
-        </label>
+        </Checkbox>
 
-        <label className="auth__check">
-          <input type="checkbox" checked={draft.encrypt} onChange={(e) => set({ encrypt: e.target.checked })} />
+        <Checkbox className="auth__check" checked={draft.encrypt} onChange={(v) => set({ encrypt: v })}>
           <span>Encrypt with a passphrase</span>
-        </label>
+        </Checkbox>
         {draft.encrypt && (
           <div className="bk-field">
             <input

@@ -1,5 +1,6 @@
 /** Optional PRINT_START / PRINT_END / [skew_correction] patch so the saved skew profile loads in every print. */
 import { useEffect, useState } from "react";
+import Checkbox from "../ui/Checkbox";
 import { calibrationApi, type MacroPatch, type SkewPrinter } from "../api/calibration";
 
 type Toast = (text: string, undo?: () => void) => void;
@@ -83,10 +84,9 @@ export default function MacroSection({ printer, toast, onError }: { printer: Ske
                   </pre>
                 </div>
               ))}
-              <label className="tl-check">
-                <input type="checkbox" checked={restart} disabled={restartBlocked} onChange={() => setRestart(!restart)} /> FIRMWARE_RESTART
-                after writing{patch.adds_section ? " (needed: [skew_correction] is new — SET_SKEW won't work until Klipper restarts)" : ""}
-              </label>
+              <Checkbox className="tl-check" checked={restart} disabled={restartBlocked} onChange={setRestart}>
+                FIRMWARE_RESTART after writing{patch.adds_section ? " (needed: [skew_correction] is new — SET_SKEW won't work until Klipper restarts)" : ""}
+              </Checkbox>
               {restartBlocked && (
                 <span className="tl-small tl-fg--warn">{printer.name} is {printer.state ?? "offline"} — restart not offered.</span>
               )}

@@ -13,7 +13,7 @@ import { send, type CompatResult, type LibraryEntry } from "../api/library";
 import { isManualSwaps } from "../api/projects";
 import { useFilament } from "../filament/policy";
 import { pct, pickSliced } from "./calLogic";
-import { FilamentPicker, type FilamentOption } from "../ui";
+import { Checkbox, FilamentPicker, type FilamentOption } from "../ui";
 import MacroSection from "./MacroSection";
 import StarMeasure from "./StarMeasure";
 import { ApplyFlow, ExtrusionTile, flowEstimate, useStarSlices } from "./ExtrusionResult";
@@ -342,16 +342,14 @@ export default function CalistarPage({ printers, filaments, onChanged, toast, on
                   </pre>
                 </details>
                 {oldXy && printer?.supported && (
-                  <label className="tl-check">
-                    <input type="checkbox" checked={oldOn} onChange={() => setOldOn(!oldOn)} /> The star printed with the current
-                    correction on ({fmt(oldXy.degrees, 4)}°) — add to it
-                  </label>
+                  <Checkbox className="tl-check" checked={oldOn} onChange={setOldOn}>
+                    The star printed with the current correction on ({fmt(oldXy.degrees, 4)}°) — add to it
+                  </Checkbox>
                 )}
                 {!skewBlock && (
-                  <label className="tl-check">
-                    <input type="checkbox" checked={ack} onChange={() => setAck(!ack)} /> SAVE_CONFIG restarts Klipper (heaters off,
-                    homing lost) — understood
-                  </label>
+                  <Checkbox className="tl-check" checked={ack} onChange={setAck}>
+                    SAVE_CONFIG restarts Klipper (heaters off, homing lost) — understood
+                  </Checkbox>
                 )}
                 <button type="button" className="tl-btn tl-btn--primary" disabled={busy || !!skewBlock || !ack} onClick={() => void applySkew()}>
                   Apply skew to {printer?.name ?? "printer"}
@@ -466,9 +464,9 @@ function StarPrint({ model, printer, toast, onError }: { model: CalModel; printe
               <span className="tl-mono">{file.path}</span> · <span className="tl-muted">{check.reason}</span>
             </p>
             {check.actions.needs_plate_confirm && (
-              <label className="tl-check">
-                <input type="checkbox" checked={plateOk} onChange={() => setPlateOk(!plateOk)} /> Plate is clear — I removed the last print
-              </label>
+              <Checkbox className="tl-check" checked={plateOk} onChange={setPlateOk}>
+                Plate is clear — I removed the last print
+              </Checkbox>
             )}
             <div className="tl-row">
               {check.actions.print_now && (
