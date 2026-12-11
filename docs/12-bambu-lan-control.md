@@ -52,10 +52,16 @@ style) is parked in future ideas.
 
 ## Steps
 1. Probe - done.
-2. Driver - #67: dispatch proven. Verified: camera + Send UI (headless, 7562ecc), plate gate +
-   job record (job 41). Still to verify live: pause/resume (with the slot-2 spool assigned,
-   so it also checks the foreman_progress deduction), cancel. External holder later.
+2. Driver - #67: dispatch proven. Verified: camera + Send UI (headless, 7562ecc), job record
+   (jobs 41, 42), pause and resume (printer replied `success` to both, state followed in 3 s and
+   6 s), cancel (204, printer idle with `print_end: cancelled` in 4 s, job `cancelled`), and the
+   foreman_progress deduction from the slot-2 spool (job 42: 9.63 g estimate x 0.17 = 1.64 g,
+   spool 31 1000.0 g -> 998.36 g). Still open: a print that runs to the end (full-print deduction),
+   the plate gate (it was opened 1-2 s after the end of jobs 41 and 42 by a `POST /plate-cleared`
+   whose caller is unknown; the endpoint now logs user and user agent), external holder.
    AMS slots take a spool assigned in Foreman (`printer_spool`, tool = slot; the printer is not
-   told). A job charges the spool of the slot the matcher picks for each file filament.
+   told). A job stores the slot each file filament was sent to (`JobTool.slot`, from the start
+   command's mapping, a manual pick included, never re-matched) and charges that slot's spool.
+   A slot changed on the printer after the start is not tracked.
 3. After the filament engine: AMS Lite identity, slot events, auto-assign, per-tray usage.
 4. Later: P1Ss only if the owner moves them to Developer Mode or old firmware.
