@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { ATTENTION_PREFIX } from "../api/maintenance";
 import { relTime } from "../ui/relTime";
 import type { SpoolRow } from "../api/spools";
-import { attentionTone, attentionWord, groupsOf, isService, serviceTask, spoolPickOptions } from "./attentionLogic";
+import { amsAskOf, amsParam } from "../api/ams";
+import { attentionTone,attentionWord, groupsOf, isService, serviceTask, spoolPickOptions } from "./attentionLogic";
 
 describe("attentionLogic", () => {
   it("names and tones", () => {
@@ -48,6 +49,12 @@ describe("filament usage items", () => {
     expect(attentionWord("usage_attribute:42")).toBe("Filament");
     expect(attentionWord("usage_wide:7")).toBe("Filament");
     expect(attentionWord("usage_point_at_foreman")).toBe("Filament");
+    expect(attentionWord("ams_confirm:2")).toBe("Filament");
+    expect(amsAskOf("ams_new_spool:0")).toEqual({ ask: "new_spool", slot: 0 });
+    expect(amsAskOf("ams_which:13")).toEqual({ ask: "which", slot: 13 });
+    expect(amsAskOf("usage_wide:7")).toBeNull();
+    expect(amsParam("4:2")).toEqual({ printer: 4, slot: 2 });
+    expect(amsParam("x")).toBeNull();
   });
 
   it("offers live spools, the most recently used first, with their range", () => {

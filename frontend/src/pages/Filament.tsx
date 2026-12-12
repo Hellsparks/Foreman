@@ -25,6 +25,7 @@ import SpoolSwatch, { ColourSwatch } from "../filament/SpoolSwatch";
 import LoadSpoolPanel from "../filament/LoadSpoolPanel";
 import FilamentPanel from "../filament/FilamentForm";
 import NewSpoolPanel from "../filament/NewSpoolPanel";
+import { amsParam } from "../api/ams";
 import VendorPanel from "../filament/VendorPanel";
 import {
   COLOUR_KINDS,
@@ -56,7 +57,7 @@ type Panel =
   | { kind: "spool"; id: number }
   | { kind: "load"; id: number }
   | { kind: "edit"; id: number }
-  | { kind: "new-spool"; filamentId: number | null; qty?: number }
+  | { kind: "new-spool"; filamentId: number | null; qty?: number; ams?: { printer: number; slot: number } | null }
   | { kind: "filament"; id: number | null; vendor?: string }
   | { kind: "vendor"; id: number | null };
 
@@ -188,7 +189,8 @@ export default function Filament() {
       setTab("filaments");
       show({ kind: "filament", id: fil });
     } else if (params.get("new") === "spool") {
-      show({ kind: "new-spool", filamentId: null });
+      // From an AMS question: the panel fills itself from what the printer read.
+      show({ kind: "new-spool", filamentId: null, ams: amsParam(params.get("ams")) });
     }
     setParams({}, { replace: true });
     // show() only sets state; running once per link is the point.
@@ -428,7 +430,8 @@ export default function Filament() {
             />
           ) : panel.kind === "new-spool" ? (
             <NewSpoolPanel
-              key={`new-${panel.filamentId ?? "x"}-${panel.qty ?? 1}`}
+              key={`new-${panel.filamentId ?? "x"}-${panel.qty ?? 1}-${panel.ams ? `${panel.ams.printer}:${panel.ams.slot}` : ""}`}
+              ams={panel.ams ?? null}
               catalogue={catalogue}
               vendors={vendors}
               filaments={filaments}

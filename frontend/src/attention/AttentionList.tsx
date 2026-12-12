@@ -5,11 +5,13 @@
  */
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { amsAskOf } from "../api/ams";
 import { api, type AttentionItem } from "../api/client";
 import { FAIL_REASONS, jobs, type JobOutcome } from "../api/jobs";
 import { queue } from "../api/queue";
 import { attributeJobOf, wideSpoolOf } from "../api/usage";
 import { StatusChip } from "../ui";
+import AmsRow from "./AmsRow";
 import AttributeRow from "./AttributeRow";
 import { relTime } from "../ui/relTime";
 import { attentionSymbol, attentionTone, attentionWord, isService, serviceTask } from "./attentionLogic";
@@ -104,6 +106,8 @@ export default function AttentionList({ items, printerNames = {}, onResolved, on
           const r = rated[item.id];
           const printer = item.printer_id != null ? printerNames[item.printer_id] : undefined;
           const meta = [relTime(item.created_at), printer].filter(Boolean).join(" · ");
+          const ams = item.printer_id != null ? amsAskOf(item.kind) : null;
+          const pid = item.printer_id ?? 0;
           return (
             <li key={item.id} className="attn-card">
               <div className="attn-card__head">
@@ -135,6 +139,15 @@ export default function AttentionList({ items, printerNames = {}, onResolved, on
               )}
               {attributeJobOf(item.kind) != null && (
                 <AttributeRow jobId={attributeJobOf(item.kind) ?? 0} onDone={() => onResolved(item.id)} />
+              )}
+              {ams && (
+                <AmsRow
+                  printerId={pid}
+                  slot={ams.slot}
+                  ask={ams.ask}
+                  onDone={() => onResolved(item.id)}
+                  onCreate={() => go(`/filament?new=spool&ams=${pid}:${ams.slot}`)}
+                />
               )}
               <div className="attn-card__actions">
                 {actionsFor(item).map((a) => (

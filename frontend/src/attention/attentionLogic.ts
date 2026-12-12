@@ -20,7 +20,7 @@ export function attentionSymbol(kind: string): string {
 }
 
 export function attentionWord(kind: string): string {
-  if (kind.startsWith("usage_")) return "Filament";
+  if (kind.startsWith("usage_") || kind.startsWith("ams_")) return "Filament";
   if (kind === "offline") return "Offline";
   if (kind === "error") return "Error";
   if (kind === "print_finished") return "Clear plate";
