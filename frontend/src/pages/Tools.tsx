@@ -20,7 +20,7 @@ const TABS: [Tab, string][] = [
 const RECORD_TABS: Tab[] = ["swatch"];
 
 export default function Tools() {
-  // `?tab=swatch&filament=12`: the Filament page's "Make swatch".
+  // `?tab=swatch&filament=12,15`: the Filament page's "Make swatches".
   const [params] = useSearchParams();
   const [tab, setTab] = useState<Tab>(() => TABS.find(([id]) => id === params.get("tab"))?.[0] ?? "cal");
   const [rows, setRows] = useState<ExportRow[] | null>(null);
@@ -67,7 +67,7 @@ export default function Tools() {
       ) : rows === null ? (
         <p className="tl-muted">Loading filaments…</p>
       ) : tab === "swatch" ? (
-        <Swatches rows={rows} preset={Number(params.get("filament")) || null} onError={onError} />
+        <Swatches rows={rows} preset={(params.get("filament") ?? "").split(",").map(Number).filter((n) => n > 0)} onError={onError} />
       ) : (
         <Exports rows={rows} onError={onError} />
       )}

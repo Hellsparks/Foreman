@@ -39,6 +39,7 @@ import {
 } from "../api/filaments";
 import "../filament/filament.css";
 import { EdgePanel, EmptyState, ExternalLink, FilterBar, PageHeader } from "../ui";
+import Checkbox from "../ui/Checkbox";
 import InventoryTab from "../filament/InventoryTab";
 import LocationsTab, { NO_LOCATION } from "../filament/LocationsTab";
 import { inventoryApi, type Inventory, type Locations } from "../api/inventory";
@@ -520,6 +521,19 @@ function FilamentsTab({
   onOpen: (f: FilamentRow) => void;
 }) {
   const navigate = useNavigate();
+  // Ticked filaments survive filtering, so a selection can be built up.
+  const [ticked, setTicked] = useState<Set<number>>(new Set());
+  const allShown = rows.length > 0 && rows.every((f) => ticked.has(f.id));
+  const tick = (ids: number[], on: boolean) =>
+    setTicked((s) => {
+      const n = new Set(s);
+      for (const id of ids) {
+        if (on) n.add(id);
+        else n.delete(id);
+      }
+      return n;
+    });
+  const hidden = ticked.size - rows.filter((f) => ticked.has(f.id)).length;
   return (
     <>
       <FilterBar
@@ -542,7 +556,12 @@ function FilamentsTab({
         <table className="fil-table ph-table ph-grid">
           <thead>
             <tr>
-              <th>Filament</th>
+              <th>
+                <span className="fil-pick">
+                  <Checkbox compact className="fil-pick__box" aria-label="Select all shown filaments" checked={allShown} onChange={(on) => tick(rows.map((f) => f.id), on)} />
+                  Filament
+                </span>
+              </th>
               <th>Material</th>
               <th className="ph-hide">Nozzle / bed</th>
               <th className="ph-hide">TD</th>
@@ -555,21 +574,27 @@ function FilamentsTab({
             {rows.map((f) => (
               <tr key={f.id} className="fil-tr" aria-selected={selected === f.id} onClick={() => onOpen(f)}>
                 <td>
-                  <button
-                    type="button"
-                    className="fil-row-btn"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpen(f);
-                    }}
-                  >
-                    <ColourSwatch colours={f.colours} kind={f.colour_kind} size={28} />
-                    <span>
-                      <b>{f.name}</b>
-                      <br />
-                      <span className="fil-sub">{f.vendor ?? "No vendor"}</span>
+                  <span className="fil-pick">
+                    {/* Ticking a row must not open it. */}
+                    <span className="fil-pick__cell" onClick={(e) => e.stopPropagation()}>
+                      <Checkbox compact className="fil-pick__box" aria-label={`Select ${f.name}`} checked={ticked.has(f.id)} onChange={(on) => tick([f.id], on)} />
                     </span>
-                  </button>
+                    <button
+                      type="button"
+                      className="fil-row-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpen(f);
+                      }}
+                    >
+                      <ColourSwatch colours={f.colours} kind={f.colour_kind} size={28} />
+                      <span>
+                        <b>{f.name}</b>
+                        <br />
+                        <span className="fil-sub">{f.vendor ?? "No vendor"}</span>
+                      </span>
+                    </button>
+                  </span>
                 </td>
                 <td>
                   <span className="fil-mono">{materialFull(f.material ?? "—", f.modifiers)}</span>
@@ -599,21 +624,8 @@ function FilamentsTab({
                     {!f.abrasive && !f.url && f.price == null && "—"}
                   </span>
                 </td>
-                <td className="fil-sw">
-                  <span className="fil-sw__in">
-                    <span className={`fil-sw__badge${f.swatch_printed ? " fil-sw__badge--done" : ""}`}>{swatchLabel(f)}</span>
-                    <button
-                      type="button"
-                      className="fil-btn fil-btn--small"
-                      aria-label={`Make swatch of ${f.name}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        navigate(`/tools?tab=swatch&filament=${f.id}`);
-                      }}
-                    >
-                      Make swatch
-                    </button>
-                  </span>
+                <td>
+                  <span className={`fil-sw__badge${f.swatch_printed ? " fil-sw__badge--done" : ""}`}>{swatchLabel(f)}</span>
                 </td>
               </tr>
             ))}
@@ -627,6 +639,24 @@ function FilamentsTab({
           </tbody>
         </table>
       </div>
+      {ticked.size > 0 && (
+        <div className="fil-selbar" role="region" aria-label="Selected filaments">
+          <span role="status">
+            {ticked.size} selected{hidden > 0 ? ` · ${hidden} not shown` : ""}
+          </span>
+          <button type="button" className="fil-btn fil-btn--small fil-selbar__go" onClick={() => navigate(`/tools?tab=swatch&filament=${[...ticked].join(",")}`)}>
+            Make {ticked.size === 1 ? "swatch" : `${ticked.size} swatches`}
+          </button>
+          {!allShown && rows.length > 0 && (
+            <button type="button" className="fil-btn fil-btn--small" onClick={() => tick(rows.map((f) => f.id), true)}>
+              Select all {rows.length} shown
+            </button>
+          )}
+          <button type="button" className="fil-btn fil-btn--small" onClick={() => setTicked(new Set())}>
+            Clear
+          </button>
+        </div>
+      )}
     </>
   );
 }

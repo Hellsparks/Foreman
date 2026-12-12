@@ -170,6 +170,17 @@ export default function Service() {
   const filtered = (list: TaskView[]) =>
     list.filter((t) => filter === "all" || (filter === "due" ? t.progress.state !== "ok" : t.progress.state === "overdue"));
   const dueShown = filtered(due);
+  const bare = [...byPrinter.entries()].filter(([, list]) => list.length === 0).map(([pid]) => pid);
+  const printerActions = (pid: number) => (
+    <>
+      <button type="button" className="svc-btn svc-btn--small" aria-label={`Service history of ${printerName(pid)}`} onClick={() => show({ kind: "printer", id: pid })}>
+        History
+      </button>
+      <button type="button" className="svc-btn svc-btn--small" aria-label={`Add task to ${printerName(pid)}`} onClick={() => show({ kind: "new", printerId: pid })}>
+        Add task
+      </button>
+    </>
+  );
 
   return (
     <div className="svc">
@@ -204,29 +215,38 @@ export default function Service() {
         </div>
       </section>
 
-      <div className="svc-grid auto-cols">
-      {filter === "all" &&
-        [...byPrinter.entries()].map(([pid, list]) => (
-          <section key={pid} className="svc-sec" aria-label={printerName(pid)}>
-            <div className="svc-sec__head">
-              <h2 className="svc-sec__title">{printerName(pid)}</h2>
-              <button type="button" className="svc-btn svc-btn--small" onClick={() => show({ kind: "printer", id: pid })}>
-                History
-              </button>
-              <button type="button" className="svc-btn svc-btn--small" onClick={() => show({ kind: "new", printerId: pid })}>
-                Add task
-              </button>
-            </div>
-            <div className="svc-list">
-              {list.length === 0 ? (
-                <EmptyState action={{ label: "Add task", onClick: () => show({ kind: "new", printerId: pid }) }}>No service tasks yet.</EmptyState>
-              ) : (
-                list.map((v) => row(v, false))
-              )}
-            </div>
-          </section>
-        ))}
-      </div>
+      {filter === "all" && (
+        <>
+          <div className="svc-grid auto-cols">
+            {[...byPrinter.entries()]
+              .filter(([, list]) => list.length > 0)
+              .map(([pid, list]) => (
+                <section key={pid} className="svc-sec" aria-label={printerName(pid)}>
+                  <div className="svc-sec__head">
+                    <h2 className="svc-sec__title">{printerName(pid)}</h2>
+                    {printerActions(pid)}
+                  </div>
+                  <div className="svc-list">{list.map((v) => row(v, false))}</div>
+                </section>
+              ))}
+          </div>
+
+          {/* Printers without tasks share one compact list, not a box each. */}
+          {bare.length > 0 && (
+            <section className="svc-sec" aria-label="Printers without tasks">
+              <h2 className="svc-sec__title">No service tasks yet</h2>
+              <ul className="svc-bare">
+                {bare.map((pid) => (
+                  <li key={pid} className="svc-bare__row">
+                    <b className="svc-bare__name">{printerName(pid)}</b>
+                    {printerActions(pid)}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </>
+      )}
 
       {panels}
     </div>
@@ -295,9 +315,12 @@ function TaskRow({ v, withPrinter, selected, onOpen, onSnooze, onDone }: {
         </div>
         <span className={`svc-row__status svc-fg--${t}`}>{statusText(v)}</span>
       </div>
-      <button type="button" className="svc-btn svc-btn--small" onClick={onSnooze} disabled={v.progress.state === "ok"}>
-        Snooze {amount(v.snooze_amount, v.task.basis)}
-      </button>
+      {/* Nothing to snooze until it is due. */}
+      {v.progress.state !== "ok" && (
+        <button type="button" className="svc-btn svc-btn--small" onClick={onSnooze}>
+          Snooze {amount(v.snooze_amount, v.task.basis)}
+        </button>
+      )}
       <button type="button" className="svc-btn svc-btn--small svc-btn--strong" onClick={onDone}>
         Done
       </button>

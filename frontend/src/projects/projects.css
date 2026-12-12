@@ -57,8 +57,8 @@ textarea.prj-input { min-height: 72px; padding: var(--fw-space-2) var(--fw-space
 .prj-bar > span { display: block; height: 100%; }
 .prj-bar__done { background: var(--fw-success); } .prj-bar__run { background: var(--fw-info); } .prj-bar__queued { background: var(--fw-muted); }
 
-/* list */
-.prj-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: var(--fw-space-3); align-content: start; }
+/* list: auto-fill, so a lone card stays card-sized instead of spanning the page. */
+.prj-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); gap: var(--fw-space-3); align-content: start; }
 .prj-card { text-align: left; border: var(--fw-border-width) solid var(--fw-border); background: var(--fw-raised); padding: 14px; display: flex; flex-direction: column; gap: var(--fw-space-2); color: var(--fw-text); text-decoration: none; cursor: pointer; font: inherit; min-width: 0; }
 .prj-card:hover { border-color: var(--fw-muted); }
 .prj-card__top { display: flex; gap: var(--fw-space-2); align-items: baseline; }
@@ -84,8 +84,15 @@ textarea.prj-input { min-height: 72px; padding: var(--fw-space-2) var(--fw-space
 .tpl-lib { display: flex; flex-direction: column; gap: var(--fw-space-1); max-height: 420px; overflow-y: auto; }
 .tpl-lib__row { display: flex; align-items: center; gap: var(--fw-space-2); min-height: var(--fw-control-h-md); font-size: 13px; border-bottom: var(--fw-border-width) solid var(--fw-border); }
 .tpl-lib__row > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.tpl-list { display: flex; flex-direction: column; }
-.tpl-list__row { display: flex; align-items: center; gap: var(--fw-space-3); padding: 10px 0; border-top: var(--fw-border-width) solid var(--fw-border); }
+/* Template list: cards, like the project list. */
+.tpl-card {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--fw-space-3); align-content: start;
+  padding: 14px; border: var(--fw-border-width) solid var(--fw-border); background: var(--fw-raised); min-width: 0;
+}
+.tpl-card:hover { border-color: var(--fw-muted); }
+.tpl-card__text { display: flex; flex-direction: column; gap: var(--fw-space-1); min-width: 0; }
+.tpl-card__name { color: var(--fw-text); font-weight: bold; overflow-wrap: anywhere; }
+.tpl-card__foot { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: var(--fw-space-2); }
 
 /* new project */
 .np-templates { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--fw-space-2); }

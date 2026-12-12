@@ -43,7 +43,7 @@ export default function Exports({ rows, onError }: { rows: ExportRow[]; onError:
   const scopeText = selected.size > 0 ? "selected" : "all";
 
   return (
-    <div className="tl-cal">
+    <div className="tl-cal ex-page">
       <div className="ex-cards">
         <section className="tl-sec ex-card">
           <h2 className="tl-h2">OrcaSlicer filament profiles</h2>
