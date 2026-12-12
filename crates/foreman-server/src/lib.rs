@@ -43,6 +43,7 @@ mod net;
 mod projects;
 #[cfg(test)]
 mod projects_tests;
+mod remote_access;
 mod scheduler;
 #[cfg(test)]
 mod scheduler_tests;
@@ -895,6 +896,8 @@ fn api_routes() -> Router<AppState> {
         .route("/api/printers", get(api::printers::list_printers))
         // Command palette (docs/02, docs/03)
         .route("/api/search", get(api::search::search))
+        .route("/api/remote-access", get(api::remote_access::get))
+        .route("/api/remote-access/check", post(api::remote_access::check))
         // Library
         .route("/api/library", get(api::library::list))
         .route("/api/library/trash", get(api::library::list_trash))
