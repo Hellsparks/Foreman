@@ -1,3 +1,6 @@
+mod ams_engine;
+#[cfg(test)]
+mod ams_tests;
 mod api;
 mod auth;
 #[cfg(test)]
@@ -438,6 +441,11 @@ pub async fn serve_with(
             sent_slots: Default::default(),
         }),
         spoolman.get().cloned(),
+        Arc::clone(&tx),
+    );
+    ams_engine::start(
+        app_state.foreman_db.pool.clone(),
+        Arc::clone(&tracking),
         Arc::clone(&tx),
     );
     match tracking::serve_api(&app_state.foreman_db.pool, tracking.mode()).await {

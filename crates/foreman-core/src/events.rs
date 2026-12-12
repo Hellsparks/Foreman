@@ -82,17 +82,28 @@ pub struct AmsTray {
     pub remaining: Option<u8>,
 }
 
-/// What the AMS knows about the spool in one tray (doc 11 "identity").
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+/// What the AMS knows about the spool in one tray (doc 11 "identity"). Every slot the
+/// printer has told about is listed, empty ones too.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct TrayIdentity {
     /// Same numbering as [`AmsTray::slot`].
     pub slot: u32,
     /// `rfid`: a Bambu spool the AMS read (a unique tag); `reported`: material and
-    /// colour only, as the user set them on the printer.
+    /// colour only, as the user set them on the printer; `unset`: filament in the slot
+    /// but no type set for it; `empty`: nothing in the slot.
     pub identity: String,
     /// The RFID tag's unique id (`tray_uuid`) for an `rfid` tray.
     pub tray_uuid: Option<String>,
+    /// Bambu's filament preset id, e.g. "GFL99".
+    #[serde(default)]
+    pub tray_info_idx: Option<String>,
+    /// Net filament weight of the spool, g (read from the tag).
+    #[serde(default)]
+    pub weight_g: Option<u32>,
+    /// The filament's name, e.g. "PLA Basic" (`tray_sub_brands`).
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 /// A raw HMS (Health Management System) code from the printer.
