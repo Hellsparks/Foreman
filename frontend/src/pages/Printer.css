@@ -123,6 +123,21 @@
   flex-wrap: wrap;
   gap: var(--fw-space-3);
   align-items: flex-start;
+  /* The panel grows to the work area: without this the wrapped rows spread apart. */
+  align-content: flex-start;
+}
+
+/* No camera: the box is only its bar and one line (taller while Console/Macros
+   are open over it), and the panels share the full width. */
+.printer-live--nocam > .printer-live__cam { flex-basis: 100%; }
+.printer-live--nocam .webcam-view { height: auto; min-height: 96px; }
+.printer-live--nocam.printer-live--overlay .webcam-view { height: 360px; }
+.printer-live--nocam .printer-live__right {
+  flex: 1 1 100%;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  align-items: start;
 }
 
 .printer-live__cam {

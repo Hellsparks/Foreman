@@ -603,7 +603,9 @@
 }
 @media (max-width: 759px) {
   /* Tall sheet (PhoneSheet): full height, its body scrolls. */
-  .phone-sheet--tall { top: 0; max-height: none; }
+  /* Two classes: the base sheet's 80dvh cap (Shell.css) loads later and otherwise
+     wins, leaving a gap under a top-anchored sheet. */
+  .phone-sheet.phone-sheet--tall { top: 0; max-height: none; }
   .phone-sheet__body { flex: 1; min-height: 0; overflow-y: auto; padding: var(--fw-space-3); }
 
   /* Printer Live: webcam first, one compact temperature row, controls in a sheet. */
