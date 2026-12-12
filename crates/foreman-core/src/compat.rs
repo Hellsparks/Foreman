@@ -345,8 +345,9 @@ pub fn printer_features(
     let prusalink = p.firmware == FirmwareKind::Prusalink;
     let bambu = p.firmware == FirmwareKind::Bambu;
     // PrusaLink's API starts, pauses, resumes and cancels prints, nothing more:
-    // no G-code, jog, motors, extruder or temperatures.
-    let machine = cmds && !prusalink;
+    // no G-code, jog, motors, extruder or temperatures. Paired with Foreman Connect
+    // (Foreman is the printer's Connect server) it takes G-code: all of those.
+    let machine = cmds && (!prusalink || p.connect_linked);
     // Files / Terminal tabs are SFTP / SSH on the printer host: not something
     // OctoPrint's or PrusaLink's API offers (their files go through Library and Send),
     // and a Marlin board over TCP has no host at all (its SD card, when it has one,
@@ -491,7 +492,7 @@ impl PrinterSnapshot {
 
     /// Spool loaded for a file tool: same tool index, else tool 0 on a
     /// single-tool printer.
-    fn spool_for(&self, tool: u32) -> Option<&SpoolFacts> {
+    pub fn spool_for(&self, tool: u32) -> Option<&SpoolFacts> {
         let with: Vec<&LoadedSlot> = self.loaded.iter().filter(|s| s.spool.is_some()).collect();
         with.iter()
             .find(|s| s.tool == tool)
@@ -960,6 +961,13 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
             })
             .unwrap_or_else(|| "idle".into()),
     };
+    // What the printer itself says is loaded (Prusa): it checks the file against
+    // that at start and asks on its screen (dialog 13805), whatever spool Foreman
+    // has assigned. A warning, not a block: the printer offers "print anyway".
+    if let Some(note) = printer_filament_note(file, snap) {
+        reason.push_str(" · ");
+        reason.push_str(&note);
+    }
     let mut quick_fix = None;
     // Enough filament left on the loaded spool? Files that give only a length (plain
     // G-code headers) count too, weighed as this spool's filament like a reservation.
@@ -1013,6 +1021,81 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
         group: SendGroup::Cannot,
         unconfirmed: false,
     }
+}
+
+/// The printer's own report of its loaded filament against the file's material,
+/// when they disagree: "⚠ printer reports no filament loaded (file wants PLA): it
+/// asks on its screen at start". None when either side doesn't say, or they match.
+pub fn printer_filament_note(file: &FileMeta, snap: &PrinterSnapshot) -> Option<String> {
+    let reported = snap.status.as_ref()?.printer_material.as_deref()?.trim();
+    let wanted = file
+        .tools
+        .iter()
+        .find_map(|t| t.material.as_deref())?
+        .trim();
+    if wanted.is_empty() || reported.eq_ignore_ascii_case(wanted) {
+        return None;
+    }
+    let has = if reported.is_empty() {
+        "no filament loaded".to_owned()
+    } else {
+        format!("{reported} loaded")
+    };
+    Some(format!(
+        "⚠ printer reports {has} (file wants {wanted}): it asks on its screen at start"
+    ))
+}
+
+/// Foreman's side of a Prusa "wrong filament" dialog (code XX805, 13805 on an MK4):
+/// what the file asks for, the spool Foreman has on tool 0, and what the printer
+/// itself reports loaded. One line for the Attention item.
+pub fn wrong_filament_context(
+    file_name: Option<&str>,
+    file: Option<&FileMeta>,
+    snap: &PrinterSnapshot,
+) -> String {
+    let colour = |c: &str| {
+        let c = c.trim().trim_start_matches('#');
+        if c.is_empty() {
+            String::new()
+        } else {
+            format!(" #{}", c.to_ascii_uppercase())
+        }
+    };
+    let name = file_name.unwrap_or("The file");
+    let wants = file
+        .and_then(|f| f.tools.first())
+        .and_then(|t| {
+            let m = t.material.as_deref()?;
+            Some(format!(
+                "{m}{}",
+                t.colour.as_deref().map(colour).unwrap_or_default()
+            ))
+        })
+        .map_or_else(
+            || format!("{name} names no filament"),
+            |w| format!("{name} wants {w}"),
+        );
+    let assigned = match snap.spool_for(0) {
+        Some(s) => format!(
+            "Foreman has spool #{} {} ({}{}) on tool 0",
+            s.id,
+            s.name,
+            s.material.as_deref().unwrap_or("?"),
+            s.color_hex.as_deref().map(colour).unwrap_or_default()
+        ),
+        None => "Foreman has no spool assigned on tool 0".to_owned(),
+    };
+    let reported = match snap
+        .status
+        .as_ref()
+        .and_then(|s| s.printer_material.as_deref())
+    {
+        Some("") => "the printer reports no filament loaded".to_owned(),
+        Some(m) => format!("the printer reports {m} loaded"),
+        None => "the printer doesn't say what is loaded".to_owned(),
+    };
+    format!("{wants} · {assigned} · {reported}")
 }
 
 /// Check all printers for one file.
@@ -1089,6 +1172,7 @@ mod tests {
             username: None,
             marlin: None,
             camera_url: None,
+            connect_linked: false,
             tls_fingerprint: None,
             tags: vec![],
             hardened_nozzle: false,
@@ -1556,6 +1640,14 @@ mod tests {
             }
         );
         assert!(!printer_features(&p, Reach::Lan, false, false).native_ui);
+        // Paired with Foreman Connect: G-code, so console, jog, motors, extruder and
+        // temperatures too (still no macros or babystep: no Klipper).
+        p.connect_linked = true;
+        let linked = printer_features(&p, Reach::Lan, false, false);
+        assert!(linked.console && linked.jog && linked.motors_off && linked.extruder);
+        assert!(linked.set_temps && linked.print_control);
+        assert!(!linked.macros && !linked.z_babystep && !linked.terminal);
+        p.connect_linked = false;
         assert_eq!(
             native_ui_candidate(
                 &FirmwareKind::Prusalink,
@@ -1935,6 +2027,74 @@ mod tests {
             r.reason.contains("PETG") && r.reason.contains("#1"),
             "{}",
             r.reason
+        );
+    }
+
+    #[test]
+    /// MK4-emu, 2026-12-06: Foreman had a PLA spool assigned, the printer itself
+    /// reported `---` and stopped the print at start with dialog 13805.
+    fn printers_own_filament_report_warns_without_blocking() {
+        let meta = make_meta(); // PLA
+        let with = |m: Option<&str>| {
+            let mut snap = idle_klipper(vec![klipper_slot(Some(pla_white(1, 900.0)))]);
+            if let Some(s) = snap.status.as_mut() {
+                s.printer_material = m.map(str::to_owned);
+            }
+            check(&meta, &snap)
+        };
+        let none = with(Some(""));
+        assert_eq!(none.verdict, Verdict::Ready);
+        assert!(none.actions.print_now);
+        assert!(
+            none.reason
+                .ends_with("⚠ printer reports no filament loaded (file wants PLA): it asks on its screen at start"),
+            "{}",
+            none.reason
+        );
+        let petg = with(Some("PETG"));
+        assert!(
+            petg.reason
+                .contains("⚠ printer reports PETG loaded (file wants PLA)"),
+            "{}",
+            petg.reason
+        );
+        // Matching (any case) or not reported: no note.
+        assert!(!with(Some("pla")).reason.contains('⚠'));
+        assert!(!with(None).reason.contains('⚠'));
+        // A file that names no material: nothing to compare.
+        let mut plain = make_meta();
+        plain.tools[0].material = None;
+        let mut snap = idle_klipper(vec![]);
+        if let Some(s) = snap.status.as_mut() {
+            s.printer_material = Some(String::new());
+        }
+        assert_eq!(printer_filament_note(&plain, &snap), None);
+    }
+
+    #[test]
+    fn wrong_filament_context_names_file_spool_and_printer() {
+        let mut snap = idle_klipper(vec![klipper_slot(Some(pla_white(1, 900.0)))]);
+        if let Some(s) = snap.status.as_mut() {
+            s.printer_material = Some(String::new());
+        }
+        let meta = make_meta(); // PLA #FFFFFF
+        let line = wrong_filament_context(Some("Foreman_mk4_tiny.gcode"), Some(&meta), &snap);
+        let spool = snap
+            .spool_for(0)
+            .map(|s| (s.id, s.name.clone()))
+            .expect("spool");
+        assert_eq!(
+            line,
+            format!(
+                "Foreman_mk4_tiny.gcode wants PLA #FFFFFF · Foreman has spool #{} {} (PLA #FAFAFA) on tool 0 · the printer reports no filament loaded",
+                spool.0, spool.1
+            )
+        );
+        // Nothing known: still one readable line.
+        let bare = idle_klipper(vec![]);
+        assert_eq!(
+            wrong_filament_context(None, None, &bare),
+            "The file names no filament · Foreman has no spool assigned on tool 0 · the printer doesn't say what is loaded"
         );
     }
 

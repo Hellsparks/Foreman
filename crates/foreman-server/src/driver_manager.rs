@@ -38,6 +38,14 @@ use sqlx::SqlitePool;
 use tokio::sync::{broadcast, RwLock};
 use tracing::{info, warn};
 
+/// Foreman's side of a dialog on a printer's screen, for its Attention item (a
+/// Prusa "wrong filament" dialog: the file's filament against the spool Foreman
+/// has assigned). Plugged in by the server, which reads the library and Spoolman.
+#[async_trait::async_trait]
+pub trait DialogContext: Send + Sync {
+    async fn context(&self, printer_id: i64, status: &PrinterStatus) -> Option<String>;
+}
+
 /// A running driver handle (type-erased).
 struct DriverHandle {
     driver: Arc<dyn PrinterDriver>,
@@ -56,6 +64,9 @@ pub struct PathTestResult {
 /// Manages the lifecycle of printer drivers.
 pub struct DriverManager {
     drivers: RwLock<HashMap<i64, DriverHandle>>,
+    /// Foreman Connect sessions (Prusa printers talking to Foreman as their
+    /// Connect server); shared with the `/p/*` routes.
+    pub connect: Arc<foreman_core::drivers::prusa_connect::ConnectHub>,
     bus_tx: Arc<broadcast::Sender<ServerEvent>>,
     pool: SqlitePool,
     /// Last-known status per printer (updated by drivers via events).
@@ -68,6 +79,11 @@ pub struct DriverManager {
     driver_started_at: RwLock<HashMap<i64, Instant>>,
     /// Map of (printer_id, kind) → attention_item_id for live items we raised.
     open_attention: RwLock<HashMap<(i64, String), i64>>,
+    /// The dialog (id) each open "waiting" item describes, so a new dialog
+    /// updates the item.
+    waiting_dialog: RwLock<HashMap<i64, Option<u32>>>,
+    /// See [`DialogContext`]; None until the server wires it in.
+    dialog_context: RwLock<Option<Arc<dyn DialogContext>>>,
     /// Cancel confirm tokens: printer_id → (token, expiry).
     cancel_tokens: RwLock<HashMap<i64, (String, Instant)>>,
     // ── Path failover state ───────────────────────────────────────────────
@@ -116,6 +132,7 @@ impl DriverManager {
     ) -> Arc<Self> {
         let mgr = Arc::new(Self {
             drivers: RwLock::new(HashMap::new()),
+            connect: Arc::new(foreman_core::drivers::prusa_connect::ConnectHub::new()),
             bus_tx: Arc::clone(&bus_tx),
             pool,
             status_cache: RwLock::new(HashMap::new()),
@@ -123,6 +140,8 @@ impl DriverManager {
             last_status_at: RwLock::new(HashMap::new()),
             driver_started_at: RwLock::new(HashMap::new()),
             open_attention: RwLock::new(HashMap::new()),
+            waiting_dialog: RwLock::new(HashMap::new()),
+            dialog_context: RwLock::new(None),
             cancel_tokens: RwLock::new(HashMap::new()),
             active_path_idx: RwLock::new(HashMap::new()),
             path_fail_counts: RwLock::new(HashMap::new()),
@@ -252,8 +271,7 @@ impl DriverManager {
                             // ── Waiting for an answer on the printer's screen ─────
                             // Kept while it is offline (not known to have moved on).
                             if status.waiting_at_printer {
-                                mgr2.raise_waiting(printer_id, status.display_message.as_deref())
-                                    .await;
+                                mgr2.raise_waiting(printer_id, &status).await;
                             } else if status.state != PrinterState::Offline {
                                 mgr2.clear_attention(printer_id, WAITING_ATTENTION).await;
                             }
@@ -528,10 +546,17 @@ impl DriverManager {
     }
 
     /// "<printer> is waiting for an answer on its screen", with the printer's
-    /// message when it gives one. Raised once while it waits.
-    async fn raise_waiting(&self, printer_id: i64, message: Option<&str>) {
+    /// message when it gives one. Raised once while it waits, and again when a
+    /// (new) dialog comes: its text (or "Printer message #<code>"), the code with
+    /// Prusa's help link, and Foreman's context. The item's buttons are the
+    /// dialog's own, read live from the printer's status by the UI; Foreman never
+    /// answers a dialog by itself.
+    async fn raise_waiting(&self, printer_id: i64, status: &PrinterStatus) {
         let key = (printer_id, WAITING_ATTENTION.to_owned());
-        if self.open_attention.read().await.contains_key(&key) {
+        let dialog_id = status.dialog.as_ref().map(|d| d.id);
+        if self.open_attention.read().await.contains_key(&key)
+            && self.waiting_dialog.read().await.get(&printer_id) == Some(&dialog_id)
+        {
             return;
         }
         let name = self
@@ -539,10 +564,29 @@ impl DriverManager {
             .await
             .unwrap_or_else(|| format!("Printer {printer_id}"));
         let title = format!("{name} is waiting for an answer on its screen");
-        // The driver's own fallback text says the same as the title: no body then.
-        let body = message
-            .map(str::trim)
-            .filter(|m| !m.is_empty() && !m.starts_with("Waiting for an answer"));
+        let body = match status.dialog.as_deref() {
+            Some(d) => {
+                let mut lines = vec![d.summary()];
+                if let (Some(code), Some(url)) = (d.code.as_deref(), d.help_url.as_deref()) {
+                    lines.push(format!("Code {code}: {url}"));
+                }
+                let provider = self.dialog_context.read().await.clone();
+                if let Some(p) = provider {
+                    if let Some(c) = p.context(printer_id, status).await {
+                        lines.push(c);
+                    }
+                }
+                Some(lines.join("\n"))
+            }
+            // The driver's own fallback text says the same as the title: no body then.
+            None => status
+                .display_message
+                .as_deref()
+                .map(str::trim)
+                .filter(|m| !m.is_empty() && !m.starts_with("Waiting for an answer"))
+                .map(str::to_owned),
+        };
+        let body = body.as_deref();
         match foreman_core::repo::attention::raise(
             &self.pool,
             Some(printer_id),
@@ -556,6 +600,10 @@ impl DriverManager {
                 let item = raised.item;
                 let att_id = item.id;
                 self.open_attention.write().await.insert(key, att_id);
+                self.waiting_dialog
+                    .write()
+                    .await
+                    .insert(printer_id, dialog_id);
                 let _ = self.bus_tx.send(ServerEvent::attention_raised(
                     raised.created,
                     AttentionItemEvent {
@@ -797,6 +845,11 @@ impl DriverManager {
     }
 
     // ── Bambu Cloud ─────────────────────────────────────────────────────
+
+    /// Wire in Foreman's context for printer dialogs (server start).
+    pub async fn set_dialog_context(&self, c: Arc<dyn DialogContext>) {
+        *self.dialog_context.write().await = Some(c);
+    }
 
     /// Wire in the Bambu Cloud connections (server start).
     pub async fn set_cloud(&self, hub: Arc<CloudHub>) {
@@ -1086,6 +1139,7 @@ impl DriverManager {
                 Arc::new(prusalink::PrusaLinkDriver::new(
                     config,
                     Arc::clone(&self.bus_tx),
+                    Arc::clone(&self.connect),
                 ))
             }
             FirmwareKind::MarlinTcp => {

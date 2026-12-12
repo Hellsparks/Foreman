@@ -40,9 +40,12 @@ mod mcp;
 mod mcp_tests;
 mod native_ui;
 mod net;
+mod printer_dialogs;
 mod projects;
 #[cfg(test)]
 mod projects_tests;
+#[cfg(test)]
+mod prusa_connect_tests;
 mod remote_access;
 mod scheduler;
 #[cfg(test)]
@@ -398,6 +401,14 @@ pub async fn serve_with(
         bambu: Arc::new(api::bambu_accounts::BambuSignins::new()?),
         native_ui: Arc::default(),
     };
+    // Foreman's side of printer dialogs (a Prusa "wrong filament" check) in their
+    // Attention items.
+    app_state
+        .driver_manager
+        .set_dialog_context(Arc::new(printer_dialogs::ForemanDialogContext::new(
+            app_state.clone(),
+        )))
+        .await;
 
     // Library: catch up with files added/removed on disk, then purge old trash daily.
     {
@@ -828,6 +839,16 @@ fn build_router(app_state: AppState, frontend_dist: PathBuf) -> Router {
                 .get(mcp::method_not_allowed)
                 .delete(mcp::method_not_allowed),
         )
+        // Foreman Connect: Prusa printers talk to Foreman as their Connect server.
+        // Not under /api (no Foreman login: the printer sends its Connect token),
+        // and not in the MCP routes.
+        .route(
+            "/p/register",
+            post(api::prusa_connect::register).get(api::prusa_connect::register_poll),
+        )
+        .route("/p/telemetry", post(api::prusa_connect::http_message))
+        .route("/p/events", post(api::prusa_connect::http_message))
+        .route("/p/ws", get(api::prusa_connect::ws))
         .layer(Extension(mcp_svc))
         .fallback_service(static_service)
         .layer(middleware::from_fn_with_state(
@@ -1303,6 +1324,17 @@ fn api_routes() -> Router<AppState> {
         .route(
             "/api/printers/{id}/paths/switch-back",
             post(api::printer_paths::switch_back),
+        )
+        // Foreman Connect pairing (Prusa printers)
+        .route(
+            "/api/printers/{id}/connect",
+            get(api::prusa_connect::link_state)
+                .post(api::prusa_connect::pair)
+                .delete(api::prusa_connect::unlink),
+        )
+        .route(
+            "/api/connect/registrations",
+            get(api::prusa_connect::registrations),
         )
         // Printer commands + status + capabilities
         .route(

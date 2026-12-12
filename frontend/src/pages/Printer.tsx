@@ -24,6 +24,7 @@ import { liveSections, noCameraText } from "./liveSections";
 import LiveWatch from "./LiveWatch";
 import { nativeUiTarget, useOpenNativeUi } from "../nativeUi/NativeUiHost";
 import { chipState, statusSymbol, statusTone, statusWord, streamedNote } from "../fleet/cardParts";
+import PrinterDialogBanner from "./PrinterDialogBanner";
 
 // ---------------------------------------------------------------------------
 // Constants from the design spec
@@ -413,6 +414,12 @@ export default function Printer() {
           {/* Webcam: scales to fit the viewport */}
           {!watchNoCam && (
           <div className="printer-live__cam">
+            {liveStatus?.dialog && liveStatus.dialog.buttons.length > 0 && (
+              <PrinterDialogBanner
+                dialog={liveStatus.dialog}
+                onAnswer={(dialogId, button) => api.sendCommand(printerId, "dialog", { dialog_id: dialogId, button })}
+              />
+            )}
             <section aria-label="Webcams" style={{ border: "var(--fw-border-width) solid var(--fw-border)", background: "var(--fw-raised)" }}>
               <div className="webcam-bar">
                 <div role="tablist" aria-label="Choose webcam" style={{ display: "flex", flexWrap: "wrap" }}>
@@ -573,6 +580,19 @@ export default function Printer() {
           <PhoneSheet open={controlsOpen} onClose={() => setControlsOpen(false)} label="Controls">
           <div className="printer-live__right">
             {!phone && can?.watch && <LiveWatch status={liveStatus} reason={noControl} note={watchNoCam ? noCameraText(printer) : undefined} />}
+
+            {/* Prusa printers: controls come with Foreman Connect pairing. */}
+            {printer.firmware === "prusalink" && !printer.connect_linked && (
+              <section className="live-panel" aria-label="Controls need Foreman Connect">
+                <SectionLabel as="h2">Controls</SectionLabel>
+                <p style={{ fontSize: 13, margin: "var(--fw-space-2) 0" }}>
+                  Jog, home, temperatures, console and answering the printer's dialogs need Foreman
+                  Connect: PrusaLink alone can't do them. Pair this printer once (a settings file
+                  for its USB drive) and the controls appear here.
+                </p>
+                <Button onClick={() => navigate(`/settings/printers?connect=${printer.id}`)}>Pair with Foreman Connect</Button>
+              </section>
+            )}
 
             {/* Temperatures: read-outs only when targets can't be set */}
             {!can?.setTemps ? (

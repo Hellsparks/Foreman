@@ -224,6 +224,10 @@ pub struct Printer {
     /// cameras the printer's own software reports.
     #[serde(default)]
     pub camera_url: Option<String>,
+    /// Paired with Foreman Connect (a Prusa printer talks to Foreman as its
+    /// Connect server: G-code, live telemetry, dialogs). Read-only.
+    #[serde(default)]
+    pub connect_linked: bool,
     /// TLS certificate SHA-256 fingerprint (TOFU pinning for Bambu/FTPS).
     pub tls_fingerprint: Option<String>,
     /// User-defined labels.

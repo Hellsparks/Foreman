@@ -21,7 +21,7 @@ headers=()
 [ "${1:-}" = "-i" ] && { headers=(-i); shift; }
 for p in "$@"; do
   body="$(printf 'user = "%s:%s"\n' "$(val mk4-emu user)" "$(val mk4-emu password)" |
-    curl -s -m 20 -K - --digest "${headers[@]}" -w '\n%{http_code}' "$url$p")"
+    curl -s -m 20 --compressed -K - --digest "${headers[@]}" -w '\n%{http_code}' "$url$p")"
   code="${body##*$'\n'}"; body="${body%$'\n'*}"
   echo "== $p  HTTP $code"
   if [ ${#headers[@]} -eq 0 ] && jq . <<<"$body" >/dev/null 2>&1; then jq . <<<"$body"; else printf '%s\n' "$body"; fi
