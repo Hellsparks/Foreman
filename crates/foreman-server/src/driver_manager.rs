@@ -19,7 +19,7 @@ type PathCheckEntry = (i64, bool, u64);
 use foreman_core::{
     compat::Reach,
     domain::{FirmwareKind, Printer, PrinterPath},
-    driver::{PrinterCapabilities, PrinterCommand, PrinterDriver},
+    driver::{AmsSlotSetting, PrinterCapabilities, PrinterCommand, PrinterDriver},
     drivers::{
         bambu::{mqtt_host_port, BambuConfig, BambuDriver},
         bambu_cloud::{
@@ -1466,6 +1466,31 @@ impl DriverManager {
 
         // Dispatch.
         driver.send_command(cmd).await
+    }
+
+    /// Tell an AMS slot which filament is in it, where the printer may be controlled.
+    pub async fn set_ams_filament(
+        &self,
+        printer_id: i64,
+        setting: AmsSlotSetting,
+        user: Option<&str>,
+    ) -> Result<(), AppError> {
+        let driver = self
+            .get_driver(printer_id)
+            .await
+            .ok_or_else(|| AppError::NotFound(format!("no driver for printer {printer_id}")))?;
+        let printer = foreman_core::repo::printer::get(&self.pool, printer_id).await?;
+        let reach = self.reach(printer_id).await;
+        if let Some(reason) = foreman_core::compat::control_unsupported(&printer, reach) {
+            return Err(AppError::InvalidInput(reason.into()));
+        }
+        let line = format!("{setting:?}");
+        if let Err(e) =
+            foreman_core::repo::audit_log::insert(&self.pool, Some(printer_id), user, &line).await
+        {
+            warn!(printer_id, "audit_log insert failed: {e}");
+        }
+        driver.set_ams_filament(setting).await
     }
 }
 

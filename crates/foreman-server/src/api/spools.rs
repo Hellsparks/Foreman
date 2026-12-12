@@ -27,7 +27,7 @@ use serde_json::json;
 use ts_rs::TS;
 
 use crate::{
-    ams_engine,
+    ams_engine, ams_write,
     auth::AuthCtx,
     spools::{self, Spoolman},
     state::AppState,
@@ -395,6 +395,7 @@ pub async fn load(
         .map_err(err)?;
     if p.firmware == FirmwareKind::Bambu {
         ams_engine::clear_questions(pool, &state.bus_tx, id, req.tool).await;
+        ams_write::write_slot(&state, &p, req.tool, &plan.spool, Some(&ctx.username)).await;
     }
 
     let line = format!("spool.load {} → {}", plan.spool.label(), plan.slot.label);

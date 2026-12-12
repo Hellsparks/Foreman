@@ -1,9 +1,13 @@
 //! The AMS engine against a real Foreman database and Spoolman: what happens to slot
 //! assignments and questions as the reported slots change.
 
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
 use foreman_core::{
     domain::{AttentionItem, FirmwareKind},
-    driver::PrinterCapabilities,
+    driver::{AmsSlotSetting, PrinterCapabilities, PrinterCommand, PrinterDriver, PrinterFile},
+    error::AppError,
     events::{AmsTray, PrinterState, PrinterStatus, TrayIdentity},
     repo,
 };
@@ -379,4 +383,146 @@ async fn the_external_holder_is_never_acted_on() {
     r.see(&[(254, PLA_BLACK)]).await;
     assert_eq!(r.assigned().await, [(254, white)]);
     assert!(r.questions().await.is_empty());
+}
+
+/// Stands in for the MQTT connection: records what the slot was told.
+#[derive(Default)]
+struct WriteMock {
+    sent: Mutex<Vec<AmsSlotSetting>>,
+    refuses: bool,
+}
+
+#[async_trait]
+impl PrinterDriver for WriteMock {
+    async fn connect(&self) -> Result<PrinterCapabilities, AppError> {
+        Ok(PrinterCapabilities::default())
+    }
+    async fn disconnect(&self) -> Result<(), AppError> {
+        Ok(())
+    }
+    async fn probe_capabilities(&self) -> Result<PrinterCapabilities, AppError> {
+        Ok(PrinterCapabilities::default())
+    }
+    async fn send_command(&self, _cmd: PrinterCommand) -> Result<(), AppError> {
+        panic!("only the slot setting is sent")
+    }
+    async fn list_files(&self, _p: Option<&str>) -> Result<Vec<PrinterFile>, AppError> {
+        Ok(vec![])
+    }
+    async fn upload_file(&self, _p: &str, _d: Vec<u8>) -> Result<(), AppError> {
+        Ok(())
+    }
+    async fn delete_file(&self, _p: &str) -> Result<(), AppError> {
+        Ok(())
+    }
+    async fn start_print(&self, _p: &str) -> Result<(), AppError> {
+        panic!("tests never start a print")
+    }
+    async fn current_status(&self) -> Result<PrinterStatus, AppError> {
+        Ok(idle())
+    }
+    async fn set_ams_filament(&self, setting: AmsSlotSetting) -> Result<(), AppError> {
+        self.sent
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(setting);
+        if self.refuses {
+            return Err(AppError::Driver("the printer said no".into()));
+        }
+        Ok(())
+    }
+}
+
+/// Assign a blue PETG spool to slot 1 (which reports white PLA unless `status` says
+/// otherwise) and tell what was sent and what Attention says about writing.
+async fn assign_with(
+    write: bool,
+    status: PrinterStatus,
+    refuses: bool,
+) -> (Vec<AmsSlotSetting>, Vec<String>) {
+    let (_dir, app, state, token) = setup().await;
+    let printer = add_printer(&state, "A1", FirmwareKind::Bambu).await;
+    let developer = serde_json::from_value(json!({ "lan_developer_mode": true })).expect("update");
+    repo::printer::update(&state.foreman_db.pool, printer, developer)
+        .await
+        .expect("developer mode");
+    let sm = state.tracking.store().expect("sm");
+    let blue = add_spool(sm, "PETG", "0086d6", 800.0).await;
+    let mock = Arc::new(WriteMock {
+        refuses,
+        ..Default::default()
+    });
+    state
+        .driver_manager
+        .insert_test_driver(
+            printer,
+            mock.clone(),
+            PrinterCapabilities::default(),
+            Some(status),
+        )
+        .await;
+    if write {
+        let uri = format!("/api/printers/{printer}/ams-write");
+        let (code, b) = call(&app, "PUT", &uri, &token, Some(json!({ "enabled": true }))).await;
+        assert_eq!(code, 200, "{b}");
+        assert_eq!(b, json!({ "supported": true, "enabled": true }));
+    }
+    let uri = format!("/api/printers/{printer}/ams/1/assign");
+    let body = Some(json!({ "spool_id": blue }));
+    let (code, b) = call(&app, "POST", &uri, &token, body).await;
+    assert_eq!(code, 200, "{b}");
+    // Whatever happens on the printer, Foreman keeps the assignment.
+    assert_eq!(
+        repo::printer_spool::list(&state.foreman_db.pool, printer)
+            .await
+            .expect("list"),
+        [(1, blue)]
+    );
+    let notes = repo::attention::list_active(&state.foreman_db.pool)
+        .await
+        .expect("attention")
+        .into_iter()
+        .filter(|a| a.kind == "ams_write:1")
+        .map(|a| a.title)
+        .collect();
+    let sent = mock.sent.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    (sent, notes)
+}
+
+#[tokio::test]
+async fn an_assigned_spool_is_written_to_the_slot_only_when_switched_on() {
+    let (sent, notes) = assign_with(false, report(&[(1, PLA_WHITE)]), false).await;
+    assert!(sent.is_empty() && notes.is_empty());
+
+    let (sent, notes) = assign_with(true, report(&[(1, PLA_WHITE)]), false).await;
+    assert!(notes.is_empty(), "{notes:?}");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].slot, 1);
+    assert_eq!(sent[0].tray_type, "PETG");
+    assert_eq!(sent[0].tray_info_idx, "GFG99");
+    assert_eq!(sent[0].color, "0086D6");
+}
+
+#[tokio::test]
+async fn nothing_is_written_to_an_rfid_slot_or_one_that_already_says_it() {
+    let tagged = report(&[(1, BAMBU_PLA)]);
+    let (sent, notes) = assign_with(true, tagged, false).await;
+    assert!(sent.is_empty() && notes.is_empty());
+
+    let same = report(&[(1, Some(("PETG", "0086D6", None)))]);
+    let (sent, notes) = assign_with(true, same, false).await;
+    assert!(sent.is_empty() && notes.is_empty());
+}
+
+#[tokio::test]
+async fn a_write_that_cannot_happen_is_said_in_attention() {
+    let mut printing = report(&[(1, PLA_WHITE)]);
+    printing.state = PrinterState::Printing;
+    let (sent, notes) = assign_with(true, printing, false).await;
+    assert!(sent.is_empty());
+    assert!(notes[0].contains("printing"), "{notes:?}");
+
+    let (sent, notes) = assign_with(true, report(&[(1, PLA_WHITE)]), true).await;
+    assert_eq!(sent.len(), 1);
+    assert!(notes[0].contains("the printer said no"), "{notes:?}");
 }

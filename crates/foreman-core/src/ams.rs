@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    driver::AmsSlotSetting,
     drivers::bambu_control::EXTERNAL_SLOT,
     events::PrinterStatus,
     filament::{hex_distance, materials_match, SpoolFacts, COLOUR_MATCH_DISTANCE},
@@ -132,6 +133,77 @@ pub fn candidates<'a>(
         .collect()
 }
 
+/// Bambu's generic preset for a material: (base names, carbon filled, preset id, tray
+/// type, lowest and highest nozzle temperature).
+type Preset = (
+    &'static [&'static str],
+    bool,
+    &'static str,
+    &'static str,
+    u32,
+    u32,
+);
+
+const PRESETS: &[Preset] = &[
+    (&["PLA"], false, "GFL99", "PLA", 190, 240),
+    (&["PLA"], true, "GFL98", "PLA-CF", 190, 250),
+    (&["PETG"], false, "GFG99", "PETG", 220, 270),
+    (&["PETG"], true, "GFG98", "PETG-CF", 240, 270),
+    (&["ABS"], false, "GFB99", "ABS", 240, 280),
+    (&["ASA"], false, "GFB98", "ASA", 240, 280),
+    (&["PC"], false, "GFC99", "PC", 260, 280),
+    (
+        &["PA", "PA6", "PA12", "NYLON"],
+        false,
+        "GFN99",
+        "PA",
+        260,
+        300,
+    ),
+    (
+        &["PA", "PA6", "PA12", "NYLON"],
+        true,
+        "GFN98",
+        "PA-CF",
+        260,
+        300,
+    ),
+    (&["TPU"], false, "GFU99", "TPU", 200, 250),
+    (&["PVA"], false, "GFS99", "PVA", 190, 240),
+];
+
+/// What to tell an AMS slot that holds `spool`. A material with no generic preset here,
+/// or a spool with no colour, is an error saying so: nothing is guessed.
+pub fn slot_setting(spool: &SpoolFacts, slot: u32) -> Result<AmsSlotSetting, String> {
+    let label = spool.material_label();
+    let base = spool
+        .material
+        .as_deref()
+        .and_then(|m| m.split(['-', ' ', '+', '_']).find(|p| !p.is_empty()))
+        .map(str::to_ascii_uppercase)
+        .ok_or_else(|| "the spool has no material".to_owned())?;
+    let (cf, gf) = fibre(&label);
+    let &(_, _, idx, tray_type, low, high) = PRESETS
+        .iter()
+        .find(|p| !gf && p.1 == cf && p.0.contains(&base.as_str()))
+        .ok_or_else(|| format!("Foreman has no Bambu preset for {label}"))?;
+    let color = spool
+        .colours()
+        .into_iter()
+        .next()
+        .ok_or_else(|| "the spool has no colour".to_owned())?;
+    // The filament's own temperature widens the preset's range, never narrows it.
+    let own = spool.extruder_temp.and_then(|t| u32::try_from(t).ok());
+    Ok(AmsSlotSetting {
+        slot,
+        tray_info_idx: idx.to_owned(),
+        tray_type: tray_type.to_owned(),
+        color,
+        nozzle_temp_min: own.map_or(low, |t| low.min(t)),
+        nozzle_temp_max: own.map_or(high, |t| high.max(t)),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -152,6 +224,26 @@ mod tests {
             color_hex: Some(color.into()),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_spool_becomes_its_generic_preset() {
+        let mut s = spool("PETG", None, "0086d6");
+        s.extruder_temp = Some(275);
+        let got = slot_setting(&s, 1).expect("petg");
+        assert_eq!(
+            (got.tray_info_idx.as_str(), got.tray_type.as_str()),
+            ("GFG99", "PETG")
+        );
+        assert_eq!(got.color, "0086D6");
+        assert_eq!((got.nozzle_temp_min, got.nozzle_temp_max), (220, 275));
+        let cf = slot_setting(&spool("PA12", Some("CF"), "000000"), 0).expect("pa-cf");
+        assert_eq!(cf.tray_type, "PA-CF");
+        let plus = slot_setting(&spool("PLA+", None, "FFFFFF"), 0).expect("pla+");
+        assert_eq!(plus.tray_type, "PLA");
+        assert!(slot_setting(&spool("PETG", Some("GF"), "000000"), 0).is_err());
+        assert!(slot_setting(&spool("PEEK", None, "000000"), 0).is_err());
+        assert!(slot_setting(&spool("PLA", None, ""), 0).is_err());
     }
 
     #[test]

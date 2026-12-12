@@ -1,7 +1,7 @@
 //! Keeps Foreman's slot assignments in step with what the AMS reports (docs/11
 //! "identity"). The last state per printer is stored, so a restart neither repeats a
 //! question nor misses a swap. It only writes Foreman's own `printer_spool` table and
-//! Attention items: nothing is ever sent to a printer.
+//! Attention items: nothing is sent to a printer from here (see `ams_write`).
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -30,6 +30,8 @@ pub const KIND_NEW_SPOOL: &str = "ams_new_spool";
 pub const KIND_CONFIRM: &str = "ams_confirm";
 pub const KIND_WHICH: &str = "ams_which";
 pub const KIND_REMAIN: &str = "ams_remain";
+/// A spool was assigned but the printer could not be told (not a question).
+pub const KIND_WRITE: &str = "ams_write";
 
 fn setting_key(printer_id: i64) -> String {
     format!("ams.slots.{printer_id}")
@@ -231,7 +233,13 @@ pub async fn clear_questions(
     printer_id: i64,
     slot: u32,
 ) {
-    for kind in [KIND_NEW_SPOOL, KIND_CONFIRM, KIND_WHICH, KIND_REMAIN] {
+    for kind in [
+        KIND_NEW_SPOOL,
+        KIND_CONFIRM,
+        KIND_WHICH,
+        KIND_REMAIN,
+        KIND_WRITE,
+    ] {
         usage_engine::clear(pool, bus, Some(printer_id), &format!("{kind}:{slot}")).await;
     }
 }
