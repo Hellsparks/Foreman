@@ -1246,6 +1246,20 @@ fn api_routes() -> Router<AppState> {
             "/api/files/local",
             post(api::library::octoprint_upload).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)),
         )
+        // The same, one base URL per printer (`/slicer/{id}`), for its "Connect your slicer".
+        .route(
+            "/slicer/{id}/api/version",
+            get(api::library::octoprint_version),
+        )
+        .route(
+            "/slicer/{id}/api/server",
+            get(api::library::octoprint_server),
+        )
+        .route(
+            "/slicer/{id}/api/files/local",
+            post(api::library::octoprint_printer_upload).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)),
+        )
+        .route("/api/slicers", get(api::slicers::overview))
         .route("/api/printers", post(api::printers::create_printer))
         .route(
             "/api/printers/camera-test",

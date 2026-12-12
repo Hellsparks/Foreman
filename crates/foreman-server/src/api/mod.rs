@@ -20,6 +20,7 @@ pub mod queue;
 pub mod search;
 pub mod send;
 pub mod setup;
+pub mod slicers;
 pub mod spools;
 pub mod ssh;
 pub mod storage;
