@@ -280,6 +280,13 @@ export default function Printer() {
     return <div className="printer-placeholder">Loading...</div>;
   }
 
+  // No camera: the camera box shrinks to its bar and one line, and the panels take the width.
+  // A watch-only printer drops the box altogether; its status panel says why there is no picture.
+  const noCam = !can?.webcam;
+  const watchNoCam = noCam && !!can?.watch;
+  const camOverlayOpen = (consoleOpen && !!can?.console) || (macrosOpen && !!can?.macros);
+  const liveClass = `printer-live${noCam ? " printer-live--nocam" : ""}${camOverlayOpen ? " printer-live--overlay" : ""}`;
+
   // ---------------------------------------------------------------------------
   // Render
   // ---------------------------------------------------------------------------
@@ -400,9 +407,10 @@ export default function Printer() {
 
       {/* ── Tab content ────────────────────────────────────────── */}
       {activeTab === "Live" ? (
-        <div className="printer-live" role="tabpanel" aria-label="Live">
+        <div className={liveClass} role="tabpanel" aria-label="Live">
 
           {/* Webcam: scales to fit the viewport */}
+          {!watchNoCam && (
           <div className="printer-live__cam">
             <section aria-label="Webcams" style={{ border: "var(--fw-border-width) solid var(--fw-border)", background: "var(--fw-raised)" }}>
               <div className="webcam-bar">
@@ -539,6 +547,7 @@ export default function Printer() {
               </div>
             </section>
           </div>
+          )}
 
           {/* Phone (doc 06 §4): temperatures as one compact row; controls in a sheet behind one button. */}
           {phone && (
@@ -556,13 +565,13 @@ export default function Printer() {
             </div>
           )}
           {/* Watch-only printers: on phone the status panel sits in the page, not in a sheet. */}
-          {phone && can?.watch && <LiveWatch status={liveStatus} reason={noControl} />}
+          {phone && can?.watch && <LiveWatch status={liveStatus} reason={noControl} note={watchNoCam ? noCameraText(printer) : undefined} />}
 
           {/* RIGHT COLUMN: temps, toolhead, extruder — each only if the printer offers it */}
           {(!phone || can?.controlsSheet) && (
           <PhoneSheet open={controlsOpen} onClose={() => setControlsOpen(false)} label="Controls">
           <div className="printer-live__right">
-            {!phone && can?.watch && <LiveWatch status={liveStatus} reason={noControl} />}
+            {!phone && can?.watch && <LiveWatch status={liveStatus} reason={noControl} note={watchNoCam ? noCameraText(printer) : undefined} />}
 
             {/* Temperatures: read-outs only when targets can't be set */}
             {!can?.setTemps ? (
@@ -859,7 +868,7 @@ export default function Printer() {
       {/* Files and Terminal stay mounted once opened so SFTP state and the SSH shell survive tab switches. */}
       {visited.has("Files") && (
         <div className="printer-fill" hidden={activeTab !== "Files"}>
-          <FilesTab printerId={printerId} firmware={printer.firmware} isPrinting={isPrinting} />
+          <FilesTab printerId={printerId} firmware={printer.firmware} isPrinting={isPrinting} active={activeTab === "Files"} />
         </div>
       )}
       {visited.has("Terminal") && (

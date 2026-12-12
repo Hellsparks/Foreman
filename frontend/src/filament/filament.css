@@ -170,6 +170,13 @@
   border-top: var(--fw-border-width) solid var(--fw-border);
   padding-top: var(--fw-space-4);
 }
+/* Printer page Spools tab: the Load button stays in view while the list scrolls. */
+.pspools__panel .load-panel__foot {
+  position: sticky;
+  bottom: 0;
+  background: var(--fw-surface);
+  padding-bottom: var(--fw-space-4);
+}
 
 /* ── Filament page ──────────────────────────────────────────────────────── */
 .fil-page { display: flex; flex-direction: column; min-width: 0; }
