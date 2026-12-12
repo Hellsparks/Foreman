@@ -26,7 +26,8 @@
 #                                                   Foreman streams the file and deducts what
 #                                                   it counted (foreman_stream)
 # OctoPrint-sim's plugin state is put back as it was when the run ends.
-# Env: E2E_PORT (9191), E2E_SIM_WAIT (seconds to wait for a busy printer, 1800).
+# Env: E2E_PORT (9191), E2E_SIM_WAIT (seconds to wait for a busy printer, 1800),
+# E2E_LISTEN_HOST (mk4-emu over Connect: the settings file's host address, see below).
 set -u
 ROOT="$(git rev-parse --show-toplevel)"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -193,7 +194,21 @@ answer_dialog() {
   printf '%s  %s -> Ok (HTTP %s): expected %s (%s) answered by the e2e\n' \
     "$(date +%T)" "$shown" "$(code)" "$code" "$why" >>"$RUN/dialogs.log"
   [[ "$(code)" == 2* ]] && dialogs_answered=$((dialogs_answered + 1))
+  [[ "$code" == 13828 ]] && fan_warned=1
   sleep 2
+}
+# The emulator can stay paused after its fan warning is answered. A person would press
+# Resume; so does the e2e, only after such a warning, with no dialog up, and at most
+# MAX_RESUMES times. Logged with the dialogs.
+fan_warned=0; resumes=0; paused_since=""; MAX_RESUMES=15
+resume_after_fan_warning() {
+  (( fan_warned && resumes < MAX_RESUMES )) || return 0
+  if [[ "$(status | jq -r '.state')" != paused ]]; then paused_since=""; return 0; fi
+  [[ -z "$paused_since" ]] && paused_since=$SECONDS
+  (( SECONDS - paused_since >= DIALOG_GRACE )) || return 0
+  api POST "/api/printers/$pid/commands/resume" '{}' >/dev/null
+  resumes=$((resumes + 1)); paused_since=""; fan_warned=0
+  printf '%s  paused after the fan warning, no dialog -> Resume (HTTP %s)\n' "$(date +%T)" "$(code)" >>"$RUN/dialogs.log"
 }
 wait_for() {
   local limit=$1; shift; local t0=$SECONDS rc waiting_since=""
@@ -213,6 +228,7 @@ wait_for() {
         return 2
       fi
     fi
+    (( watch_waiting && rc == 1 )) && resume_after_fan_warning
     (( SECONDS - t0 > limit )) && return 1
     sleep 3
   done
@@ -319,6 +335,9 @@ LISTEN=127.0.0.1
 #    reconnects and drops this run's stream (seen 2026-12-05: "closed by the printer
 #    at line 2 of 26").
 [[ -n "$CONNECT_INI" ]] && LISTEN=0.0.0.0
+# E2E_LISTEN_HOST: bind (and call) only this LAN address, so that a server you keep on
+# 127.0.0.1 with the same port can stay up during the run.
+[[ -n "${E2E_LISTEN_HOST:-}" ]] && { LISTEN="$E2E_LISTEN_HOST"; BASE="http://$LISTEN:$PORT"; }
 if [[ -n "$CONNECT_INI" || "$PRINTER" == ender3-sim ]] && pgrep -f "^$BIN\$" >/dev/null; then
   pkill -f "^$BIN\$"; dev_stopped=1
   for _ in $(seq 1 20); do pgrep -f "^$BIN\$" >/dev/null || break; sleep 0.5; done
