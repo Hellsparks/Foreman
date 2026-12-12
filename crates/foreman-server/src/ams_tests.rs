@@ -3,14 +3,16 @@
 
 use foreman_core::{
     domain::{AttentionItem, FirmwareKind},
+    driver::PrinterCapabilities,
     events::{AmsTray, PrinterStatus, TrayIdentity},
     repo,
 };
+use serde_json::json;
 
 use crate::{
     ams_engine::{observe, Ctx, Seen},
     spools,
-    spools_tests::{add_printer, add_spool, idle, setup},
+    spools_tests::{add_printer, add_spool, call, idle, setup, MockKlipper},
     state::AppState,
 };
 
@@ -146,6 +148,148 @@ async fn a_slot_missing_from_a_report_is_unchanged_and_a_restart_still_sees_a_sw
     r.restart();
     r.see(&[(0, PLA_BLACK)]).await;
     assert!(r.assigned().await.is_empty());
+}
+
+const TAG: &str = "0123456789ABCDEF0123456789ABCDEF";
+const BAMBU_PLA: Tray<'static> = Some(("PLA", "FFFFFF", Some(TAG)));
+
+#[tokio::test]
+async fn a_known_tag_assigns_its_spool_and_takes_it_from_elsewhere() {
+    let mut r = Rig::new().await;
+    let other = r.spool("PLA", "ffffff").await;
+    let white = r.spool("PLA", "ffffff").await;
+    spools::set_tray_uuid(r.sm(), white, TAG)
+        .await
+        .expect("tag");
+    r.assign(1, white).await;
+    r.assign(0, other).await;
+    r.see(&[(0, BAMBU_PLA)]).await;
+    assert_eq!(r.assigned().await, [(0, white)]);
+    assert!(r.questions().await.is_empty());
+    // It moves with the physical spool.
+    r.see(&[(0, None), (2, BAMBU_PLA)]).await;
+    assert_eq!(r.assigned().await, [(2, white)]);
+}
+
+#[tokio::test]
+async fn an_unknown_tag_asks_which_spool_once() {
+    let mut r = Rig::new().await;
+    r.see(&[(0, BAMBU_PLA)]).await;
+    r.restart();
+    r.see(&[(0, BAMBU_PLA)]).await;
+    let q = r.questions().await;
+    assert_eq!(q.len(), 1);
+    assert_eq!(q[0].kind, "ams_new_spool:0");
+    assert_eq!(q[0].title, "P1S: new Bambu spool in AMS 1 · slot 1");
+    r.see(&[(0, None)]).await;
+    assert!(r.questions().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_tag_belongs_to_one_spool() {
+    let r = Rig::new().await;
+    let a = r.spool("PLA", "ffffff").await;
+    let b = r.spool("PLA", "ffffff").await;
+    spools::set_tray_uuid(r.sm(), a, TAG).await.expect("tag");
+    spools::set_tray_uuid(r.sm(), b, TAG).await.expect("tag");
+    let held: Vec<i64> = spools::all(r.sm(), true)
+        .await
+        .expect("all")
+        .into_iter()
+        .filter(|s| s.tray_uuid.as_deref() == Some(TAG))
+        .map(|s| s.id)
+        .collect();
+    assert_eq!(held, [b]);
+}
+
+#[tokio::test]
+async fn one_fitting_spool_is_offered_never_assigned() {
+    let mut r = Rig::new().await;
+    let white = r.spool("PLA", "ffffff").await;
+    r.spool("PLA", "000000").await;
+    r.see(&[(0, PLA_WHITE)]).await;
+    assert!(r.assigned().await.is_empty());
+    let q = r.questions().await;
+    assert_eq!(q.len(), 1);
+    assert_eq!(q[0].kind, "ams_confirm:0");
+    assert!(
+        q[0].title
+            .starts_with(&format!("P1S: is it #{white} PLA Test")),
+        "{}",
+        q[0].title
+    );
+}
+
+#[tokio::test]
+async fn none_or_several_fitting_spools_ask_which() {
+    let mut r = Rig::new().await;
+    r.spool("PLA", "ffffff").await;
+    r.spool("PLA", "ffffff").await;
+    r.see(&[(0, PLA_WHITE), (1, PETG_RED)]).await;
+    let mut kinds: Vec<String> = r.questions().await.into_iter().map(|q| q.kind).collect();
+    kinds.sort();
+    assert_eq!(kinds, ["ams_which:0", "ams_which:1"]);
+}
+
+#[tokio::test]
+async fn a_spool_in_another_slot_is_not_offered() {
+    let mut r = Rig::new().await;
+    let white = r.spool("PLA", "ffffff").await;
+    r.assign(3, white).await;
+    r.see(&[(0, PLA_WHITE)]).await;
+    assert_eq!(r.questions().await[0].kind, "ams_which:0");
+}
+
+#[tokio::test]
+async fn the_answer_assigns_the_spool_stores_the_tag_and_closes_the_question() {
+    let (_dir, app, state, token) = setup().await;
+    let printer = add_printer(&state, "P1S", FirmwareKind::Bambu).await;
+    let sm = state.tracking.store().expect("sm");
+    let white = add_spool(sm, "PLA", "ffffff", 800.0).await;
+    state
+        .driver_manager
+        .insert_test_driver(
+            printer,
+            MockKlipper::new(None),
+            PrinterCapabilities::default(),
+            Some(report(&[(0, BAMBU_PLA)])),
+        )
+        .await;
+    let ctx = Ctx {
+        pool: &state.foreman_db.pool,
+        sm,
+        bus: &state.bus_tx,
+    };
+    observe(&ctx, &mut Seen::new(), printer, &report(&[(0, BAMBU_PLA)]))
+        .await
+        .expect("observe");
+
+    let uri = format!("/api/printers/{printer}/ams/0");
+    let (status, q) = call(&app, "GET", &uri, &token, None).await;
+    assert_eq!(status, 200, "{q}");
+    assert_eq!(q["identity"]["identity"], "rfid");
+    assert_eq!(q["spools"][0]["id"], white);
+    let (status, b) = call(
+        &app,
+        "POST",
+        &format!("{uri}/assign"),
+        &token,
+        Some(json!({ "spool_id": white })),
+    )
+    .await;
+    assert_eq!(status, 200, "{b}");
+    assert_eq!(b["tray_uuid"], TAG);
+    assert_eq!(
+        repo::printer_spool::list(&state.foreman_db.pool, printer)
+            .await
+            .expect("list"),
+        [(0, white)]
+    );
+    assert!(repo::attention::list_active(&state.foreman_db.pool)
+        .await
+        .expect("attention")
+        .iter()
+        .all(|a| !a.kind.starts_with("ams_")));
 }
 
 #[tokio::test]

@@ -120,7 +120,40 @@ pub fn facts(s: &SpoolResponse) -> SpoolFacts {
         registered: s.registered.clone(),
         archived: s.archived,
         comment: s.comment.clone(),
+        tray_uuid: extra_str(&s.extra, "tray_uuid"),
     }
+}
+
+/// Remember which physical Bambu spool this record is. A tag belongs to one record, so
+/// any other that had it loses it.
+pub async fn set_tray_uuid(sm: &Spoolman, spool_id: i64, uuid: &str) -> Result<(), AppError> {
+    let holders = all(sm, true)
+        .await?
+        .into_iter()
+        .filter(|s| s.id != spool_id && s.tray_uuid.as_deref() == Some(uuid));
+    for other in holders {
+        write_tray_uuid(sm, other.id, Value::Null).await?;
+    }
+    // Spoolman stores extra values as JSON text.
+    let text = Value::String(Value::String(uuid.to_owned()).to_string());
+    write_tray_uuid(sm, spool_id, text).await
+}
+
+async fn write_tray_uuid(sm: &Spoolman, spool_id: i64, value: Value) -> Result<(), AppError> {
+    let values = Map::from_iter([("tray_uuid".to_owned(), value)]);
+    spoolman_rs::db::extra_field::set_values(
+        &sm.db.pool,
+        "spool_field",
+        "spool_id",
+        spool_id,
+        &values,
+    )
+    .await
+    .map_err(|e| AppError::Internal(format!("spool tray_uuid: {e}")))?;
+    if let Ok(fresh) = spoolman_rs::db::spool::find_by_id(&sm.db.pool, spool_id).await {
+        spoolman_rs::ws::broadcast(&sm.event_tx, "updated", "spool", spool_id, &fresh);
+    }
+    Ok(())
 }
 
 /// One spool by id.

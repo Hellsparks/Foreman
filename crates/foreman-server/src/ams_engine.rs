@@ -9,6 +9,7 @@ use foreman_core::{
     ams::{self, Change, Slot, Slots},
     error::AppError,
     events::{PrinterStatus, ServerEvent},
+    filament::ams_slot_label,
     repo,
 };
 use sqlx::SqlitePool;
@@ -105,6 +106,45 @@ async fn assign(
     Ok(())
 }
 
+/// Put a spool in a slot and take it out of any other it was assigned to (a physical
+/// spool is in one place). Klipper's own active spool is never touched.
+pub async fn move_spool(
+    ctx: &Ctx<'_>,
+    printer_id: i64,
+    slot: u32,
+    spool_id: i64,
+) -> Result<(), AppError> {
+    for (p, t) in repo::printer_spool::holding(ctx.pool, spool_id).await? {
+        if (p, t) != (printer_id, slot) {
+            assign(ctx, p, t, None).await?;
+        }
+    }
+    assign(ctx, printer_id, slot, Some(spool_id)).await
+}
+
+/// Raise the question `kind` about a slot.
+async fn ask(
+    ctx: &Ctx<'_>,
+    printer_id: i64,
+    slot: u32,
+    kind: &str,
+    question: &str,
+) -> Result<(), AppError> {
+    let printer = repo::printer::get(ctx.pool, printer_id).await?;
+    let title = format!("{}: {question}", printer.name);
+    usage_engine::raise(
+        ctx.pool,
+        ctx.bus,
+        Some(printer_id),
+        &format!("{kind}:{slot}"),
+        &title,
+        None,
+        None,
+    )
+    .await;
+    Ok(())
+}
+
 /// Drop every open question about a slot (it has been answered, or no longer applies).
 pub async fn clear_questions(
     pool: &SqlitePool,
@@ -133,6 +173,16 @@ async fn apply(
         }
         return Ok(());
     }
+    // A tag Foreman knows names the spool, whatever was assigned before.
+    if let Some(uuid) = cur.tray_uuid.as_deref() {
+        let known = spools::all(ctx.sm, true)
+            .await?
+            .into_iter()
+            .find(|s| s.tray_uuid.as_deref() == Some(uuid));
+        if let Some(s) = known {
+            return move_spool(ctx, printer_id, slot, s.id).await;
+        }
+    }
     if let Some(id) = held {
         // Another tag is another spool, whatever its colour.
         let same_tag = before.is_none_or(|b| b.tray_uuid == cur.tray_uuid);
@@ -149,7 +199,31 @@ async fn apply(
         }
         assign(ctx, printer_id, slot, None).await?;
     }
-    Ok(())
+    let place = ams_slot_label(slot);
+    if cur.tray_uuid.is_some() {
+        let question = format!("new Bambu spool in {place}");
+        return ask(ctx, printer_id, slot, KIND_NEW_SPOOL, &question).await;
+    }
+    // No tag: offer the one spool that fits, never assign it unasked.
+    let spools = spools::all(ctx.sm, false).await?;
+    let taken: Vec<i64> = repo::printer_spool::all(ctx.pool)
+        .await?
+        .into_iter()
+        .filter(|(p, t, _)| (*p, *t) != (printer_id, slot))
+        .map(|(_, _, s)| s)
+        .collect();
+    let material = cur.material.as_deref();
+    match ams::candidates(&spools, material, cur.color.as_deref(), &taken).as_slice() {
+        [one] => {
+            let question = format!("is it {} in {place}?", one.label());
+            ask(ctx, printer_id, slot, KIND_CONFIRM, &question).await
+        }
+        _ => {
+            let what = material.map(|m| format!("{m} ")).unwrap_or_default();
+            let question = format!("which {what}spool is in {place}?");
+            ask(ctx, printer_id, slot, KIND_WHICH, &question).await
+        }
+    }
 }
 
 /// Listen to the printers' status reports.

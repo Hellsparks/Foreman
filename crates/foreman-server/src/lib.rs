@@ -1013,6 +1013,11 @@ fn api_routes() -> Router<AppState> {
             "/api/printers/{id}/spools/candidates",
             get(api::spools::candidates),
         )
+        .route("/api/printers/{id}/ams/{slot}", get(api::ams::question))
+        .route(
+            "/api/printers/{id}/ams/{slot}/assign",
+            post(api::ams::assign),
+        )
         .route("/api/printers/{id}/spools/check", post(api::spools::check))
         .route("/api/printers/{id}/spools/load", post(api::spools::load))
         .route(

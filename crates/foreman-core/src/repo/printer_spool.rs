@@ -57,6 +57,34 @@ pub async fn set(
     Ok(())
 }
 
+/// The `(printer_id, tool)` pairs a spool is assigned to.
+pub async fn holding(pool: &SqlitePool, spool_id: i64) -> Result<Vec<(i64, u32)>, AppError> {
+    let rows: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT printer_id, tool FROM printer_spool WHERE spool_id = ? ORDER BY printer_id, tool",
+    )
+    .bind(spool_id)
+    .fetch_all(pool)
+    .await
+    .map_err(db)?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(p, t)| u32::try_from(t).ok().map(|t| (p, t)))
+        .collect())
+}
+
+/// Every spool assigned somewhere, with where: `(printer_id, tool, spool_id)`.
+pub async fn all(pool: &SqlitePool) -> Result<Vec<(i64, u32, i64)>, AppError> {
+    let rows: Vec<(i64, i64, i64)> =
+        sqlx::query_as("SELECT printer_id, tool, spool_id FROM printer_spool")
+            .fetch_all(pool)
+            .await
+            .map_err(db)?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(p, t, s)| u32::try_from(t).ok().map(|t| (p, t, s)))
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

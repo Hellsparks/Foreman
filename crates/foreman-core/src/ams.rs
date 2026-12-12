@@ -112,6 +112,26 @@ pub fn still_fits(spool: &SpoolFacts, slot: &Slot) -> bool {
     material && colour
 }
 
+/// Spools that could be the third-party filament in a slot: in stock, not in another
+/// slot (`taken`), of its material and close to its colour.
+pub fn candidates<'a>(
+    spools: &'a [SpoolFacts],
+    material: Option<&str>,
+    colour: Option<&str>,
+    taken: &[i64],
+) -> Vec<&'a SpoolFacts> {
+    let (Some(material), Some(colour)) = (material, colour) else {
+        return Vec::new();
+    };
+    spools
+        .iter()
+        .filter(|s| !s.archived && s.remaining_weight.is_none_or(|w| w > 0.0))
+        .filter(|s| !taken.contains(&s.id))
+        .filter(|s| material_fits(s, material))
+        .filter(|s| colour_gap(s, colour).is_some_and(|d| d <= COLOUR_MATCH_DISTANCE))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
