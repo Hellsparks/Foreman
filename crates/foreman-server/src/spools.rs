@@ -241,6 +241,7 @@ async fn slots_raw(
                 usage_label: None,
                 usage_hint: None,
                 printer_write: None,
+                assumed: None,
             }]
         }
         FirmwareKind::Bambu => {
@@ -260,6 +261,9 @@ async fn slots_raw(
                     warn!(printer_id = printer.id, "assigned spools: {e}");
                     Vec::new()
                 });
+            let marks = crate::ams_engine::assumed(drivers.pool(), printer.id)
+                .await
+                .unwrap_or_default();
             let mut slots: Vec<LoadedSlot> = Vec::new();
             let mut numbers: Vec<u32> = (0..n).collect();
             numbers.extend(trays.iter().map(|t| t.slot).filter(|s| *s >= n));
@@ -280,6 +284,8 @@ async fn slots_raw(
                     slot,
                     queued.contains(&slot),
                 );
+                loaded.assumed =
+                    (spool_id.is_some() && marks.get(&slot).copied() == spool_id).then_some(true);
                 slots.push(loaded);
             }
             slots
@@ -338,6 +344,7 @@ async fn slots_raw(
                     usage_label: None,
                     usage_hint: None,
                     printer_write: None,
+                    assumed: None,
                 });
             }
             out
@@ -443,6 +450,7 @@ fn bambu_slot(
         usage_label: None,
         usage_hint: None,
         printer_write: None,
+        assumed: None,
     }
 }
 

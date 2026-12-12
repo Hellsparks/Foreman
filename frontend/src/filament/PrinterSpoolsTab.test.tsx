@@ -139,6 +139,16 @@ describe("the Spools tab", () => {
     expect(api.load).toHaveBeenCalledWith(4, 0, 2, undefined, true);
   });
 
+  it("marks a spool Foreman put there itself, and one tap confirms it", async () => {
+    api.slots.mockResolvedValue([{ ...slot(0), spool_id: 1, spool: blue.spool, assumed: true }]);
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await act(async () => root.render(<MemoryRouter><PrinterSpoolsTab printerId={4} /></MemoryRouter>));
+    expect(text()).toContain("Assumed");
+    await click(button("That's it"));
+    expect(api.load).toHaveBeenCalledWith(4, 0, 1);
+  });
+
   it("says the printer is left alone for an RFID slot", async () => {
     api.slots.mockResolvedValue([slot(0, "0086D6", "rfid")]);
     await act(async () => root.unmount());

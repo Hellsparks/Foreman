@@ -729,6 +729,7 @@ mod bambu_spool_tests {
             usage_label: None,
             usage_hint: None,
             printer_write: None,
+            assumed: None,
         }
     }
 

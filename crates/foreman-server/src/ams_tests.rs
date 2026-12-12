@@ -14,7 +14,7 @@ use foreman_core::{
 use serde_json::json;
 
 use crate::{
-    ams_engine::{observe, Ctx, Seen},
+    ams_engine::{self, observe, Ctx, Seen},
     ams_write, spools,
     spools_tests::{add_printer, add_spool, call, idle, setup, MockKlipper},
     state::AppState,
@@ -159,41 +159,23 @@ async fn a_slot_missing_from_a_report_is_unchanged_and_a_restart_still_sees_a_sw
 }
 
 /// The A1 reports the slot's previous colour for a while after an insert, until the
-/// owner sets the new one: the open question has to follow.
+/// owner sets the new one: the assumed spool has to follow.
 #[tokio::test]
-async fn the_question_follows_the_colour_set_after_an_insert() {
+async fn the_assumed_spool_follows_the_colour_set_after_an_insert() {
     let mut r = Rig::new().await;
     let white = r.spool("PLA", "ffffff").await;
     let black = r.spool("PLA", "000000").await;
     r.see(&[(0, None)]).await;
 
     r.see(&[(0, PLA_WHITE)]).await;
-    let stale = r.questions().await;
-    assert_eq!(stale.len(), 1);
-    assert_eq!(stale[0].kind, "ams_confirm:0");
-    assert!(
-        stale[0].title.contains(&format!("#{white} ")),
-        "{}",
-        stale[0].title
-    );
-
+    assert_eq!(r.assigned().await, [(0, white)]);
     r.see(&[(0, PLA_BLACK)]).await;
-    let real = r.questions().await;
-    assert_eq!(real.len(), 1);
-    assert!(
-        real[0].title.contains(&format!("#{black} ")),
-        "{}",
-        real[0].title
-    );
-    // A new item, so the Attention row fetches the suggestion again.
-    assert_ne!(real[0].id, stale[0].id);
-    assert!(r.assigned().await.is_empty());
+    assert_eq!(r.assigned().await, [(0, black)]);
+    assert!(r.questions().await.is_empty());
 
-    // The same colour again is not another question.
+    // The same colour again changes nothing.
     r.see(&[(0, PLA_BLACK)]).await;
-    let again = r.questions().await;
-    assert_eq!(again.len(), 1);
-    assert_eq!(again[0].id, real[0].id);
+    assert_eq!(r.assigned().await, [(0, black)]);
 }
 
 const TAG: &str = "0123456789ABCDEF0123456789ABCDEF";
@@ -249,21 +231,17 @@ async fn a_tag_belongs_to_one_spool() {
 }
 
 #[tokio::test]
-async fn one_fitting_spool_is_offered_never_assigned() {
+async fn one_fitting_spool_is_assigned_and_marked_assumed() {
     let mut r = Rig::new().await;
     let white = r.spool("PLA", "ffffff").await;
     r.spool("PLA", "000000").await;
     r.see(&[(0, PLA_WHITE)]).await;
-    assert!(r.assigned().await.is_empty());
-    let q = r.questions().await;
-    assert_eq!(q.len(), 1);
-    assert_eq!(q[0].kind, "ams_confirm:0");
-    assert!(
-        q[0].title
-            .starts_with(&format!("P1S: is it #{white} PLA Test")),
-        "{}",
-        q[0].title
-    );
+    assert_eq!(r.assigned().await, [(0, white)]);
+    assert!(r.questions().await.is_empty());
+    let marks = ams_engine::assumed(&r.state.foreman_db.pool, r.printer)
+        .await
+        .expect("marks");
+    assert_eq!(marks.get(&0), Some(&white));
 }
 
 #[tokio::test]

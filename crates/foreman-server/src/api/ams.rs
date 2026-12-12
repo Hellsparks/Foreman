@@ -147,6 +147,9 @@ pub async fn assign(
         sm,
         bus: &state.bus_tx,
     };
+    ams_engine::set_assumed(pool, id, slot, None)
+        .await
+        .map_err(err)?;
     ams_engine::move_spool(&engine, id, slot, spool.id)
         .await
         .map_err(err)?;

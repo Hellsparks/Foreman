@@ -78,7 +78,8 @@ Rules:
    - Slot changes (Bambu tray inserted/removed, Moonraker active spool changed, user
      swap) are events.
    - `rfid` matching a spool's stored tray id → assign automatically.
-   - `reported` material+colour matching exactly one in-stock spool → suggest it.
+   - `reported` material+colour matching exactly one in-stock spool → assign it, marked
+     "assumed" until confirmed (owner, 2026-12-12; was: suggest it). The printer is not written.
    - Otherwise → Attention item "AMS 1 · slot 3: which spool is this?" with the shared
      FilamentPicker filtered to the reported material.
    - Slot emptied → unassign automatically.

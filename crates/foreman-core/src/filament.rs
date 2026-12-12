@@ -237,6 +237,10 @@ pub struct LoadedSlot {
     #[serde(default)]
     #[ts(optional)]
     pub printer_write: Option<SlotWrite>,
+    /// Foreman put the spool here itself, as the only one that fit; not yet confirmed.
+    #[serde(default)]
+    #[ts(optional)]
+    pub assumed: Option<bool>,
 }
 
 /// What assigning a spool to an AMS slot does on the printer.
@@ -768,6 +772,7 @@ mod tests {
             usage_label: None,
             usage_hint: None,
             printer_write: None,
+            assumed: None,
         };
         let mut s = spool("PLA", 800.0);
         s.archived = true;

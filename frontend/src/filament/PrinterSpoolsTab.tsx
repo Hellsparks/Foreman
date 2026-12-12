@@ -160,6 +160,16 @@ export default function PrinterSpoolsTab({ printerId }: { printerId: number }) {
     }
   };
 
+  /** Loading the same spool again is the owner's word for it. */
+  const confirmAssumed = async (s: LoadedSlot) => {
+    try {
+      await spools.load(printerId, s.tool, s.spool_id!);
+      await refresh();
+    } catch (e) {
+      setError(message(e));
+    }
+  };
+
   const unload = async (s: LoadedSlot) => {
     try {
       await spools.unload(printerId, s.tool);
@@ -228,6 +238,7 @@ export default function PrinterSpoolsTab({ printerId }: { printerId: number }) {
                   <span className="pslot__head">
                     <span className="pslot__slot">{s.label}</span>
                     {rfid && <span className="fil-tag fil-tag--ok">RFID</span>}
+                    {s.assumed && <span className="fil-tag fil-tag--warn">Assumed</span>}
                   </span>
                   {s.tray && (
                     <span className="pslot__sub pslot__row">
@@ -261,6 +272,14 @@ export default function PrinterSpoolsTab({ printerId }: { printerId: number }) {
                   )}
                   {s.read_only_reason && <span className="pslot__sub">{s.read_only_reason}</span>}
                 </button>
+                {s.assumed && s.spool_id != null && (
+                  <>
+                    <span className="pslot__sub">The only spool that fits. Wrong one? Click the right spool.</span>
+                    <button type="button" className="fil-btn fil-btn--small" onClick={() => void confirmAssumed(s)}>
+                      That's it
+                    </button>
+                  </>
+                )}
                 {drift && s.spool && (
                   <button type="button" className="fil-btn fil-btn--small" onClick={() => void sync(s, drift.grams)}>
                     Sync to AMS ({grams(drift.grams)})

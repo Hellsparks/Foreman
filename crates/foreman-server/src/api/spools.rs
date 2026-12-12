@@ -439,6 +439,9 @@ pub async fn load(
         .map_err(err)?;
     let mut printer_write = PrinterWrite::Unchanged;
     if p.firmware == FirmwareKind::Bambu {
+        ams_engine::set_assumed(pool, id, req.tool, None)
+            .await
+            .map_err(err)?;
         ams_engine::clear_questions(pool, &state.bus_tx, id, req.tool).await;
         printer_write =
             ams_write::write_slot(&state, &p, req.tool, &plan.spool, Some(&ctx.username)).await;

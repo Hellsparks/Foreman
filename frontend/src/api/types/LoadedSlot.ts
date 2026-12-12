@@ -49,4 +49,8 @@ usage_hint?: string,
  * What assigning a spool here does on the printer. Absent: the printer is never
  * told (not an AMS slot, or a printer that doesn't allow control).
  */
-printer_write?: SlotWrite, };
+printer_write?: SlotWrite, 
+/**
+ * Foreman put the spool here itself, as the only one that fit; not yet confirmed.
+ */
+assumed?: boolean, };
