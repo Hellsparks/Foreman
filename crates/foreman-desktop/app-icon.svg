@@ -1,8 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <!-- Foreman mark: an "F" built from three printed layers on an ink tile. -->
-  <rect x="32" y="32" width="960" height="960" rx="208" fill="#1C2119"/>
-  <rect x="304" y="232" width="128" height="560" rx="24" fill="#DA4B27"/>
-  <rect x="304" y="232" width="448" height="128" rx="24" fill="#DA4B27"/>
-  <rect x="304" y="448" width="336" height="112" rx="24" fill="#DA4B27"/>
-  <rect x="304" y="712" width="128" height="80" rx="24" fill="#F57951"/>
+  <!-- foreman-mark on the Fieldwork dark tile, in its accent (same as the web icons).
+       Regenerate icons/ with `tauri icon app-icon.svg` from this folder. -->
+  <rect x="32" y="32" width="960" height="960" rx="208" fill="#191B18"/>
+  <g transform="translate(112 112) scale(20)" fill="none" stroke="#F57951" stroke-width="4" stroke-linecap="square" stroke-linejoin="miter">
+    <path d="M7 11 L7 5 L18 5"/>
+    <path d="M33 11 L33 5 L22 5"/>
+    <path d="M7 29 L7 35 L18 35"/>
+    <path d="M33 29 L33 35 L22 35"/>
+    <line x1="13" y1="20" x2="27" y2="20"/>
+  </g>
 </svg>
