@@ -154,6 +154,44 @@ async fn a_slot_missing_from_a_report_is_unchanged_and_a_restart_still_sees_a_sw
     assert!(r.assigned().await.is_empty());
 }
 
+/// The A1 reports the slot's previous colour for a while after an insert, until the
+/// owner sets the new one: the open question has to follow.
+#[tokio::test]
+async fn the_question_follows_the_colour_set_after_an_insert() {
+    let mut r = Rig::new().await;
+    let white = r.spool("PLA", "ffffff").await;
+    let black = r.spool("PLA", "000000").await;
+    r.see(&[(0, None)]).await;
+
+    r.see(&[(0, PLA_WHITE)]).await;
+    let stale = r.questions().await;
+    assert_eq!(stale.len(), 1);
+    assert_eq!(stale[0].kind, "ams_confirm:0");
+    assert!(
+        stale[0].title.contains(&format!("#{white} ")),
+        "{}",
+        stale[0].title
+    );
+
+    r.see(&[(0, PLA_BLACK)]).await;
+    let real = r.questions().await;
+    assert_eq!(real.len(), 1);
+    assert!(
+        real[0].title.contains(&format!("#{black} ")),
+        "{}",
+        real[0].title
+    );
+    // A new item, so the Attention row fetches the suggestion again.
+    assert_ne!(real[0].id, stale[0].id);
+    assert!(r.assigned().await.is_empty());
+
+    // The same colour again is not another question.
+    r.see(&[(0, PLA_BLACK)]).await;
+    let again = r.questions().await;
+    assert_eq!(again.len(), 1);
+    assert_eq!(again[0].id, real[0].id);
+}
+
 const TAG: &str = "0123456789ABCDEF0123456789ABCDEF";
 const BAMBU_PLA: Tray<'static> = Some(("PLA", "FFFFFF", Some(TAG)));
 
