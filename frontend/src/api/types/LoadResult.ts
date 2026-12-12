@@ -2,9 +2,14 @@
 import type { GuardWarning } from "./GuardWarning";
 import type { LoadedAt } from "./LoadedAt";
 import type { LoadedSlot } from "./LoadedSlot";
+import type { PrinterWrite } from "./PrinterWrite";
 
 export type LoadResult = { slot: LoadedSlot, warnings: Array<GuardWarning>, overridden: boolean, 
 /**
  * Slots the spool was unloaded from.
  */
-unloaded_from: Array<LoadedAt>, };
+unloaded_from: Array<LoadedAt>, 
+/**
+ * What happened on the printer.
+ */
+printer_write: PrinterWrite, };

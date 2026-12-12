@@ -240,12 +240,17 @@ async fn slots_raw(
                 usage: None,
                 usage_label: None,
                 usage_hint: None,
+                printer_write: None,
             }]
         }
         FirmwareKind::Bambu => {
             let status = drivers.get_status(printer.id).await;
             let caps = drivers.get_capabilities(printer.id).await;
-            let trays = status.map(|s| s.ams_trays).unwrap_or_default();
+            let queued = crate::ams_write::queued_slots(drivers.pool(), printer.id).await;
+            let trays = status
+                .as_ref()
+                .map(|s| s.ams_trays.clone())
+                .unwrap_or_default();
             let n = caps.and_then(|c| c.ams_slot_count).unwrap_or(0);
             // The spool in a slot is assigned in Foreman (`printer_spool`, tool = slot
             // number): the A1's AMS Lite has no RFID to tell Foreman which spool it is.
@@ -268,7 +273,14 @@ async fn slots_raw(
                         .ok(),
                     _ => None,
                 };
-                slots.push(bambu_slot(printer, slot, tray, spool_id, spool));
+                let mut loaded = bambu_slot(printer, slot, tray, spool_id, spool);
+                loaded.printer_write = crate::ams_write::slot_write(
+                    printer,
+                    status.as_ref(),
+                    slot,
+                    queued.contains(&slot),
+                );
+                slots.push(loaded);
             }
             slots
         }
@@ -325,6 +337,7 @@ async fn slots_raw(
                     usage: None,
                     usage_label: None,
                     usage_hint: None,
+                    printer_write: None,
                 });
             }
             out
@@ -429,6 +442,7 @@ fn bambu_slot(
         usage: None,
         usage_label: None,
         usage_hint: None,
+        printer_write: None,
     }
 }
 

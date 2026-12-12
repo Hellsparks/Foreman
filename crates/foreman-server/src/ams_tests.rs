@@ -15,7 +15,7 @@ use serde_json::json;
 
 use crate::{
     ams_engine::{observe, Ctx, Seen},
-    spools,
+    ams_write, spools,
     spools_tests::{add_printer, add_spool, call, idle, setup, MockKlipper},
     state::AppState,
 };
@@ -595,13 +595,110 @@ async fn a_spool_that_matches_the_slot_needs_no_confirmation() {
 
 #[tokio::test]
 async fn a_write_that_cannot_happen_is_said_in_attention() {
-    let mut printing = report(&[(1, PLA_WHITE)]);
-    printing.state = PrinterState::Printing;
-    let (sent, notes) = assign_with(true, printing, false).await;
-    assert!(sent.is_empty());
-    assert!(notes[0].contains("printing"), "{notes:?}");
-
     let (sent, notes) = assign_with(true, report(&[(1, PLA_WHITE)]), true).await;
     assert_eq!(sent.len(), 1);
     assert!(notes[0].contains("the printer said no"), "{notes:?}");
+}
+
+#[tokio::test]
+async fn a_write_during_a_print_waits_for_the_print_to_end() {
+    let (_dir, app, state, token, printer, mock) = writing_rig().await;
+    let sm = state.tracking.store().expect("sm");
+    let red = add_spool(sm, "PLA", "c12e1e", 800.0).await;
+    let mut printing = report(&[(1, PLA_WHITE)]);
+    printing.state = PrinterState::Printing;
+    state
+        .driver_manager
+        .insert_test_driver(
+            printer,
+            mock.clone(),
+            PrinterCapabilities::default(),
+            Some(printing.clone()),
+        )
+        .await;
+    let uri = format!("/api/printers/{printer}/spools/load");
+    let body = Some(json!({ "tool": 1, "spool_id": red, "confirm_write": true }));
+    let (code, b) = call(&app, "POST", &uri, &token, body).await;
+    assert_eq!(code, 200, "{b}");
+    assert_eq!(b["printer_write"], "queued");
+    assert_eq!(b["slot"]["printer_write"], "queued");
+    assert_eq!(sends(&mock), 0);
+
+    // Still printing: still waiting.
+    ams_write::flush(&state, printer, &printing)
+        .await
+        .expect("flush");
+    assert_eq!(sends(&mock), 0);
+    let done = report(&[(1, PLA_WHITE)]);
+    for _ in 0..2 {
+        ams_write::flush(&state, printer, &done)
+            .await
+            .expect("flush");
+    }
+    assert_eq!(sends(&mock), 1);
+}
+
+#[tokio::test]
+async fn a_queued_write_is_dropped_when_the_slot_changed_during_the_print() {
+    let (_dir, app, state, token, printer, mock) = writing_rig().await;
+    let sm = state.tracking.store().expect("sm");
+    let red = add_spool(sm, "PLA", "c12e1e", 800.0).await;
+    let mut printing = report(&[(1, PLA_WHITE)]);
+    printing.state = PrinterState::Printing;
+    state
+        .driver_manager
+        .insert_test_driver(
+            printer,
+            mock.clone(),
+            PrinterCapabilities::default(),
+            Some(printing),
+        )
+        .await;
+    let uri = format!("/api/printers/{printer}/spools/load");
+    let body = Some(json!({ "tool": 1, "spool_id": red, "confirm_write": true }));
+    let (code, b) = call(&app, "POST", &uri, &token, body).await;
+    assert_eq!(code, 200, "{b}");
+    // Another spool went in while it printed.
+    let swapped = report(&[(1, Some(("PETG", "000000", None)))]);
+    ams_write::flush(&state, printer, &swapped)
+        .await
+        .expect("flush");
+    assert_eq!(sends(&mock), 0);
+}
+
+#[tokio::test]
+async fn undo_puts_the_spool_and_the_printer_slot_back() {
+    let (_dir, app, state, token, printer, mock) = writing_rig().await;
+    let sm = state.tracking.store().expect("sm");
+    let white = add_spool(sm, "PLA", "ffffff", 800.0).await;
+    let red = add_spool(sm, "PLA", "c12e1e", 800.0).await;
+    // White is in slot 1; red is in slot 0 and gets moved.
+    for (tool, spool) in [(1, white), (0, red)] {
+        repo::printer_spool::set(&state.foreman_db.pool, printer, tool, Some(spool))
+            .await
+            .expect("assign");
+    }
+    let uri = format!("/api/printers/{printer}/spools/load");
+    let body = Some(json!({ "tool": 1, "spool_id": red, "confirm_write": true }));
+    let (code, b) = call(&app, "POST", &uri, &token, body).await;
+    assert_eq!(code, 200, "{b}");
+    assert_eq!(b["printer_write"], "written");
+
+    let undo = format!("/api/printers/{printer}/spools/undo");
+    let (code, b) = call(&app, "POST", &undo, &token, Some(json!({ "tool": 1 }))).await;
+    assert_eq!(code, 200, "{b}");
+    assert_eq!(b["printer_write"], "written");
+    let mut held = repo::printer_spool::list(&state.foreman_db.pool, printer)
+        .await
+        .expect("list");
+    held.sort_unstable();
+    assert_eq!(held, [(0, red), (1, white)]);
+    let sent = mock.sent.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1].tray_type, "PLA");
+    assert_eq!(sent[1].color, "FFFFFF");
+
+    // Once only.
+    let (code, _) = call(&app, "POST", &undo, &token, Some(json!({ "tool": 1 }))).await;
+    assert_eq!(code, 404);
 }

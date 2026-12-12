@@ -1307,6 +1307,7 @@ mod tests {
             usage: None,
             usage_label: None,
             usage_hint: None,
+            printer_write: None,
         };
         let petg = SpoolFacts {
             id: 9,
@@ -1450,6 +1451,7 @@ mod tests {
             usage: None,
             usage_label: None,
             usage_hint: None,
+            printer_write: None,
         }
     }
 

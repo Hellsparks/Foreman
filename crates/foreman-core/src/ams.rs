@@ -176,24 +176,36 @@ const PRESETS: &[Preset] = &[
 /// or a spool with no colour, is an error saying so: nothing is guessed.
 pub fn slot_setting(spool: &SpoolFacts, slot: u32) -> Result<AmsSlotSetting, String> {
     let label = spool.material_label();
-    let base = spool
-        .material
-        .as_deref()
+    let color = spool.colours().into_iter().next();
+    // The filament's own temperature widens the preset's range, never narrows it.
+    let own = spool.extruder_temp.and_then(|t| u32::try_from(t).ok());
+    let material = spool.material.as_deref();
+    setting(&label, material, color, own, slot)
+}
+
+/// The generic setting that puts a slot back to what it reported ("PETG-CF", `RRGGBB`).
+pub fn tray_setting(material: &str, color: &str, slot: u32) -> Result<AmsSlotSetting, String> {
+    let color = color.to_owned();
+    setting(material, Some(material), Some(color), None, slot)
+}
+
+fn setting(
+    label: &str,
+    material: Option<&str>,
+    color: Option<String>,
+    own: Option<u32>,
+    slot: u32,
+) -> Result<AmsSlotSetting, String> {
+    let base = material
         .and_then(|m| m.split(['-', ' ', '+', '_']).find(|p| !p.is_empty()))
         .map(str::to_ascii_uppercase)
         .ok_or_else(|| "the spool has no material".to_owned())?;
-    let (cf, gf) = fibre(&label);
+    let (cf, gf) = fibre(label);
     let &(_, _, idx, tray_type, low, high) = PRESETS
         .iter()
         .find(|p| !gf && p.1 == cf && p.0.contains(&base.as_str()))
         .ok_or_else(|| format!("Foreman has no Bambu preset for {label}"))?;
-    let color = spool
-        .colours()
-        .into_iter()
-        .next()
-        .ok_or_else(|| "the spool has no colour".to_owned())?;
-    // The filament's own temperature widens the preset's range, never narrows it.
-    let own = spool.extruder_temp.and_then(|t| u32::try_from(t).ok());
+    let color = color.ok_or_else(|| "the spool has no colour".to_owned())?;
     Ok(AmsSlotSetting {
         slot,
         tray_info_idx: idx.to_owned(),

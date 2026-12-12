@@ -1,6 +1,7 @@
 /** A Bambu spool the AMS read, as a new filament + spool (doc 11 "identity"). */
 import type { AmsQuestion } from "../api/ams";
 import { emptyDraft, type FilamentDraft, type FilamentRow, type MaterialCatalogue } from "../api/filaments";
+import { colourName } from "./spoolFinder";
 
 const FILLED = ["CF", "GF"];
 
@@ -15,8 +16,11 @@ export function bambuSpool(q: AmsQuestion, catalogue: MaterialCatalogue): { draf
   return {
     draft: {
       ...empty,
-      vendor: "Bambu Lab",
-      name: q.identity.name ?? q.tray?.material ?? "Bambu filament",
+      // Only a tag says it is Bambu's own; otherwise the tray just holds what was typed in.
+      vendor: q.identity.tray_uuid ? "Bambu Lab" : "",
+      name:
+        q.identity.name ??
+        ([q.tray?.material, colour ? colourName(colour) : ""].filter(Boolean).join(" ") || "New filament"),
       material: mat?.name ?? base,
       mods,
       abrasive: mods.length > 0,
