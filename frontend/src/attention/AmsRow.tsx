@@ -5,6 +5,7 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import { amsApi, type AmsAsk, type AmsQuestion } from "../api/ams";
+import { spools } from "../api/spools";
 import Button from "../ui/Button";
 import FilamentPicker, { FilamentSwatch } from "../ui/FilamentPicker";
 import { spoolPickOptions } from "./attentionLogic";
@@ -49,6 +50,34 @@ export default function AmsRow({ printerId, slot, ask, onDone, onCreate }: Props
 
   const colour = q?.tray?.color;
   const seen = [q?.identity.name ?? q?.tray?.material ?? "No type set", colour ? `#${colour}` : null].filter(Boolean).join(" · ");
+
+  if (ask === "remain") {
+    const held = q?.assigned;
+    const percent = q?.tray?.remaining;
+    const weight = q?.identity.weight_g;
+    const grams = percent != null && weight != null ? Math.round((percent / 100) * weight) : null;
+    const sync = async () => {
+      if (!held || grams == null) return;
+      setBusy(true);
+      setError("");
+      try {
+        await spools.reweigh(held.id, grams);
+        onDone();
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      } finally {
+        setBusy(false);
+      }
+    };
+    return (
+      <div className="attn-rate" role="group" aria-label="Sync the amount left" style={{ flexWrap: "wrap" }}>
+        <Button variant="primary" disabled={busy || !held || grams == null} onClick={() => void sync()}>
+          {held && grams != null ? `Set #${held.id} to ${grams} g` : "Sync"}
+        </Button>
+        {error && <span className="attn-error" role="alert">{error}</span>}
+      </div>
+    );
+  }
 
   return (
     <div className="attn-rate" role="group" aria-label="Which spool is in the slot?" style={{ flexWrap: "wrap" }}>

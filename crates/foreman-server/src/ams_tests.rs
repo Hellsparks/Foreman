@@ -4,7 +4,7 @@
 use foreman_core::{
     domain::{AttentionItem, FirmwareKind},
     driver::PrinterCapabilities,
-    events::{AmsTray, PrinterStatus, TrayIdentity},
+    events::{AmsTray, PrinterState, PrinterStatus, TrayIdentity},
     repo,
 };
 use serde_json::json;
@@ -70,13 +70,17 @@ impl Rig {
     }
 
     async fn see(&mut self, slots: &[(u32, Tray<'_>)]) {
+        self.see_status(&report(slots)).await;
+    }
+
+    async fn see_status(&mut self, status: &PrinterStatus) {
         let sm = self.state.tracking.store().expect("sm");
         let ctx = Ctx {
             pool: &self.state.foreman_db.pool,
             sm,
             bus: &self.state.bus_tx,
         };
-        observe(&ctx, &mut self.seen, self.printer, &report(slots))
+        observe(&ctx, &mut self.seen, self.printer, status)
             .await
             .expect("observe");
     }
@@ -290,6 +294,42 @@ async fn the_answer_assigns_the_spool_stores_the_tag_and_closes_the_question() {
         .expect("attention")
         .iter()
         .all(|a| !a.kind.starts_with("ams_")));
+}
+
+#[tokio::test]
+async fn an_ams_amount_outside_the_range_asks_once() {
+    let mut r = Rig::new().await;
+    let white = r.spool("PLA", "ffffff").await; // 800 g left
+    spools::set_tray_uuid(r.sm(), white, TAG)
+        .await
+        .expect("tag");
+    let read = |percent: u8, state: PrinterState| {
+        let mut s = report(&[(0, BAMBU_PLA)]);
+        s.state = state;
+        s.ams_trays[0].remaining = Some(percent);
+        s.tray_identity[0].weight_g = Some(1000);
+        s
+    };
+    // While printing nothing is compared.
+    r.see_status(&read(40, PrinterState::Printing)).await;
+    assert!(r.questions().await.is_empty());
+    // 80 % of 1000 g is what Foreman has.
+    r.see_status(&read(80, PrinterState::Idle)).await;
+    assert!(r.questions().await.is_empty());
+    r.see_status(&read(40, PrinterState::Idle)).await;
+    let q = r.questions().await;
+    assert_eq!(q.len(), 1);
+    assert_eq!(q[0].kind, "ams_remain:0");
+    // Dismissed: not raised again while it stays wrong.
+    repo::attention::dismiss(&r.state.foreman_db.pool, q[0].id)
+        .await
+        .expect("dismiss");
+    r.see_status(&read(40, PrinterState::Idle)).await;
+    assert!(r.questions().await.is_empty());
+    // Agreeing again, then off again, asks again.
+    r.see_status(&read(80, PrinterState::Idle)).await;
+    r.see_status(&read(40, PrinterState::Idle)).await;
+    assert_eq!(r.questions().await.len(), 1);
 }
 
 #[tokio::test]

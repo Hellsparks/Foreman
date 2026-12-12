@@ -37,6 +37,8 @@ pub struct AmsQuestion {
     /// What the printer says is in the slot.
     pub identity: TrayIdentity,
     pub tray: Option<AmsTray>,
+    /// The spool assigned to the slot in Foreman.
+    pub assigned: Option<SpoolFacts>,
     /// The one spool whose material and colour fit.
     pub suggestion: Option<SpoolFacts>,
     /// Spools of the slot's material that aren't in another slot (every one of them
@@ -78,9 +80,12 @@ pub async fn question(
     let sm = sm(&state)?;
     let (identity, tray) = live(&state, id, slot).await?;
     let pool = &state.foreman_db.pool;
-    let taken: Vec<i64> = repo::printer_spool::all(pool)
-        .await
-        .map_err(err)?
+    let assignments = repo::printer_spool::all(pool).await.map_err(err)?;
+    let assigned = match assignments.iter().find(|(p, t, _)| (*p, *t) == (id, slot)) {
+        Some((_, _, s)) => Some(spools::spool(sm, *s).await.map_err(err)?),
+        None => None,
+    };
+    let taken: Vec<i64> = assignments
         .into_iter()
         .filter(|(p, t, _)| (*p, *t) != (id, slot))
         .map(|(_, _, s)| s)
@@ -104,6 +109,7 @@ pub async fn question(
         label: ams_slot_label(slot),
         identity,
         tray,
+        assigned,
         suggestion,
         spools: offered,
     }))

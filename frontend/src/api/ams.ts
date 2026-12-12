@@ -12,11 +12,11 @@ export const amsApi = {
     request<SpoolFacts>("POST", `/api/printers/${printerId}/ams/${slot}/assign`, { spool_id } satisfies AssignAmsSpool),
 };
 
-export type AmsAsk = "new_spool" | "confirm" | "which";
+export type AmsAsk = "new_spool" | "confirm" | "which" | "remain";
 
 /** The question an Attention item asks about a slot (`ams_confirm:2` → confirm, slot 2). */
 export function amsAskOf(kind: string): { ask: AmsAsk; slot: number } | null {
-  const m = /^ams_(new_spool|confirm|which):(\d+)$/.exec(kind);
+  const m = /^ams_(new_spool|confirm|which|remain):(\d+)$/.exec(kind);
   return m ? { ask: m[1] as AmsAsk, slot: Number(m[2]) } : null;
 }
 

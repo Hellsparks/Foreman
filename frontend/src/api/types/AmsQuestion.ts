@@ -13,6 +13,10 @@ label: string,
  */
 identity: TrayIdentity, tray: AmsTray | null, 
 /**
+ * The spool assigned to the slot in Foreman.
+ */
+assigned: SpoolFacts | null, 
+/**
  * The one spool whose material and colour fit.
  */
 suggestion: SpoolFacts | null, 

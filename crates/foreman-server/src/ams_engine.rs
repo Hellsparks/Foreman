@@ -3,12 +3,15 @@
 //! question nor misses a swap. It only writes Foreman's own `printer_spool` table and
 //! Attention items: nothing is ever sent to a printer.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
 
 use foreman_core::{
     ams::{self, Change, Slot, Slots},
     error::AppError,
-    events::{PrinterStatus, ServerEvent},
+    events::{PrinterState, PrinterStatus, ServerEvent},
     filament::ams_slot_label,
     repo,
 };
@@ -65,20 +68,96 @@ pub async fn observe(
     };
     let mut after = before.clone();
     after.extend(now.clone());
-    if after == before {
-        seen.insert(printer_id, after);
-        return Ok(());
+    if after != before {
+        act(ctx, printer_id, &before, &now).await?;
+        let raw = serde_json::to_string(&after).map_err(|e| AppError::Internal(e.to_string()))?;
+        repo::setting::set(ctx.pool, &setting_key(printer_id), &raw).await?;
     }
-    for (slot, change) in ams::diff(&before, &now) {
+    seen.insert(printer_id, after);
+    check_remaining(ctx, printer_id, status).await
+}
+
+async fn act(ctx: &Ctx<'_>, printer_id: i64, before: &Slots, now: &Slots) -> Result<(), AppError> {
+    for (slot, change) in ams::diff(before, now) {
         let Some(cur) = now.get(&slot) else {
             continue;
         };
         info!(printer_id, slot, ?change, material = ?cur.material, color = ?cur.color, "AMS slot");
         apply(ctx, printer_id, slot, before.get(&slot), cur, change).await?;
     }
-    let raw = serde_json::to_string(&after).map_err(|e| AppError::Internal(e.to_string()))?;
-    repo::setting::set(ctx.pool, &setting_key(printer_id), &raw).await?;
-    seen.insert(printer_id, after);
+    Ok(())
+}
+
+/// Which spool each slot was already asked about: a dismissed question stays dismissed
+/// until the amounts agree again, or another spool is in the slot.
+async fn asked_remain(pool: &SqlitePool, printer_id: i64) -> Result<BTreeMap<u32, i64>, AppError> {
+    let raw = repo::setting::get(pool, &format!("ams.remain.{printer_id}")).await?;
+    Ok(raw
+        .and_then(|r| serde_json::from_str(&r).ok())
+        .unwrap_or_default())
+}
+
+/// The AMS says how full an RFID spool is, to about a percent: ask when Foreman's
+/// range for that spool doesn't reach it. Not while printing (both are moving), and
+/// nothing is changed without the owner.
+async fn check_remaining(
+    ctx: &Ctx<'_>,
+    printer_id: i64,
+    status: &PrinterStatus,
+) -> Result<(), AppError> {
+    if matches!(
+        status.state,
+        PrinterState::Printing | PrinterState::Paused | PrinterState::Offline
+    ) {
+        return Ok(());
+    }
+    let read: Vec<(u32, f64, f64)> = status
+        .ams_trays
+        .iter()
+        .filter_map(|t| {
+            let weight = status
+                .tray_identity
+                .iter()
+                .find(|i| i.slot == t.slot)?
+                .weight_g?;
+            Some((t.slot, f64::from(t.remaining?), f64::from(weight)))
+        })
+        .collect();
+    if read.is_empty() {
+        return Ok(());
+    }
+    let before = asked_remain(ctx.pool, printer_id).await?;
+    let mut asked = before.clone();
+    for (slot, percent, weight) in read {
+        let Some(id) = assigned(ctx, printer_id, slot).await? else {
+            continue;
+        };
+        let spool = spools::spool(ctx.sm, id).await?;
+        let Some(left) = spool.left() else {
+            continue;
+        };
+        let lowest = (percent - 1.0).max(0.0) / 100.0 * weight;
+        let highest = (percent + 1.0).min(100.0) / 100.0 * weight;
+        let kind = format!("{KIND_REMAIN}:{slot}");
+        if lowest <= left.max && highest >= left.min {
+            asked.remove(&slot);
+            usage_engine::clear(ctx.pool, ctx.bus, Some(printer_id), &kind).await;
+        } else if asked.get(&slot) != Some(&id) {
+            asked.insert(slot, id);
+            let question = format!(
+                "{} says {percent:.0} % ({:.0} g) is left of {}, Foreman has {:.0} g",
+                ams_slot_label(slot),
+                percent / 100.0 * weight,
+                spool.label(),
+                left.best
+            );
+            ask(ctx, printer_id, slot, KIND_REMAIN, &question).await?;
+        }
+    }
+    if asked != before {
+        let raw = serde_json::to_string(&asked).map_err(|e| AppError::Internal(e.to_string()))?;
+        repo::setting::set(ctx.pool, &format!("ams.remain.{printer_id}"), &raw).await?;
+    }
     Ok(())
 }
 

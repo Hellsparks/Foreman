@@ -241,6 +241,8 @@ pub(crate) struct CachedStatus {
     tray_exist: Option<u64>,
     tray_reading: Option<u64>,
     ams_exist: Option<u64>,
+    /// An AMS Lite (A1, A1 Mini): no RFID reader, so no remaining %.
+    ams_lite: bool,
     /// The light the printer reports (`lights_report`): `chamber_light` or `work_light`.
     light_node: Option<String>,
     hms_codes: Vec<HmsCode>,
@@ -276,7 +278,17 @@ impl CachedStatus {
             total_layers: self.total_layers,
             remaining_time: self.remaining_time,
             fans: Some(self.fans.clone()),
-            ams_trays: self.ams_trays.clone(),
+            ams_trays: self
+                .ams_trays
+                .iter()
+                .cloned()
+                .map(|mut t| {
+                    if self.ams_lite || t.slot == EXTERNAL_SLOT {
+                        t.remaining = None;
+                    }
+                    t
+                })
+                .collect(),
             tray_identity: self.tray_identity.clone(),
             hms_codes: self.hms_codes.clone(),
             print_end: self.print_end,
@@ -293,6 +305,11 @@ impl CachedStatus {
             tool_used_mm: Vec::new(),
             streamed_by_foreman: false,
         }
+    }
+
+    /// Which printer this is: decides what its AMS can tell.
+    pub(crate) fn set_serial(&mut self, serial: &str) {
+        self.ams_lite = matches!(model_from_serial(serial), Some("A1" | "A1 Mini"));
     }
 
     /// Take the print state from a status another path reported (the printer's
@@ -917,11 +934,13 @@ impl BambuDriver {
     pub fn new(config: BambuConfig, bus_tx: Arc<broadcast::Sender<ServerEvent>>) -> Self {
         let (shutdown_tx, _) = watch::channel(false);
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let mut status = CachedStatus::default();
+        status.set_serial(&config.serial);
         Self {
             firmware: Arc::new(RwLock::new(config.firmware.clone())),
             config,
             bus_tx,
-            status: Arc::new(RwLock::new(CachedStatus::default())),
+            status: Arc::new(RwLock::new(status)),
             capabilities: Arc::new(RwLock::new(None)),
             shutdown_tx,
             task: Mutex::new(None),
@@ -1778,6 +1797,23 @@ mod ams_report_tests {
         assert_eq!(c.ams_trays[0].color.as_deref(), Some("FFFFFF"));
         report(&mut c, json!({"tray_reading_bits": "0"}));
         assert_eq!(kinds(&c)[0], (0, "empty".to_owned()));
+    }
+
+    #[test]
+    fn only_a_full_ams_reports_how_much_is_left() {
+        let tray = json!({"tray_exist_bits": "1", "ams": unit(vec![json!({
+            "id": "0", "tray_type": "PLA", "remain": 50,
+            "tray_uuid": "0123456789ABCDEF0123456789ABCDEF"})])});
+        for (serial, want) in [("01P00A000000000", Some(50)), ("03900A000000000", None)] {
+            let mut c = CachedStatus::default();
+            c.set_serial(serial);
+            report(&mut c, tray.clone());
+            assert_eq!(
+                c.to_printer_status().ams_trays[0].remaining,
+                want,
+                "{serial}"
+            );
+        }
     }
 
     #[test]
