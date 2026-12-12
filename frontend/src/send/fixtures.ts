@@ -41,6 +41,7 @@ export const result = (id: number, verdict: Verdict, o: Partial<CompatResult> = 
   reason: `reason ${verdict}`,
   quick_fix: null,
   filament: "unknown",
+  unconfirmed: false,
   actions: ACTIONS[verdict],
   group: GROUP[verdict],
   ...o,

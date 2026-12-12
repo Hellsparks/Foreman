@@ -455,6 +455,7 @@ function PrinterRow({
         {state && <span className="sd-row__state">{STATE_WORD[state] ?? state}</span>}
       </div>
       <p className="sd-row__reason">{r.reason}</p>
+      {r.unconfirmed && <p className="sd-row__reason">? Filament unconfirmed: no spool is assigned to the AMS slot, only what the printer says.</p>}
       {r.actions.needs_plate_confirm && buttons.includes("print_now") && (
         <Checkbox checked={plateOk} onChange={onPlate}>
           Plate is clear: I removed the last print
