@@ -137,7 +137,7 @@ pub async fn apply_pending(pool: &SqlitePool, env: &dyn SchedEnv) -> Result<usiz
         }
     }
     for s in spools {
-        if let Err(e) = env.refresh_spool_range(s).await {
+        if let Err(e) = env.settle_spool_range(s).await {
             debug!(spool = s, "refresh range: {e}");
         }
     }
@@ -290,7 +290,7 @@ pub async fn settle_job(
         touched.insert(spool);
     }
     for spool in touched {
-        if let Err(e) = env.refresh_spool_range(spool).await {
+        if let Err(e) = env.settle_spool_range(spool).await {
             debug!(spool, "refresh range: {e}");
         }
     }
@@ -396,6 +396,18 @@ pub async fn refresh_range(
         spoolman_rs::ws::broadcast(&sm.event_tx, "updated", "spool", spool_id, &fresh);
     }
     Ok(range)
+}
+
+/// [`refresh_range`], then ask for a reweigh when the range has grown too wide.
+pub async fn refresh_and_check(
+    pool: &SqlitePool,
+    sm: &crate::tracking::Spoolman,
+    bus: &broadcast::Sender<ServerEvent>,
+    spool_id: i64,
+) -> Result<(), AppError> {
+    let range = refresh_range(pool, sm, spool_id).await?;
+    check_wide(pool, bus, spool_id, &format!("Spool #{spool_id}"), &range).await;
+    Ok(())
 }
 
 /// Raise or clear the "wide range" Attention item for a spool.
@@ -570,12 +582,8 @@ pub fn start(
                 warn!(spool, "usage ledger: {e}");
                 continue;
             }
-            match refresh_range(&pool, &sm, spool).await {
-                Ok(range) => {
-                    let label = format!("Spool #{spool}");
-                    check_wide(&pool, &bus, spool, &label, &range).await;
-                }
-                Err(e) => debug!(spool, "refresh range: {e}"),
+            if let Err(e) = refresh_and_check(&pool, &sm, &bus, spool).await {
+                debug!(spool, "refresh range: {e}");
             }
         }
     });
@@ -652,7 +660,7 @@ pub async fn attribute(
     .await?;
     if let Some(row) = row {
         apply_row(pool, env, &row).await;
-        if let Err(e) = env.refresh_spool_range(spool_id).await {
+        if let Err(e) = env.settle_spool_range(spool_id).await {
             debug!(spool_id, "refresh range: {e}");
         }
     }

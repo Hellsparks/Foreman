@@ -364,7 +364,11 @@ pub fn decide_reporter(f: &ReporterFacts) -> ReporterDecision {
             point_at_foreman: false,
         };
     }
-    if f.setting == Setting::Foreman {
+    // OctoPrint-Spoolman pointed here reports whatever Foreman's setting says, so it stays
+    // the one reporter. (A Moonraker's active spool is taken for the print instead.)
+    let plugin_reports =
+        f.firmware == FirmwareKind::Octoprint && f.octoprint == HostSpoolLink::Foreman;
+    if f.setting == Setting::Foreman && !plugin_reports {
         return counted(false);
     }
     match f.firmware {
@@ -718,6 +722,14 @@ mod tests {
         };
         assert_eq!(
             d(&with(HostSpoolLink::Foreman)),
+            (FilamentUsage::HostLive, false)
+        );
+        // "Foreman" can't silence the plugin: it stays the one reporter.
+        assert_eq!(
+            d(&ReporterFacts {
+                setting: Setting::Foreman,
+                ..with(HostSpoolLink::Foreman)
+            }),
             (FilamentUsage::HostLive, false)
         );
         assert_eq!(

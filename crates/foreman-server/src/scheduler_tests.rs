@@ -40,6 +40,11 @@ struct Mock {
     swatches: Vec<i64>,
     /// Printers whose Moonraker active spool was released.
     released: Vec<i64>,
+    /// Active spools given back to Moonraker.
+    restored: Vec<(i64, i64)>,
+    fail_release: bool,
+    /// Spools whose range was checked after a job.
+    settled: Vec<i64>,
     mode: FilamentMode,
     /// The host's spool plugin per printer (OctoPrint-Spoolman).
     host: HashMap<i64, foreman_core::host_spool::HostSpoolState>,
@@ -143,7 +148,22 @@ impl SchedEnv for MockEnv {
         Ok(())
     }
     async fn release_active_spool(&self, printer_id: i64) -> Result<(), AppError> {
-        self.lock().released.push(printer_id);
+        let mut m = self.lock();
+        if m.fail_release {
+            return Err(AppError::Driver("release failed: mock".into()));
+        }
+        m.released.push(printer_id);
+        if let Some(c) = m.caps.get_mut(&printer_id) {
+            c.spoolman_spool_id = None;
+        }
+        Ok(())
+    }
+    async fn settle_spool_range(&self, spool_id: i64) -> Result<(), AppError> {
+        self.lock().settled.push(spool_id);
+        Ok(())
+    }
+    async fn restore_active_spool(&self, printer_id: i64, spool_id: i64) -> Result<(), AppError> {
+        self.lock().restored.push((printer_id, spool_id));
         Ok(())
     }
     async fn own_spoolman(&self) -> foreman_core::host_spool::OwnSpoolman {
@@ -1216,6 +1236,7 @@ mod jobs {
         .expect("q")
         .expect("point-it-at-Foreman item");
         assert!(item.title.contains("10.0.0.9"), "{}", item.title);
+        r.push(1, st(PrinterState::Printing, None)).await;
         r.push(1, st(PrinterState::Idle, Some(PrintEnd::Complete)))
             .await;
         assert_eq!(r.deductions(), vec![(7, 12.5)]);
@@ -1656,6 +1677,206 @@ mod jobs {
         assert!(r.deductions().is_empty());
     }
 
+    async fn force_foreman(r: &Rig) {
+        sqlx::query("UPDATE printer SET usage_reporter = 'foreman' WHERE id = 1")
+            .execute(&r.pool)
+            .await
+            .expect("update");
+        let p = repo::printer::get(&r.pool, 1).await.expect("printer");
+        assert_eq!(p.usage_reporter, UsageReporter::Foreman);
+    }
+
+    fn linked_moonraker(spool: Option<i64>) -> PrinterCapabilities {
+        PrinterCapabilities {
+            spoolman_connected: Some(true),
+            spoolman_url: Some("http://10.0.0.5:7912".into()),
+            spoolman_spool_id: spool,
+            ..Default::default()
+        }
+    }
+
+    /// "Foreman (from the file)" on a Moonraker linked to this Foreman: Moonraker counts
+    /// its active spool whatever Foreman's setting says, so the spool is taken from it
+    /// for the print and given back at the end. One reporter.
+    #[tokio::test]
+    async fn forced_foreman_silences_a_linked_moonraker_for_the_print() {
+        let r = rig(None).await;
+        force_foreman(&r).await;
+        r.env.lock().caps.insert(1, linked_moonraker(Some(42)));
+        r.start_one().await;
+        assert_eq!(
+            r.env.lock().released,
+            vec![1],
+            "Moonraker has no spool to report"
+        );
+        r.push(1, st(PrinterState::Printing, None)).await;
+        assert!(r.env.lock().restored.is_empty(), "not while it prints");
+        // Foreman restarts mid-print: the spool to give back is not forgotten.
+        let (tx, _) = broadcast::channel(64);
+        let s2 = Scheduler::new(r.pool.clone(), Arc::new(tx), r.env.clone());
+        s2.on_status(1, &st(PrinterState::Printing, None)).await;
+        s2.on_status(1, &st(PrinterState::Idle, Some(PrintEnd::Complete)))
+            .await;
+        let j = &r.jobs().await[0];
+        assert_eq!(j.usage_source.as_deref(), Some("foreman_progress"));
+        assert_eq!(r.deductions(), vec![(7, 12.5)]);
+        assert_eq!(r.env.lock().restored, vec![(1, 42)], "given back once");
+    }
+
+    /// Moonraker could not be silenced: then it is the reporter, and Foreman is not.
+    #[tokio::test]
+    async fn forced_foreman_steps_back_when_moonraker_keeps_its_spool() {
+        let r = rig(None).await;
+        force_foreman(&r).await;
+        r.env.lock().caps.insert(1, linked_moonraker(Some(42)));
+        r.env.lock().fail_release = true;
+        r.start_one().await;
+        r.push(1, st(PrinterState::Printing, None)).await;
+        r.push(1, st(PrinterState::Idle, Some(PrintEnd::Complete)))
+            .await;
+        let j = &r.jobs().await[0];
+        assert_eq!(j.usage_source.as_deref(), Some("host_live"));
+        assert!(r.deductions().is_empty());
+    }
+
+    // ---- stale jobs: a new print never attaches to an old job ----
+
+    fn fresh(r: &Rig) -> Arc<Scheduler> {
+        let (tx, _) = broadcast::channel(64);
+        Scheduler::new(r.pool.clone(), Arc::new(tx), r.env.clone())
+    }
+
+    fn named(file: &str, p: Option<f64>) -> PrinterStatus {
+        PrinterStatus {
+            filename: Some(file.into()),
+            progress: p,
+            ..st(PrinterState::Printing, None)
+        }
+    }
+
+    /// The owner's job 29: the print ended while Foreman was down, and the printer's only
+    /// "idle" was published before the scheduler listened. The loop itself must see it.
+    #[tokio::test]
+    async fn stale_job_on_an_idle_printer_is_closed_by_the_loop_as_unknown() {
+        let r = rig(None).await;
+        r.start_one().await;
+        r.push(1, progress(0.4)).await;
+        r.env.lock().status.insert(
+            1,
+            PrinterStatus {
+                state: PrinterState::Idle,
+                ..Default::default()
+            },
+        );
+        let s2 = fresh(&r);
+        s2.tick().await;
+        let jobs = r.jobs().await;
+        assert_eq!(jobs.len(), 1);
+        let j = &jobs[0];
+        assert_eq!(j.end, JobEnd::Error);
+        assert_eq!(
+            j.outcome_confirmed,
+            Some(foreman_core::domain::OutcomeConfirmed::Unknown)
+        );
+        assert_eq!(j.outcome, None, "nobody knows: unrated, not failed");
+        assert!(j.error.as_deref().unwrap_or("").contains("unknown"));
+        // Unknown end: from the last confirmed progress to all of it (doc 11).
+        let rows = repo::usage_ledger::for_job(&r.pool, j.id).await.expect("q");
+        let (_, min, max) = rows_sum(&rows);
+        assert!(
+            (min - 5.0).abs() < 0.02 && (max - 12.5).abs() < 0.02,
+            "{min}-{max}"
+        );
+        // And only once.
+        let n = r.deductions().len();
+        s2.tick().await;
+        assert_eq!(r.deductions().len(), n);
+    }
+
+    /// Foreman was down; the printer now prints something else.
+    #[tokio::test]
+    async fn another_file_after_a_restart_closes_the_old_job_and_opens_a_new_one() {
+        let r = rig(None).await;
+        r.start_one().await;
+        r.push(1, progress(0.4)).await;
+        fresh(&r)
+            .on_status(1, &named("gcodes/other.gcode", Some(0.2)))
+            .await;
+        let jobs = r.jobs().await;
+        assert_eq!(jobs.len(), 2, "{jobs:?}");
+        let old = jobs.iter().find(|j| j.file_id == Some(10)).expect("old");
+        let new = jobs.iter().find(|j| j.file_id.is_none()).expect("new");
+        assert_eq!(old.end, JobEnd::Error);
+        assert_eq!(new.end, JobEnd::Running);
+        assert_eq!(new.file_name, "gcodes/other.gcode");
+        assert_eq!(new.queue_item_id, None, "not the old job's queue item");
+    }
+
+    /// The same file printed again while Foreman was down: the progress went back. The
+    /// first status after a reconnect may not carry it yet.
+    #[tokio::test]
+    async fn the_same_file_started_over_is_a_new_job() {
+        let r = rig(None).await;
+        r.start_one().await;
+        r.push(1, progress(0.6)).await;
+        let s2 = fresh(&r);
+        s2.on_status(1, &named("file10.gcode", None)).await;
+        assert_eq!(r.jobs().await.len(), 1, "can't tell yet");
+        s2.on_status(1, &named("file10.gcode", Some(0.1))).await;
+        assert_eq!(r.jobs().await.len(), 2);
+    }
+
+    /// The same print is still the same print, however the printer spells its name.
+    #[tokio::test]
+    async fn the_same_print_after_a_restart_stays_one_job() {
+        for name in [
+            "/home/printer/printer_data/gcodes/file10.gcode",
+            "FILE10~1.GCO",
+            "File_10",
+            "Metadata/plate_1.gcode",
+        ] {
+            let r = rig(None).await;
+            r.start_one().await;
+            r.push(1, progress(0.4)).await;
+            let s2 = fresh(&r);
+            s2.on_status(1, &named(name, Some(0.41))).await;
+            s2.on_status(1, &st(PrinterState::Offline, None)).await;
+            s2.on_status(1, &named(name, Some(0.5))).await;
+            assert_eq!(r.jobs().await.len(), 1, "{name}");
+        }
+    }
+
+    /// Foreman starts a print while an old job is still open: the old one is closed
+    /// first, the new one gets its own row.
+    #[tokio::test]
+    async fn a_print_foreman_starts_never_takes_over_an_old_job() {
+        let r = rig(None).await;
+        let old = repo::job::open(
+            &r.pool,
+            &repo::job::NewJob {
+                printer_id: 1,
+                printer_name: "Alpha".into(),
+                file_id: None,
+                file_name: "file10.gcode".into(),
+                queue_item_id: None,
+                usage_reporter: "foreman".into(),
+                tools: vec![],
+                thumb_url: None,
+                swatch_filament_id: None,
+                usage_source: Some("foreman_progress".into()),
+            },
+        )
+        .await
+        .expect("old job");
+        r.sched.expect_start(1, vec![]).await;
+        r.sched.job_sent(1, 10, "file10.gcode").await;
+        let jobs = r.jobs().await;
+        assert_eq!(jobs.len(), 2);
+        let o = jobs.iter().find(|j| j.id == old.id).expect("old");
+        assert_eq!(o.end, JobEnd::Error);
+        assert_eq!(o.file_id, None, "the new file was not attached to it");
+    }
+
     #[tokio::test]
     async fn print_started_on_the_printer_is_recorded_without_deduction() {
         let r = rig(None).await;
@@ -1959,6 +2180,89 @@ mod ranges {
         );
         // A bad number is refused and changes nothing.
         assert!(usage_engine::reweigh(&r.pool, &sm, id, -1.0).await.is_err());
+    }
+
+    /// Foreman's own deductions can make a range too wide too: settling a job asks for a
+    /// reweigh, live steps don't (a dismissed item would come back every percent).
+    #[tokio::test]
+    async fn a_range_widened_by_foremans_own_deduction_asks_for_a_reweigh() {
+        let r = rig(None).await;
+        let (_d, sm, id) = real_spoolman().await;
+        let (tx, _rx) = broadcast::channel(8);
+        ledger::add_applied(
+            &r.pool,
+            None,
+            0,
+            id,
+            LedgerKind::Stop,
+            Range {
+                best: 100.0,
+                min: 60.0,
+                max: 140.0,
+            },
+            None,
+        )
+        .await
+        .expect("row");
+        usage_engine::refresh_and_check(&r.pool, &sm, &tx, id)
+            .await
+            .expect("check");
+        let kind = format!("{}:{id}", usage_engine::KIND_WIDE);
+        let open = |k: String| {
+            let pool = r.pool.clone();
+            async move {
+                sqlx::query_scalar::<_, i64>(
+                    "SELECT COUNT(*) FROM attention_item WHERE kind = ? AND cleared_at IS NULL",
+                )
+                .bind(k)
+                .fetch_one(&pool)
+                .await
+                .expect("q")
+            }
+        };
+        assert_eq!(open(kind.clone()).await, 1, "80 g wide > 50 g");
+        usage_engine::reweigh(&r.pool, &sm, id, 900.0)
+            .await
+            .expect("reweigh");
+        usage_engine::refresh_and_check(&r.pool, &sm, &tx, id)
+            .await
+            .expect("check");
+        assert_eq!(open(kind).await, 0);
+    }
+
+    #[tokio::test]
+    async fn settling_a_job_checks_the_range_and_live_steps_do_not() {
+        let r = rig(None).await;
+        r.file(
+            10,
+            FileMeta {
+                tools: vec![ToolUsage {
+                    grams: Some(50.0),
+                    spool_id: Some(7),
+                    ..Default::default()
+                }],
+                ..file("PLA", "#FFFFFF")
+            },
+        );
+        r.env.set_state(2, PrinterState::Offline);
+        r.add(10, Some(1)).await;
+        assert_eq!(r.tick().await, 1);
+        let at = |state, progress, print_end| PrinterStatus {
+            progress: Some(progress),
+            print_end,
+            ..status(state, vec![])
+        };
+        for p in [0.2, 0.5] {
+            r.sched
+                .on_status(1, &at(PrinterState::Printing, p, None))
+                .await;
+        }
+        assert!(r.env.lock().settled.is_empty());
+        let end = Some(foreman_core::events::PrintEnd::Complete);
+        r.sched
+            .on_status(1, &at(PrinterState::Idle, 1.0, end))
+            .await;
+        assert_eq!(r.env.lock().settled, vec![7]);
     }
 
     /// The real Spoolman API on 7912: a host's `PUT /use` becomes a measured row and a

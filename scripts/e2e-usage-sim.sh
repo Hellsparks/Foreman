@@ -7,7 +7,10 @@
 #   bash scripts/e2e-usage-sim.sh link-late   same, but the link is down when the print
 #                                             starts and comes up halfway: Moonraker sends
 #                                             its backlog, so Foreman must not deduct too
-#   bash scripts/e2e-usage-sim.sh live        link as it is on Sim (not connected): Foreman
+#   bash scripts/e2e-usage-sim.sh forced      link up, but the printer is set to "Foreman
+#                                             (from the file)": only Foreman deducts, and
+#                                             Moonraker has its spool back afterwards
+#   bash scripts/e2e-usage-sim.sh live       link as it is on Sim (not connected): Foreman
 #                                             deducts in live steps; its server is killed
 #                                             (kill -9) mid-print and started again
 #   bash scripts/e2e-usage-sim.sh enough      no print: Send warns when the spool might not
@@ -22,8 +25,8 @@ ROOT="$(git rev-parse --show-toplevel)"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$HERE/lib-nice.sh"
 MODE="${1:-}"
-case "$MODE" in link-up | link-late | live | enough) ;; *) echo "usage: $0 link-up|link-late|live|enough" >&2; exit 2 ;; esac
-LINKED=0; [[ "$MODE" == link-* ]] && LINKED=1   # changes Sim's [spoolman] server
+case "$MODE" in link-up | link-late | forced | live | enough) ;; *) echo "usage: $0 link-up|link-late|forced|live|enough" >&2; exit 2 ;; esac
+LINKED=0; [[ "$MODE" == link-* || "$MODE" == forced ]] && LINKED=1   # changes Sim's [spoolman] server
 PORT="${E2E_PORT:-9191}"
 SM_PORT=7912
 BASE="http://127.0.0.1:$PORT"
@@ -122,7 +125,7 @@ token="$(curl -s -m 10 -H 'Content-Type: application/json' \
 [[ -n "$token" ]] || die admin-setup
 fil="$(sm POST /api/v1/filament '{"name":"E2E PLA","material":"PLA","density":1.24,"diameter":1.75,"weight":1000}' | jq -r '.id // empty')"
 spool="$(sm POST /api/v1/spool "{\"filament_id\":${fil:-0},\"remaining_weight\":1000}" | jq -r '.id // empty')"
-[[ "$MODE" == link-up ]] && open_lan
+[[ "$MODE" == link-up || "$MODE" == forced ]] && open_lan
 
 GCODE="$RUN/Foreman_usage_$MODE.gcode"
 if (( ! LINKED )); then
@@ -133,10 +136,11 @@ else cp "$HERE/sim/Foreman_sim_short_square.gcode" "$GCODE"; fi
 pid="$(api POST /api/printers "{\"name\":\"Sim\",\"firmware\":\"moonraker\",\"primary_url\":\"$SIM\",\"api_key\":null,\"serial_number\":null,\"access_code\":null,\"tags\":[],\"sort_order\":null}" | jq -r '.id // empty')"
 file_id="$(curl -s -m 30 -H "Authorization: Bearer $token" -F "file=@$GCODE" "$BASE/api/library/upload?path=" | jq -r '.entries[0].id // empty')"
 [[ -n "$pid" && -n "$spool" && -n "$file_id" ]] && pass fixtures "printer $pid, spool $spool, file $file_id" || die fixtures "'$pid' '$spool' '$file_id'"
+[[ "$MODE" == forced ]] && api PUT "/api/printers/$pid" '{"usage_reporter":"foreman"}' >/dev/null
 online() { [[ "$(status | jq -r '.state')" == idle ]]; }
 wait_for 60 online || die printer-online "$(status | jq -c '{state}')"
 
-want_link=$([[ "$MODE" == link-up ]] && echo true || echo false)
+want_link=$([[ "$MODE" == link-up || "$MODE" == forced ]] && echo true || echo false)
 wait_for 30 link_is "$want_link" && pass link-at-start "$(link)" || die link-at-start "want connected=$want_link: $(link)"
 sleep 2   # let Foreman hear about the link too
 
@@ -199,7 +203,10 @@ sleep 8
 # --- Exactly once ---------------------------------------------------------------------------
 # 96 mm of 1.75 mm PLA = 0.286 g; the live file claims 4000 mm = 11.93 g.
 src="$(job | jq -r '.usage_source')"
-want_src=$([[ "$MODE" == live ]] && echo foreman_progress || echo host_live)
+want_src=$([[ "$MODE" == live || "$MODE" == forced ]] && echo foreman_progress || echo host_live)
+if [[ "$MODE" == forced ]]; then
+  spool_active && pass spool-given-back "$(link)" || fail spool-given-back "$(link)"
+fi
 [[ "$src" == "$want_src" ]] && pass reporter "$src" || fail reporter "$src, want $want_src"
 read -r lo hi <<<"$([[ "$MODE" == live ]] && echo "11.85 12.0" || echo "0.26 0.31")"
 if awk -v u="$(used)" -v lo="$lo" -v hi="$hi" 'BEGIN{exit !(u >= lo && u <= hi)}'; then pass once "spool used $(used) g (want $lo-$hi)"

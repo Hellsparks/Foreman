@@ -17,13 +17,17 @@
 //!
 //! Every decision is logged at debug (`skipped <printer>: <verdict>`).
 
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use async_trait::async_trait;
 use chrono::Utc;
 use foreman_core::{
     compat::{self, PrinterSnapshot, Verdict},
-    domain::{FileMeta, JobEnd, QueueItem, QueueStatus},
+    domain::{FileMeta, Job, JobEnd, QueueItem, QueueStatus},
     error::AppError,
     events::{
         AttentionItemEvent, ConnectionEventKind, PrintEnd, PrinterState, PrinterStatus, ServerEvent,
@@ -46,6 +50,78 @@ pub const PLATE_ATTENTION: &str = "print_finished";
 /// A printing item whose printer stays idle this long without ever being seen
 /// printing is marked failed.
 const NEVER_STARTED_AFTER: Duration = Duration::from_secs(120);
+
+/// Error text of a job (and its queue item) that ended while nobody watched.
+const ENDED_UNSEEN: &str = "ended while Foreman wasn't watching; how it ended is unknown";
+
+/// The end of a print nobody saw end: the job is closed unrated, its outcome unknown,
+/// and its filament runs from the last confirmed progress to all of it (doc 11).
+fn unknown_end() -> PrinterStatus {
+    PrinterStatus {
+        state: PrinterState::Idle,
+        print_end: Some(PrintEnd::Error),
+        print_end_guessed: true,
+        print_message: Some(ENDED_UNSEEN.into()),
+        ..Default::default()
+    }
+}
+
+fn job_age(job: &Job) -> Duration {
+    chrono::DateTime::parse_from_rfc3339(&job.started_at)
+        .ok()
+        .and_then(|t| Utc::now().signed_duration_since(t).to_std().ok())
+        .unwrap_or_default()
+}
+
+/// A print's name without path, extension, case and punctuation. None when it can't
+/// identify the print: an 8.3 short name, Bambu's `plate_1.gcode`, no name.
+fn print_key(name: &str) -> Option<String> {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    if base.contains('~') || base == "(unknown file)" {
+        return None;
+    }
+    let mut base = base.to_lowercase();
+    while let Some(s) = [".gcode", ".gco", ".bgcode", ".3mf", ".g"]
+        .iter()
+        .find_map(|e| base.strip_suffix(e))
+    {
+        base = s.to_owned();
+    }
+    let key: String = base.chars().filter(|c| c.is_alphanumeric()).collect();
+    let only_plate = key
+        .strip_prefix("plate")
+        .is_some_and(|n| n.chars().all(|c| c.is_ascii_digit()));
+    (!key.is_empty() && !only_plate).then_some(key)
+}
+
+/// The two names are certainly different prints (a long name may be cut short).
+fn other_print_name(job: &str, printer: Option<&str>) -> bool {
+    match (print_key(job), printer.and_then(print_key)) {
+        (Some(a), Some(b)) => {
+            let (short, long) = if a.len() < b.len() {
+                (&a, &b)
+            } else {
+                (&b, &a)
+            };
+            a != b && !(short.chars().count() >= 20 && long.starts_with(short.as_str()))
+        }
+        _ => false,
+    }
+}
+
+/// What the printer prints now can't be `job`: another file, the progress went back, or
+/// it began long after the job did.
+fn another_print(job: &Job, status: &PrinterStatus) -> bool {
+    let went_back = match (status.progress, job.progress_confirmed) {
+        (Some(p), Some(seen)) => p > 0.0 && p + 0.05 < seen,
+        _ => false,
+    };
+    // Print time excludes pauses, so only a gap no pause explains counts.
+    let began_later = status
+        .print_duration
+        .is_some_and(|d| job_age(job).as_secs_f64() > d + 24.0 * 3600.0);
+    other_print_name(&job.file_name, status.filename.as_deref()) || went_back || began_later
+}
 
 // ---------------------------------------------------------------------------
 // Environment (live printers, or mocks in tests)
@@ -80,6 +156,12 @@ pub trait SchedEnv: Send + Sync + 'static {
     async fn refresh_spool_range(&self, _spool_id: i64) -> Result<(), AppError> {
         Ok(())
     }
+    /// The same once a job's use is settled, plus the "reweigh it" Attention item when
+    /// the range got too wide. Not on live steps: a dismissed item would come back with
+    /// every percent.
+    async fn settle_spool_range(&self, spool_id: i64) -> Result<(), AppError> {
+        self.refresh_spool_range(spool_id).await
+    }
     /// This Foreman's Spoolman API address, to tell a host that reports here from one
     /// that reports to another Spoolman.
     async fn own_spoolman(&self) -> foreman_core::host_spool::OwnSpoolman {
@@ -91,6 +173,10 @@ pub trait SchedEnv: Send + Sync + 'static {
     /// stops counting extrusion against one spool. A Moonraker server call, not a
     /// printer command.
     async fn release_active_spool(&self, _printer_id: i64) -> Result<(), AppError> {
+        Ok(())
+    }
+    /// Give Moonraker its active spool back after a print it was released for.
+    async fn restore_active_spool(&self, _printer_id: i64, _spool_id: i64) -> Result<(), AppError> {
         Ok(())
     }
     /// Thumbnail URL of a Library file, if it has one.
@@ -213,6 +299,17 @@ impl SchedEnv for LiveEnv {
         crate::spools::set_slot(&self.drivers, self.tracking.spools(), printer_id, 0, None).await
     }
 
+    async fn restore_active_spool(&self, printer_id: i64, spool_id: i64) -> Result<(), AppError> {
+        crate::spools::set_slot(
+            &self.drivers,
+            self.tracking.spools(),
+            printer_id,
+            0,
+            Some(spool_id),
+        )
+        .await
+    }
+
     async fn refresh_spool_range(&self, spool_id: i64) -> Result<(), AppError> {
         let Some(sm) = self.tracking.spools() else {
             return Ok(());
@@ -220,6 +317,13 @@ impl SchedEnv for LiveEnv {
         crate::usage_engine::refresh_range(&self.pool, sm, spool_id)
             .await
             .map(|_| ())
+    }
+
+    async fn settle_spool_range(&self, spool_id: i64) -> Result<(), AppError> {
+        let Some(sm) = self.tracking.spools() else {
+            return Ok(());
+        };
+        crate::usage_engine::refresh_and_check(&self.pool, sm, self.drivers.bus(), spool_id).await
     }
 
     async fn own_spoolman(&self) -> foreman_core::host_spool::OwnSpoolman {
@@ -311,6 +415,8 @@ pub struct Scheduler {
     seen_running: Mutex<HashMap<i64, bool>>,
     /// Last progress percent recorded on each printer's running job.
     progress_steps: Mutex<HashMap<i64, (i64, Vec<f64>)>>,
+    /// Printers found printing after a gap, whose open job may be an older print's.
+    unverified: Mutex<HashSet<i64>>,
 }
 
 impl Scheduler {
@@ -328,11 +434,14 @@ impl Scheduler {
             last_state: Mutex::new(HashMap::new()),
             seen_running: Mutex::new(HashMap::new()),
             progress_steps: Mutex::new(HashMap::new()),
+            unverified: Mutex::new(HashSet::new()),
         })
     }
 
     /// Reset interrupted uploads, then run the loop and the event listener.
     pub fn spawn(self: &Arc<Self>) {
+        // Before the first pass, so no status falls between the two.
+        let mut rx = self.bus_tx.subscribe();
         let me = Arc::clone(self);
         tokio::spawn(async move {
             match repo::queue::reset_sending(&me.pool).await {
@@ -350,7 +459,6 @@ impl Scheduler {
         });
 
         let me = Arc::clone(self);
-        let mut rx = self.bus_tx.subscribe();
         tokio::spawn(async move {
             loop {
                 match rx.recv().await {
@@ -367,6 +475,14 @@ impl Scheduler {
                     Ok(_) => {}
                     Err(broadcast::error::RecvError::Lagged(n)) => {
                         warn!("scheduler: event listener lagged by {n}");
+                        // A start or an end may be among the lost events.
+                        for snap in me.env.snapshots().await {
+                            if let Some(st) = snap.status {
+                                if me.on_status(snap.printer.id, &st).await {
+                                    me.kick();
+                                }
+                            }
+                        }
                     }
                     Err(broadcast::error::RecvError::Closed) => break,
                 }
@@ -402,6 +518,7 @@ impl Scheduler {
             }
         };
         let snaps = self.env.snapshots().await;
+        self.catch_up(&snaps).await;
         self.fail_never_started(&board, &snaps).await;
 
         let waiting = |lane: Option<i64>| -> Vec<&QueueItem> {
@@ -578,6 +695,7 @@ impl Scheduler {
     /// Upload + start a claimed (sending) item. Stops before starting when the item
     /// was cancelled during the upload.
     async fn dispatch(&self, id: i64, file_id: i64, printer_id: i64) -> Result<(), AppError> {
+        self.close_stale_before_start(printer_id).await;
         self.seen_running.lock().await.insert(printer_id, false);
         self.changed(Some(printer_id));
         let up = match self.env.upload(printer_id, file_id).await {
@@ -713,23 +831,164 @@ impl Scheduler {
         let unseen = matches!(prev, None | Some(PrinterState::Offline));
         match status.state {
             PrinterState::Printing | PrinterState::Paused => {
-                self.seen_running.lock().await.insert(printer_id, true);
+                // Foreman sent a start command and waits for this: its job is the new one.
+                let awaited =
+                    self.seen_running.lock().await.insert(printer_id, true) == Some(false);
                 if !was_running {
                     self.progress_steps.lock().await.remove(&printer_id);
+                    if !awaited && !unseen {
+                        // Seen idle, now printing, and a job is still open: it is an old one.
+                        self.close_stale(printer_id).await;
+                    }
+                    if !awaited && unseen && self.running_job(printer_id).await.is_some() {
+                        self.unverified.lock().await.insert(printer_id);
+                    } else {
+                        self.unverified.lock().await.remove(&printer_id);
+                    }
+                }
+                let replaced = self.verify_reattached(printer_id, status).await;
+                if !was_running || replaced {
                     self.print_started(printer_id, status).await;
                 }
                 self.record_evidence(printer_id, status).await;
                 false
             }
-            PrinterState::Idle | PrinterState::Error
-                if was_running || (unseen && self.has_running_job(printer_id).await) =>
-            {
+            PrinterState::Idle | PrinterState::Error if was_running => {
                 self.print_ended(printer_id, status).await;
+                status.state == PrinterState::Idle
+            }
+            PrinterState::Idle | PrinterState::Error if unseen => {
+                let Some(job) = self.running_job(printer_id).await else {
+                    return status.state == PrinterState::Idle;
+                };
+                // Just sent by Foreman and not begun yet: `fail_never_started` watches it.
+                if self.awaiting_start(printer_id).await && job_age(&job) < NEVER_STARTED_AFTER {
+                    return false;
+                }
+                // The printer's own report counts only if it is about this job's file.
+                let told = status.print_end.is_some()
+                    && !other_print_name(&job.file_name, status.filename.as_deref());
+                let finished = job.progress_confirmed.is_some_and(|p| p >= 0.95);
+                if told || finished {
+                    self.print_ended(printer_id, status).await;
+                } else {
+                    info!(
+                        job = job.id,
+                        printer_id, "job ended unseen; outcome unknown"
+                    );
+                    self.print_ended(printer_id, &unknown_end()).await;
+                }
                 status.state == PrinterState::Idle
             }
             PrinterState::Idle => prev != Some(PrinterState::Idle),
             _ => false,
         }
+    }
+
+    /// Printers whose status never reached the event listener: a driver that only
+    /// publishes changes may have said "idle" before anyone listened. Their open job
+    /// ended unseen.
+    async fn catch_up(&self, snaps: &[PrinterSnapshot]) {
+        for snap in snaps {
+            let pid = snap.printer.id;
+            let Some(st) = snap.status.as_ref() else {
+                continue;
+            };
+            if matches!(st.state, PrinterState::Idle | PrinterState::Error)
+                && !self.last_state.lock().await.contains_key(&pid)
+                && self.running_job(pid).await.is_some()
+                && self.on_status(pid, st).await
+            {
+                self.kick();
+            }
+        }
+    }
+
+    async fn awaiting_start(&self, printer_id: i64) -> bool {
+        self.seen_running.lock().await.get(&printer_id) == Some(&false)
+    }
+
+    /// Back on a running print after a restart or an offline gap: is it still the job
+    /// Foreman has open? When it clearly isn't, that job is closed (true: open a new one).
+    async fn verify_reattached(&self, printer_id: i64, status: &PrinterStatus) -> bool {
+        if !self.unverified.lock().await.contains(&printer_id) {
+            return false;
+        }
+        let Some(job) = self.running_job(printer_id).await else {
+            self.unverified.lock().await.remove(&printer_id);
+            return false;
+        };
+        if another_print(&job, status) {
+            self.unverified.lock().await.remove(&printer_id);
+            self.close_stale(printer_id).await;
+            return true;
+        }
+        // The first status after a reconnect may lack the name or the progress.
+        if status.filename.is_some() && status.progress.is_some_and(|p| p > 0.0) {
+            self.unverified.lock().await.remove(&printer_id);
+        }
+        false
+    }
+
+    /// Foreman is about to start a print: whatever job is open is an old one, unless a
+    /// print began on the printer meanwhile (the start will fail; that job is live).
+    async fn close_stale_before_start(&self, printer_id: i64) {
+        let busy = matches!(
+            self.last_state.lock().await.get(&printer_id),
+            Some(PrinterState::Printing | PrinterState::Paused)
+        );
+        if !busy {
+            self.close_stale(printer_id).await;
+        }
+    }
+
+    /// Close an open job that can't be the print now on (or about to start on) the
+    /// printer: how it ended is unknown. Its queue item and project plate follow. The
+    /// plate gate is left alone, it belongs to the new print.
+    async fn close_stale(&self, printer_id: i64) {
+        let Some(job) = self.running_job(printer_id).await else {
+            return;
+        };
+        warn!(
+            job = job.id,
+            printer_id,
+            file = %job.file_name,
+            "an old job was still open; closed with an unknown outcome"
+        );
+        let st = unknown_end();
+        if let Err(e) =
+            job_engine::job_ended(&self.pool, self.env.as_ref(), &self.bus_tx, printer_id, &st)
+                .await
+        {
+            warn!(job = job.id, "close stale job: {e}");
+        }
+        self.env.forget_sent_slots(printer_id);
+        self.progress_steps.lock().await.remove(&printer_id);
+        let Some(item_id) = job.queue_item_id else {
+            return;
+        };
+        let moved = repo::queue::transition(
+            &self.pool,
+            item_id,
+            QueueStatus::Printing,
+            QueueStatus::Failed,
+            Some(ENDED_UNSEEN),
+        )
+        .await;
+        if let (Ok(true), Ok(item)) = (moved, repo::queue::get(&self.pool, item_id).await) {
+            if let Err(e) = crate::projects::print_ended(
+                &self.pool,
+                &item,
+                JobEnd::Error,
+                Some(job.id),
+                &job.printer_name,
+            )
+            .await
+            {
+                warn!(item = item_id, "project plate update: {e}");
+            }
+        }
+        self.changed(Some(printer_id));
     }
 
     /// Filament evidence on the running job (doc 11): the last confirmed progress,
@@ -766,12 +1025,11 @@ impl Scheduler {
         }
     }
 
-    async fn has_running_job(&self, printer_id: i64) -> bool {
+    async fn running_job(&self, printer_id: i64) -> Option<Job> {
         repo::job::running_for_printer(&self.pool, printer_id)
             .await
             .ok()
             .flatten()
-            .is_some()
     }
 
     /// A print began (sent by Foreman or started on the printer): open its job
@@ -800,6 +1058,7 @@ impl Scheduler {
     /// Print now is about to send a start command: watch whether the printer
     /// actually starts (a job that never runs is closed as an error).
     pub async fn expect_start(&self, printer_id: i64, slots: Vec<(u32, u32)>) {
+        self.close_stale_before_start(printer_id).await;
         self.seen_running.lock().await.insert(printer_id, false);
         self.env.record_sent_slots(printer_id, slots);
     }
@@ -836,6 +1095,9 @@ impl Scheduler {
         if let Some(item) = &item {
             let (to, err) = match end {
                 JobEnd::Cancelled => (QueueStatus::Cancelled, None),
+                JobEnd::Error if status.print_end_guessed => {
+                    (QueueStatus::Failed, status.print_message.as_deref())
+                }
                 JobEnd::Error => (QueueStatus::Failed, Some("printer reported an error")),
                 _ => (QueueStatus::Done, None),
             };
@@ -926,6 +1188,9 @@ impl Scheduler {
             .unwrap_or_else(|_| format!("Printer {printer_id}"));
         let title = match end {
             JobEnd::Cancelled => format!("{name}: print cancelled — clear the plate"),
+            JobEnd::Error if status.print_end_guessed => {
+                format!("{name}: print ended, outcome unknown — check and clear the plate")
+            }
             JobEnd::Error => format!("{name}: print stopped with an error — clear the plate"),
             _ => format!("{name}: print finished — clear the plate"),
         };

@@ -1287,11 +1287,14 @@ impl BambuDriver {
                                     }
                                 }
 
+                                // Until a report names the state, "idle" is only the
+                                // default: said mid-print it would end the open job.
+                                let state_known = s.state_known;
                                 drop(s);
 
                                 // Throttled status publish.
                                 let now = Instant::now();
-                                if now.duration_since(last_publish) >= min_interval {
+                                if state_known && now.duration_since(last_publish) >= min_interval {
                                     last_publish = now;
 
                                     let s = status.read().await;

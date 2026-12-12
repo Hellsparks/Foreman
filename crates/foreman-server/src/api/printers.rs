@@ -12,7 +12,7 @@ use axum::{
     Json,
 };
 use foreman_core::{
-    domain::{CreatePrinter, FirmwareKind, Printer},
+    domain::{CreatePrinter, FirmwareKind, Printer, UsageReporter},
     events::PrinterStatus,
     host_spool::{moonraker_link, MoonrakerLink},
 };
@@ -89,11 +89,12 @@ pub async fn list_printers(State(state): State<AppState>) -> impl IntoResponse {
                             .await
                             .unwrap_or_default();
                         // The same rule a job's reporter is decided by.
-                        moonraker_link(
-                            caps.as_ref().and_then(|c| c.spoolman_connected),
-                            caps.as_ref().and_then(|c| c.spoolman_url.as_deref()),
-                            &own,
-                        ) == MoonrakerLink::Foreman
+                        p.usage_reporter != UsageReporter::Foreman
+                            && moonraker_link(
+                                caps.as_ref().and_then(|c| c.spoolman_connected),
+                                caps.as_ref().and_then(|c| c.spoolman_url.as_deref()),
+                                &own,
+                            ) == MoonrakerLink::Foreman
                     }
                     _ => false,
                 };

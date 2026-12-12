@@ -141,11 +141,17 @@ Clients that must keep working: Moonraker `[spoolman]` (uses Spoolman's websocke
 
 ### Filament engine (doc 11 "Usage", "Uncertainty", "Rules", build order step 2) — 2026-12-12
 
-Built in #71 without the simulators (they were down); run on them afterwards, 2026-12-12: `e2e-sim.sh` on Sim, OctoPrint-sim with and without the plugin, and Ender3-sim; `e2e-usage-sim.sh` (Moonraker link up, link down at the start, live steps with a `kill -9` mid-print, enough filament in Send); `e2e-marlin-lost.sh` (connection lost mid-stream). `scripts/usage-check.sh` covers what needs no printer (below). Found and fixed there:
+Built in #71 without the simulators (they were down); run on them afterwards, 2026-12-12: `e2e-sim.sh` on Sim, OctoPrint-sim with and without the plugin, and Ender3-sim; `e2e-usage-sim.sh` (Moonraker link up, link down at the start, reporter forced to Foreman, live steps with a `kill -9` mid-print, enough filament in Send); `e2e-marlin-lost.sh` (connection lost mid-stream). `scripts/usage-check.sh` covers what needs no printer (below). Found and fixed there:
 
 - **Double deduction when Moonraker's link was down at job start.** Moonraker keeps counting while disconnected and sends the backlog on reconnect (`spoolman.py`, `pending_reports`), so a print started just after a Foreman restart was deducted by both (Sim: 0.58 g for a 0.29 g print). A Moonraker pointed at this Foreman is now the reporter whether or not it is connected at that moment. If Moonraker itself restarts before it reconnects, its backlog is lost and that part is not deducted.
 - **Send and the queue did not block on "not enough".** Only loading a spool did; a printer whose spool could not hold the job was still Ready, and the queue would have started it. New verdict `not_enough` (group fix: swap the spool, or queue).
 - **Files that give only a length** (plain G-code headers) skipped the enough check; the length is now converted as it is for the deduction.
+- **"Foreman (from the file)" with a linked Moonraker deducted twice** (Sim: 0.58 g for a 0.29 g print). Moonraker counts its active spool whatever Foreman's setting says, so Foreman now takes that spool away for the print and gives it back when the job ends (remembered in the database, so a restart mid-print doesn't lose it). If it can't be taken, Moonraker is the job's reporter. An OctoPrint-Spoolman plugin pointed at Foreman can't be silenced, so it stays the reporter even with this setting.
+- **A stale job could stay "running" and take over the next print.** A driver that only publishes changes could say "idle" before the scheduler listened, and a running job was re-attached without looking at what was printing. Now an idle printer closes an open job on the next scheduler pass, and a different file, a lower progress, or a print time that can't fit closes it and opens a new one. Such a job ends as error with outcome unknown, unrated, and its filament runs from the last confirmed progress to all of it. The same print after a restart still re-attaches.
+- **A range widened by Foreman's own deductions never asked for a reweigh**; only Moonraker's `/use` calls and reweighs were checked. Checked when a job is settled (not on live steps, or a dismissed item would return every percent).
+- A Bambu on LAN no longer publishes "idle" before a report has named its state.
+
+`bash scripts/e2e-all-sims.sh` runs all of these in sequence.
 
 As built:
 

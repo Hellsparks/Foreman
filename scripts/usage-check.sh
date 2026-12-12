@@ -103,4 +103,4 @@ jq -e '.remaining_min == 20 and .remaining_max == 40' <<<"$row" >/dev/null && pa
 
 BASE="$BASE" SPOOL="$spool" SPOOL_LOW="$spool2" TOKEN="$token" OUT="$ROOT/.dev-logs/usage-ui" \
   "${NICE[@]}" node "$HERE/usage-shots.cjs" 2>&1 | tee "$RUN/shots.log"
-grep -q "^FAIL" "$RUN/shots.log" && fails=$((fails + 1))
+if grep -q "^FAIL" "$RUN/shots.log"; then fails=$((fails + 1)); fi

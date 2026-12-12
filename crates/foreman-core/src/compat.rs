@@ -877,7 +877,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
                     }
                     crate::usage::Enough::Maybe => {
                         reason.push_str(&format!(
-                            " · might not be enough: {} left, needs {g:.0} g",
+                            " · might not be enough - reweigh to be sure: {} left, needs {g:.0} g",
                             crate::usage::range_label(&left)
                         ));
                         quick_fix.get_or_insert_with(|| "Reweigh the spool to be sure".into());
@@ -1816,7 +1816,12 @@ mod tests {
         sp.remaining_max = Some(60.0);
         let r = check(&make_meta(), &idle_klipper(vec![klipper_slot(Some(sp))]));
         assert_eq!(r.verdict, Verdict::Ready);
-        assert!(r.reason.contains("might not be enough"), "{}", r.reason);
+        assert!(
+            r.reason
+                .contains("might not be enough - reweigh to be sure"),
+            "{}",
+            r.reason
+        );
         assert!(r.actions.print_now);
     }
 
