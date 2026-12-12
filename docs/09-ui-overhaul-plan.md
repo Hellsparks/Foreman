@@ -149,6 +149,12 @@ Denser grid/list toggle, inspector that doesn't hide the send step, phone file l
 Service, Projects/Templates, Tools, Filament polish (e.g. per-row "Make swatch" buttons
 → one action per selection), Attention page.
 
+- [x] **H** (`claude/project-thread-5mv4hc`): Service lists printers without tasks on one line
+  each and shows Snooze only when a task is due; templates are cards; Filament rows are ticked
+  and one "Make swatches" action opens Tools with them selected; Export's lists fill the width
+  and phone hides its how-to text; Attention cards share a row height and keep the picker with
+  Assign. Audit: `.dev-logs/scratch/ui-audit-h/`.
+
 ---
 
 ## Order and gates

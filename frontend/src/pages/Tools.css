@@ -149,6 +149,8 @@
   position: absolute; width: 5.3%; aspect-ratio: 1; transform: translate(-50%, -50%); border-radius: 50%;
   background: var(--fw-surface); border: var(--fw-border-width) solid var(--sw-ink);
 }
+/* Export: the two lists under the cards share the full width. */
+.ex-page { grid-template-columns: repeat(auto-fit, minmax(min(100%, 600px), 1fr)); }
 .ex-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--fw-space-3); }
 .ex-card { gap: var(--fw-space-2); }
 .ex-grow { flex: 1; }
@@ -158,6 +160,15 @@
 .ex-dot {
   --sw-colour: var(--fw-muted);
   width: 14px; height: 14px; flex: none; background: var(--sw-colour); border: var(--fw-border-width) solid var(--fw-border);
+}
+
+/* Phone: what you act on, not the how-to (doc 06 §6); a selection brought from
+   the Filament page comes first. */
+@media (max-width: 759px) {
+  .ex-card > p { display: none; }
+  .sw-batch > p { display: none; }
+  .sw-page--batch > .sw-batch { order: -1; }
+  .sw-page--batch .sw-batch__list { max-height: 30vh; }
 }
 
 /* Calistar layout (docs/08 "Layout"): toolbar row, work column, sticky result rail. The

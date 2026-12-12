@@ -550,13 +550,27 @@
 }
 .fil-main > p.fil-sub { margin: 0; }
 
+/* ── Row selection + the one action on it ───────────────────────────────── */
+.fil-pick { display: flex; align-items: center; gap: var(--fw-space-2); min-width: 0; }
+.fil-pick__cell { display: flex; flex: none; }
+.fw-control.ui-check--compact.fil-pick__box { min-width: var(--fw-control-h-sm); min-height: var(--fw-control-h-sm); align-items: center; justify-content: center; cursor: pointer; }
+/* Stays in reach at the bottom of the scrolling work area. */
+.fil-selbar {
+  position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: var(--fw-space-2);
+  padding: var(--fw-space-2) var(--fw-space-3); background: var(--fw-raised); border: var(--fw-border-width) solid var(--fw-muted); box-shadow: var(--fw-shadow-overlay);
+}
+.fil-selbar > span { margin-right: auto; font-family: var(--fw-mono); }
+.fil-btn.fil-selbar__go { border-color: transparent; background: var(--fw-accent-hover); color: var(--fw-on-accent); font-weight: bold; }
+
 /* ── Swatch column + toggle ─────────────────────────────────────────────── */
-.fil-sw__in { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--fw-space-2); }
 .fil-sw__badge { font: var(--fw-type-label) var(--fw-mono); color: var(--fw-muted); white-space: nowrap; }
 .fil-sw__badge--done { color: var(--fw-text); }
 .fil-sw__toggle { display: flex; align-items: center; gap: var(--fw-space-2); min-height: var(--fw-control-h); }
 .fil-sw__toggle .fil-sub { display: block; }
 @media (max-width: 759px) {
-  /* Phone cards: its own line under the name and stock. */
-  .shell .ph-grid td.fil-sw { grid-column: 1 / -1; text-align: left; padding-bottom: var(--fw-space-1); }
+  /* Phone cards: material, stock and swatch stacked beside the name. */
+  .shell .ph-grid tr:has(> td > .fil-sw__badge) { padding-block: var(--fw-space-1); }
+  .shell .ph-grid tr:has(> td > .fil-sw__badge) > td:first-child { grid-row: 1 / span 3; }
+  .fw-control.ui-check--compact.fil-pick__box { min-width: var(--fw-control-h); min-height: var(--fw-control-h); margin-left: calc(-1 * var(--fw-space-2)); }
+  .shell .fil-pick .fil-row-btn { flex: 1; }
 }

@@ -62,24 +62,23 @@ export function TemplateList() {
       </Link>
       <PageHeader title="Templates" stats="Reusable plates + colour slots. Start a project from one." primary={{ label: "New template", to: "new" }} />
       {error && <p className="prj-note prj-note--bad" role="alert">{error}</p>}
-      <section className="prj-sec">
-        {rows == null && <EmptyState>Loading…</EmptyState>}
-        {rows?.length === 0 && <EmptyState action={{ label: "New template", to: "new" }}>No templates yet.</EmptyState>}
-        <div className="tpl-list">
-          {rows?.map((t) => (
-            <div key={t.id} className="tpl-list__row">
-              <Thumb url={t.template.thumb_file_id != null ? t.files.find((f) => f.file_id === t.template.thumb_file_id)?.thumb_url ?? t.files[0]?.thumb_url : t.files[0]?.thumb_url} />
-              <span style={{ flex: 1, minWidth: 0 }}>
-                <Link to={String(t.id)}>
-                  <b>{t.template.name}</b>
-                </Link>
-                <br />
-                <span className="prj-muted">
-                  {[t.template.category, `${t.template.plates.length} plates`, `${t.prints_per_set} prints per set`, `${t.template.slots.length} colours`, hours(t.print_time_secs)]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </span>
+      {rows == null && !error && <EmptyState>Loading…</EmptyState>}
+      {rows?.length === 0 && <EmptyState action={{ label: "New template", to: "new" }}>No templates yet.</EmptyState>}
+      <div className="prj-cards">
+        {rows?.map((t) => (
+          <article key={t.id} className="tpl-card">
+            <Thumb url={t.template.thumb_file_id != null ? t.files.find((f) => f.file_id === t.template.thumb_file_id)?.thumb_url ?? t.files[0]?.thumb_url : t.files[0]?.thumb_url} />
+            <div className="tpl-card__text">
+              <Link className="tpl-card__name" to={String(t.id)}>
+                {t.template.name}
+              </Link>
+              <span className="prj-muted">
+                {[t.template.category, `${t.template.plates.length} plates`, `${t.prints_per_set} prints per set`, `${t.template.slots.length} colours`, hours(t.print_time_secs)]
+                  .filter(Boolean)
+                  .join(" · ")}
               </span>
+            </div>
+            <div className="tpl-card__foot">
               <span className="prj-swatches">
                 {t.template.slots.map((s) => (
                   <Dot key={s.key} hex={s.hex} />
@@ -93,9 +92,9 @@ export function TemplateList() {
                 </Link>
               )}
             </div>
-          ))}
-        </div>
-      </section>
+          </article>
+        ))}
+      </div>
     </div>
   );
 }

@@ -18,8 +18,8 @@ export default function Swatches({
   onError,
 }: {
   rows: ExportRow[];
-  /** Filament picked on arrival ("Make swatch"); else the first. */
-  preset: number | null;
+  /** Filaments chosen on the Filament page: the first is previewed; two or more are also ticked for the zip. */
+  preset: number[];
   onError: (e: string | null) => void;
 }) {
   const [pick, setPick] = useState<number | null>(null);
@@ -27,12 +27,13 @@ export default function Swatches({
   const [l2, setL2] = useState("");
   const [fit, setFit] = useState<SwatchFit | null>(null);
   const [busy, setBusy] = useState(false);
-  const [batch, setBatch] = useState<Set<number>>(new Set());
+  const [batch, setBatch] = useState<Set<number>>(() => new Set(preset.length > 1 ? preset : []));
+  const [fromSelection] = useState(preset.length > 1);
   const [q, setQ] = useState("");
 
   const row = rows.find((r) => r.id === pick) ?? null;
   useEffect(() => {
-    if (pick === null && rows.length > 0) choose(rows.find((r) => r.id === preset) ?? rows[0]);
+    if (pick === null && rows.length > 0) choose(rows.find((r) => r.id === preset[0]) ?? rows[0]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows]);
 
@@ -109,7 +110,7 @@ export default function Swatches({
     );
 
   return (
-    <div className="sw-page">
+    <div className={`sw-page${fromSelection ? " sw-page--batch" : ""}`}>
       <div className="sw-wrap">
         <section className="tl-sec sw-form">
           <h2 className="tl-h2">Swatch text</h2>
