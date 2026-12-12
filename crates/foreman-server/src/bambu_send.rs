@@ -77,6 +77,7 @@ mod tests {
             primary_url: Some("10.0.0.249".into()),
             api_key: None,
             serial_number: Some("03900000000".into()),
+            connect_linked: false,
             access_code: None,
             username: None,
             marlin: None,

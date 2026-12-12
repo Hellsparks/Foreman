@@ -293,6 +293,9 @@ pub fn payloads_for(
         PrinterCommand::BabyStep { .. } | PrinterCommand::Macro { .. } => Err(
             AppError::NotImplemented("a Bambu has no babystep or macros".into()),
         ),
+        PrinterCommand::DialogAction { .. } => Err(AppError::NotImplemented(
+            "screen dialogs are answered through Foreman Connect (Prusa)".into(),
+        )),
     }
 }
 

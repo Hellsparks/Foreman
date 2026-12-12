@@ -19,4 +19,19 @@ Foreman is GPL-3.0-or-later. It bundles the following third-party works.
 - **Provenance and checksums:**
   [`crates/foreman-core/assets/calistar/NOTICE.md`](crates/foreman-core/assets/calistar/NOTICE.md).
 
+## Prusa error codes (Buddy firmware)
+
+- **What:** `buddy-error-codes.yaml`, compiled into the server binary. It gives the
+  title and text of a dialog that a Prusa printer sends as a code only (e.g. `13805`,
+  "A filament specified in the G-code is either not loaded or wrong type."), shown in
+  its Attention item and the printer's Live tab with a link to Prusa's help page.
+- **Author:** Prusa Research a.s.
+- **Source:** https://github.com/prusa3d/Prusa-Error-Codes, commit
+  `27d6a279d14cc590e70f054b14db2781250b2d7e`, file `yaml/buddy-error-codes.yaml`
+  (unmodified).
+- **Licence:** GNU GPL v3 —
+  [`crates/foreman-core/assets/prusa-error-codes/LICENSE`](crates/foreman-core/assets/prusa-error-codes/LICENSE).
+- **Provenance and checksums:**
+  [`crates/foreman-core/assets/prusa-error-codes/NOTICE.md`](crates/foreman-core/assets/prusa-error-codes/NOTICE.md).
+
 Rust and npm dependencies carry their own licences in their packages.

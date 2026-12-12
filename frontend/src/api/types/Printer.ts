@@ -34,6 +34,11 @@ marlin: MarlinSettings | null,
  */
 camera_url: string | null, 
 /**
+ * Paired with Foreman Connect (a Prusa printer talks to Foreman as its
+ * Connect server: G-code, live telemetry, dialogs). Read-only.
+ */
+connect_linked: boolean, 
+/**
  * TLS certificate SHA-256 fingerprint (TOFU pinning for Bambu/FTPS).
  */
 tls_fingerprint: string | null, 

@@ -1,4 +1,5 @@
 import { useFilament } from "../filament/policy";
+import ForemanMark from "../ui/ForemanMark";
 import { NavLink } from "react-router-dom";
 
 // SVG path data for each nav item, from the UI reference (Main.dc.html).
@@ -68,19 +69,7 @@ export default function Rail({ collapsed, onToggle }: RailProps) {
     >
       {/* Brand block */}
       <div className="rail__header">
-        <svg
-          width="24"
-          height="24"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          aria-hidden="true"
-          className="rail__logo-icon"
-        >
-          <rect x="3" y="3" width="18" height="18" />
-          <path d="M3 9h18M9 9v12" />
-        </svg>
+        <ForemanMark size={24} className="rail__logo-icon" />
         <span className="rail__app-name">FOREMAN</span>
       </div>
 

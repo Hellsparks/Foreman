@@ -34,6 +34,9 @@ use crate::{auth::AuthCtx, state::AppState};
 /// Each command kind has its own optional fields; unused fields are ignored.
 #[derive(Debug, Deserialize)]
 pub struct CommandBody {
+    // Dialog (Prusa, Foreman Connect): which dialog and which button
+    pub dialog_id: Option<u32>,
+    pub button: Option<String>,
     // SetNozzleTemp / SetBedTemp
     pub target: Option<f64>,
     // Home
@@ -113,6 +116,21 @@ pub async fn send_command(
                 return (
                     StatusCode::BAD_REQUEST,
                     Json(serde_json::json!({ "error": "macro command requires 'name'" })),
+                )
+                    .into_response()
+            }
+        },
+        "dialog" => match (body.dialog_id, body.button) {
+            (Some(dialog_id), Some(button)) if !button.trim().is_empty() => {
+                PrinterCommand::DialogAction {
+                    dialog_id,
+                    button: button.trim().to_owned(),
+                }
+            }
+            _ => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({ "error": "dialog needs 'dialog_id' and 'button'" })),
                 )
                     .into_response()
             }

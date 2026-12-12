@@ -236,8 +236,9 @@ Then start Foreman from that shell (Windows is not affected).
 ## Credits
 
 Calibration test models (Tools → Calibration): [Calistar](https://github.com/paweller/calistar)
-by paweller (formerly Fleur de Cali by dirtdigger), GPL-3.0. See
-[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+by paweller (formerly Fleur de Cali by dirtdigger), GPL-3.0.
+Prusa printer dialog texts: [Prusa-Error-Codes](https://github.com/prusa3d/Prusa-Error-Codes)
+by Prusa Research, GPL-3.0. See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
 ## Prerequisites
 
