@@ -10,6 +10,10 @@ import "./ui/page.css";
 import App from "./App";
 import NativeUiWindow, { nativeUiParams } from "./nativeUi/NativeUiWindow";
 import { initUserTheme } from "./theme/userTheme";
+import { initInstallCapture } from "./pwa/install";
+import { syncThemeColor } from "./pwa/themeColor";
+import { registerServiceWorker } from "./pwa/update";
+import UpdateToast from "./pwa/UpdateToast";
 
 // Apply appearance from localStorage synchronously before React renders to
 // prevent a flash of the default (Fieldwork light) scheme.  The defaults here
@@ -33,8 +37,14 @@ if (!container) throw new Error("Root element #root not found");
 // A desktop native-UI popup window loads this same page with ?window=native-ui.
 const nativeUi = nativeUiParams(window.location.search);
 
+// Installable web app: all three do nothing inside the desktop app.
+syncThemeColor();
+initInstallCapture();
+void registerServiceWorker();
+
 createRoot(container).render(
   <StrictMode>
     {nativeUi ? <NativeUiWindow params={nativeUi} /> : <App />}
+    <UpdateToast />
   </StrictMode>
 );

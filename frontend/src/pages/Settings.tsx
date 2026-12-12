@@ -14,6 +14,7 @@ import BambuCloudSettings from "../integrations/BambuCloudSettings";
 import { AboutSettings, AppSettings } from "../desktop/AboutSettings";
 import AppearanceSection from "../settings/AppearanceSection";
 import PrintersSection from "../settings/PrintersSection";
+import InstallItem from "../pwa/InstallItem";
 import { IS_TAURI } from "../shell/window";
 import { usePhone } from "../hooks/useMediaQuery";
 import { BackButton, PageHeader } from "../ui";
@@ -96,7 +97,10 @@ export default function Settings() {
             {current.render()}
           </div>
         ) : (
-          list
+          <>
+            <InstallItem />
+            {list}
+          </>
         )
       ) : (
         <div className="set-layout">

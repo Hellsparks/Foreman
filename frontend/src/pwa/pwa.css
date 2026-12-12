@@ -1,0 +1,34 @@
+/* Settings → "Install Foreman" (phone only). Tokens only. */
+.pwa-install {
+  display: flex;
+  align-items: center;
+  gap: var(--fw-space-3);
+  margin-bottom: var(--fw-space-3);
+  padding: var(--fw-space-2) var(--fw-space-2) var(--fw-space-2) var(--fw-space-4);
+  border: var(--fw-border-width) solid var(--fw-border);
+  background: var(--fw-raised);
+}
+.pwa-install__text {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  font: var(--fw-type-ui) var(--fw-sans);
+  color: var(--fw-text);
+}
+.pwa-install__text span { font-size: var(--fw-type-label); color: var(--fw-muted); }
+.pwa-install__dismiss {
+  flex-shrink: 0;
+  min-width: var(--fw-control-height);
+  min-height: var(--fw-control-height);
+  border: 0;
+  background: transparent;
+  color: var(--fw-muted);
+  cursor: pointer;
+}
+.pwa-install__dismiss:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: -2px; }
+
+/* Phone: the update toast stays until answered, so it sits above the bottom bar. */
+@media (max-width: 759px) {
+  .ui-toast-stack.pwa-update { bottom: calc(var(--fw-space-16) + var(--fw-space-3) + env(safe-area-inset-bottom, 0px)); }
+}
