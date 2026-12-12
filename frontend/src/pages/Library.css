@@ -233,11 +233,28 @@
 
 .fw-file-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
   padding: var(--fw-space-4);
-  gap: var(--fw-space-4);
+  gap: var(--fw-space-2);
   align-content: start;
 }
+
+/* List: one row per item, small art, the facts to the right. */
+.fw-file-grid[data-layout="list"] { grid-template-columns: minmax(0, 1fr); gap: 0; padding: var(--fw-space-2); }
+.fw-file-grid[data-layout="list"] .fw-file-card {
+  flex-direction: row;
+  gap: var(--fw-space-3);
+  min-height: var(--fw-control-h);
+  padding: var(--fw-space-1) var(--fw-space-3) var(--fw-space-1) var(--fw-control-h);
+  text-align: left;
+  border-bottom-color: var(--fw-border);
+}
+.fw-file-grid[data-layout="list"] .fw-file-art { zoom: 0.4; flex: none; margin: 0; }
+/* The format and size are in the row's text. */
+.fw-file-grid[data-layout="list"] .fw-document-face b { display: none; }
+.fw-file-grid[data-layout="list"] strong { flex: 1; min-width: 0; }
+.fw-file-grid[data-layout="list"] small { flex: none; }
+.fw-file-grid[data-layout="list"] .fw-file-tick { top: 50%; transform: translateY(-50%); left: var(--fw-space-2); }
 .fw-file-cell { position: relative; min-width: 0; }
 .fw-file-tick {
   position: absolute;
@@ -381,6 +398,7 @@
   display: block;
   width: 100%;
   aspect-ratio: 4 / 3;
+  max-height: 28vh;
   object-fit: contain;
   border: var(--fw-border-width) solid var(--fw-border);
   background: var(--fw-surface);

@@ -739,6 +739,12 @@
   }
   .shell .fw-file-tick[aria-checked="true"] { background: transparent; }
   .shell .fw-file-tick[aria-checked="true"]::before { background: var(--fw-accent-hover); border-color: var(--fw-accent-hover); }
+  /* List rows: the 44 px tick sits at the left, centred; the name takes the rest. */
+  .shell .fw-file-grid[data-layout="list"] { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 0; }
+  .shell .fw-file-grid[data-layout="list"] .fw-file-card { gap: var(--fw-space-2); min-height: 56px; padding: var(--fw-space-1) var(--fw-space-2) var(--fw-space-1) var(--fw-control-h); }
+  .shell .fw-file-grid[data-layout="list"] .fw-file-art { width: 112px; height: 96px; margin: 0; }
+  .shell .fw-file-grid[data-layout="list"] strong { flex: 1; width: auto; font-size: 13px; }
+  .shell .fw-file-grid[data-layout="list"] .fw-file-tick { left: 0; }
 
   /* Remaining small controls. */
   .shell .prj-btn { min-height: var(--fw-control-h); }

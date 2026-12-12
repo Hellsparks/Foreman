@@ -145,6 +145,10 @@ the same component). Phone queue: one lane at a time with a lane switcher.
 Denser grid/list toggle, inspector that doesn't hide the send step, phone file list.
 (3D viewer stays in future ideas.)
 
+- [x] **G** (`ui-phase-g`): Grid / List toggle (remembered; phones start on the list), a
+  tighter grid, and the inspector's actions moved above the facts so "Send…" is on screen
+  at 1280×800 and on phone without scrolling.
+
 ### H. Remaining pages — 1–2 sessions
 Service, Projects/Templates, Tools, Filament polish (e.g. per-row "Make swatch" buttons
 → one action per selection), Attention page.
