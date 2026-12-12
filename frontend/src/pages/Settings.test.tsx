@@ -12,6 +12,7 @@ const { media, stub } = vi.hoisted(() => ({
 vi.mock("../hooks/useMediaQuery", () => ({ usePhone: () => media.phone }));
 vi.mock("../settings/AppearanceSection", () => ({ default: stub("appearance") }));
 vi.mock("../settings/PrintersSection", () => ({ default: stub("printers") }));
+vi.mock("../slicer/ConnectSlicer", () => ({ SlicerSettings: stub("slicers") }));
 vi.mock("../filament/FilamentSettings", () => ({ default: stub("filament") }));
 vi.mock("../integrations/BambuCloudSettings", () => ({ default: stub("bambu") }));
 vi.mock("../auth/SecuritySettings", () => ({ default: stub("security") }));
@@ -62,6 +63,7 @@ describe("Settings sections", () => {
     expect(SETTINGS_SECTIONS.map((s) => s.label)).toEqual([
       "Appearance",
       "Printers",
+      "Slicers",
       "Filament",
       "Integrations",
       "Security & access",

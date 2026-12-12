@@ -175,7 +175,10 @@ pub async fn delete_printer(
 
     let pool = &state.foreman_db.pool;
     match foreman_core::repo::printer::delete(pool, id).await {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Ok(()) => {
+            crate::api::slicers::forget(&state, id).await;
+            StatusCode::NO_CONTENT.into_response()
+        }
         Err(e) => (
             StatusCode::NOT_FOUND,
             Json(serde_json::json!({ "error": e.to_string() })),
