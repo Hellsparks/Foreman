@@ -38,7 +38,7 @@ export function rowButtons(r: CompatResult): RowButton[] {
 /** The inline fix on a `fix` row. */
 export function fixLabel(v: Verdict): string | null {
   if (v === "no_spool") return "Load spool…";
-  if (v === "material") return "Swap spool…";
+  if (v === "material" || v === "not_enough") return "Swap spool…";
   return null;
 }
 
@@ -49,6 +49,7 @@ export const BADGE: Record<Verdict, { word: string; tone: "ok" | "warn" | "info"
   busy: { word: "Busy", tone: "info" },
   material: { word: "Wrong material", tone: "warn" },
   no_spool: { word: "No spool", tone: "warn" },
+  not_enough: { word: "Not enough", tone: "warn" },
   too_big: { word: "Too big", tone: "bad" },
   nozzle: { word: "Profile mismatch", tone: "bad" },
   offline: { word: "Offline", tone: "off" },

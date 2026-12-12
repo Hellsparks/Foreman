@@ -287,6 +287,17 @@ pub fn closing_plan(estimate: f64, f: &EndFacts, s: &UsageSettings) -> Option<(R
     }
 }
 
+/// Grams of 1.75 mm filament for a length, at the material's density (PLA's 1.24
+/// g/cm³ when unknown).
+pub fn grams_from_mm(mm: f64, material: Option<&str>) -> f64 {
+    let density = material
+        .and_then(crate::materials::material_info)
+        .map(|m| m.density)
+        .unwrap_or(1.24);
+    let r = 1.75 / 2.0;
+    mm * std::f64::consts::PI * r * r / 1000.0 * density
+}
+
 /// "450 g" for an exact amount, "≈ 450 g (440-460)" when there is a range.
 pub fn range_label(r: &Range) -> String {
     if r.spread() < 0.5 {

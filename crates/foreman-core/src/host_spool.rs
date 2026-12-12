@@ -276,10 +276,10 @@ pub fn marlin_streams(p: &crate::domain::Printer) -> bool {
 /// Where Moonraker's `[spoolman]` section reports to, against this Foreman.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MoonrakerLink {
-    /// No `[spoolman]` section, or not connected: nothing reports.
+    /// No `[spoolman]` section, or not connected and not known to be ours: nothing reports.
     Off,
-    /// Connected, and its server is this Foreman's Spoolman API (or its address is not
-    /// known: a connected link is taken as ours, as before).
+    /// Its server is this Foreman's Spoolman API, connected or not (a link that is down
+    /// sends its backlog later). Connected with an unknown address is taken as ours.
     Foreman,
     /// Connected to another Spoolman server.
     Elsewhere,
@@ -291,12 +291,14 @@ pub fn moonraker_link(
     url: Option<&str>,
     own: &OwnSpoolman,
 ) -> MoonrakerLink {
-    if connected != Some(true) {
-        return MoonrakerLink::Off;
-    }
-    match url.map(str::trim).filter(|u| !u.is_empty()) {
-        Some(u) if !own.is_ours(u) => MoonrakerLink::Elsewhere,
-        _ => MoonrakerLink::Foreman,
+    let url = url.map(str::trim).filter(|u| !u.is_empty());
+    match (connected, url) {
+        (Some(true), Some(u)) if !own.is_ours(u) => MoonrakerLink::Elsewhere,
+        (Some(true), _) => MoonrakerLink::Foreman,
+        // Down, but pointed here (Foreman just restarted): Moonraker keeps counting and
+        // sends its backlog when it reconnects, so it is still the reporter.
+        (Some(false), Some(u)) if own.is_ours(u) => MoonrakerLink::Foreman,
+        _ => MoonrakerLink::Off,
     }
 }
 
@@ -362,7 +364,11 @@ pub fn decide_reporter(f: &ReporterFacts) -> ReporterDecision {
             point_at_foreman: false,
         };
     }
-    if f.setting == Setting::Foreman {
+    // OctoPrint-Spoolman pointed here reports whatever Foreman's setting says, so it stays
+    // the one reporter. (A Moonraker's active spool is taken for the print instead.)
+    let plugin_reports =
+        f.firmware == FirmwareKind::Octoprint && f.octoprint == HostSpoolLink::Foreman;
+    if f.setting == Setting::Foreman && !plugin_reports {
         return counted(false);
     }
     match f.firmware {
@@ -619,10 +625,17 @@ mod tests {
     fn moonraker_links() {
         let o = own();
         assert_eq!(moonraker_link(None, None, &o), MoonrakerLink::Off);
+        // Down but pointed here: Moonraker sends its backlog on reconnect, so Foreman
+        // must not deduct too.
         assert_eq!(
             moonraker_link(Some(false), Some("http://10.0.0.5:7912"), &o),
+            MoonrakerLink::Foreman
+        );
+        assert_eq!(
+            moonraker_link(Some(false), Some("http://10.0.0.9:7912"), &o),
             MoonrakerLink::Off
         );
+        assert_eq!(moonraker_link(Some(false), None, &o), MoonrakerLink::Off);
         assert_eq!(
             moonraker_link(Some(true), Some("http://10.0.0.5:7912"), &o),
             MoonrakerLink::Foreman
@@ -709,6 +722,14 @@ mod tests {
         };
         assert_eq!(
             d(&with(HostSpoolLink::Foreman)),
+            (FilamentUsage::HostLive, false)
+        );
+        // "Foreman" can't silence the plugin: it stays the one reporter.
+        assert_eq!(
+            d(&ReporterFacts {
+                setting: Setting::Foreman,
+                ..with(HostSpoolLink::Foreman)
+            }),
             (FilamentUsage::HostLive, false)
         );
         assert_eq!(

@@ -1243,6 +1243,11 @@ impl DriverManager {
             .map(|h| Arc::clone(&h.driver))
     }
 
+    /// The event bus the drivers publish on.
+    pub fn bus(&self) -> &broadcast::Sender<ServerEvent> {
+        &self.bus_tx
+    }
+
     /// Get the last-known status for a printer.
     pub async fn get_status(&self, printer_id: i64) -> Option<PrinterStatus> {
         self.status_cache.read().await.get(&printer_id).cloned()

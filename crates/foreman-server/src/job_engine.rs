@@ -24,8 +24,8 @@ use foreman_core::{
     error::AppError,
     events::{PrintEnd, PrinterState, PrinterStatus, ServerEvent},
     host_spool::{
-        decide_reporter, moonraker_link, FilamentUsage, HostSpoolLink, ReporterDecision,
-        ReporterFacts,
+        decide_reporter, moonraker_link, FilamentUsage, HostSpoolLink, MoonrakerLink,
+        ReporterDecision, ReporterFacts,
     },
     repo::{
         self,
@@ -75,6 +75,82 @@ fn emit(bus: &broadcast::Sender<ServerEvent>, printer_id: i64, kind: &str, job_i
     });
 }
 
+/// Error text of a job (and its queue item) that ended while nobody watched.
+pub const ENDED_UNSEEN: &str = "ended while Foreman wasn't watching; how it ended is unknown";
+
+/// `setting` key: the active spool taken from a printer's Moonraker for the running job
+/// (empty: none). In the database, so a restart mid-print doesn't lose it.
+fn taken_key(printer_id: i64) -> String {
+    format!("usage.taken_spool.{printer_id}")
+}
+
+async fn taken_spool(pool: &sqlx::SqlitePool, printer_id: i64) -> Option<i64> {
+    repo::setting::get(pool, &taken_key(printer_id))
+        .await
+        .ok()
+        .flatten()
+        .and_then(|s| s.parse().ok())
+}
+
+/// Foreman counts this job though Moonraker is linked to it: take Moonraker's active
+/// spool away for the print, so there is one reporter. False when that failed.
+async fn take_spool(
+    pool: &sqlx::SqlitePool,
+    env: &dyn SchedEnv,
+    printer_id: i64,
+    active: i64,
+) -> bool {
+    // Remembered first: a crash in between leaves a spool to give back, never a lost one.
+    if let Err(e) = repo::setting::set(pool, &taken_key(printer_id), &active.to_string()).await {
+        warn!(printer_id, "remember Moonraker's spool: {e}");
+        return false;
+    }
+    match env.release_active_spool(printer_id).await {
+        Ok(()) => {
+            info!(
+                printer_id,
+                spool = active,
+                "Foreman counts this job; Moonraker's active spool taken for the print"
+            );
+            true
+        }
+        Err(e) => {
+            warn!(
+                printer_id,
+                "could not take Moonraker's active spool, so Moonraker reports this job: {e}"
+            );
+            let _ = repo::setting::set(pool, &taken_key(printer_id), "").await;
+            false
+        }
+    }
+}
+
+/// The job is over: Moonraker gets its spool back, unless another was loaded meanwhile.
+async fn give_back_spool(pool: &sqlx::SqlitePool, env: &dyn SchedEnv, printer_id: i64) {
+    let Some(spool) = taken_spool(pool, printer_id).await else {
+        return;
+    };
+    let loaded = env
+        .snapshots()
+        .await
+        .into_iter()
+        .find(|s| s.printer.id == printer_id)
+        .and_then(|s| s.caps)
+        .and_then(|c| c.spoolman_spool_id);
+    if loaded.is_none() {
+        if let Err(e) = env.restore_active_spool(printer_id, spool).await {
+            // Kept: the next job still knows it, and its end tries again.
+            warn!(
+                printer_id,
+                spool, "could not give Moonraker its spool back: {e}"
+            );
+            return;
+        }
+        info!(printer_id, spool, "Moonraker has its active spool back");
+    }
+    let _ = repo::setting::set(pool, &taken_key(printer_id), "").await;
+}
+
 /// Open a running job for `printer_id` unless one is already open (a restart or a
 /// printer coming back online mid-print re-attaches to it). `file_id` is known when
 /// Foreman sent the file; for prints started on the printer only the name is.
@@ -89,7 +165,9 @@ pub async fn job_started(
 ) -> Result<Job, AppError> {
     // Fast path: already open and nothing new to add (a restart or a printer coming
     // back online mid-print). The real guarantee is the database's: see below.
-    if let Some(j) = repo::job::running_for_printer(pool, printer_id).await? {
+    let open = repo::job::running_for_printer(pool, printer_id).await?;
+    let is_new = open.is_none();
+    if let Some(j) = open {
         let adds_file = j.file_id.is_none() && (file_id.is_some() || queue_item.is_some());
         let adds_item = j.queue_item_id.is_none() && queue_item.is_some();
         if !adds_file && !adds_item {
@@ -155,6 +233,7 @@ pub async fn job_started(
                 .collect()
         })
         .unwrap_or_default();
+    let own = env.own_spoolman().await;
     if env.filament_mode().tracks_spools() {
         // A single-tool file whose preset names a Spoolman spool.
         if let (Some(m), [t]) = (&meta, tools.as_mut_slice()) {
@@ -182,12 +261,15 @@ pub async fn job_started(
         // decision below), and Moonraker's active spool is released so the same
         // filament isn't counted twice.
         let multi = is_multi_slot(&tools);
+        // A link to Foreman that is down now still counts: it sends its backlog later.
         let moonraker_reports = snap.as_ref().is_some_and(|s| {
+            let caps = s.caps.as_ref();
             s.printer.firmware == FirmwareKind::Moonraker
-                && s.caps
-                    .as_ref()
-                    .and_then(|c| c.spoolman_connected)
-                    .unwrap_or(false)
+                && moonraker_link(
+                    caps.and_then(|c| c.spoolman_connected),
+                    caps.and_then(|c| c.spoolman_url.as_deref()),
+                    &own,
+                ) != MoonrakerLink::Off
         });
         if multi && moonraker_reports {
             match env.release_active_spool(printer_id).await {
@@ -202,10 +284,13 @@ pub async fn job_started(
             }
         }
         // Moonraker's active spool (recorded for history; it reports use itself).
+        // Taken from it for this very print: still the spool that is loaded.
+        let taken = taken_spool(pool, printer_id).await;
         if let Some(active) = snap
             .as_ref()
             .and_then(|s| s.caps.as_ref())
             .and_then(|c| c.spoolman_spool_id)
+            .or(taken)
             .filter(|_| !multi)
         {
             match tools.first_mut() {
@@ -268,7 +353,6 @@ pub async fn job_started(
     // One reporter per job, decided now and stored on the job; never changed mid-job.
     // Marlin streamed by Foreman counts the extrusion exactly (`foreman_stream`); a
     // print the printer runs from its SD card (started there, or SD mode) does not.
-    let own = env.own_spoolman().await;
     let (decision, firmware) = match &snap {
         Some(s) => {
             let caps = s.caps.as_ref();
@@ -292,7 +376,25 @@ pub async fn job_started(
                 streamed_by_foreman: streamed,
                 reports_progress: s.printer.firmware != FirmwareKind::Duet,
             };
-            (decide_reporter(&facts), Some(s.printer.firmware.clone()))
+            let mut decision = decide_reporter(&facts);
+            // Set to "Foreman" with a Moonraker that reports here: Moonraker counts its
+            // active spool whatever Foreman's setting says. One reporter per job.
+            if is_new
+                && facts.firmware == FirmwareKind::Moonraker
+                && facts.moonraker == MoonrakerLink::Foreman
+                && !facts.multi_slot
+                && !matches!(
+                    decision.usage,
+                    FilamentUsage::HostLive | FilamentUsage::None
+                )
+            {
+                if let Some(active) = caps.and_then(|c| c.spoolman_spool_id) {
+                    if !take_spool(pool, env, printer_id, active).await {
+                        decision.usage = FilamentUsage::HostLive;
+                    }
+                }
+            }
+            (decision, Some(s.printer.firmware.clone()))
         }
         // A printer we have no snapshot of: Foreman counts, as it always did.
         None => (
@@ -470,11 +572,15 @@ pub async fn job_ended(
         .collect();
     let duration_secs = chrono::DateTime::parse_from_rfc3339(&job.started_at)
         .ok()
-        .map(|s| (Utc::now() - s.with_timezone(&Utc)).num_seconds().max(0));
+        .map(|s| (Utc::now() - s.with_timezone(&Utc)).num_seconds().max(0))
+        // Noticed only now, maybe days later: nobody knows how long it ran, and the
+        // time until now would count as print hours (maintenance, statistics).
+        .filter(|_| status.print_message.as_deref() != Some(ENDED_UNSEEN));
     let (outcome, error) = match end {
         JobEnd::Cancelled => (Some(JobOutcome::Cancelled), None),
         JobEnd::Error => (
-            Some(JobOutcome::Failed),
+            // Nobody saw it end: unrated, for the owner to say.
+            (!status.print_end_guessed).then_some(JobOutcome::Failed),
             Some(
                 status
                     .print_message
@@ -543,6 +649,7 @@ pub async fn job_ended(
     };
     let closed_job = repo::job::get(pool, job.id).await?;
     crate::usage_engine::settle_job(pool, env, &closed_job, tools, &report).await?;
+    give_back_spool(pool, env, printer_id).await;
     // Maintenance counters accrue from the job just closed.
     if let Err(e) = crate::maintenance::evaluate_printer(pool, bus, printer_id).await {
         warn!(printer_id, "maintenance evaluate: {e}");
@@ -551,16 +658,7 @@ pub async fn job_ended(
     Ok(Some(repo::job::get(pool, job.id).await?))
 }
 
-/// Grams of 1.75 mm filament for a length, at the material's density (PLA's 1.24
-/// g/cm³ when unknown).
-pub fn grams_from_mm(mm: f64, material: Option<&str>) -> f64 {
-    let density = material
-        .and_then(foreman_core::materials::material_info)
-        .map(|m| m.density)
-        .unwrap_or(1.24);
-    let r = 1.75 / 2.0;
-    mm * std::f64::consts::PI * r * r / 1000.0 * density
-}
+pub use foreman_core::usage::grams_from_mm;
 
 fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
