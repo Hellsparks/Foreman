@@ -40,6 +40,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # Config
 config = "0.14"
+# Prusa error codes (vendored YAML, crates/foreman-core/assets/prusa-error-codes); already in the tree via config
+yaml-rust2 = "0.8"
 
 # Type generation
 ts-rs = { version = "10", features = ["serde-compat", "chrono-impl"] }

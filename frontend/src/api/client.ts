@@ -124,6 +124,34 @@ export interface PathTestResult {
   latency_ms: number | null;
 }
 
+/** Foreman Connect link of a Prusa printer (`GET /api/printers/{id}/connect`). */
+export interface ConnectState {
+  paired: boolean;
+  link: { live: boolean; mode: "websocket" | "http" | null; last_seen_secs: number | null; serial: string | null; firmware: string | null };
+  /** Foreman's address as the printer sees it. */
+  host: string;
+  port: number;
+  /** Why the printer may not reach Foreman (it listens on 127.0.0.1 only). */
+  warning: string | null;
+}
+
+export interface ConnectPairResult {
+  paired: boolean;
+  serial?: string | null;
+  /** `prusa_printer_settings.ini` with the new token (pairing without a code). */
+  ini?: string;
+  host?: string;
+  port?: number;
+  warning?: string | null;
+}
+
+export interface ConnectRegistration {
+  code: string;
+  serial: string | null;
+  printer_type: string | null;
+  firmware: string | null;
+}
+
 /** Printer record enriched with live status from the server. */
 export interface PrinterWithStatus {
   id: number;
@@ -138,6 +166,8 @@ export interface PrinterWithStatus {
   username?: string | null;
   /** A camera set by hand (snapshot or MJPEG URL), its password masked. */
   camera_url?: string | null;
+  /** Paired with Foreman Connect (Prusa printers: G-code, live telemetry, dialogs). */
+  connect_linked?: boolean;
   tags: string[];
   hardened_nozzle: boolean;
   /** Bambu: LAN Developer Mode ticked by the owner. */
@@ -385,6 +415,14 @@ export const api = {
     if (!res.ok) throw new ApiError(res.status, await errorText(res, `camera test → ${res.status}`));
     return res.blob();
   },
+  /** Foreman Connect (Prusa printers): paired, live, and Foreman's address. */
+  connectState: (id: number) => get<ConnectState>(`/api/printers/${id}/connect`),
+  /** Pair by the code on the printer's screen, or (no code) make a settings file. */
+  connectPair: (id: number, body: { code?: string; host?: string }) =>
+    post<ConnectPairResult>(`/api/printers/${id}/connect`, body),
+  connectUnlink: (id: number) => del(`/api/printers/${id}/connect`),
+  /** Printers waiting to be paired by code. */
+  connectRegistrations: () => get<ConnectRegistration[]>("/api/connect/registrations"),
   /** Camera snapshot path — turn into an <img src> with `useSignedUrl`; `t` busts the cache. */
   /** Live camera (MJPEG, Bambu over LAN): the server proxies it, the access code stays there. */
   streamPath: (id: number) => `/api/printers/${id}/stream`,

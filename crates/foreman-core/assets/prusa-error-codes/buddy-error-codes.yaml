@@ -1,0 +1,2143 @@
+---
+# Error codes list for Original Prusa MINI printer
+# GitHub repo https://github.com/prusa3d/Prusa-Error-Codes
+# Printer code
+# MINI           12xxx
+# Error categories
+# MECHANICAL     xx1xx   # Mechanical failures, engines XYZ, tower
+# TEMPERATURE    xx2xx   # Temperature measurement, thermistors, heating
+# ELECTRICAL     xx3xx   # Electrical, MINDA, FINDA, Motion Controller, …
+# CONNECTIVITY   xx4xx   # Connectivity - Wi - Fi, LAN, Prusa Connect Cloud
+# SYSTEM         xx5xx   # System - BSOD, ...
+# BOOTLOADER     xx6xx   #
+# WARNINGS       xx7xx   # Category-less warnings
+# CONNECT        xx8xx   # Remote Dialogs for Connect (unlike xx4xx which includes things like "Can't register to Connect")
+#
+# "printers" is a list of firmware flavours (not actual printer models),
+# e.g. MK4 covers all printers running MK4 firmware: MK4, MK4S, MK3.9
+# currently supported list: MINI, MK4, XL, iX, MK3.5
+# if no printers list exists, the error is applicable to all printers running Buddy FW.
+# Attribute gui_layout ["red_screen", "warning_dialog"]
+#   Specify what pre-defined GUI layout is used to display this error. This is used to test if translated messages fit into the layout
+#   To add more pre-defined layout tests, edit Prusa-Firmware-Buddy/tests/unit/lang/text_fit/ & Prusa-Firmware-Buddy/utils/extract_error_texts.py
+
+Errors:
+  - code: "XX101"
+    printers: [MK4, COREONE, COREONEL, iX]
+    title: "STUCK FILAMENT DETECTED"
+    text: "The filament seems to be stuck, please unload it from nextruder and load it again."
+    action: [Unload]
+    id: "STUCK_FILAMENT_DETECTED"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX102"
+    printers: [iX, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX]
+    title: "PRECISE HOMING FAILED"
+    text: "Failed to calibrate homing. Continuing can cause layer shifts after rehoming."
+    id: "PRECISE_REFINEMENT_FAILED"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX102"
+    printers: [XL]
+    title: "PRECISE HOMING FAILED"
+    text: "Failed to calibrate homing. Continuing can cause layer shifts after rehoming and toolchange issues."
+    id: "PRECISE_REFINEMENT_FAILED"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX103"
+    printers: [XL]
+    title: "DOCK POSITION OUT OF BOUNDS"
+    text: "Dock %d position differs too much from expected values."
+    id: "DOCK_POSITION_OUT_OF_BOUNDS"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX104"
+    printers: [XL]
+    title: "TOOL OFFSET OUT OF BOUNDS"
+    text: "Tool %d offset %c: %.3f is out of bounds [%.3f, %.3f]."
+    id: "TOOL_OFFSET_OUT_OF_BOUNDS"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX105"
+    printers: [XL]
+    title: "XY PROBE UNSTABLE"
+    text: "XY probing failed due to the low measurement stability."
+    id: "XY_PROBE_UNSTABLE"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX106"
+    printers: [XL]
+    title: "XY POSITION INVALID"
+    text: "Probed XY position is %.3f mm from expected. This is more than allowed difference of %.3f mm."
+    id: "XY_POSITION_INVALID"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX107"
+    printers: [XL]
+    title: "PIN NOT REACHED"
+    text: "Calibration pin has not been reached. Please check the pin installation."
+    id: "PIN_NOT_REACHED"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX108"
+    printers: [XL]
+    title: "STUCK FILAMENT DETECTED"
+    text: "The filament seems to be stuck, please unload it from nextruder and load it again."
+    action: [Unload]
+    gui_layout: "red_screen"
+    id: "STUCK_FILAMENT_DETECTED"
+    approved: true
+
+  - code: "XX109"
+    printers: [iX, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, MK4]
+    title: "STEEL SHEET NOT DETECTED"
+    text: "Steel sheet was not detected. Please put the sheet on to prevent printer damage."
+    action: [Retry, Skip]
+    id: "STEEL_SHEET_NOT_DETECTED"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX110"
+    printers: [COREONE, COREONE_INDX, COREONEL, COREONEL_INDX]
+    title: "DOOR OPEN"
+    text: "Close the door to prevent air drafts, burns and other undesirable effects."
+    action: []
+    id: "DOOR_OPEN"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX111"
+    printers: [COREONE, COREONE_INDX, COREONEL, COREONEL_INDX]
+    title: "UNEVEN BED"
+    text: "The bed doesn't seem to be aligned properly. Run Z alignment procedure?"
+    action: []
+    id: "UNEVEN_BED_ALIGN_PROMPT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX112"
+    printers: [COREONE, COREONE_INDX, COREONEL, COREONEL_INDX]
+    title: "CEILING CLEARANCE WARNING"
+    text: "A movement command risks causing the model to collide with the ceiling."
+    action: []
+    id: "CEILING_CLEARANCE_VIOLATION"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX113"
+    printers: [MK4, MK3.5, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, XL, iX]
+    title: "Fil. Sensor Troubleshooting" # Shortened because "Filament Sensor Troubleshooting" was causing a hash conflict
+    text: "If the filament sensor is unresponsive, clean it from debris. Alternatively, you can disable it."
+    id: "FILAMENT_SENSOR_STUCK_HELP"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX113"
+    printers: [MINI]
+    title: "FS Troubleshooting"
+    text: "If the filament sensor is unresponsive, clean it from debris. Alternatively, you can disable it."
+    id: "FILAMENT_SENSOR_STUCK_HELP"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX114"
+    printers: [MK4, MK3.5, COREONE, COREONEL]
+    title: "Fil. Sensor Troubleshooting" # Shortened because "Filament Sensor Troubleshooting" was causing a hash conflict
+    text: "If the filament sensor is unresponsive, clean it from debris."
+    id: "FILAMENT_SENSOR_STUCK_HELP_MMU"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX115"
+    printers: [MK4, MK3.5, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, XL, iX]
+    title: "Filament Sensors Disabled"
+    text: "Filament sensors are disabled. Enable them manually after printing."
+    id: "FILAMENT_SENSORS_DISABLED"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX115"
+    printers: [MINI]
+    title: "FSensors Disabled"
+    text: "Filament sensors are disabled. Enable them manually after printing."
+    id: "FILAMENT_SENSORS_DISABLED"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX116"
+    title: "FILAMENT LOADING WARNING"
+    printers: [COREONE, COREONEL, MK4]
+    text: "Printer recorded multiple loading errors. Run Nextruder Maintenance. Check and clean the Nextruder main-plate inside the unit. prusa.io/mmu-care"
+    action: [Continue]
+    id: "MAINTENANCE_WARNING_FAILS"
+    type: WARNING
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX116"
+    title: "MAINTENANCE FAILURE WARNING"
+    printers: [MK3.5]
+    text: "Printer has detected multiple consecutive filament loading errors. We recommend checking the extruder. Visit prusa.io/mmu-care."
+    action: [Continue]
+    id: "MAINTENANCE_WARNING_FAILS"
+    type: WARNING
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX117"
+    title: "MAINTENANCE WARNING"
+    printers: [COREONE, COREONEL, MK4]
+    text: "Maintenance Reminder. Filament changes have reached main-plate lifespan. Inspect the part and ensure you have a spare plate available. Visit prusa.io/mmu-care"
+    action: [Continue]
+    id: "MAINTENANCE_WARNING_CHANGES"
+    type: WARNING
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX117"
+    title: "MAINTENANCE WARNING"
+    printers: [MK3.5]
+    text: "Maintenance Reminder. Filament changes have reached 30k. Inspect and clean the extruder. Visit prusa.io/mmu-care"
+    action: [Continue]
+    id: "MAINTENANCE_WARNING_CHANGES"
+    type: WARNING
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX118"
+    title: "HOMING CALIBRATION NEEDED"
+    printers: [XL, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, iX]
+    text: "Homing calibration is needed to ensure repeatable homing."
+    id: "HOMING_CALIBRATION_NEEDED"
+    type: WARNING
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX119"
+    title: "LOADING OBSTRUCTION"
+    printers: [XL, COREONE, COREONEL, iX]
+    text: "Filament was detected in the extruder filament sensor. Please remove it manually before proceeding."
+    id: "LOADING_OBSTRUCTION"
+    type: WARNING
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX120"
+    printers: [iX, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, XL]
+    title: "CALIBRATE HOMING FROM MENU"
+    text: "Please run homing calibration from the Calibrations menu. Continuing can result in homing shifts and toolcrashes."
+    id: "HOMING_CALIBRATION_FROM_MENU_NEEDED"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX121"
+    printers: [COREONE_INDX, COREONEL_INDX]
+    title: "Unknown tool"
+    text: "A tool was detected, but could not be recognized. Select the correct dock."
+    id: "NOZZLE_MISMATCH_UNKNOWN"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX123"
+    printers: [COREONE_INDX, COREONEL_INDX]
+    title: "Occupied dock"
+    text: "An obstruction was detected while moving to the dock. Make sure the selected dock is correct and empty, then try again."
+    id: "NOZZLE_MISMATCH_DOCK_NOT_EMPTY"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX124"
+    printers: [COREONE_INDX, COREONEL_INDX]
+    title: "Tool lost"
+    text: "The tool was not detected during operation. The printer must rehome before continuing."
+    id: "NOZZLE_MISMATCH_TOOL_LOST_OLD"
+    gui_layout: "warning_dialog"
+    approved: true
+    deprecated: true
+
+  - code: "XX125"
+    printers: [COREONE_INDX, COREONEL_INDX]
+    title: "Tool pickup failed"
+    text: "The tool was not detected after pickup."
+    id: "NOZZLE_MISMATCH_PICKUP_FAILED_OLD"
+    gui_layout: "warning_dialog"
+    approved: true
+    deprecated: true
+
+  - code: "XX126"
+    printers: [COREONE_INDX, COREONEL_INDX]
+    title: "Retry pickup"
+    text: "Make sure the tool is properly seated in the dock, then press Continue."
+    id: "NOZZLE_MISMATCH_PICKUP_RETRY_OLD"
+    gui_layout: "warning_dialog"
+    approved: true
+    deprecated: true
+
+  - code: "XX127"
+    printers: [COREONE_INDX, COREONEL_INDX]
+    title: "Tool park failed"
+    text: "The tool is still detected after parking."
+    id: "NOZZLE_MISMATCH_PARK_FAILED_OLD"
+    gui_layout: "warning_dialog"
+    approved: true
+    deprecated: true
+
+  - code: "XX128"
+    printers: [COREONE_INDX, COREONEL_INDX]
+    title: "Retry parking"
+    text: "Make sure the dock is accessible and empty, then press Continue."
+    id: "NOZZLE_MISMATCH_PARK_RETRY_OLD"
+    gui_layout: "warning_dialog"
+    approved: true
+    deprecated: true
+
+  - code: "XX129"
+    printers: [COREONE_INDX, COREONEL_INDX]
+    title: "Abort print?"
+    text: "The current print will be aborted."
+    id: "NOZZLE_MISMATCH_CONFIRM_ABORT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX130"
+    printers: [COREONE_INDX, COREONEL_INDX, XL]
+    title: "Tool Offset Failed"
+    text: "Tool offset calibration failed. Make sure the nozzle and the sensor are clean.\nCaution: the nozzle may be hot."
+    id: "TOOL_OFFSET_CALIBRATION_FAILED"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX131"
+    printers: [COREONE_INDX, COREONEL_INDX, XL]
+    title: "Unsafe Z Tool Offset"
+    text: "The measured Z offset exceeds the safe limit. Make sure the nozzle and the sensor are clean.\nCaution: the nozzle may be hot."
+    id: "TOOL_OFFSET_UNSAFE_Z_DEVIATION"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX132"
+    printers: [COREONE_INDX, COREONEL_INDX]
+    title: "Dock Area Obstruction"
+    text: "An unexpected obstruction was detected in the dock area."
+    id: "UNEXPECTED_TOOL"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX133"
+    printers: [COREONE_INDX, COREONEL_INDX, XL]
+    title: "Unsafe XY Tool Offset"
+    text: "The measured XY offset exceeds the safe limit. Make sure the nozzle and the sensor are clean.\nCaution: the nozzle may be hot."
+    id: "TOOL_OFFSET_UNSAFE_XY"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX134"
+    printers: [COREONE_INDX, COREONEL_INDX, XL]
+    title: "Unsafe Sensor Position"
+    text: "The measured sensor position exceeds the safe limit. The sensor may have been knocked out of position."
+    id: "TOOL_OFFSET_UNSAFE_SENSOR_XY"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX135"
+    printers: [XL, COREONE_INDX, COREONEL_INDX]
+    title: "TOOLCHANGER ERROR"
+    text: "Check all tools if they are properly parked or picked."
+    id: "TOOLCHANGER"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX136"
+    printers: [XL, COREONE_INDX, COREONEL_INDX]
+    title: "CALIBRATE DOCK FROM MENU"
+    text: "Please run Dock Position Calibration from the Calibrations menu. Continuing can result in homing shifts and toolcrashes."
+    id: "DOCK_CALIBRATION_FROM_MENU_NEEDED"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX137"
+    printers: [COREONE_INDX, COREONEL_INDX]
+    title: "Tool lost"
+    text: "The tool was not detected during operation. Motors are disabled. Put the tool back to its dock, then press Continue."
+    id: "NOZZLE_MISMATCH_TOOL_LOST"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX138"
+    printers: [COREONE_INDX, COREONEL_INDX, XL]
+    title: "Tool pickup failed"
+    text: "The tool was not detected after pickup. Motors are disabled. Make sure the tool is in its dock, then press Retry."
+    id: "NOZZLE_MISMATCH_PICKUP_FAILED"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX139"
+    printers: [COREONE_INDX, COREONEL_INDX]
+    title: "Tool park failed"
+    text: "The tool is still detected after parking. Motors are disabled. Make sure the dock is empty, then press Retry."
+    id: "NOZZLE_MISMATCH_PARK_FAILED"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX140"
+    printers: [COREONE, COREONEL]
+    title: "HOTEND BURN RISK"
+    text: "The nozzle is very hot. Close the door to prevent burns."
+    action: []
+    id: "HOTEND_BURN_RISK"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX141"
+    printers: [XL]
+    title: "Printer Type Set to XL+"
+    text: "XL-CAN bridge detected. Printer type has been set to Prusa XL+. Settings have been updated."
+    id: "PRINTER_DETECTED_AS_XLS"
+    type: WARNING
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX142"
+    printers: [XL]
+    title: "Printer Type Set to XL"
+    text: "No XL-CAN bridge found. Printer type has been set to Original Prusa XL. Settings have been updated."
+    id: "PRINTER_DETECTED_AS_XL"
+    type: WARNING
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX143"
+    printers: [XL]
+    title: "Check XL-CAN Connection"
+    text: "XL-CAN bridge is not responding and the Modular Bed reset is not under printer control. Cabling or board failure."
+    id: "XL_CAN_WIRING_SUSPECTED"
+    type: WARNING
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX144"
+    printers: [COREONE_INDX, COREONEL_INDX, XL]
+    title: "Sensor Not Found"
+    text: "The tool offset sensor was not detected at the expected height. Make sure it is installed and properly seated, then retry."
+    id: "TOOL_OFFSET_SENSOR_NOT_FOUND"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX145"
+    printers: [COREONE_INDX, COREONEL_INDX, XL]
+    title: "Sensor Failure"
+    text: "The tool offset sensor stopped responding during the measurement. Retry, and if this repeats the sensor or its cable needs service."
+    id: "TOOL_OFFSET_SENSOR_MEASUREMENT_FAILED"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX146"
+    printers: [COREONE_INDX, COREONEL_INDX, XL]
+    title: "Tool Not Picked Up"
+    text: "The tool was not picked up. Make sure it is seated in the dock and retry."
+    id: "TOOL_NOT_PICKED_RETRY"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX147"
+    printers: [iX, XL, COREONE, COREONEL, COREONE_INDX, COREONEL_INDX]
+    title: "Filament Sensor Not Ready"
+    text: "The extruder filament sensor is disabled or not calibrated, so filament cannot be loaded. Enable or calibrate it in the filament sensor settings."
+    id: "EXTRUDER_FSENSOR_NOT_READY"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX148"
+    printers: [XL]
+    title: "Printer Type Mismatch"
+    text: "XL-CAN bridge detected, but the printer type is manually set to Original Prusa XL. Check the Printer Type in the Hardware settings."
+    id: "MANUAL_PRINTER_TYPE_XL_MISMATCH"
+    type: WARNING
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX149"
+    printers: [XL]
+    title: "Printer Type Mismatch"
+    text: "No XL-CAN bridge found, but the printer type is manually set to Prusa XL+. Check the XL-CAN connection or the Printer Type in the Hardware settings."
+    id: "MANUAL_PRINTER_TYPE_XLS_MISMATCH"
+    type: WARNING
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX150"
+    printers: [COREONE_INDX, COREONEL_INDX]
+    title: "Tool Change Failed"
+    text: "The tool could not be changed. Make sure all tools are in their docks, then try again."
+    id: "TOOL_CHANGE_FAILED"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  # TEMPERATURE    xx2xx
+
+  - code: "XX201"
+    printers: [MINI, MK4, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, iX, MK3.5]
+    title: "PREHEAT ERROR"
+    text: "Check the heatbed heater & thermistor wiring for possible damage."
+    id: "BED_PREHEAT_ERROR"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX202"
+    printers: [MINI, MK4, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, iX, MK3.5]
+    title: "PREHEAT ERROR"
+    text: "Check the print head heater & thermistor wiring for possible damage."
+    id: "HOTEND_PREHEAT_ERROR"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX202"
+    printers: [XL]
+    title: "EXTRUDER PREHEAT ERROR"
+    text: "Check the heater and thermistor wiring for potential damage."
+    id: "HOTEND_PREHEAT_ERROR"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX203"
+    title: "THERMAL RUNAWAY"
+    text: "Check the heatbed thermistor wiring for possible damage."
+    id: "BED_THERMAL_RUNAWAY"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX204"
+    printers: [MINI, MK4, COREONE, COREONEL, iX, MK3.5]
+    title: "THERMAL RUNAWAY"
+    text: "Check the print head thermistor wiring for possible damage."
+    id: "HOTEND_THERMAL_RUNAWAY"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX204"
+    printers: [COREONE_INDX, COREONEL_INDX]
+    title: "THERMAL RUNAWAY"
+    text: "Check the heat block (black rectangle) on the tool for dirt or debris."
+    id: "HOTEND_THERMAL_RUNAWAY"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX204"
+    printers: [XL]
+    title: "EXTRUDER THERMAL RUNAWAY"
+    text: "Check the thermistor wiring for potential damage."
+    id: "HOTEND_THERMAL_RUNAWAY"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX205"
+    printers: [MINI, MK4, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, iX, MK3.5]
+    title: "MAXTEMP ERROR"
+    text: "Check the heatbed thermistor wiring for possible damage."
+    id: "BED_MAXTEMP_ERROR"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX206"
+    printers: [MINI, MK4, COREONE, COREONEL, iX, MK3.5]
+    title: "MAXTEMP ERROR"
+    text: "Check the print head thermistor wiring for possible damage."
+    id: "HOTEND_MAXTEMP_ERROR"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX206"
+    printers: [COREONE_INDX, COREONEL_INDX]
+    title: "MAXTEMP ERROR"
+    text: "Check the heat block (black rectangle) on the tool for dirt or debris."
+    id: "HOTEND_MAXTEMP_ERROR"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX206"
+    printers: [XL]
+    title: "EXTRUDER MAXTEMP ERROR"
+    text: "Check the thermistor wiring for potential damage."
+    id: "HOTEND_MAXTEMP_ERROR"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX207"
+    printers: [MINI, MK4, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, iX, MK3.5]
+    title: "MINTEMP ERROR"
+    text: "Check the heatbed thermistor wiring for possible damage."
+    id: "BED_MINTEMP_ERROR"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX208"
+    printers: [MINI, MK4, COREONE, COREONEL, iX, MK3.5]
+    title: "MINTEMP ERROR"
+    text: "Check the print head thermistor wiring for possible damage."
+    id: "HOTEND_MINTEMP_ERROR"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX208"
+    printers: [COREONE_INDX, COREONEL_INDX]
+    title: "MINTEMP ERROR"
+    text: "Check the heat block (black rectangle) on the tool for dirt or debris."
+    id: "HOTEND_MINTEMP_ERROR"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX208"
+    printers: [XL]
+    title: "EXTRUDER MINTEMP ERROR"
+    text: "Check the thermistor wiring for potential damage."
+    id: "HOTEND_MINTEMP_ERROR"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX209"
+    title: "TEMP NOT MATCHING"
+    text: "Measured temperature is not matching expected value. Check the thermistor is in contact with heatbed. In case of damage, replace it."
+    id: "BED_TEMP_NOT_MATCHING"
+    approved: true
+    deprecated: true
+
+  - code: "XX210"
+    printers: [MINI, MK4, COREONE, COREONEL, iX, MK3.5]
+    title: "TEMP NOT MATCHING"
+    text: "Measured temperature is not matching expected value. Check the thermistor is in contact with hotend. In case of damage, replace it."
+    id: "HOTEND_TEMP_NOT_MATCHING"
+    approved: true
+    deprecated: true
+
+  - code: "XX210"
+    printers: [XL]
+    title: "EXTRUDER TEMP NOT MATCHING"
+    text: "Measured temperature is not matching expected value. Check if the thermistor is in contact with the heaterblock. In case of damage, replace it."
+    id: "HOTEND_TEMP_NOT_MATCHING"
+    approved: true
+    deprecated: true
+
+  - code: "XX211"
+    title: "HEATBREAK MINTEMP ERROR"
+    text: "Check the heatbreak thermistor wiring for possible damage."
+    id: "HEATBREAK_MINTEMP_ERR"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX212"
+    title: "HEATBREAK MAXTEMP ERROR"
+    text: "Check the heatbreak thermistor wiring for possible damage."
+    id: "HEATBREAK_MAXTEMP_ERR"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX213"
+    title: "MCU MAXTEMP ERROR"
+    text: "MCU in %s is overheated."
+    id: "MCU_MAXTEMP_ERR"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX214"
+    printers: [COREONE, COREONE_INDX, COREONEL, COREONEL_INDX]
+    title: "CHAMBER MAXTEMP ERROR"
+    text: "Check the chamber thermistor wiring for possible damage."
+    id: "CHAMBER_MAXTEMP"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX215"
+    printers: [COREONE, COREONE_INDX, COREONEL, COREONEL_INDX]
+    title: "CHAMBER MINTEMP ERROR"
+    text: "Check the chamber thermistor wiring for possible damage."
+    id: "CHAMBER_MINTEMP"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX216"
+    printers: [iX]
+    title: "HEATBREAK COOLING TOO SLOW"
+    text: "Check the thermistor wiring, cooling duct or heatbreak fan wiring for potential damage."
+    id: "HEATBREAK_COOLING_TOO_SLOW"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX250"
+    printers: [iX, XL]
+    title: "MODULAR BED ERROR"
+    text: "Heatbed tile no. %d:\nDamaged tile or wiring.\nFollow online guide to diagnose."
+    id: "MB_HEATER_DISCONNECTED"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX251"
+    printers: [iX, XL]
+    title: "MODULAR BED ERROR"
+    text: "Heatbed tile no. %d:\nDamaged tile or wiring.\nFollow online guide to diagnose."
+    id: "MB_HEATER_SHORT"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX252"
+    printers: [iX, XL]
+    title: "MODULAR BED ERROR"
+    text: "Heatbed tile no. %d: \nTemperature measurement error; thermistor may be faulty."
+    id: "MB_MINTEMP_ERR"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX253"
+    printers: [iX, XL]
+    title: "MODULAR BED ERROR"
+    text: "Heatbed tile no. %d: \nTemperature measurement error; thermistor may be faulty."
+    id: "MB_MAXTEMP_ERR"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX254"
+    printers: [iX, XL]
+    title: "MODULAR BED ERROR"
+    text: "Heatbed tile no. %d: \nUnexpected temperature drop detected."
+    id: "MB_DROP_TEMP"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX255"
+    printers: [iX, XL]
+    title: "MODULAR BED ERROR"
+    text: "Heatbed tile no. %d:\n Unexpected temperature peak detected."
+    id: "MB_PEAK_TEMP"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX256"
+    printers: [iX, XL]
+    title: "MODULAR BED ERROR"
+    text: "Heatbed tile no. %d:\nPreheat error."
+    id: "MB_PREHEAT_ERR"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX257"
+    printers: [iX, XL]
+    title: "MODULAR BED ERROR"
+    text: "Heatbed tile no. %d:\nTest heating error."
+    id: "MB_TEST_HEATING_ERR"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX258"
+    printers: [iX]
+    title: "MODULAR BED ERROR"
+    text: "Heatbed connector no. %d:\nNothing should be connected here."
+    id: "MB_HEATER_CONNECTED"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX259"
+    printers: [COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, XL]
+    title: "CHAMBER WARMING UP"
+    text: "Target temperature not yet reached. Continue waiting?"
+    id: "CHAMBER_FAILED_TO_REACH_TEMP"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX260"
+    printers: [COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, XL]
+    title: "Chamber Overheating"
+    text: "Chamber temperature above safety limit. Ensure better ventilation."
+    id: "CHAMBER_OVERHEATING_TEMP"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX261"
+    printers: [COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, XL]
+    title: "Chamber Temperature Is Critical"
+    text: "Chamber temperature critical. Aborting print to prevent printer damage."
+    id: "CHAMBER_CRITICAL_TEMP"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX270"
+    printers: [COREONEL, COREONEL_INDX]
+    title: "MCU OVERHEAT"
+    text: "Microcontroller unit of %s is overheating."
+    id: "PUBBY_MCU_OVERHEAT"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX271"
+    printers: [COREONEL, COREONEL_INDX]
+    title: "PCB OVERHEAT"
+    text: "Printed circuit board of %s is overheating."
+    id: "PUBBY_PCB_OVERHEAT"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX272"
+    printers: [COREONEL, COREONEL_INDX]
+    title: "AC CONTROLLER FAULT"
+    text: "Temperature sensor of the heated bed is disconnected."
+    id: "AC_CONTROLLER_BED_NTC_DISCONNECT"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX273"
+    printers: [COREONEL, COREONEL_INDX]
+    title: "AC CONTROLLER FAULT"
+    text: "Temperature sensor of the heated bed is shorted."
+    id: "AC_CONTROLLER_BED_NTC_SHORT"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX274"
+    printers: [COREONE_INDX, COREONEL_INDX]
+    title: "Board Temperature Too Low"
+    text: "The INDX head board temperature is below the allowed range. Let the printer warm up and try again."
+    id: "INDX_HEAD_BOARD_MINTEMP_ERR"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX275"
+    printers: [COREONE_INDX, COREONEL_INDX]
+    title: "Board Temperature Too High"
+    text: "The INDX head board temperature is above the allowed range. Let the printer cool down and try again."
+    id: "INDX_HEAD_BOARD_MAXTEMP_ERR"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX276"
+    printers: [COREONE_INDX, COREONEL_INDX]
+    title: "Ambient Temperature Too Low"
+    text: "The INDX head ambient temperature is below the allowed range. Let the printer warm up and try again."
+    id: "INDX_HEAD_TPIS_AMBIENT_MINTEMP_ERR"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX277"
+    printers: [COREONE_INDX, COREONEL_INDX]
+    title: "Ambient Temperature Too High"
+    text: "The INDX head ambient temperature is above the allowed range. Let the printer cool down and try again."
+    id: "INDX_HEAD_TPIS_AMBIENT_MAXTEMP_ERR"
+    gui_layout: "red_screen"
+    approved: true
+
+  # ELECTRICAL     xx3xx
+
+  - code: "XX301"
+    printers: [MINI]
+    title: "HOMING ERROR Z"
+    text: "SuperPINDA sensor is probably broken or disconnected, could not home Z-axis properly."
+    id: "HOMING_ERROR_Z"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX301"
+    printers: [MK4, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, iX]
+    title: "HOMING ERROR Z"
+    text: "Failed to home the extruder in Z-axis, make sure the loadcell is working."
+    id: "HOMING_ERROR_Z"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX301"
+    printers: [XL]
+    title: "HOMING ERROR Z"
+    text: "Failed to home the Z-axis, make sure the loadcell is working."
+    id: "HOMING_ERROR_Z"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX301"
+    printers: [MK3.5]
+    title: "HOMING ERROR Z"
+    text: "Failed to home the extruder in Z-axis."
+    id: "HOMING_ERROR_Z"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX302"
+    printers: [iX, XL]
+    title: "MODULAR BED ERROR"
+    text: "Overcurrent detected."
+    id: "MB_OVERCURRENT"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX303"
+    printers: [iX, XL]
+    title: "MODULAR BED ERROR"
+    text: "Unexpected invalid current."
+    id: "MB_INVALID_CURRENT"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX304"
+    printers: [MINI, MK4, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, iX, MK3.5]
+    title: "HOMING ERROR X"
+    text: "Failed to home the extruder in X-axis, make sure there is no obstacle on X-axis."
+    id: "HOMING_ERROR_X"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX304"
+    printers: [XL]
+    title: "HOMING ERROR X"
+    text: "Failed to home the X-axis, make sure there is no obstacle on X-axis or Y-axis."
+    id: "HOMING_ERROR_X"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX305"
+    printers: [MINI, MK4, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, MK3.5]
+    title: "HOMING ERROR Y"
+    text: "Failed to home the Y-axis, make sure there is no obstacle on Y-axis."
+    id: "HOMING_ERROR_Y"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX305"
+    printers: [iX]
+    title: "HOMING ERROR Y"
+    text: "Failed to home the extruder in Y-axis, make sure there is no obstacle on Y-axis."
+    id: "HOMING_ERROR_Y"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX305"
+    printers: [XL]
+    title: "HOMING ERROR Y"
+    text: "Failed to home the Y-axis, make sure there is no obstacle on X-axis or Y-axis."
+    id: "HOMING_ERROR_Y"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX306"
+    title: "USB PORT OVERCURRENT"
+    text: "Overcurrent detected on USB port."
+    id: "USB_HOST_OVERCURRENT"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX307"
+    title: "USB DEVICE OVERCURRENT"
+    text: "Overcurrent detected on the connected USB device, disconnect it."
+    id: "USB_DEVICE_OVERCURRENT"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX308"
+    printers: [MINI, MK4, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, iX, MK3.5]
+    title: "NOZZLE HEATER OVERCURRENT"
+    text: "Overcurrent detected on nozzle heater."
+    id: "NOZZLE_OVERCURRENT"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX309"
+    printers: [MK4, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, MK3.5, iX]
+    title: "INPUT PORT OVERCURRENT"
+    text: "Overcurrent detected on xBuddy input port, disconnect the device."
+    id: "INPUT_OVERCURRENT"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX310"
+    title: "MMU OVERCURRENT"
+    text: "Overcurrent detected on the MMU port, disconnect the device."
+    id: "MMU_OVERCURRENT"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX311"
+    title: "I2C SEND FAILED"
+    text: "HAL detected an I2C error when sending data via I2C."
+    id: "I2C_TX_ERROR"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX312"
+    title: "I2C SEND BUSY"
+    text: "HAL detected an I2C busy state when sending data via I2C."
+    id: "I2C_TX_BUSY"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX313"
+    title: "I2C SEND TIMEOUT"
+    text: "HAL detected an I2C timeout when sending data via I2C."
+    id: "I2C_TX_TIMEOUT"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX314"
+    title: "I2C SEND UNDEFINED"
+    text: "HAL detected an I2C undefined error when sending data via I2C."
+    id: "I2C_TX_UNDEFINED"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX315"
+    title: "I2C RECEIVE FAILED"
+    text: "HAL detected an I2C error when receiving data via I2C."
+    id: "I2C_RX_ERROR"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX316"
+    title: "I2C RECEIVE BUSY"
+    text: "HAL detected an I2C busy state when receiving data via I2C."
+    id: "I2C_RX_BUSY"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX317"
+    title: "I2C RECEIVE TIMEOUT"
+    text: "HAL detected an I2C timeout when receiving data via I2C."
+    id: "I2C_RX_TIMEOUT"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX318"
+    title: "I2C RECEIVE UNDEFINED"
+    text: "HAL detected an I2C undefined error when receiving data via I2C."
+    id: "I2C_RX_UNDEFINED"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX319"
+    printers: [iX, XL]
+    title: "MODULAR BED ERROR"
+    text: "Power failure"
+    id: "MB_FAULT"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX320"
+    printers: [iX, XL]
+    title: "MODULAR BED ERROR"
+    text: "Power panic"
+    id: "MB_PANIC"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX321"
+    printers: [MK4, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, iX, XL, MK3.5]
+    title: "POWER PANIC"
+    text: "Power panic detected on startup. Check power panic cable."
+    id: "ACF_AT_INIT"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX322"
+    printers: [XL]
+    title: "HOTEND HEATER OVERCURRENT"
+    text: "%s Check hotend heater and control electronics for possible damage"
+    id: "HEATER_HOTEND_OVERCURRENT"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX323"
+    title: "ACCELEROMETER COMMUNICATION FAILED"
+    text: "The accelerometer is not responding. Check the wiring and retry."
+    id: "ACCELEROMETER_COMMUNICATION_FAILED"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX324"
+    printers: [MK4, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, XL, MK3.5]
+    title: "DISPLAY PROBLEM DETECTED"
+    text: "Display issues detected. Reducing the refresh rate will possibly solve the problem. Proceed?"
+    id: "DISPLAY_PROBLEM_DETECTED"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX330"
+    printers: [COREONEL, COREONEL_INDX]
+    title: "DATA TIMEOUT"
+    text: "%s stopped receiving data."
+    id: "PUBBY_DATA_TIMEOUT"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX331"
+    printers: [COREONEL, COREONEL_INDX]
+    title: "LINK LOST"
+    text: "%s lost a link to parent system."
+    id: "PUBBY_HEARTBEAT_MISSING"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX332"
+    printers: [COREONEL, COREONEL_INDX]
+    title: "AC CONTROLLER FAULT"
+    text: "Residual-current device tripped."
+    id: "AC_CONTROLLER_RCD_TRIPPED"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX333"
+    printers: [COREONEL, COREONEL_INDX]
+    title: "AC CONTROLLER FAULT"
+    text: "Power panic situation detected."
+    id: "AC_CONTROLLER_POWERPANIC"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX334"
+    printers: [COREONEL, COREONEL_INDX]
+    title: "AC CONTROLLER FAULT"
+    text: "Cooling fan of the power supply unit is operating outside of specification."
+    id: "AC_CONTROLLER_PSU_FAN_NOK"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX335"
+    printers: [COREONEL, COREONEL_INDX]
+    title: "AC CONTROLLER FAULT"
+    text: "Fan 0 of the heated bed is operating outside of specification."
+    id: "AC_CONTROLLER_BED_FAN0_NOK"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX336"
+    printers: [COREONEL, COREONEL_INDX]
+    title: "AC CONTROLLER FAULT"
+    text: "Fan 1 of the heated bed is operating outside of specification."
+    id: "AC_CONTROLLER_BED_FAN1_NOK"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX337"
+    printers: [COREONEL, COREONEL_INDX]
+    title: "AC CONTROLLER FAULT"
+    text: "Power grid is operating outside of specification."
+    id: "AC_CONTROLLER_GRID_NOK"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX338"
+    printers: [COREONEL, COREONEL_INDX]
+    title: "AC CONTROLLER FAULT"
+    text: "Heated bed is operating outside of specification."
+    id: "AC_CONTROLLER_BED_LOAD_NOK"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX339"
+    printers: [COREONEL, COREONEL_INDX]
+    title: "AC CONTROLLER FAULT"
+    text: "Power supply unit is operating outside of specification."
+    id: "AC_CONTROLLER_PSU_NOK"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX340"
+    printers: [COREONE_INDX, COREONEL_INDX]
+    title: "HEATER COIL FAULT"
+    text: "A problem with the heater coil has been detected. Visually inspect the coil on the INDX Head. If it appears damaged, please contact support."
+    id: "INDX_HEAD_COIL_FAULTY"
+    gui_layout: "red_screen"
+    approved: true
+
+# CONNECTIVITY   xx4xx   # Connectivity - Wi - Fi, LAN, Prusa Connect Cloud
+
+  - code: "XX401"
+    title: "CONNECT REGISTRATION FAILED"
+    text: "Registration to Prusa Connect failed due to:"
+    id: "CONNECT_REGISTRATION_FAILED"
+    approved: true
+
+  - code: "XX402"
+    title: "..."
+    text: "..."
+    id: "NEW_WIFI_CREDENTIALS"
+    approved: true
+    deprecated: true
+
+  - code: "XX403"
+    title: "G-CODE METRICS CONFIG CHANGE"
+    text: "Gcode is trying to change metrics configuration.\n\nAllow the changes?"
+    id: "GCODE_METRICS_CONFIG_CHANGE"
+    gui_layout: "warning_dialog"
+    approved: true
+
+    # - code: "XX404" REMOVED
+
+  - code: "XX405"
+    title: "OPENPRINTTAG CANNOT TRACK"
+    text: "The OpenPrintTag does not allow filament usage tracking. Filament consumption will not be saved."
+    id: "OPENPRINTTAG_CANNOT_TRACK"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX406"
+    title: "OPENPRINTTAG WRITE FAILED"
+    text: "Failed to write usage data to OpenPrintTag. Make sure it has not been removed from the reader."
+    id: "OPENPRINTTAG_USAGE_WRITE_FAILED"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX407"
+    printers: [iX]
+    title: "OPENPRINTTAG READ FAILED"
+    text: "Failed to read filament data from the OpenPrintTag. The tag or its data may be damaged. Select the filament type manually."
+    id: "OPENPRINTTAG_READ_FAILED"
+    gui_layout: "warning_dialog"
+    approved: false
+
+  - code: "XX408"
+    printers: [iX]
+    title: "OPENPRINTTAG FILAMENT INCOMPATIBLE"
+    text: "The filament from the OpenPrintTag can't be loaded automatically on this printer. Select the filament type manually or remove the filament."
+    id: "OPENPRINTTAG_FILAMENT_INCOMPATIBLE"
+    gui_layout: "warning_dialog"
+    approved: false
+
+  - code: "XX501"
+    printers: [iX, XL]
+    title: "MODULAR BED ERROR"
+    text: "Heatbed tile no. %d:\nUnknown error: %d"
+    id: "MB_UNKNOWN_ERR"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX502"
+    printers: [XL]
+    title: "DWARF ERROR"
+    text: "Dwarf board encountered the following problem: \n%s"
+    id: "DWARF_UNKNOWN_ERR"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX503"
+    printers: [XL]
+    title: "DWARF ERROR"
+    text: "Dwarf board %d fault: %s"
+    id: "DWARF_MARLIN_ERR"
+    approved: true
+    deprecated: true
+
+  - code: "XX504"
+    title: "ESP ERROR"
+    text: "Reading ESP firmware failed."
+    id: "ESP_FW_READ"
+    approved: true
+    deprecated: true
+
+  - code: "XX505"
+    title: "ESP ERROR"
+    text: "ESP detected command error."
+    id: "ESP_COMMAND_ERR"
+    approved: true
+    deprecated: true
+
+  - code: "XX506"
+    title: "ESP ERROR"
+    text: "ESP detected unknown error."
+    id: "ESP_UNKNOWN_ERR"
+    approved: true
+    deprecated: true
+
+  - code: "XX507"
+    title: "OUT OF MEMORY"
+    text: "Dynamic allocation failed - out of memory. Reset the printer."
+    id: "MALLOC_ERROR"
+    approved: true
+    deprecated: true
+
+  - code: "XX508"
+    title: "PNG BUFFER FULL"
+    text: "Allocation of dynamic buffer for PNG failed - out of memory."
+    id: "PNG_MALLOC_ERROR"
+    approved: true
+    deprecated: true
+
+  - code: "XX510"
+    title: "EMERGENCY STOP"
+    text: "Emergency stop invoked by G-code (M112)."
+    id: "EMERGENCY_STOP"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX511"
+    printers: [iX, XL, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX]
+    title: "PUPPY ERROR"
+    text: "Address assignment error"
+    id: "PUPPY_ADDR_ASSIGN_ERR"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX512"
+    printers: [iX, XL, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX]
+    title: "PUPPY ERROR"
+    text: "Unassigned puppy found"
+    id: "PUPPY_NO_ADDR"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX513"
+    printers: [iX, XL, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX]
+    title: "PUPPY ERROR"
+    text: "Puppy discovery error. No puppy found"
+    id: "PUPPY_DISCOVER_ERR"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX514"
+    printers: [iX, XL, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX]
+    title: "PUPPY ERROR"
+    text: "Puppy %s not responding"
+    id: "PUPPY_NOT_RESPONDING"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX515"
+    printers: [iX, XL, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX]
+    title: "PUPPY ERROR"
+    text: "Puppy uses incompatible bootloader protocol %04x, Buddy FW requires %04x"
+    id: "PUPPY_INCOMPATIBLE_BOOTLODER"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX516"
+    printers: [iX, XL, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX]
+    title: "PUPPY ERROR"
+    text: "Unknown puppy type"
+    id: "PUPPY_UNKNOWN_TYPE"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX517"
+    printers: [iX, XL, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX]
+    title: "PUPPY ERROR"
+    text: "Unable to start puppy application"
+    id: "PUPPY_START_APP_ERR"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX518"
+    printers: [iX, XL, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX]
+    title: "PUPPY ERROR"
+    text: "Puppy %s firmware not found"
+    id: "PUPPY_FW_NOT_FOUND"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX519"
+    printers: [iX, XL, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX]
+    title: "PUPPY ERROR"
+    text: "Puppy %s flash writing failed"
+    id: "PUPPY_WRITE_FLASH_ERR"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX520"
+    printers: [iX, XL, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX]
+    title: "PUPPY ERROR"
+    text: "Puppy %s firmware fingerprint mismatch"
+    id: "PUPPY_FINGERPRINT_MISMATCH"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX521"
+    printers: [iX, XL, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX]
+    title: "PUPPY ERROR"
+    text: "Waiting for fingerprint timed out"
+    id: "PUPPY_FINGERPRINT_TIMEOUT"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX522"
+    printers: [iX, XL, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX]
+    title: "PUPPY ERROR"
+    text: "Waiting for puppies to start timed out"
+    id: "PUPPY_RUN_TIMEOUT"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX523"
+    printers: [MK4, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, iX, XL, MK3.5]
+    title: "LOADCELL NOT CALIBRATED"
+    text: "Loadcell calibration is incomplete. Restart the printer and calibrate loadcell."
+    id: "LOADCELL_INCOMPLETE_CONFIGURATION_ERROR"
+    approved: true
+    deprecated: true
+
+  - code: "XX524"
+    printers: [MK4, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, iX, XL]
+    title: "LOADCELL TARE ERROR"
+    text: "There was an error requesting the tare for loadcell."
+    id: "LOADCELL_TARE_ALREADY_REQUESTED"
+    approved: true
+    deprecated: true
+
+  - code: "XX525"
+    printers: [MK4, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, iX, XL]
+    title: "LOADCELL TARE FAILED"
+    text: "Setting the tare failed. Check the loadcell wiring and connection."
+    id: "LOADCELL_TARE_FAILED"
+    approved: true
+    deprecated: true
+
+  - code: "XX526"
+    printers: [MK4, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, iX, XL]
+    title: "LOADCELL MEASURE FAILED"
+    text: "Loadcell measured an inifinite or undefined load value."
+    id: "LOADCELL_INFINITE_LOAD"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX527"
+    printers: [MK4, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, iX, XL]
+    title: "LOADCELL BAD CONFIGURATION"
+    text: "The loadcell configuration is incorrect."
+    id: "LOADCELL_BAD_CONFIGURATION"
+    approved: true
+    deprecated: true
+
+  - code: "XX528"
+    printers: [MK4, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, iX, XL]
+    title: "LOADCELL TIMEOUT"
+    text: "There was a timeout while waiting for measurement sample, please repeat the action."
+    id: "LOADCELL_TIMEOUT"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX529"
+    printers: [MK4, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, iX, XL, MK3.5]
+    title: "LED MEMORY ERROR"
+    text: "Memory allocation failed for scheduled LED animation"
+    id: "LED_ANIMATION_BAD_SPACE_MANAGEMENT"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX530"
+    title: "MARLIN REQUEST TIMEOUT"
+    text: "Marlin client could not send message to Marlin server and timeout was reached."
+    id: "MARLIN_CLIENT_SERVER_REQUEST_TIMEOUT"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX531"
+    title: "BBF ALLOCATION FAILED"
+    text: "Space allocation for firmware BBF file failed. Repeat the action or try another USB drive."
+    id: "BBF_ALLOCATION_FAILED"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX532"
+    title: "BBF INITIALIZATION FAILED"
+    text: "BBF initialization failed, repeat the action or try another USB drive."
+    id: "BBF_INIT_FAILED"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX533"
+    title: "ESP NOT CONNECTED"
+    text: "ESP doesn't seem to be connected."
+    id: "ESP_NOT_CONNECTED"
+    approved: true
+    deprecated: true
+
+  - code: "XX534"
+    title: "Gcode Corruption"
+    text: "Gcode on the USB drive is corrupt. Fix manually before resuming."
+    id: "GCODE_CORRUPTION"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX535"
+    title: "Gcode Cropped"
+    text: "G-code command was too long and did not fit in the internal buffers. As a result, it may have been executed incorrectly."
+    id: "GCODE_CROPPED"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX536"
+    printers: [XL]
+    title: "EXTRUDER ERROR"
+    text: "Extruder motor is not spinning on tool %d"
+    id: "DWARF_TMC"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX537"
+    title: "SELFTEST NOT PASSED"
+    text: "The previous tests must be completed before this one."
+    id: "ACTION_SELFTEST_REQUIRED"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX538"
+    title: "INTERNAL ERROR"
+    text: "We are actively working on resolving these issues. Please send the crash dump, saved upon reset, to our support team."
+    id: "INTERNAL_ERROR"
+    gui_layout: "red_screen"
+    approved: true
+
+  - code: "XX539"
+    printers: [XL]
+    title: "Chamber Heater Not Responding"
+    text: "The chamber heater controller is not responding. Chamber heating will remain off until communication is restored. Check the controller's cable connections and power supply."
+    id: "HTCONTROLLER_NOT_RESPONDING"
+    type: WARNING
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX601"
+    title: "UNKNOWN ERROR"
+    text: "This error code is not found\nin our database.\nContact the support."
+    id: "UNKNOWN_ERROR_CODE"
+    approved: true
+
+  - code: "XX602"
+    title: "USB FLASH DRIVE NOT CONNECTED"
+    text: "USB drive not\nconnected! Please\ninsert a USB drive\nwith a valid\nfirmware file."
+    id: "USB_NOT_CONNECTED"
+    approved: true
+
+  - code: "XX603"
+    title: "INVALID FW SIZE ON USB FLASH DRIVE"
+    text: "Firmware file has\ninvalid size!\nCheck the file\non the USB drive\nand try again."
+    id: "INVALID_FW_SIZE_ON_USB"
+    approved: true
+
+  - code: "XX604"
+    title: "NO FW ON USB FLASH DRIVE"
+    text: "Firmware file\nmissing in the USB\nflash!"
+    id: "NO_FW_ON_USB"
+    approved: true
+
+  - code: "XX605"
+    title: "FLASH ERASE ERROR"
+    text: "Error erasing\n flash! Restart\nthe printer and\ntry again."
+    id: "FLASH_ERASE_ERROR"
+    approved: true
+
+  - code: "XX606"
+    title: "IMPOSTER! FAKE SIGNATURE"
+    text: "Firmware signature\nverification failed!\nOnly official\nsigned firmware can\nbe flashed."
+    id: "SIGNATURE_VERIFICATION_FAILED"
+    approved: true
+
+  - code: "XX607"
+    title: "HASH VERIFICATION FAILED"
+    text: "Firmware hash\nverification failed!\nFirmware file is\ndamaged. Try\ndownloading and\ncopying it onto the\nUSB drive again."
+    id: "HASH_VERIFICATION_FAILED"
+    approved: true
+
+  - code: "XX608"
+    title: "FW IN INTERNAL FLASH CORRUPTED"
+    text: "Firmware in the\ninternal flash\ncorrupted! Please\nreflash the\nfirmware."
+    id: "FW_IN_INTERNAL_FLASH_CORRUPTED"
+    approved: true
+
+  - code: "XX609"
+    printers: [MINI]
+    title: "FIRMWARExPRINTER MISMATCH"
+    text: "Firmware and hardware\nversions do not\nmatch. Make sure\nyou have the right\nfirmware file for\nyour printer."
+    id: "HW_VERSION_ERR"
+    approved: true
+
+  - code: "XX609"
+    printers: [MK4, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, iX, XL, MK3.5]
+    title: "FIRMWARExPRINTER MISMATCH"
+    text: "Firmware and hardware versions do\nnot match. Make sure you have\nthe right firmware file for\nyour printer."
+    id: "HW_VERSION_ERR"
+    approved: true
+
+  - code: "XX610"
+    title: "UNSUPPORTED PRINTER MODEL"
+    text: "Firmware/printer\ntypes do not match.\nMake sure you have\nthe right firmware\nfile for your\nprinter model."
+    id: "UNSUPPORTED_PRINTER_TYPE"
+    approved: true
+
+  - code: "XX611"
+    title: "UNSUPPORTED BUDDY FW"
+    text: "Firmware/printer\nversions do not\nmatch! You are\ntrying to flash\nFW meant for other\nrevision of the\nBuddy board."
+    id: "UNSUPPORTED_PRINTER_VERSION"
+    approved: true
+
+  - code: "XX612"
+    title: "FIRMWARE MISSING"
+    text: "No firmware found\nin the internal\nflash! Please\nflash firmware\nfirst!"
+    id: "NO_FW_IN_INTERNAL_FLASH"
+    approved: true
+
+  - code: "XX613"
+    title: "USB FLASH ERROR"
+    text: "File system error!\nTry a different USB\ndrive or format the\ndrive with FAT32\nfilesystem (all \ndata will be lost)!"
+    id: "FILE_SYSTEM_ERROR"
+    approved: true
+
+  - code: "XX614"
+    title: "UNSUPPORTED FIRMWARE BBF FILE"
+    text: "USB flash drive contains\nunsupported firmware BBF file."
+    id: "UNSUPPORTED_BBF_VERSION"
+    approved: true
+
+  - code: "XX615"
+    title: "EXTRUDER NOT DETECTED"
+    text: "Unable to verify the extruder type, check the wiring and connectors."
+    id: "BT_EXTRUDER_NOT_DETECTED"
+    approved: true
+
+  - code: "XX701"
+    printers: [COREONE, COREONE_INDX, COREONEL, COREONEL_INDX]
+    title: "Firmware Update Required"
+    text: "Insert the bundled USB drive, restart the printer and click the knob once during the boot. This will install the MK4 firmware."
+    id: "DIFFERENT_FW_REQUIRED"
+    approved: true
+
+  - code: "XX701"
+    printers: [MK4]
+    title: "Firmware Update Required"
+    text: "Insert the bundled USB drive, restart the printer and click the knob once during the boot. This will install the correct firmware for your hardware."
+    id: "DIFFERENT_FW_REQUIRED"
+    approved: true
+
+  - code: "XX701"
+    printers: [MK3.5]
+    title: "Firmware Update Required"
+    text: "Insert the bundled USB drive, restart the printer and click the knob once during the boot. This will install the MK4/MK3.9 firmware."
+    id: "DIFFERENT_FW_REQUIRED"
+    approved: true
+
+  - code: "XX702"
+    printers: [MK3.5, MK4, COREONE, COREONEL, XL]
+    title: "Cold Pull"
+    text: "Welcome to the Cold Pull wizard. Prepare a 30cm piece of PLA filament and follow the instructions. For more details, visit:"
+    id: "COLD_PULL_INTRO"
+    approved: true
+
+  - code: "XX703"
+    title: "Unknown file system"
+    text: "Use a different USB drive or reformat this one to the supported FAT32 file system."
+    id: "USB_DRIVE_UNSUPPORTED_FILE_SYSTEM"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX801"
+    title: "Warning"
+    text: "Please complete Calibrations & Tests before using the printer."
+    id: "UNFINISHED_SELFTEST"
+    type: "CONNECT"
+    approved: true
+
+  - code: "XX802"
+    printers: [MINI]
+    title: "Recommendation"
+    text: "New FW available"
+    id: "PRINT_PREVIEW_NEW_FW"
+    type: "CONNECT"
+    approved: true
+
+  - code: "XX802"
+    printers: [MK4, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, XL, MK3.5, iX]
+    title: "Recommendation"
+    text: "New firmware available"
+    id: "PRINT_PREVIEW_NEW_FW"
+    type: "CONNECT"
+    approved: true
+
+  - code: "XX803"
+    title: "Warning"
+    text: "The G-code isn't fully compatible"
+    id: "PRINT_PREVIEW_WRONG_PRINTER"
+    type: "CONNECT"
+    approved: true
+
+  - code: "XX804"
+    title: "Warning"
+    text: "Filament not detected. Load filament now?\nSelect NO to cancel the print.\nSelect DISABLE FS to disable the filament sensor and continue print."
+    id: "PRINT_PREVIEW_NO_FILAMENT"
+    type: "CONNECT"
+    approved: true
+
+  - code: "XX805"
+    printers: [MINI]
+    title: "Warning"
+    text: "This G-code was set up for another filament type."
+    id: "PRINT_PREVIEW_WRONG_FILAMENT"
+    type: "CONNECT"
+    approved: true
+
+  - code: "XX805"
+    printers: [MK4, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, XL, MK3.5, iX]
+    title: "Warning"
+    text: "A filament specified in the G-code is either not loaded or wrong type."
+    id: "PRINT_PREVIEW_WRONG_FILAMENT"
+    type: "CONNECT"
+    approved: true
+
+  - code: "XX806"
+    printers: [MK4, COREONE, COREONEL, MK3.5]
+    title: "Warning"
+    text: "Filament detected. Unload filament now? Select NO to start the print with the currently loaded filament."
+    id: "PRINT_PREVIEW_MMU_FILAMENT_INSERTED"
+    type: "CONNECT"
+    approved: true
+
+  - code: "XX807"
+    title: "File error"
+      #TODO what about this one? It is dynamically generated.
+    text: "File error"
+    id: "PRINT_PREVIEW_FILE_ERROR"
+    type: "CONNECT"
+    approved: true
+
+  - code: "XX808"
+    title: "Warning"
+    text: "The heatbed cooled down during the power outage, printed object might have detached. Inspect it before continuing."
+    id: "POWER_PANIC_COLD_BED"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX809"
+    title: "CRASH DETECTED"
+    text: "Length of an axis is too long.\nMotor current is too low, probably.\nRetry check, pause or resume the print?"
+    id: "CRASH_RECOVERY_AXIS_LONG"
+    type: "CONNECT"
+    approved: true
+
+  - code: "XX810"
+    title: "CRASH DETECTED"
+    text: "Length of an axis is too short.\nThere's an obstacle or bearing issue.\nRetry check, pause or resume the print?"
+    id: "CRASH_RECOVERY_AXIS_SHORT"
+    type: "CONNECT"
+    approved: true
+
+  - code: "XX811"
+    title: "CRASH DETECTED"
+    text: "Repeated collision has been detected.\nDo you want to resume or pause the print?"
+    id: "CRASH_RECOVERY_REPEATED_CRASH"
+    type: "CONNECT"
+    approved: true
+
+  - code: "XX812"
+    title: "CRASH DETECTED"
+    text: "Unable to home the printer.\nDo you want to try again?"
+    id: "CRASH_RECOVERY_HOME_FAIL"
+    type: "CONNECT"
+    approved: true
+
+  - code: "XX813"
+    printers: [XL]
+    title: "CRASH DETECTED"
+    text: "Toolchanger problem has been detected.\nPark all tools to docks\nand leave the carriage free."
+    id: "CRASH_RECOVERY_TOOL_PICKUP"
+    type: "CONNECT"
+    approved: true
+
+  - code: "XX814"
+    printers: [MK4, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, XL, MK3.5]
+    title: "Tool mapping"
+    text: "Changes of mapping available only in the Printer UI. Select Print to start the print with defaults."
+    id: "PRINT_PREVIEW_TOOLS_MAPPING"
+    type: "CONNECT"
+    approved: true
+
+  - code: "XX815"
+    printers: [MK4, COREONE, COREONEL, MK3.5]
+    title: "MMU Error" # This is a generic error for any MMU error, so we use generic title, until we send mmu errors directly
+    text: "Waiting for user input"
+    id: "MMU_LOAD_UNLOAD_ERROR"
+    type: "CONNECT"
+    approved: true
+
+  - code: "XX816"
+    title: "Warning"
+    text: "Print fan not spinning. Check it for possible debris, then inspect the wiring."
+    id: "PRINT_FAN_ERROR"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX817"
+    printers: [iX]
+    title: "Warning"
+    text: "Heating disabled due to 10 minutes of inactivity."
+    id: "HEATERS_TIMEOUT"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX817"
+    printers: [MINI, MK3.5, MK4, XL, COREONE, COREONE_INDX, COREONEL_INDX, COREONEL]
+    title: "Warning"
+    text: "Heating disabled due to 30 minutes of inactivity."
+    id: "HEATERS_TIMEOUT"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX818"
+    title: "Warning"
+    text: "Measured temperature is not matching expected value. Check the thermistor is in contact with hotend. In case of damage, replace it."
+    id: "HOTEND_TEMP_DISCREPANCY"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX819"
+    printers: [iX]
+    title: "Warning"
+    text: "Heating disabled due to 10 minutes of inactivity."
+    id: "NOZZLE_TIMEOUT"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX819"
+    printers: [MINI, MK3.5, MK4, XL, COREONE, COREONE_INDX, COREONEL_INDX, COREONEL]
+    title: "Warning"
+    text: "Heating disabled due to 30 minutes of inactivity."
+    id: "NOZZLE_TIMEOUT"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX820"
+    title: "Warning"
+    text: "Steppers disabled due to inactivity."
+    id: "STEPPERS_TIMEOUT"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX821"
+    title: "Warning"
+    text: "USB drive or file error, the print is now paused. Reconnect the drive."
+    id: "USB_FLASH_DISK_ERROR"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX822"
+    title: "Warning"
+    text: "Heatbreak thermistor is disconnected. Inspect the wiring."
+    id: "HEATBREAK_THERMISTOR_FAIL"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX823"
+    printers: [XL, MK3.5]
+    title: "Warning"
+    text: "Nozzle doesn't seem to have round cross section. Make sure it is clean and perpendicular to the bed."
+    id: "NOZZLE_DOES_NOT_HAVE_ROUND_SECTION"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX824"
+    title: "Warning"
+    text: "The G-code download is behind the print. The print resumes when enough data has arrived."
+    id: "NOT_DOWNLOADED"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: false
+
+  - code: "XX825"
+    title: "Warning"
+    text: "MCU in Buddy is overheated, likely due to exceeding the printer's operating temperature. Prevent overheating for optimal performance."
+    id: "BUDDY_MCU_MAX_TEMP"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX826"
+    printers: [XL]
+    title: "Warning"
+    text: "MCU in Dwarf is overheated, likely due to exceeding the printer's operating temperature. Prevent overheating for optimal performance."
+    id: "DWARF_MCU_MAX_TEMP"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX827"
+    printers: [iX, XL, COREONEL, COREONEL_INDX]
+    title: "Warning"
+    text: "MCU in Modular Bed is overheated, likely due to exceeding the printer's operating temperature. Prevent overheating for optimal performance."
+    id: "MOD_BED_MCU_MAX_TEMP"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX828"
+    title: "Warning"
+    text: "Hotend fan not spinning. Check it for possible debris, then inspect the wiring."
+    id: "HOTEND_FAN_ERROR"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX829"
+    # Unfortunately, the printer doesn't know if it is out of filament because
+    # it just run out of it, or because it was unloaded in case of a stuck
+    # filament or for some other reason. So, the message needs to be slightly
+    # generic and simply ask for the filament to be inserted.
+    title: "Replace filament"
+    text: "Please replace filament."
+    id: "FILAMENT_RUNOUT"
+    type: "CONNECT"
+    approved: true
+
+  - code: "XX830"
+    printers: [XL]
+    title: "Warning"
+    text: "Enclosure fan not spinning. Check it for possible debris, then inspect the wiring."
+    id: "ENCLOSURE_FAN_ERROR"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX831"
+    printers: [XL]
+    title: "Warning"
+    text: "The HEPA filter is nearing the end of its life span (100 hours of printing time remaining). We recommend purchasing a new one. Visit prusa.io/xl-filter for more information."
+    id: "ENCLOSURE_FILTER_EXPIRATION_WARNING"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX831"
+    printers: [COREONE, COREONE_INDX, COREONEL, COREONEL_INDX]
+    title: "HEPA Filter Expiring"
+    text: "The HEPA filter is nearing the end of its life span. We recommend purchasing a new one."
+    id: "ENCLOSURE_FILTER_EXPIRATION_WARNING"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX832"
+    printers: [XL]
+    title: "Warning"
+    text: "The HEPA filter has expired. Change the HEPA filter before your next print. Visit prusa.io/xl-filter for more information."
+    id: "ENCLOSURE_FILTER_EXPIRATION"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX832"
+    printers: [COREONE, COREONE_INDX, COREONEL, COREONEL_INDX]
+    title: "HEPA Filter Expired"
+    text: "The HEPA filter has expired. Change the HEPA filter before your next print."
+    id: "ENCLOSURE_FILTER_EXPIRATION"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX833"
+    printers: [iX, MK4, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, MK3.5, MINI, XL]
+    title: "Warning"
+    text: "Bed leveling failed. Try again?"
+    id: "PROBING_FAILED"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX834"
+    printers: [iX, MK4, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, XL]
+    title: "Warning"
+    text: "Nozzle cleaning failed."
+    id: "NOZZLE_CLEANING_FAILED"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX835"
+    printers: [iX, MK4, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, MK3.5, MINI, XL]
+    title: "Quick Pause"
+    text: 'Waiting for the user. Press "Resume" once the printer is ready.'
+    id: "QUICK_PAUSE"
+    type: "CONNECT"
+    approved: true
+
+  - code: "XX836"
+    title: "Loading Timeout"
+    text: "Filament loading timed out."
+    id: "FILAMENT_LOADING_TIMEOUT"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX837"
+    printers: [COREONE, COREONE_INDX, COREONEL, COREONEL_INDX]
+    title: "Open Chamber Ventilation"
+    text: "Ensure the top ventilation grille is open for proper airflow."
+    id: "OPEN_CHAMBER_VENTS"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX838"
+    printers: [COREONE, COREONE_INDX, COREONEL, COREONEL_INDX]
+    title: "Close Chamber Ventilation"
+    text: "Ensure the top ventilation grille is closed for optimal chamber temperature."
+    id: "CLOSE_CHAMBER_VENTS"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX839"
+    printers: [COREONE, COREONE_INDX, COREONEL, COREONEL_INDX]
+    title: "Chamber Cooling Fan Error"
+    text: "Chamber cooling fan is not spinning. Check it for possible debris, then inspect the wiring."
+    id: "CHAMBER_COOLING_FAN_ERROR"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX840"
+    printers: [XL, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX]
+    title: "Chamber Filtration Fan Error"
+    text: "Chamber filtration fan is not spinning. Check it for possible debris, then inspect the wiring."
+    id: "CHAMBER_FILTRATION_FAN_ERROR"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX841"
+    printers: [XL, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, MK4]
+    title: "Cleaning the nozzle"
+    text: "Would you like to purge the filament?\n\nIt will then retract to prevent oozing. Be careful, the nozzle is hot!"
+    id: "NOZZLE_CLEANING_FAILED_RECOMMEND_PURGE"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX842"
+    printers: [XL, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, MK4]
+    title: "Cleaning the nozzle"
+    text: "Waiting for nozzle temperature..."
+    id: "NOZZLE_CLEANING_FAILED_WAIT_TEMP"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX843"
+    printers: [XL, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, MK4]
+    title: "Cleaning the nozzle"
+    text: "Purging the filament.\n\nPlease wait until the purge is complete."
+    id: "NOZZLE_CLEANING_FAILED_PURGE"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX844"
+    printers: [XL, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, MK4]
+    title: "Cleaning the nozzle"
+    text: "The filament has been purged.\n\nThe nozzle will now retract the filament to prevent oozing."
+    id: "NOZZLE_CLEANING_FAILED_AUTORETRACT"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX845"
+    printers: [XL, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, MK4]
+    title: "Cleaning the nozzle"
+    text: "Remove the purged filament and ensure the nozzle is clean and ready.\n\nBe careful, the nozzle is hot!"
+    id: "NOZZLE_CLEANING_FAILED_REMOVE_FILAMENT"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX846"
+    printers: [XL, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, MK4, iX]
+    title: "Nozzle cleaning failed"
+    text: "The auto-retract feature is disabled, which might have caused the failure.\n\nDo you want to enable auto-retract?"
+    id: "NOZZLE_CLEANING_FAILED_AUTORETRACT_ENABLE_ASK"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX847"
+    printers: [XL, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, MK4, iX]
+    title: "Warning"
+    text: "Are you sure you want to abort the print?\n\nThe current print will be cancelled and you will need to start over."
+    id: "NOZZLE_CLEANING_FAILED_ABORT_ASK"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX848"
+    title: "UNTRUSTED IDENTITY"
+    text: "G-Code signed by an identity not trusted by this printer. Do you want to save identity as trusted?\n\nIdentity name: %s\nIdentity key hash: %s"
+    id: "UNTRUSTED_IDENTITY"
+    type: "CONNECT"
+    approved: true
+
+  - code: "XX849"
+    printers: [COREONE_INDX, COREONEL_INDX]
+    title: "Warning"
+    text: "Dock fan is not spinning. Check for debris and inspect the wiring."
+    id: "DOCK_FAN_ERROR"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX850"
+    printers: [COREONE_INDX, COREONEL_INDX]
+    title: "Nozzle Cleaner Full"
+    text: "The nozzle cleaner is full. Empty it to prevent overflow. Caution: the nozzle and print bed may be hot."
+    id: "NOZZLE_CLEANER_FULL"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX851"
+    printers: [COREONE_INDX, COREONEL_INDX]
+    title: "Nozzle Cleaner May Overflow"
+    text: "The nozzle cleaner may overflow during this print."
+    id: "NOZZLE_CLEANER_MAY_OVERFILL"
+    type: "CONNECT"
+    approved: true
+
+  - code: "XX852"
+    printers: [COREONE_INDX, COREONEL_INDX]
+    title: "Empty Nozzle Cleaner"
+    text: "Empty the nozzle cleaner, then press Done."
+    id: "NOZZLE_CLEANER_EMPTY"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  # - code: "XX853" REMOVED
+
+  - code: "XX854"
+    printers: [iX, MK4, COREONE, COREONE_INDX, COREONEL, COREONEL_INDX, MK3.5, MINI, XL]
+    title: "Incompatible filament"
+    text: "The filament is not compatible with the current printer hardware setup."
+    id: "FILAMENT_INCOMPATIBLE"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX855"
+    printers: [XL]
+    title: "Chamber Heater Fault"
+    text: "Chamber heating stopped because the heater controller detected a problem: abnormal temperature or current, no heating, a stopped fan, a failed safety check or a lost connection. The print continues without chamber heating."
+    id: "HTCONTROLLER_HEATER_FAULT"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true
+
+  - code: "XX856"
+    printers: [XL]
+    title: "Chamber Heater Sensor Error"
+    text: "The chamber heater controller detected an unreliable sensor reading. A temperature sensor may be disconnected or shorted, or the measurement electronics may be faulty. Chamber heating stays off until the issue is resolved."
+    id: "HTCONTROLLER_SENSOR_FAULT"
+    type: "CONNECT"
+    gui_layout: "warning_dialog"
+    approved: true

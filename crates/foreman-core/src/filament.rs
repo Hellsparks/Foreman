@@ -508,6 +508,7 @@ mod tests {
             username: None,
             marlin: None,
             camera_url: None,
+            connect_linked: false,
             tls_fingerprint: None,
             tags: vec![],
             hardened_nozzle: hardened,

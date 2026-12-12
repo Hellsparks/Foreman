@@ -27,6 +27,7 @@ struct PrinterRow {
     username: Option<String>,
     camera_url: Option<String>,
     marlin_settings: Option<String>,
+    connect_linked: i64,
     tls_fingerprint: Option<String>,
     tags: String,
     hardened_nozzle: i64,
@@ -156,6 +157,7 @@ impl PrinterRow {
             username: self.username,
             marlin: parse_marlin(self.marlin_settings.as_deref()),
             camera_url: self.camera_url,
+            connect_linked: self.connect_linked != 0,
             tls_fingerprint: self.tls_fingerprint,
             tags: parse_tags(&self.tags),
             hardened_nozzle: self.hardened_nozzle != 0,
@@ -181,7 +183,7 @@ impl PrinterRow {
 
 const SQL_LIST: &str =
     "SELECT id, name, firmware, primary_url, api_key, serial_number, access_code, username, camera_url, \
-     marlin_settings, \
+     marlin_settings, (connect_token_hash IS NOT NULL) AS connect_linked, \
      tls_fingerprint, tags, hardened_nozzle, slicer_profiles, sort_order, \
      fail_after_checks, return_after_secs, plate_clear, auto_start_from_queue, \
      usage_reporter, bambu_account_id, bambu_firmware, lan_developer_mode, created_at, updated_at \
@@ -189,7 +191,7 @@ const SQL_LIST: &str =
 
 const SQL_GET: &str =
     "SELECT id, name, firmware, primary_url, api_key, serial_number, access_code, username, camera_url, \
-     marlin_settings, \
+     marlin_settings, (connect_token_hash IS NOT NULL) AS connect_linked, \
      tls_fingerprint, tags, hardened_nozzle, slicer_profiles, sort_order, \
      fail_after_checks, return_after_secs, plate_clear, auto_start_from_queue, \
      usage_reporter, bambu_account_id, bambu_firmware, lan_developer_mode, created_at, updated_at \
@@ -427,6 +429,58 @@ pub async fn set_plate_clear(pool: &SqlitePool, id: i64, clear: bool) -> Result<
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// Foreman Connect token (stored as its SHA-256)
+// ---------------------------------------------------------------------------
+
+/// Give the printer a new Connect token (replacing any earlier one) or, with
+/// `None`, unlink it. Only PrusaLink printers speak Connect.
+pub async fn set_connect_token(
+    pool: &SqlitePool,
+    id: i64,
+    token: Option<&str>,
+) -> Result<(), AppError> {
+    let p = get(pool, id).await?;
+    if token.is_some() && p.firmware != FirmwareKind::Prusalink {
+        return Err(AppError::InvalidInput(
+            "Foreman Connect is for Prusa printers (PrusaLink) only".into(),
+        ));
+    }
+    sqlx::query("UPDATE printer SET connect_token_hash=?, updated_at=? WHERE id=?")
+        .bind(token.map(crate::auth::token_hash))
+        .bind(Utc::now().to_rfc3339())
+        .bind(id)
+        .execute(pool)
+        .await
+        .map_err(|e| AppError::Database(e.to_string()))?;
+    Ok(())
+}
+
+/// The printer whose Connect token this is.
+pub async fn by_connect_token(pool: &SqlitePool, token: &str) -> Result<Option<i64>, AppError> {
+    let token = token.trim();
+    if token.is_empty() {
+        return Ok(None);
+    }
+    sqlx::query_scalar("SELECT id FROM printer WHERE connect_token_hash=?")
+        .bind(crate::auth::token_hash(token))
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| AppError::Database(e.to_string()))
+}
+
+/// The printer has a Connect token.
+pub async fn has_connect_token(pool: &SqlitePool, id: i64) -> Result<bool, AppError> {
+    let n: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM printer WHERE id=? AND connect_token_hash IS NOT NULL",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| AppError::Database(e.to_string()))?;
+    Ok(n > 0)
+}
+
 /// Delete a printer (and its cascading children).
 pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), AppError> {
     let affected = sqlx::query("DELETE FROM printer WHERE id=?")
@@ -497,6 +551,50 @@ mod tests {
 
     /// A Marlin address can belong to one printer: a second connection would knock
     /// the first offline. Other printers and unrelated edits are unaffected.
+    #[tokio::test]
+    async fn connect_token_stored_as_hash() {
+        let (db, _dir) = db().await;
+        let prusa = create(
+            &db.pool,
+            CreatePrinter {
+                firmware: FirmwareKind::Prusalink,
+                primary_url: Some("http://10.0.0.11:8095".into()),
+                ..sample_create()
+            },
+        )
+        .await
+        .expect("prusa");
+        let klipper = create(&db.pool, sample_create()).await.expect("klipper");
+        assert!(set_connect_token(&db.pool, klipper.id, Some("t"))
+            .await
+            .is_err());
+        assert!(!has_connect_token(&db.pool, prusa.id).await.expect("has"));
+        set_connect_token(&db.pool, prusa.id, Some("Tok123"))
+            .await
+            .expect("set");
+        assert!(has_connect_token(&db.pool, prusa.id).await.expect("has"));
+        let raw: Option<String> =
+            sqlx::query_scalar("SELECT connect_token_hash FROM printer WHERE id=?")
+                .bind(prusa.id)
+                .fetch_one(&db.pool)
+                .await
+                .expect("raw");
+        assert_ne!(raw.as_deref(), Some("Tok123"), "not stored in plain text");
+        assert_eq!(
+            by_connect_token(&db.pool, "Tok123").await.expect("by"),
+            Some(prusa.id)
+        );
+        assert_eq!(by_connect_token(&db.pool, "other").await.expect("by"), None);
+        assert_eq!(by_connect_token(&db.pool, " ").await.expect("by"), None);
+        set_connect_token(&db.pool, prusa.id, None)
+            .await
+            .expect("unlink");
+        assert_eq!(
+            by_connect_token(&db.pool, "Tok123").await.expect("by"),
+            None
+        );
+    }
+
     #[tokio::test]
     async fn marlin_address_only_once() {
         let (db, _dir) = db().await;

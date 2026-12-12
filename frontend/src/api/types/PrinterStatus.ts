@@ -3,6 +3,7 @@ import type { AmsTray } from "./AmsTray";
 import type { FanSpeeds } from "./FanSpeeds";
 import type { HmsCode } from "./HmsCode";
 import type { PrintEnd } from "./PrintEnd";
+import type { PrinterDialog } from "./PrinterDialog";
 import type { PrinterState } from "./PrinterState";
 import type { TempReading } from "./TempReading";
 import type { TrayIdentity } from "./TrayIdentity";
@@ -102,4 +103,16 @@ tool_used_mm: Array<number>,
 /**
  * Foreman is streaming this print line by line: it stops if the server stops.
  */
-streamed_by_foreman: boolean, };
+streamed_by_foreman: boolean, 
+/**
+ * A dialog on the printer's screen that Foreman can answer (Prusa printers
+ * linked through Foreman Connect): its text and buttons.
+ */
+dialog?: PrinterDialog, 
+/**
+ * The filament type the printer itself says is loaded (Prusa: PrusaLink
+ * `telemetry.material`), apart from Foreman's spool assignment. `Some("")`:
+ * it reports none loaded (`---`); None: it doesn't say. A Prusa checks the
+ * file's filament against this at print start (dialog 13805).
+ */
+printer_material?: string, };

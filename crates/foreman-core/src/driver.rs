@@ -111,6 +111,9 @@ pub enum PrinterCommand {
     Gcode { command: String },
     /// Emergency stop.
     EmergencyStop,
+    /// Press a button on the dialog shown on the printer's screen (Prusa printers
+    /// linked through Foreman Connect).
+    DialogAction { dialog_id: u32, button: String },
     /// Print speed preset 1-4: silent, standard, sport, ludicrous (Bambu).
     SetSpeedLevel { level: u8 },
     /// Fan speed, 0-100 %. `fan`: `part`, `aux` or `chamber` (Bambu).

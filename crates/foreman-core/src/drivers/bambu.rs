@@ -304,6 +304,8 @@ impl CachedStatus {
             waiting_at_printer: false,
             tool_used_mm: Vec::new(),
             streamed_by_foreman: false,
+            dialog: None,
+            printer_material: None,
         }
     }
 
