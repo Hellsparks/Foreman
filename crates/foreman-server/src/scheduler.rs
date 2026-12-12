@@ -151,6 +151,11 @@ pub trait SchedEnv: Send + Sync + 'static {
     async fn start(&self, printer_id: i64, file_id: i64, name: &str) -> Result<(), AppError>;
     /// Take `grams` off a Spoolman spool (Foreman-reported usage, 3.6).
     async fn deduct(&self, spool_id: i64, grams: f64) -> Result<(), AppError>;
+    /// Grams per mm of a spool's filament, from its own density and diameter. `None`
+    /// when the spool is unknown (the material's usual density then stands in).
+    async fn spool_grams_per_mm(&self, _spool_id: i64) -> Option<f64> {
+        None
+    }
     /// Recompute a spool's range (lowest / highest it could hold) from the usage ledger
     /// and store it on the spool.
     async fn refresh_spool_range(&self, _spool_id: i64) -> Result<(), AppError> {
@@ -293,6 +298,17 @@ impl SchedEnv for LiveEnv {
             .spools()
             .ok_or_else(|| AppError::Internal("filament tracking is off".into()))?;
         spoolman_deduct(sm, spool_id, grams).await
+    }
+
+    async fn spool_grams_per_mm(&self, spool_id: i64) -> Option<f64> {
+        let sm = self.tracking.spools()?;
+        match crate::spools::spool(sm, spool_id).await {
+            Ok(s) => Some(s.grams_per_mm()),
+            Err(e) => {
+                warn!(spool_id, "filament density: {e}");
+                None
+            }
+        }
     }
 
     async fn release_active_spool(&self, printer_id: i64) -> Result<(), AppError> {
