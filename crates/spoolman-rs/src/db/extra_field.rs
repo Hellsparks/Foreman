@@ -500,6 +500,13 @@ pub async fn ensure_foreman_defaults(pool: &AnyPool, engine: &Engine) -> crate::
             field_type: ExtraFieldType::Float,
             unit: Some("g"),
         },
+        // Bambu spools: the RFID id the AMS reads, so a spool is known when it comes back.
+        DefaultField {
+            key: "tray_uuid",
+            name: "Bambu RFID",
+            field_type: ExtraFieldType::Text,
+            unit: None,
+        },
     ];
 
     ensure_fields(pool, engine, "filament", &defaults).await?;

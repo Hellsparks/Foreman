@@ -1,0 +1,27 @@
+/** AMS questions (doc 11 "identity"): which spool is in a slot. */
+import { request } from "./client";
+import type { AmsQuestion } from "./types/AmsQuestion";
+import type { AssignAmsSpool } from "./types/AssignAmsSpool";
+import type { SpoolFacts } from "./types/SpoolFacts";
+
+export type { AmsQuestion };
+
+export const amsApi = {
+  question: (printerId: number, slot: number) => request<AmsQuestion>("GET", `/api/printers/${printerId}/ams/${slot}`),
+  assign: (printerId: number, slot: number, spool_id: number) =>
+    request<SpoolFacts>("POST", `/api/printers/${printerId}/ams/${slot}/assign`, { spool_id } satisfies AssignAmsSpool),
+};
+
+export type AmsAsk = "new_spool" | "confirm" | "which" | "remain";
+
+/** The question an Attention item asks about a slot (`ams_confirm:2` → confirm, slot 2). */
+export function amsAskOf(kind: string): { ask: AmsAsk; slot: number } | null {
+  const m = /^ams_(new_spool|confirm|which|remain):(\d+)$/.exec(kind);
+  return m ? { ask: m[1] as AmsAsk, slot: Number(m[2]) } : null;
+}
+
+/** The `?ams=<printer>:<slot>` link to the New spool panel. */
+export function amsParam(value: string | null): { printer: number; slot: number } | null {
+  const m = /^(\d+):(\d+)$/.exec(value ?? "");
+  return m ? { printer: Number(m[1]), slot: Number(m[2]) } : null;
+}

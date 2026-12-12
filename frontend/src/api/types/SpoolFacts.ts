@@ -52,4 +52,8 @@ density: number,
 /**
  * Filament nozzle temperature, °C.
  */
-extruder_temp: number | null, bed_temp: number | null, first_used: string | null, last_used: string | null, registered: string, archived: boolean, comment: string | null, };
+extruder_temp: number | null, bed_temp: number | null, first_used: string | null, last_used: string | null, registered: string, archived: boolean, comment: string | null, 
+/**
+ * `tray_uuid` extra field: the RFID id of a Bambu spool.
+ */
+tray_uuid?: string, };

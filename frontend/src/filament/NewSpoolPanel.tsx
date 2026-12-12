@@ -5,7 +5,9 @@
  * Then the spool fields and how many. The SpoolmanDB catalogue step is skipped
  * until the external catalogue exists (spoolman-rs C.3 is a stub).
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { amsApi, type AmsQuestion } from "../api/ams";
+import { bambuSpool, sameFilament } from "./amsSpool";
 import {
   draftToForm,
   emptyDraft,
@@ -34,6 +36,7 @@ export default function NewSpoolPanel({
   locations,
   preset,
   presetQty,
+  ams,
   onClose,
   onCreated,
   onLoad,
@@ -46,6 +49,8 @@ export default function NewSpoolPanel({
   preset?: FilamentRow | null;
   /** Start with this many spools (shopping list "Bought → add N"). */
   presetQty?: number;
+  /** The Bambu spool in this AMS slot: prefill from it, then put the new spool there. */
+  ams?: { printer: number; slot: number } | null;
   onClose: () => void;
   onCreated: (c: CreatedSpools) => void;
   /** "Load onto a printer…" after creating. */
@@ -65,6 +70,34 @@ export default function NewSpoolPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<CreatedSpools | null>(null);
+
+  // What the AMS read off the spool's tag fills the form (once, when both are here).
+  const [seen, setSeen] = useState<AmsQuestion | null>(null);
+  const filled = useRef(false);
+  useEffect(() => {
+    if (!ams) return;
+    amsApi
+      .question(ams.printer, ams.slot)
+      .then(setSeen)
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+  }, [ams?.printer, ams?.slot]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!seen || !catalogue || filled.current) return;
+    filled.current = true;
+    const spool = bambuSpool(seen, catalogue);
+    const known = filaments.find((f) => sameFilament(f, spool.draft));
+    if (known) pick(known);
+    else {
+      setCreating(true);
+      setPicked(null);
+      setComboOpen(false);
+      setFq(spool.draft.name);
+      setDraft(spool.draft);
+    }
+    setWeight(String(spool.weight));
+    // pick() only sets state; the form is filled once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seen, catalogue]);
 
   const hits = useMemo(() => {
     const words = fq.toLowerCase().split(/\s+/).filter(Boolean);
@@ -127,6 +160,7 @@ export default function NewSpoolPanel({
       });
       setDone(res);
       onCreated(res);
+      if (ams && res.spools[0]) await amsApi.assign(ams.printer, ams.slot, res.spools[0].id);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {

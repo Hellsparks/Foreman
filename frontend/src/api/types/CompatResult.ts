@@ -27,4 +27,9 @@ actions: SendActions,
 /**
  * Where Send lists this printer: always `verdict.group()`.
  */
-group: SendGroup, };
+group: SendGroup, 
+/**
+ * A slot the file would print from is known only by what the printer says is in
+ * it (Bambu AMS): no spool is assigned there.
+ */
+unconfirmed: boolean, };

@@ -74,6 +74,10 @@ pub struct SpoolFacts {
     pub registered: String,
     pub archived: bool,
     pub comment: Option<String>,
+    /// `tray_uuid` extra field: the RFID id of a Bambu spool.
+    #[serde(default)]
+    #[ts(optional)]
+    pub tray_uuid: Option<String>,
 }
 
 impl SpoolFacts {

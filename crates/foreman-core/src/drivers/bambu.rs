@@ -18,7 +18,7 @@
 //! - Bambu wiki: wiki.bambulab.com/en/knowledge-sharing/developer-resources
 //! - ha-bambulab: github.com/greghesp/ha-bambulab (Home Assistant integration)
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -234,6 +234,15 @@ pub(crate) struct CachedStatus {
     fans: FanSpeeds,
     ams_trays: Vec<AmsTray>,
     tray_identity: Vec<TrayIdentity>,
+    /// The merged raw fields of every AMS tray heard of, by global slot.
+    ams_raw: BTreeMap<u32, serde_json::Map<String, Value>>,
+    /// `tray_exist_bits` / `tray_reading_bits` (bit = global slot) and `ams_exist_bits`
+    /// (bit = unit), as last reported.
+    tray_exist: Option<u64>,
+    tray_reading: Option<u64>,
+    ams_exist: Option<u64>,
+    /// An AMS Lite (A1, A1 Mini): no RFID reader, so no remaining %.
+    ams_lite: bool,
     /// The light the printer reports (`lights_report`): `chamber_light` or `work_light`.
     light_node: Option<String>,
     hms_codes: Vec<HmsCode>,
@@ -269,7 +278,17 @@ impl CachedStatus {
             total_layers: self.total_layers,
             remaining_time: self.remaining_time,
             fans: Some(self.fans.clone()),
-            ams_trays: self.ams_trays.clone(),
+            ams_trays: self
+                .ams_trays
+                .iter()
+                .cloned()
+                .map(|mut t| {
+                    if self.ams_lite || t.slot == EXTERNAL_SLOT {
+                        t.remaining = None;
+                    }
+                    t
+                })
+                .collect(),
             tray_identity: self.tray_identity.clone(),
             hms_codes: self.hms_codes.clone(),
             print_end: self.print_end,
@@ -286,6 +305,11 @@ impl CachedStatus {
             tool_used_mm: Vec::new(),
             streamed_by_foreman: false,
         }
+    }
+
+    /// Which printer this is: decides what its AMS can tell.
+    pub(crate) fn set_serial(&mut self, serial: &str) {
+        self.ams_lite = matches!(model_from_serial(serial), Some("A1" | "A1 Mini"));
     }
 
     /// Take the print state from a status another path reported (the printer's
@@ -467,142 +491,185 @@ impl CachedStatus {
         }
     }
 
+    /// Merge an `ams` report. P1 / A1 send deltas: a unit or slot that isn't in one is
+    /// unchanged, and a tray object may carry only the fields that changed.
     fn merge_ams(&mut self, ams: &Value) {
-        // Parse AMS unit array.
-        let units = match ams.get("ams").and_then(|v| v.as_array()) {
-            Some(a) => a,
-            None => return,
-        };
-
-        let mut trays = Vec::new();
-        let mut identities = Vec::new();
+        if let Some(b) = hex_bits(ams.get("tray_exist_bits")) {
+            self.tray_exist = Some(b);
+        }
+        if let Some(b) = hex_bits(ams.get("tray_reading_bits")) {
+            self.tray_reading = Some(b);
+        }
+        if let Some(b) = hex_bits(ams.get("ams_exist_bits")) {
+            self.ams_exist = Some(b);
+        }
         let mut unit_count: u32 = 0;
-
-        for unit in units {
-            let unit_id: u32 = unit
-                .get("id")
-                .and_then(|v| v.as_str())
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(0);
+        for unit in ams
+            .get("ams")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let unit_id = id_of(unit);
             unit_count = unit_count.max(unit_id + 1);
-
-            if let Some(tray_arr) = unit.get("tray").and_then(|v| v.as_array()) {
-                for tray in tray_arr {
-                    let tray_id: u32 = tray
-                        .get("id")
-                        .and_then(|v| v.as_str())
-                        .and_then(|s| s.parse().ok())
-                        .unwrap_or(0);
-
-                    let slot = unit_id * 4 + tray_id;
-
-                    // If a tray has only "id" and nothing else, it's empty — skip.
-                    let tray_type = tray.get("tray_type").and_then(|v| v.as_str());
-                    if tray_type.is_none() || tray_type == Some("") {
-                        continue;
-                    }
-
-                    let color = tray.get("tray_color").and_then(|v| v.as_str()).map(|c| {
-                        // Strip alpha if present (RRGGBBAA → RRGGBB).
-                        if c.len() == 8 {
-                            c[..6].to_owned()
-                        } else {
-                            c.to_owned()
-                        }
-                    });
-
-                    let material = tray_type.map(|s| s.to_owned());
-
-                    let (rfid_uuid, remaining) = rfid_and_remaining(tray);
-                    identities.push(identity_of(slot, rfid_uuid));
-                    trays.push(AmsTray {
-                        slot,
-                        color,
-                        material,
-                        remaining,
-                    });
+            for tray in unit
+                .get("tray")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                let slot = unit_id * 4 + id_of(tray);
+                let Some(fields) = tray.as_object() else {
+                    continue;
+                };
+                let kept = self.ams_raw.entry(slot).or_default();
+                // Only an "id": the slot is empty, or loaded with nothing set.
+                if fields.len() <= 1 {
+                    kept.clear();
                 }
+                kept.extend(fields.clone());
             }
         }
-
-        // The external spool (slot 254) is reported apart from the AMS units: keep it
-        // across AMS-only reports.
-        for t in self.ams_trays.iter().filter(|t| t.slot == EXTERNAL_SLOT) {
-            trays.push(t.clone());
+        // A slot whose exist bit is off holds nothing: forget what was in it.
+        let exist = self.tray_exist;
+        for (&slot, tray) in self.ams_raw.iter_mut() {
+            if bit(exist, slot) == Some(false) {
+                tray.retain(|k, _| k == "id");
+            }
         }
-        for i in self
-            .tray_identity
-            .iter()
-            .filter(|i| i.slot == EXTERNAL_SLOT)
-        {
-            identities.push(i.clone());
-        }
+        self.publish_trays();
         // `ams.vt_tray` (some firmwares nest it) counts as the external spool too.
-        self.ams_trays = trays;
-        self.tray_identity = identities;
         if let Some(vt) = ams.get("vt_tray") {
             self.merge_vt_tray(vt);
         }
-        self.ams_count = unit_count;
+        match self.ams_exist {
+            Some(b) => self.ams_count = u64::BITS - b.leading_zeros(),
+            None => self.ams_count = self.ams_count.max(unit_count),
+        }
+    }
+
+    /// Rebuild the published trays from the merged raw ones.
+    fn publish_trays(&mut self) {
+        let before_trays = std::mem::take(&mut self.ams_trays);
+        let before_ids = std::mem::take(&mut self.tray_identity);
+        for (&slot, raw) in &self.ams_raw {
+            // While the AMS is reading a slot it reports half a tray: keep what we had.
+            if bit(self.tray_reading, slot) == Some(true) {
+                self.ams_trays
+                    .extend(before_trays.iter().filter(|t| t.slot == slot).cloned());
+                self.tray_identity
+                    .extend(before_ids.iter().filter(|i| i.slot == slot).cloned());
+                continue;
+            }
+            // Half a tray (a delta on a slot never reported whole): unknown, not empty.
+            if raw.len() > 1 && !raw.contains_key("tray_type") {
+                continue;
+            }
+            let material = text(raw, "tray_type");
+            let loaded = bit(self.tray_exist, slot).unwrap_or(material.is_some());
+            let Some(material) = material.filter(|_| loaded) else {
+                self.tray_identity.push(TrayIdentity {
+                    slot,
+                    identity: if loaded { "unset" } else { "empty" }.to_owned(),
+                    ..Default::default()
+                });
+                continue;
+            };
+            let (identity, tray) = tray_of(slot, material, raw);
+            self.tray_identity.push(identity);
+            self.ams_trays.push(tray);
+        }
+        // The external spool (slot 254) is reported apart from the AMS units: keep it
+        // across AMS-only reports.
+        self.ams_trays
+            .extend(before_trays.into_iter().filter(|t| t.slot == EXTERNAL_SLOT));
+        self.tray_identity
+            .extend(before_ids.into_iter().filter(|i| i.slot == EXTERNAL_SLOT));
     }
 
     /// The external spool holder (`vt_tray`, slot 254): replaces the previous one.
     fn merge_vt_tray(&mut self, vt: &Value) {
         self.ams_trays.retain(|t| t.slot != EXTERNAL_SLOT);
         self.tray_identity.retain(|i| i.slot != EXTERNAL_SLOT);
-        let tray_type = vt.get("tray_type").and_then(|v| v.as_str());
-        if tray_type.is_none() || tray_type == Some("") {
+        let Some(raw) = vt.as_object() else {
             return;
-        }
-        let color = vt.get("tray_color").and_then(|v| v.as_str()).map(|c| {
-            if c.len() == 8 {
-                c[..6].to_owned()
-            } else {
-                c.to_owned()
-            }
-        });
-        let (rfid_uuid, remaining) = rfid_and_remaining(vt);
-        self.tray_identity
-            .push(identity_of(EXTERNAL_SLOT, rfid_uuid));
-        self.ams_trays.push(AmsTray {
-            slot: EXTERNAL_SLOT,
-            color,
-            material: tray_type.map(|s| s.to_owned()),
-            remaining,
-        });
+        };
+        let Some(material) = text(raw, "tray_type") else {
+            return;
+        };
+        let (identity, tray) = tray_of(EXTERNAL_SLOT, material, raw);
+        self.tray_identity.push(identity);
+        self.ams_trays.push(tray);
     }
 }
 
 /// Slot number of the external spool holder.
 const EXTERNAL_SLOT: u32 = ctl::EXTERNAL_SLOT;
 
-/// A hex id that is not all zeros (the AMS reports zeros for "no tag").
-fn real_tag(v: Option<&Value>) -> Option<String> {
-    v.and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty() && s.chars().any(|c| c != '0'))
+/// A numeric `id` field (a string in Bambu reports).
+fn id_of(v: &Value) -> u32 {
+    v.get("id")
+        .and_then(Value::as_str)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0)
+}
+
+/// A hex bit field such as `tray_exist_bits: "f"`.
+fn hex_bits(v: Option<&Value>) -> Option<u64> {
+    u64::from_str_radix(v?.as_str()?, 16).ok()
+}
+
+/// Bit `n` of a reported bit field; `None` when the printer didn't say.
+fn bit(bits: Option<u64>, n: u32) -> Option<bool> {
+    bits.filter(|_| n < u64::BITS).map(|b| b & (1u64 << n) != 0)
+}
+
+/// A non-empty text field of a tray.
+fn text(raw: &serde_json::Map<String, Value>, key: &str) -> Option<String> {
+    raw.get(key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
         .map(str::to_owned)
 }
 
-/// The RFID tag id of a tray (`Some` = a Bambu spool the AMS read) and the remaining
-/// % it reports. Only an RFID tray has a meaningful `remain`: the AMS Lite has no
-/// reader, so it never shows one (docs/12).
-fn rfid_and_remaining(tray: &Value) -> (Option<String>, Option<u8>) {
-    let tag = real_tag(tray.get("tray_uuid")).or_else(|| real_tag(tray.get("tag_uid")));
-    let remaining = tag
+/// A loaded tray with a type set. Only `tray_uuid` marks a Bambu spool the AMS read (a
+/// spool carries two tags but one uuid; the AMS reports zeros for "no tag"), and only
+/// such a tray has a meaningful `remain` (docs/12).
+fn tray_of(
+    slot: u32,
+    material: String,
+    raw: &serde_json::Map<String, Value>,
+) -> (TrayIdentity, AmsTray) {
+    let uuid = text(raw, "tray_uuid").filter(|s| s.chars().any(|c| c != '0'));
+    let remaining = uuid
         .as_ref()
-        .and_then(|_| tray.get("remain").and_then(|v| v.as_u64()))
+        .and_then(|_| raw.get("remain").and_then(Value::as_u64))
         .map(|r| r.min(100) as u8);
-    (tag, remaining)
-}
-
-/// Doc 11 identity of a tray: `rfid` with a tag, else `reported` (material and
-/// colour as set on the printer).
-fn identity_of(slot: u32, tag: Option<String>) -> TrayIdentity {
-    TrayIdentity {
+    // Strip alpha if present (RRGGBBAA → RRGGBB).
+    let color =
+        raw.get("tray_color")
+            .and_then(Value::as_str)
+            .map(|c| match (c.len(), c.get(..6)) {
+                (8, Some(rgb)) => rgb.to_owned(),
+                _ => c.to_owned(),
+            });
+    let identity = TrayIdentity {
         slot,
-        identity: if tag.is_some() { "rfid" } else { "reported" }.to_owned(),
-        tray_uuid: tag,
-    }
+        identity: if uuid.is_some() { "rfid" } else { "reported" }.to_owned(),
+        tray_uuid: uuid,
+        tray_info_idx: text(raw, "tray_info_idx"),
+        weight_g: text(raw, "tray_weight")
+            .and_then(|w| w.parse().ok())
+            .filter(|w| *w > 0),
+        name: text(raw, "tray_sub_brands"),
+    };
+    let tray = AmsTray {
+        slot,
+        color,
+        material: Some(material),
+        remaining,
+    };
+    (identity, tray)
 }
 
 // ---------------------------------------------------------------------------
@@ -867,11 +934,13 @@ impl BambuDriver {
     pub fn new(config: BambuConfig, bus_tx: Arc<broadcast::Sender<ServerEvent>>) -> Self {
         let (shutdown_tx, _) = watch::channel(false);
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let mut status = CachedStatus::default();
+        status.set_serial(&config.serial);
         Self {
             firmware: Arc::new(RwLock::new(config.firmware.clone())),
             config,
             bus_tx,
-            status: Arc::new(RwLock::new(CachedStatus::default())),
+            status: Arc::new(RwLock::new(status)),
             capabilities: Arc::new(RwLock::new(None)),
             shutdown_tx,
             task: Mutex::new(None),
@@ -1629,5 +1698,148 @@ mod end_state_tests {
         let st = c.to_printer_status();
         assert_eq!(st.print_end, Some(PrintEnd::Error));
         assert_eq!(st.print_message.as_deref(), Some("print_error 0x07008203"));
+    }
+}
+
+#[cfg(test)]
+mod ams_report_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn report(c: &mut CachedStatus, ams: Value) {
+        c.merge_report(&json!({ "ams": ams }));
+    }
+
+    fn pla(id: &str, color: &str) -> Value {
+        json!({"id": id, "tray_type": "PLA", "tray_color": color, "tray_info_idx": "GFL99",
+               "tray_uuid": "00000000000000000000000000000000", "tray_weight": "0",
+               "tag_uid": "A1B2C3D400000100", "remain": 100, "tray_sub_brands": ""})
+    }
+
+    fn unit(trays: Vec<Value>) -> Value {
+        json!([{"id": "0", "tray": trays}])
+    }
+
+    fn kinds(c: &CachedStatus) -> Vec<(u32, String)> {
+        c.tray_identity
+            .iter()
+            .map(|i| (i.slot, i.identity.clone()))
+            .collect()
+    }
+
+    fn full() -> CachedStatus {
+        let mut c = CachedStatus::default();
+        report(
+            &mut c,
+            json!({"tray_exist_bits": "3", "tray_reading_bits": "0", "ams_exist_bits": "1",
+                   "ams": unit(vec![pla("0", "FFFFFFFF"), pla("1", "000000FF"),
+                                    json!({"id": "2"}), json!({"id": "3"})])}),
+        );
+        c
+    }
+
+    #[test]
+    fn a_full_report_lists_every_slot() {
+        let c = full();
+        assert_eq!(
+            kinds(&c),
+            [(0, "reported"), (1, "reported"), (2, "empty"), (3, "empty")]
+                .map(|(s, k)| (s, k.to_owned()))
+        );
+        assert_eq!(c.ams_trays.len(), 2);
+        // A third-party tray: no uuid (the tag id doesn't count), no percentage, no weight.
+        let i = &c.tray_identity[0];
+        assert_eq!((&i.tray_uuid, i.weight_g, &i.name), (&None, None, &None));
+        assert_eq!(c.ams_trays[0].remaining, None);
+        assert_eq!(c.ams_count, 1);
+    }
+
+    #[test]
+    fn a_delta_leaves_what_it_does_not_mention() {
+        let mut c = full();
+        report(&mut c, json!({"tray_now": "0"}));
+        report(
+            &mut c,
+            json!({"ams": unit(vec![json!({"id": "1", "tray_color": "FF0000FF"})])}),
+        );
+        assert_eq!(c.ams_trays.len(), 2);
+        assert_eq!(c.ams_trays[0].color.as_deref(), Some("FFFFFF"));
+        assert_eq!(c.ams_trays[1].color.as_deref(), Some("FF0000"));
+        assert_eq!(c.ams_trays[1].material.as_deref(), Some("PLA"));
+    }
+
+    #[test]
+    fn insert_remove_and_loaded_but_unset() {
+        let mut c = full();
+        // Removed: the exist bit goes, whatever fields are still around.
+        report(&mut c, json!({"tray_exist_bits": "2"}));
+        assert_eq!(kinds(&c)[0], (0, "empty".to_owned()));
+        assert_eq!(c.ams_trays.len(), 1);
+        // Back, before any type is set: nothing of the old spool comes with it.
+        report(
+            &mut c,
+            json!({"tray_exist_bits": "3", "ams": unit(vec![json!({"id": "0"})])}),
+        );
+        assert_eq!(kinds(&c)[0], (0, "unset".to_owned()));
+        report(&mut c, json!({"ams": unit(vec![pla("0", "00FF00FF")])}));
+        assert_eq!(c.ams_trays[0].color.as_deref(), Some("00FF00"));
+    }
+
+    #[test]
+    fn a_slot_being_read_keeps_its_previous_value() {
+        let mut c = full();
+        report(
+            &mut c,
+            json!({"tray_reading_bits": "1", "tray_exist_bits": "2",
+                   "ams": unit(vec![json!({"id": "0"})])}),
+        );
+        assert_eq!(kinds(&c)[0], (0, "reported".to_owned()));
+        assert_eq!(c.ams_trays[0].color.as_deref(), Some("FFFFFF"));
+        report(&mut c, json!({"tray_reading_bits": "0"}));
+        assert_eq!(kinds(&c)[0], (0, "empty".to_owned()));
+    }
+
+    #[test]
+    fn only_a_full_ams_reports_how_much_is_left() {
+        let tray = json!({"tray_exist_bits": "1", "ams": unit(vec![json!({
+            "id": "0", "tray_type": "PLA", "remain": 50,
+            "tray_uuid": "0123456789ABCDEF0123456789ABCDEF"})])});
+        for (serial, want) in [("01P00A000000000", Some(50)), ("03900A000000000", None)] {
+            let mut c = CachedStatus::default();
+            c.set_serial(serial);
+            report(&mut c, tray.clone());
+            assert_eq!(
+                c.to_printer_status().ams_trays[0].remaining,
+                want,
+                "{serial}"
+            );
+        }
+    }
+
+    #[test]
+    fn half_a_tray_on_an_unknown_slot_says_nothing() {
+        let mut c = CachedStatus::default();
+        report(
+            &mut c,
+            json!({"ams": unit(vec![json!({"id": "1", "remain": 50})])}),
+        );
+        assert!(c.tray_identity.is_empty());
+    }
+
+    #[test]
+    fn an_rfid_tray_carries_its_tag_weight_and_name() {
+        let mut c = CachedStatus::default();
+        report(
+            &mut c,
+            json!({"tray_exist_bits": "1", "ams": unit(vec![json!({
+                "id": "0", "tray_type": "PLA", "tray_color": "FFFFFFFF", "remain": 73,
+                "tray_uuid": "0123456789ABCDEF0123456789ABCDEF", "tray_weight": "1000",
+                "tray_sub_brands": "PLA Basic", "tray_info_idx": "GFA00"})])}),
+        );
+        let i = &c.tray_identity[0];
+        assert_eq!(i.identity, "rfid");
+        assert_eq!(i.weight_g, Some(1000));
+        assert_eq!(i.name.as_deref(), Some("PLA Basic"));
+        assert_eq!(c.ams_trays[0].remaining, Some(73));
     }
 }

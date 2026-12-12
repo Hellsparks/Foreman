@@ -233,6 +233,22 @@ pub async fn job_started(
                 .collect()
         })
         .unwrap_or_default();
+    // Tools whose grams are only the material's usual weight for the file's length.
+    let length_only: Vec<u32> = match &meta {
+        Some(m) if !m.slots.is_empty() => m
+            .slots
+            .iter()
+            .filter(|s| s.grams.is_none() && s.mm.is_some())
+            .map(|s| s.index)
+            .collect(),
+        Some(m) => m
+            .tools
+            .iter()
+            .filter(|t| t.grams.is_none() && t.mm.is_some())
+            .map(|t| t.index)
+            .collect(),
+        None => Vec::new(),
+    };
     let own = env.own_spoolman().await;
     if env.filament_mode().tracks_spools() {
         // A single-tool file whose preset names a Spoolman spool.
@@ -340,6 +356,14 @@ pub async fn job_started(
         for t in tools.iter_mut() {
             t.spool_id = None;
         }
+    }
+    // Files that give only a length: weighed as the filament of the spool each tool
+    // draws from (its own density and diameter), as reservations and verdicts do.
+    for t in tools.iter_mut().filter(|t| length_only.contains(&t.index)) {
+        t.grams_planned = match t.mm_estimate {
+            Some(mm) => Some(round2(mm * tool_grams_per_mm(env, t).await)),
+            None => None,
+        };
     }
     let name = file_name
         .map(str::to_owned)
@@ -549,27 +573,25 @@ pub async fn job_ended(
     let measured = (job.usage_source.as_deref() == Some(FilamentUsage::ForemanStream.as_str())
         && !status.tool_used_mm.is_empty())
     .then_some(&status.tool_used_mm);
-    let tools: Vec<JobTool> = job
-        .tools
-        .iter()
-        .cloned()
-        .map(|mut t| {
-            // No plan from the file: the host's own estimate for this tool.
-            if t.grams_planned.is_none() {
-                t.grams_planned = t
-                    .mm_estimate
-                    .map(|mm| round2(grams_from_mm(mm, t.material.as_deref())));
+    let mut tools: Vec<JobTool> = job.tools.clone();
+    // Grams counted from the stream, per tool index.
+    let mut measured_grams = std::collections::HashMap::new();
+    for t in tools.iter_mut() {
+        let per_mm = tool_grams_per_mm(env, t).await;
+        // No plan from the file: the host's own estimate for this tool.
+        if t.grams_planned.is_none() {
+            t.grams_planned = t.mm_estimate.map(|mm| round2(mm * per_mm));
+        }
+        t.grams_used = match measured {
+            Some(mm) => {
+                let used = mm.get(t.index as usize).copied().unwrap_or(0.0);
+                let g = round2(used * per_mm);
+                measured_grams.insert(t.index, g);
+                Some(g)
             }
-            t.grams_used = match measured {
-                Some(mm) => Some(round2(grams_from_mm(
-                    mm.get(t.index as usize).copied().unwrap_or(0.0),
-                    t.material.as_deref(),
-                ))),
-                None => t.grams_planned.map(|g| round2(g * frac)),
-            };
-            t
-        })
-        .collect();
+            None => t.grams_planned.map(|g| round2(g * frac)),
+        };
+    }
     let duration_secs = chrono::DateTime::parse_from_rfc3339(&job.started_at)
         .ok()
         .map(|s| (Utc::now() - s.with_timezone(&Utc)).num_seconds().max(0))
@@ -635,17 +657,7 @@ pub async fn job_ended(
             last_progress: job.progress_confirmed,
             measured_grams: None,
         }),
-        measured: measured
-            .map(|mm| {
-                tools
-                    .iter()
-                    .map(|t| {
-                        let used = mm.get(t.index as usize).copied().unwrap_or(0.0);
-                        (t.index, round2(grams_from_mm(used, t.material.as_deref())))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default(),
+        measured: measured_grams,
     };
     let closed_job = repo::job::get(pool, job.id).await?;
     crate::usage_engine::settle_job(pool, env, &closed_job, tools, &report).await?;
@@ -659,6 +671,16 @@ pub async fn job_ended(
 }
 
 pub use foreman_core::usage::grams_from_mm;
+
+/// Grams per mm of the filament a tool draws: its spool's own density and diameter,
+/// else the material's usual density at 1.75 mm.
+async fn tool_grams_per_mm(env: &dyn SchedEnv, t: &JobTool) -> f64 {
+    let own = match t.spool_id {
+        Some(id) => env.spool_grams_per_mm(id).await,
+        None => None,
+    };
+    own.unwrap_or_else(|| grams_from_mm(1.0, t.material.as_deref()))
+}
 
 fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0

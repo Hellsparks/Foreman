@@ -45,6 +45,8 @@ struct Mock {
     fail_release: bool,
     /// Spools whose range was checked after a job.
     settled: Vec<i64>,
+    /// Grams per mm of a spool's own filament.
+    per_mm: HashMap<i64, f64>,
     mode: FilamentMode,
     /// The host's spool plugin per printer (OctoPrint-Spoolman).
     host: HashMap<i64, foreman_core::host_spool::HostSpoolState>,
@@ -139,6 +141,9 @@ impl SchedEnv for MockEnv {
     async fn deduct(&self, spool_id: i64, grams: f64) -> Result<(), AppError> {
         self.lock().deductions.push((spool_id, grams));
         Ok(())
+    }
+    async fn spool_grams_per_mm(&self, spool_id: i64) -> Option<f64> {
+        self.lock().per_mm.get(&spool_id).copied()
     }
     fn filament_mode(&self) -> FilamentMode {
         self.lock().mode
@@ -1140,6 +1145,58 @@ mod jobs {
                 "the ledger holds the range, not just the best guess"
             );
         }
+    }
+
+    // ---- files that give only a length ----
+
+    /// Print `meta` on Alpha to half way, then finish: the grams deducted and planned.
+    async fn print_length_only(meta: FileMeta, per_mm: Option<f64>) -> (Vec<(i64, f64)>, Job) {
+        let r = rig(None).await;
+        if let Some(v) = per_mm {
+            r.env.lock().per_mm.insert(7, v);
+        }
+        r.file(10, meta);
+        r.env.set_state(2, PrinterState::Offline);
+        r.add(10, Some(1)).await;
+        assert_eq!(r.tick().await, 1);
+        r.push(1, st(PrinterState::Printing, None)).await;
+        r.push(1, progress(0.5)).await;
+        r.push(1, st(PrinterState::Idle, Some(PrintEnd::Complete)))
+            .await;
+        (r.deductions(), r.jobs().await.remove(0))
+    }
+
+    fn length_only_file() -> FileMeta {
+        let mut m = spool_file();
+        m.tools[0].grams = None;
+        m
+    }
+
+    #[tokio::test]
+    async fn length_only_file_is_weighed_as_the_spools_filament() {
+        let (deducted, j) = print_length_only(length_only_file(), Some(0.004)).await;
+        assert_eq!(j.grams_planned, Some(16.0));
+        assert_eq!(j.grams_used, Some(16.0));
+        assert_eq!(j.grams_deducted, 16.0);
+        assert_eq!(deducted, vec![(7, 8.0), (7, 8.0)]);
+    }
+
+    #[tokio::test]
+    async fn length_only_file_without_a_spool_density_uses_the_materials() {
+        let (deducted, j) = print_length_only(length_only_file(), None).await;
+        let g = (job_engine::grams_from_mm(4000.0, Some("PLA")) * 100.0).round() / 100.0;
+        assert_eq!(j.grams_planned, Some(g));
+        assert_eq!(j.grams_deducted, g);
+        let total: f64 = deducted.iter().map(|d| d.1).sum();
+        assert_eq!((total * 100.0).round() / 100.0, g);
+    }
+
+    #[tokio::test]
+    async fn file_with_grams_ignores_the_spool_density() {
+        let (deducted, j) = print_length_only(spool_file(), Some(0.004)).await;
+        assert_eq!(j.grams_planned, Some(12.5));
+        assert_eq!(j.grams_deducted, 12.5);
+        assert_eq!(deducted, vec![(7, 6.25), (7, 6.25)]);
     }
 
     // ---- the filament engine (doc 11): live steps, ledger, outside prints ----

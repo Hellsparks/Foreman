@@ -17,6 +17,7 @@ use axum::{
     Extension, Json,
 };
 use foreman_core::{
+    domain::FirmwareKind,
     error::AppError,
     filament::{self, GuardWarning, LoadedSlot, SpoolFacts},
     repo,
@@ -26,6 +27,7 @@ use serde_json::json;
 use ts_rs::TS;
 
 use crate::{
+    ams_engine,
     auth::AuthCtx,
     spools::{self, Spoolman},
     state::AppState,
@@ -391,6 +393,9 @@ pub async fn load(
     spools::set_slot(drivers, Some(sm), id, req.tool, Some(req.spool_id))
         .await
         .map_err(err)?;
+    if p.firmware == FirmwareKind::Bambu {
+        ams_engine::clear_questions(pool, &state.bus_tx, id, req.tool).await;
+    }
 
     let line = format!("spool.load {} → {}", plan.spool.label(), plan.slot.label);
     if blocked {
@@ -457,6 +462,9 @@ pub async fn unload(
     spools::set_slot(drivers, sm, id, req.tool, None)
         .await
         .map_err(err)?;
+    if p.firmware == FirmwareKind::Bambu {
+        ams_engine::clear_questions(&state.foreman_db.pool, &state.bus_tx, id, req.tool).await;
+    }
     let what = slot
         .spool
         .as_ref()

@@ -69,12 +69,12 @@ export default function PrinterSpoolsTab({ printerId }: { printerId: number }) {
                   ? s.tray.material ?? "Unknown"
                   : "Empty";
             const sub = sp
-              ? `${leftLabel(sp)} of ${grams(sp.initial_weight)} left · ${materialLabel(sp)}${s.usage_label ? ` · ${s.usage_label}` : ""}`
+              ? `${leftLabel(sp)} of ${grams(sp.initial_weight)} left${s.tray?.remaining != null ? ` · AMS says ${s.tray.remaining}%` : ""} · ${materialLabel(sp)}${s.usage_label ? ` · ${s.usage_label}` : ""}`
               : s.tray
                 ? // The printer gives a remaining % only for spools it read by RFID.
                   s.tray.remaining != null
-                  ? `Read by the AMS (RFID) · ${s.tray.remaining}% left`
-                  : "As set on the printer (no RFID) · no remaining shown"
+                  ? `Unconfirmed · read by the AMS (RFID) · ${s.tray.remaining}% left`
+                  : "Unconfirmed · as set on the printer · no remaining shown"
                 : s.writable
                   ? "Tap to load a spool"
                   : "Nothing reported";
