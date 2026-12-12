@@ -161,6 +161,19 @@ Service, Projects/Templates, Tools, Filament polish (e.g. per-row "Make swatch" 
 
 ---
 
+## To fix in a later revision
+
+Owner feedback waiting for a UI session. No mock needed first (owner, 2026-12-12).
+
+- [ ] **Jobs → Queue board "looks horrible"** (desktop, 2026-12-12, after phase F). Seen in the
+  screenshot: lanes cut off at the bottom and right with the scrollbar running across the
+  cards; long printer names wrap (`Klepp_P1S_1`); six near-identical "Nothing queued" lanes
+  while most of the page is blank; uneven lane heights; greyed-out "Start next now" buttons;
+  watch-only printers take full lanes; a paragraph of instructions above the board.
+  Direction to try: one full-width row per printer, watch-only ones folded away.
+
+---
+
 ## Order and gates
 A → B → C → D → E → F → G → H. B before the page work so every page builds on the same
 pieces. C and D get mocked in the design artifact and approved before code. Each phase
