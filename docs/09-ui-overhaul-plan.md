@@ -127,6 +127,13 @@ Queue board: lanes sized to content, horizontal scroll only when needed, Plate c
 also reachable from Fleet. History filters → shared FilterBar (and printer History reuses
 the same component). Phone queue: one lane at a time with a lane switcher.
 
+- [x] **F** (`claude/project-thread-0fg00t`): lanes without cards are narrower (176 px), so
+  eight fit a 1920 screen without scrolling; phone shows one lane with a switcher row; a
+  watch-only lane no longer offers "Plate cleared" or counts as waiting for it (as Fleet
+  already did). Already in place: Plate cleared on Fleet cards, and History (Jobs and
+  printer) on the shared FilterBar. Printer History now lists Foreman's jobs above the
+  Bambu Cloud history, which had pushed the filters below the fold.
+
 ### G. Library — 1 session
 Denser grid/list toggle, inspector that doesn't hide the send step, phone file list.
 (3D viewer stays in future ideas.)
