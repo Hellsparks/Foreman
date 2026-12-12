@@ -122,18 +122,42 @@ watch-only with a clear "watch-only" state). Queue/Files/Spools tabs use the sha
 building blocks so they stop being empty full-height panels. Phone: no gap under the
 camera; controls in a sheet.
 
+- [x] **E** (`claude/project-thread-ef7cwm`): the Live tab was already capability-aware (phase A).
+  Now: no-camera printers drop the big empty box (watch-only drops it altogether and says why);
+  phone gap under the camera gone; the phone controls sheet reaches the bottom; Files has no
+  empty preview panel and a folder filter; an empty Queue offers "Send a file…"; the Load
+  button stays in view on Spools. The printer's name is already the page header, so the tabs
+  add no second `PageHeader`. The Spools layout waits for a mock.
+
 ### F. Jobs — 1 session
 Queue board: lanes sized to content, horizontal scroll only when needed, Plate cleared
 also reachable from Fleet. History filters → shared FilterBar (and printer History reuses
 the same component). Phone queue: one lane at a time with a lane switcher.
 
+- [x] **F** (`claude/project-thread-0fg00t`): lanes without cards are narrower (176 px), so
+  eight fit a 1920 screen without scrolling; phone shows one lane with a switcher row; a
+  watch-only lane no longer offers "Plate cleared" or counts as waiting for it (as Fleet
+  already did). Already in place: Plate cleared on Fleet cards, and History (Jobs and
+  printer) on the shared FilterBar. Printer History now lists Foreman's jobs above the
+  Bambu Cloud history, which had pushed the filters below the fold.
+
 ### G. Library — 1 session
 Denser grid/list toggle, inspector that doesn't hide the send step, phone file list.
 (3D viewer stays in future ideas.)
 
+- [x] **G** (`ui-phase-g`): Grid / List toggle (remembered; phones start on the list), a
+  tighter grid, and the inspector's actions moved above the facts so "Send…" is on screen
+  at 1280×800 and on phone without scrolling.
+
 ### H. Remaining pages — 1–2 sessions
 Service, Projects/Templates, Tools, Filament polish (e.g. per-row "Make swatch" buttons
 → one action per selection), Attention page.
+
+- [x] **H** (`claude/project-thread-5mv4hc`): Service lists printers without tasks on one line
+  each and shows Snooze only when a task is due; templates are cards; Filament rows are ticked
+  and one "Make swatches" action opens Tools with them selected; Export's lists fill the width
+  and phone hides its how-to text; Attention cards share a row height and keep the picker with
+  Assign. Audit: `.dev-logs/scratch/ui-audit-h/`.
 
 ---
 

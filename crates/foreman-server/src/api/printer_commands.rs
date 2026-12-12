@@ -58,6 +58,11 @@ pub struct CommandBody {
     pub command: Option<String>,
     // Cancel confirm token
     pub confirm_token: Option<String>,
+    // SetSpeedLevel (Bambu): 1 silent, 2 standard, 3 sport, 4 ludicrous
+    pub level: Option<u8>,
+    // SetFan (Bambu): part | aux | chamber, 0-100 %
+    pub fan: Option<String>,
+    pub percent: Option<u8>,
 }
 
 /// `POST /api/printers/:id/commands/:kind`
@@ -97,6 +102,13 @@ pub async fn send_command(
         },
         "set_light" => PrinterCommand::SetLight {
             brightness: body.brightness.unwrap_or(1.0),
+        },
+        "set_speed_level" => PrinterCommand::SetSpeedLevel {
+            level: body.level.unwrap_or(2),
+        },
+        "set_fan" => PrinterCommand::SetFan {
+            fan: body.fan.unwrap_or_else(|| "part".into()),
+            percent: body.percent.unwrap_or(0),
         },
         "macro" => match body.name {
             Some(n) => PrinterCommand::Macro { name: n },

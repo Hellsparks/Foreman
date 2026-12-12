@@ -1,0 +1,97 @@
+/* Settings → Remote access. Tokens only. */
+.remote {
+  max-width: 720px;
+  min-width: 0;
+  gap: var(--fw-space-4);
+}
+.remote p { margin: 0; }
+.remote__heading {
+  font: 500 18px/1.3 var(--fw-sans);
+  letter-spacing: -0.02em;
+  margin: 0;
+}
+.remote__hint { color: var(--fw-muted); font: var(--fw-type-ui) var(--fw-sans); }
+.remote__mono { font-family: var(--fw-mono); overflow-wrap: anywhere; }
+.remote__error { color: var(--fw-danger); }
+.remote__label {
+  font: var(--fw-type-label) var(--fw-mono);
+  letter-spacing: var(--fw-tracking-label);
+  text-transform: uppercase;
+  color: var(--fw-muted);
+}
+.remote__status,
+.remote__step {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fw-space-3);
+  padding: var(--fw-space-4);
+  border: var(--fw-border-width) solid var(--fw-border);
+  background: var(--fw-raised);
+  min-width: 0;
+}
+.remote__status-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--fw-space-3);
+}
+.remote__status-head b { flex: 1; min-width: 0; }
+.remote__facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--fw-space-1) var(--fw-space-4);
+  margin: 0;
+}
+.remote__facts dt { color: var(--fw-muted); }
+.remote__facts dd { margin: 0; font-family: var(--fw-mono); overflow-wrap: anywhere; }
+.remote__steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fw-space-3);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.remote__step { align-items: flex-start; }
+.remote__step-title {
+  display: flex;
+  align-items: center;
+  gap: var(--fw-space-3);
+  margin: 0;
+  font: 700 var(--fw-type-ui) var(--fw-sans);
+}
+.remote__num {
+  font-family: var(--fw-mono);
+  border: var(--fw-border-width) solid var(--fw-border);
+  padding: 0 var(--fw-space-2);
+}
+.remote__copy {
+  display: flex;
+  align-items: stretch;
+  align-self: stretch;
+  gap: var(--fw-space-2);
+  min-width: 0;
+}
+.remote__copy code {
+  flex: 1;
+  min-width: 0;
+  padding: var(--fw-space-2) var(--fw-space-3);
+  border: var(--fw-border-width) solid var(--fw-border);
+  background: var(--fw-surface);
+  font-family: var(--fw-mono);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.remote__copy button { flex-shrink: 0; }
+.remote__result {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: var(--fw-space-2);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 759px) {
+  .shell .remote__copy button { min-height: 48px; }
+  .shell .remote__facts { grid-template-columns: minmax(0, 1fr); }
+}

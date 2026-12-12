@@ -14,6 +14,9 @@ export interface FilamentOption {
   /** How several colours are laid out; absent → segments. */
   colour_kind?: ColourKind | null;
   grams_left?: number | null;
+  /** The least / most it could be, when the spool has a range ("≈ 450 g (440-460)"). */
+  grams_min?: number | null;
+  grams_max?: number | null;
   /** Non-archived spools of it; 0 → "no spool" instead of a weight. */
   spool_count?: number | null;
 }
@@ -40,8 +43,15 @@ export function swatchBackground(colours: string[], kind?: ColourKind | null): s
 export const NO_SPOOL = "no spool";
 
 /** "1,240 g" (grams left), "no spool" when there is none, null when unknown. Never "-0 g". */
-export function gramsText(g: number | null | undefined, spools?: number | null): string | null {
+export function gramsText(
+  g: number | null | undefined,
+  spools?: number | null,
+  min?: number | null,
+  max?: number | null,
+): string | null {
   if (spools === 0) return NO_SPOOL;
   if (g == null || !Number.isFinite(g)) return null;
-  return `${Math.max(0, Math.round(g)).toLocaleString()} g`;
+  const best = Math.max(0, Math.round(g)).toLocaleString();
+  if (min == null || max == null || max - min < 1) return `${best} g`;
+  return `≈ ${best} g (${Math.max(0, Math.round(min)).toLocaleString()}-${Math.round(max).toLocaleString()})`;
 }

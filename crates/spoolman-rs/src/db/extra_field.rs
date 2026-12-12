@@ -484,8 +484,34 @@ pub async fn ensure_foreman_defaults(pool: &AnyPool, engine: &Engine) -> crate::
         unit: None,
     }];
 
+    // Spool: the range of what is left (Foreman filament engine, doc 11).
+    // `remaining_weight` stays the best estimate, as Spoolman clients expect; these two
+    // are the lowest and highest it could be, in grams.
+    let spool_defaults = [
+        DefaultField {
+            key: "remaining_min",
+            name: "Remaining, lowest (g)",
+            field_type: ExtraFieldType::Float,
+            unit: Some("g"),
+        },
+        DefaultField {
+            key: "remaining_max",
+            name: "Remaining, highest (g)",
+            field_type: ExtraFieldType::Float,
+            unit: Some("g"),
+        },
+        // Bambu spools: the RFID id the AMS reads, so a spool is known when it comes back.
+        DefaultField {
+            key: "tray_uuid",
+            name: "Bambu RFID",
+            field_type: ExtraFieldType::Text,
+            unit: None,
+        },
+    ];
+
     ensure_fields(pool, engine, "filament", &defaults).await?;
-    ensure_fields(pool, engine, "vendor", &vendor_defaults).await
+    ensure_fields(pool, engine, "vendor", &vendor_defaults).await?;
+    ensure_fields(pool, engine, "spool", &spool_defaults).await
 }
 
 struct DefaultField {

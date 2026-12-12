@@ -39,6 +39,8 @@ struct PrinterRow {
     auto_start_from_queue: i64,
     usage_reporter: String,
     bambu_account_id: Option<i64>,
+    bambu_firmware: Option<String>,
+    lan_developer_mode: i64,
     created_at: String,
     updated_at: String,
 }
@@ -167,6 +169,8 @@ impl PrinterRow {
             auto_start_from_queue: self.auto_start_from_queue != 0,
             usage_reporter: UsageReporter::parse(&self.usage_reporter),
             bambu_account_id: self.bambu_account_id,
+            bambu_firmware: self.bambu_firmware,
+            lan_developer_mode: self.lan_developer_mode != 0,
             created_at: parse_dt(&self.created_at),
             updated_at: parse_dt(&self.updated_at),
         })
@@ -182,7 +186,7 @@ const SQL_LIST: &str =
      marlin_settings, (connect_token_hash IS NOT NULL) AS connect_linked, \
      tls_fingerprint, tags, hardened_nozzle, slicer_profiles, sort_order, \
      fail_after_checks, return_after_secs, plate_clear, auto_start_from_queue, \
-     usage_reporter, bambu_account_id, created_at, updated_at \
+     usage_reporter, bambu_account_id, bambu_firmware, lan_developer_mode, created_at, updated_at \
      FROM printer ORDER BY sort_order ASC, id ASC";
 
 const SQL_GET: &str =
@@ -190,7 +194,7 @@ const SQL_GET: &str =
      marlin_settings, (connect_token_hash IS NOT NULL) AS connect_linked, \
      tls_fingerprint, tags, hardened_nozzle, slicer_profiles, sort_order, \
      fail_after_checks, return_after_secs, plate_clear, auto_start_from_queue, \
-     usage_reporter, bambu_account_id, created_at, updated_at \
+     usage_reporter, bambu_account_id, bambu_firmware, lan_developer_mode, created_at, updated_at \
      FROM printer WHERE id=?";
 
 /// Return all printers ordered by `sort_order`, then `id`.
@@ -303,6 +307,7 @@ pub async fn update(pool: &SqlitePool, id: i64, req: UpdatePrinter) -> Result<Pr
         .usage_reporter
         .unwrap_or(current.usage_reporter)
         .as_str();
+    let developer_mode: i64 = req.lan_developer_mode.unwrap_or(current.lan_developer_mode) as i64;
     let now = Utc::now().to_rfc3339();
 
     sqlx::query(
@@ -310,7 +315,8 @@ pub async fn update(pool: &SqlitePool, id: i64, req: UpdatePrinter) -> Result<Pr
          SET name=?, firmware=?, primary_url=?, api_key=?, serial_number=?, \
              access_code=?, username=?, camera_url=?, marlin_settings=?, tags=?, hardened_nozzle=?, \
              slicer_profiles=?, sort_order=?, fail_after_checks=?, return_after_secs=?, \
-             plate_clear=?, auto_start_from_queue=?, usage_reporter=?, updated_at=? \
+             plate_clear=?, auto_start_from_queue=?, usage_reporter=?, lan_developer_mode=?, \
+             updated_at=? \
          WHERE id=?",
     )
     .bind(&name)
@@ -331,6 +337,7 @@ pub async fn update(pool: &SqlitePool, id: i64, req: UpdatePrinter) -> Result<Pr
     .bind(plate_clear)
     .bind(auto_start)
     .bind(usage_reporter)
+    .bind(developer_mode)
     .bind(&now)
     .bind(id)
     .execute(pool)
@@ -338,6 +345,26 @@ pub async fn update(pool: &SqlitePool, id: i64, req: UpdatePrinter) -> Result<Pr
     .map_err(|e| AppError::Database(e.to_string()))?;
 
     get(pool, id).await
+}
+
+/// Remember the firmware version a Bambu printer reported. Returns whether it changed.
+pub async fn set_bambu_firmware(
+    pool: &SqlitePool,
+    id: i64,
+    version: &str,
+) -> Result<bool, AppError> {
+    let done = sqlx::query(
+        "UPDATE printer SET bambu_firmware=?, updated_at=? \
+         WHERE id=? AND bambu_firmware IS NOT ?",
+    )
+    .bind(version)
+    .bind(Utc::now().to_rfc3339())
+    .bind(id)
+    .bind(version)
+    .execute(pool)
+    .await
+    .map_err(|e| AppError::Database(e.to_string()))?;
+    Ok(done.rows_affected() > 0)
 }
 
 /// Store the TLS certificate fingerprint for a printer (TOFU pinning).
@@ -645,6 +672,7 @@ mod tests {
                 plate_clear: None,
                 auto_start_from_queue: None,
                 usage_reporter: None,
+                lan_developer_mode: None,
             },
         )
         .await
@@ -685,6 +713,7 @@ mod tests {
             plate_clear: None,
             auto_start_from_queue: None,
             usage_reporter: None,
+            lan_developer_mode: None,
         };
         let kept = update(&db.pool, p.id, set("••••9x")).await.expect("update");
         assert_eq!(kept.access_code.as_deref(), Some("nRdCsecret9x"));

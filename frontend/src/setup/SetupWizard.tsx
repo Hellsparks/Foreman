@@ -8,7 +8,7 @@ import { ApiError } from "../api/client";
 import { trackingApi } from "../api/tracking";
 import { useFilament } from "../filament/policy";
 import { setupApi, type DataSourceKind, type PendingImport, type SetupOverview } from "../api/setup";
-import { Button } from "../ui";
+import { Button, Checkbox } from "../ui";
 import Checklist from "./Checklist";
 import FoundPrinters from "./FoundPrinters";
 import { countsLine, isEmpty, plural, revisionLine, STEPS, stepIndex } from "./setupLogic";
@@ -339,10 +339,9 @@ function DataStep({ ov, busy, act }: { ov: SetupOverview; busy: boolean; act: Ac
             </p>
           ) : (
             hasData && (
-              <label className="su-toggle">
-                <input type="checkbox" className="su-check" checked={replace} onChange={(e) => setReplace(e.target.checked)} />
+              <Checkbox className="su-toggle" checked={replace} onChange={setReplace}>
                 <span>Replace the {countsLine(cur)} in Foreman now</span>
-              </label>
+              </Checkbox>
             )
           )}
         </div>

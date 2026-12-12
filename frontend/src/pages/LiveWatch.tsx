@@ -9,7 +9,7 @@ function hms(secs: number): string {
 
 /** Live tab panel for a watch-only printer: why it is watch-only, then what can be watched
  *  (state, progress, AMS). No controls. */
-export default function LiveWatch({ status, reason }: { status: PrinterStatus | null; reason: string | null }) {
+export default function LiveWatch({ status, reason, note }: { status: PrinterStatus | null; reason: string | null; /** Why there is no camera picture. */ note?: string }) {
   const trays = (status?.ams_trays ?? []).filter((t) => t.slot < 254);
   const pct = status?.progress != null ? Math.round(status.progress * 100) : null;
   const active = status?.state === "printing" || status?.state === "paused";
@@ -18,10 +18,11 @@ export default function LiveWatch({ status, reason }: { status: PrinterStatus | 
       <div className="live-watch__label">
         <span className="live-watch__tag">Watch only</span>
         <span className="live-watch__why">{reason ?? "Foreman can show this printer's status but not control it."}</span>
+        {note && <span className="live-watch__why">{note}</span>}
       </div>
       <div className="live-watch__row">
         <span className="live-watch__k">State</span>
-        <span>{status?.state ?? "offline"}</span>
+        <span>{status?.state ?? "connecting"}</span>
       </div>
       {active && (
         <>

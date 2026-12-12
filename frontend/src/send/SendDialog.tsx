@@ -15,7 +15,7 @@ import { spools as spoolsApi } from "../api/spools";
 import type { PrinterState } from "../api/types/PrinterState";
 import { usePhone } from "../hooks/useMediaQuery";
 import { useSignedUrl } from "../hooks/useSignedUrl";
-import { FilamentPicker, StatusChip, type FilamentOption } from "../ui";
+import { Checkbox, FilamentPicker, StatusChip, type FilamentOption } from "../ui";
 import { OverlayPortal } from "../ui/Popover";
 import {
   BADGE,
@@ -201,24 +201,41 @@ function PrinterStep({
   const [fixFor, setFixFor] = useState<number | null>(null);
   const [swapAsk, setSwapAsk] = useState<{ msg: string; retry: () => void } | null>(null);
 
+  // Bambu: which plate of a multi-plate 3MF, and the pre-print options.
+  const [plate, setPlate] = useState(1);
+  const [levelling, setLevelling] = useState(true);
+  const [flowCali, setFlowCali] = useState(false);
+  const [timelapse, setTimelapse] = useState(false);
+
   const recheck = useCallback(
     () =>
-      send.check(fileId).then(
+      send.check(fileId, plate > 1 ? plate : undefined).then(
         (r) => setRows(r),
         (e) => setError(errText(e)),
       ),
-    [fileId],
+    [fileId, plate],
   );
+
+  useEffect(() => {
+    setPlate(1);
+  }, [fileId]);
 
   useEffect(() => {
     setDetails(null);
     setRows(null);
     lib.details(fileId).then(setDetails, (e) => setError(errText(e)));
+  }, [fileId]);
+
+  useEffect(() => {
     void recheck();
-  }, [fileId, recheck]);
+  }, [recheck]);
 
   const name = details?.entry.name ?? "this file";
-  const tools = details?.meta?.tools ?? details?.entry.tools ?? [];
+  const plates = details?.meta?.plates ?? [];
+  // A sliced 3MF: Bambu prints it by plate and takes the pre-print options.
+  const isPlated = plates.length > 0;
+  const plateMeta = plates.find((p) => p.index === plate);
+  const tools = (plateMeta?.tools?.length ? plateMeta.tools : details?.meta?.tools) ?? details?.entry.tools ?? [];
 
   const go = async (mode: SendMode, r: CompatResult | null, acceptSwaps = false) => {
     if (busy) return;
@@ -235,6 +252,7 @@ function PrinterStep({
           ...c,
           ...(done === 0 && c.mode === "print_now" ? { plate_confirm: !!(printer && plateOk[printer.id]) } : {}),
           accept_manual_swaps: acceptSwaps,
+          ...(isPlated ? { plate, bed_levelling: levelling, flow_cali: flowCali, timelapse } : {}),
         });
         done++;
       }
@@ -298,6 +316,28 @@ function PrinterStep({
           </button>
         </div>
         {copies > 1 && <p className="sd-note">{copies} copies = {copies} jobs. Print now starts one and queues the rest on that printer.</p>}
+        {plates.length > 1 && (
+          <label className="sd-copies">
+            <span className="sd-label">Plate</span>
+            <select value={plate} onChange={(e) => setPlate(Number(e.target.value))} aria-label="Plate">
+              {plates.map((p) => (
+                <option key={p.index} value={p.index}>
+                  Plate {p.index}
+                  {p.print_time_secs ? ` · ${duration(p.print_time_secs)}` : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {isPlated && (
+          <fieldset className="sd-bambu" aria-label="Bambu print options">
+            <legend className="sd-label">Bambu options</legend>
+            <Checkbox checked={levelling} onChange={setLevelling}>Bed levelling</Checkbox>
+            <Checkbox checked={flowCali} onChange={setFlowCali}>Flow calibration</Checkbox>
+            <Checkbox checked={timelapse} onChange={setTimelapse}>Timelapse</Checkbox>
+            <p className="sd-note">Filaments go to the slots that report a matching material and colour.</p>
+          </fieldset>
+        )}
         <button type="button" className="sd-linkbtn" onClick={onChangeFile}>
           ← Change file
         </button>
@@ -415,11 +455,11 @@ function PrinterRow({
         {state && <span className="sd-row__state">{STATE_WORD[state] ?? state}</span>}
       </div>
       <p className="sd-row__reason">{r.reason}</p>
+      {r.unconfirmed && <p className="sd-row__reason">? Filament unconfirmed: no spool is assigned to the AMS slot, only what the printer says.</p>}
       {r.actions.needs_plate_confirm && buttons.includes("print_now") && (
-        <label className="sd-check">
-          <input type="checkbox" checked={plateOk} onChange={(e) => onPlate(e.target.checked)} />
+        <Checkbox checked={plateOk} onChange={onPlate}>
           Plate is clear: I removed the last print
-        </label>
+        </Checkbox>
       )}
       {(fixText || buttons.length > 0) && (
         <div className="sd-row__actions">

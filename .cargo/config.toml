@@ -8,6 +8,18 @@
 [env]
 TS_RS_EXPORT_DIR = { value = "frontend/src/api/types", relative = true }
 
+# Build resource limits (owner, 2026-12-07): eight parallel jobs at most, and four
+# threads per linker. Eight lld linkers at once, each multithreaded, pushed the load
+# average to 100 on a 32-thread desktop and starved audio and the UI. Never raise these.
+# Scripts also run builds as `nice -n 19 ionice -c3` (scripts/lib-nice.sh).
+# CI is unaffected: its runners are small and it uses stable's default lld on Linux,
+# which takes the flag; the Windows target below has no such flag.
+[build]
+jobs = 8
+
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "link-arg=-Wl,--threads=4"]
+
 [alias]
 # Run the headless server
 server = "run -p foreman-server"

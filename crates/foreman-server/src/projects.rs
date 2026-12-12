@@ -23,6 +23,7 @@ use foreman_core::{
         MAX_COPIES, MAX_SETS,
     },
     repo::{self, project::PlateRow},
+    usage::Need,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
@@ -255,8 +256,11 @@ pub struct SpoolOption {
     /// Remaining minus what queued jobs and other projects reserve.
     pub free: f64,
     pub reserved: f64,
-    /// `free ≥ need`.
+    /// `free ≥ need`, counting the spool's guaranteed minimum.
     pub fits: bool,
+    /// Not guaranteed, but within the spool's range: "Might not be enough - reweigh to
+    /// be sure".
+    pub might_not_fit: bool,
     /// The spool's material matches what the plate files were sliced for.
     pub material_ok: bool,
     /// 0 = same colour as the slot's preferred one; `null` = no preference.
@@ -293,12 +297,17 @@ pub struct ProjectPlan {
     pub slots: Vec<SlotPlan>,
 }
 
-/// Tool grams of a file: (tool, grams).
-fn slot_grams(slots: &[FilamentSlot]) -> Vec<(u32, f64)> {
+/// What each filament of a file uses: (slot index, need).
+fn slot_needs(slots: &[FilamentSlot]) -> Vec<(u32, Need)> {
     slots
         .iter()
-        .filter_map(|t| Some((t.index, t.grams.filter(|g| *g > 0.0)?)))
+        .filter_map(|t| Some((t.index, Need::of(t.grams, t.mm)?)))
         .collect()
+}
+
+/// g/mm of a slot no spool is picked for yet: the sliced material's usual density.
+fn material_per_mm(material: Option<&String>) -> f64 {
+    foreman_core::usage::grams_from_mm(1.0, material.map(String::as_str))
 }
 
 fn same_material(a: Option<&str>, b: &str) -> bool {
@@ -343,16 +352,20 @@ impl Stock {
         })
     }
 
-    /// Every unarchived spool for a slot needing `need` g, best first: sliced
+    /// Every unarchived spool for a slot needing `need`, best first: sliced
     /// material, fits, colour, most free.
-    pub fn options(&self, need: f64, materials: &[String], hex: Option<&str>) -> Vec<SpoolOption> {
+    pub fn options(&self, need: Need, materials: &[String], hex: Option<&str>) -> Vec<SpoolOption> {
         let mut options: Vec<SpoolOption> = self
             .all
             .iter()
             .filter(|sp| !sp.archived)
             .map(|sp| {
+                let need = need.at(sp.grams_per_mm());
                 let r = self.reserved.get(&sp.id).copied().unwrap_or(0.0);
-                let free = sp.remaining_weight.unwrap_or(0.0) - r;
+                // Free grams by the guaranteed minimum; "might fit" when only the
+                // best guess or the top of the range would cover it.
+                let free = sp.guaranteed() - r;
+                let most = sp.left().map_or(0.0, |l| l.max) - r;
                 let sp_hex = sp
                     .color_hex
                     .clone()
@@ -361,6 +374,7 @@ impl Stock {
                     free,
                     reserved: r,
                     fits: free >= need,
+                    might_not_fit: free < need && most >= need,
                     material_ok: materials.is_empty()
                         || materials
                             .iter()
@@ -401,6 +415,9 @@ pub struct SlotNeed {
     pub key: String,
     /// Grams for every print.
     pub need: f64,
+    /// Plus this length, for every print, of files that give no grams.
+    #[serde(default)]
+    pub mm: f64,
     /// Materials the files were sliced with.
     #[serde(default)]
     pub materials: Vec<String>,
@@ -413,6 +430,8 @@ pub struct SlotNeed {
 #[ts(export)]
 pub struct SlotOptions {
     pub key: String,
+    /// Total grams, a length weighed as the sliced material.
+    pub need: f64,
     pub options: Vec<SpoolOption>,
 }
 
@@ -423,9 +442,16 @@ pub async fn spool_options(
     let stock = Stock::load(state).await?;
     Ok(needs
         .iter()
-        .map(|n| SlotOptions {
-            key: n.key.clone(),
-            options: stock.options(n.need, &n.materials, n.hex.as_deref()),
+        .map(|n| {
+            let need = Need {
+                grams: n.need,
+                mm: n.mm,
+            };
+            SlotOptions {
+                key: n.key.clone(),
+                need: need.at(material_per_mm(n.materials.first())),
+                options: stock.options(need, &n.materials, n.hex.as_deref()),
+            }
         })
         .collect())
 }
@@ -439,11 +465,11 @@ pub async fn plan(state: &AppState, template_id: i64, sets: u32) -> Result<Proje
     let mut out = Vec::new();
     for s in &t.slots {
         let key = slot_key(&s.key);
-        let mut need = 0.0;
+        let mut need = Need::default();
         let mut materials: Vec<String> = Vec::new();
         let mut plates = Vec::new();
         for (p, f) in t.plates.iter().zip(&view.files) {
-            let per = projects::grams_per_slot(&p.tools, &slot_grams(&f.slots));
+            let per = projects::grams_per_slot(&p.tools, &slot_needs(&f.slots));
             let used = p.tools.iter().any(|ts| slot_key(&ts.slot) == key);
             if !used {
                 continue;
@@ -453,12 +479,9 @@ pub async fn plan(state: &AppState, template_id: i64, sets: u32) -> Result<Proje
             } else {
                 p.name.clone()
             });
-            need += per
-                .iter()
-                .filter(|(k, _)| *k == key)
-                .map(|(_, g)| g)
-                .sum::<f64>()
-                * f64::from(p.copies * sets);
+            for (_, n) in per.iter().filter(|(k, _)| *k == key) {
+                need += n.times(f64::from(p.copies * sets));
+            }
             for ts in p.tools.iter().filter(|ts| slot_key(&ts.slot) == key) {
                 if let Some(m) = f
                     .slots
@@ -473,6 +496,7 @@ pub async fn plan(state: &AppState, template_id: i64, sets: u32) -> Result<Proje
             }
         }
         let options = stock.options(need, &materials, s.hex.as_deref());
+        let need = need.at(material_per_mm(materials.first()));
         out.push(SlotPlan {
             key,
             label: s.label.clone(),
@@ -1018,14 +1042,47 @@ pub async fn project(state: &AppState, id: i64) -> Result<ProjectView, AppError>
         .into_iter()
         .map(|p| (p.id, p.name))
         .collect();
+    let sm = state.tracking.spools();
+    let (spool_list, reservations) = match sm {
+        Some(sm) => {
+            let all = spools::all(sm, false).await?;
+            let res = inventory::reservations(
+                pool,
+                &state.driver_manager,
+                sm,
+                state.library.as_ref(),
+                &all,
+            )
+            .await?;
+            (all, res)
+        }
+        None => (vec![], vec![]),
+    };
+    let slot_rows = repo::project::slots(pool, id).await?;
     let mut plates = Vec::new();
     let mut need: HashMap<String, f64> = HashMap::new();
     for p in repo::project::plates(pool, id).await? {
         let (counts, items) = counts_of(pool, &p).await?;
         let file = plate_file(state, p.file_id).await;
-        let grams: Vec<SlotGrams> = projects::grams_per_slot(&p.tools, &slot_grams(&file.slots))
+        // A length weighs what the slot's spool does, or its material without one.
+        let per_mm = |key: &str| {
+            slot_rows
+                .iter()
+                .find(|s| slot_key(&s.key) == key)
+                .and_then(|s| spool_list.iter().find(|x| Some(x.id) == s.spool_id))
+                .map(SpoolFacts::grams_per_mm)
+                .unwrap_or_else(|| {
+                    let tool = p.tools.iter().find(|t| slot_key(&t.slot) == key);
+                    let sliced = tool.and_then(|t| file.slots.iter().find(|s| s.index == t.tool));
+                    material_per_mm(sliced.and_then(|s| s.material.as_ref()))
+                })
+        };
+        let grams: Vec<SlotGrams> = projects::grams_per_slot(&p.tools, &slot_needs(&file.slots))
             .into_iter()
-            .map(|(key, grams)| SlotGrams { key, grams })
+            .map(|(key, n)| SlotGrams {
+                grams: n.at(per_mm(&key)),
+                key,
+            })
             .collect();
         let left = counts.copies.saturating_sub(counts.printed);
         for g in &grams {
@@ -1052,25 +1109,9 @@ pub async fn project(state: &AppState, id: i64) -> Result<ProjectView, AppError>
             grams,
         });
     }
-    let sm = state.tracking.spools();
-    let (spool_list, reservations) = match sm {
-        Some(sm) => {
-            let all = spools::all(sm, false).await?;
-            let res = inventory::reservations(
-                pool,
-                &state.driver_manager,
-                sm,
-                state.library.as_ref(),
-                &all,
-            )
-            .await?;
-            (all, res)
-        }
-        None => (vec![], vec![]),
-    };
     let plate_ids: Vec<i64> = plates.iter().map(|p| p.id).collect();
     let mut slots = Vec::new();
-    for s in repo::project::slots(pool, id).await? {
+    for s in slot_rows {
         let spool = s
             .spool_id
             .and_then(|sid| spool_list.iter().find(|x| x.id == sid).cloned());
@@ -1562,7 +1603,7 @@ pub async fn unqueued_demands(
                 .filter_map(|sl| {
                     Some(ToolDemand {
                         tool: sl.tool,
-                        grams: sl.grams.filter(|g| *g > 0.0)? * f64::from(c.remaining),
+                        need: Need::of(sl.grams, sl.mm)?.times(f64::from(c.remaining)),
                         spool_id: Some(*spools?.get(&sl.index)?),
                     })
                 })

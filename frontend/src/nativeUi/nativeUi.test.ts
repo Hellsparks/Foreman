@@ -22,7 +22,7 @@ import { clampRect, closePanel, focusPanel, openOrFocus, placeFor, savePlace, ty
 
 const NONE: PrinterFeatures = {
   watch_only: false, console: false, macros: false, jog: false, z_babystep: false, motors_off: false, extruder: false,
-  set_temps: false, print_control: false, webcam: false, files: false, terminal: false, send: false, native_ui: false,
+  set_temps: false, print_control: false, webcam: false, files: false, terminal: false, send: false, native_ui: false, speed_levels: false, fans: false, console_send_only: false,
 };
 
 function printer(id: number, firmware: string, caps: Partial<PrinterFeatures>, nativeUi: { kind: string; url: string; frameable?: boolean } | null) {

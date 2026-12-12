@@ -650,6 +650,7 @@ impl CloudHub {
                         };
                         let mut feeds = s.feeds.write().await;
                         let feed = feeds.entry(serial.to_owned()).or_default();
+                        feed.status.set_serial(serial);
                         if let Some(print) = v.get("print") {
                             feed.status.merge_report(print);
                         }

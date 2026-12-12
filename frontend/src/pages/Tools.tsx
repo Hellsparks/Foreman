@@ -20,7 +20,7 @@ const TABS: [Tab, string][] = [
 const RECORD_TABS: Tab[] = ["swatch"];
 
 export default function Tools() {
-  // `?tab=swatch&filament=12`: the Filament page's "Make swatch".
+  // `?tab=swatch&filament=12,15`: the Filament page's "Make swatches".
   const [params] = useSearchParams();
   const [tab, setTab] = useState<Tab>(() => TABS.find(([id]) => id === params.get("tab"))?.[0] ?? "cal");
   const [rows, setRows] = useState<ExportRow[] | null>(null);
@@ -41,7 +41,7 @@ export default function Tools() {
   const onError = useCallback((e: string | null) => setError(e), []);
 
   return (
-    <div className="tl">
+    <div className={`tl${tab === "swatch" && filamentRecords && rows !== null ? " tl--fill" : ""}`}>
       <PageHeader className="tl-head" title="Tools" section={TABS.find(([id]) => id === tab)?.[1]}>
         <EdgePanel side="left" label="Tools sections" storageKey="tools.sections">
         <div role="tablist" aria-label="Tools" className="tl-tabs">
@@ -67,7 +67,7 @@ export default function Tools() {
       ) : rows === null ? (
         <p className="tl-muted">Loading filaments…</p>
       ) : tab === "swatch" ? (
-        <Swatches rows={rows} preset={Number(params.get("filament")) || null} onError={onError} />
+        <Swatches rows={rows} preset={(params.get("filament") ?? "").split(",").map(Number).filter((n) => n > 0)} onError={onError} />
       ) : (
         <Exports rows={rows} onError={onError} />
       )}

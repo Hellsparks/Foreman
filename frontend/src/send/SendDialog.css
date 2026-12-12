@@ -368,19 +368,6 @@
   gap: var(--fw-space-2);
 }
 
-.sd-check {
-  display: flex;
-  align-items: center;
-  gap: var(--fw-space-2);
-  min-height: var(--fw-control-h);
-  font-size: var(--fw-type-ui);
-}
-
-.sd-check input {
-  width: 20px;
-  height: 20px;
-}
-
 .sd-fix {
   display: flex;
   flex-direction: column;
@@ -463,4 +450,12 @@
 .sd--phone .sd-fleet {
   flex-direction: column;
   align-items: stretch;
+}
+
+.sd-bambu {
+  border: 0;
+  margin: var(--fw-space-3, 0.75rem) 0 0;
+  padding: 0;
+  display: grid;
+  gap: var(--fw-space-1, 0.25rem);
 }

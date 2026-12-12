@@ -15,6 +15,7 @@ export const ACTIONS: Record<Verdict, SendActions> = {
   offline: { print_now: false, needs_plate_confirm: false, queue: true },
   unsupported: { print_now: false, needs_plate_confirm: false, queue: false },
   cloud_only: { print_now: false, needs_plate_confirm: false, queue: false },
+  not_enough: { print_now: false, needs_plate_confirm: false, queue: true },
 };
 
 export const GROUP: Record<Verdict, SendGroup> = {
@@ -28,6 +29,7 @@ export const GROUP: Record<Verdict, SendGroup> = {
   offline: "fix",
   unsupported: "cannot",
   cloud_only: "cannot",
+  not_enough: "fix",
 };
 
 export const VERDICTS = Object.keys(ACTIONS) as Verdict[];
@@ -39,6 +41,7 @@ export const result = (id: number, verdict: Verdict, o: Partial<CompatResult> = 
   reason: `reason ${verdict}`,
   quick_fix: null,
   filament: "unknown",
+  unconfirmed: false,
   actions: ACTIONS[verdict],
   group: GROUP[verdict],
   ...o,

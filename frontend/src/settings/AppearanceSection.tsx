@@ -19,7 +19,7 @@ const THEME_LABELS: Record<Theme, string> = {
 };
 
 export default function AppearanceSection() {
-  const { theme, mode, setTheme, setMode } = useAppearance();
+  const { theme, mode, setTheme, setMode, locked, lockedNote } = useAppearance();
   return (
     <>
     {/* Appearance ─────────────────────────────────────────────────────── */}
@@ -81,6 +81,11 @@ export default function AppearanceSection() {
         >
           Mode
         </legend>
+        {lockedNote && (
+          <p role="status" data-testid="mode-locked" style={{ margin: "0 0 var(--fw-space-2)", fontSize: 13, color: "var(--fw-muted)" }}>
+            {lockedNote}. The light/dark choice comes back when you remove the theme.
+          </p>
+        )}
         <div style={{ display: "flex", gap: "var(--fw-space-2)" }}>
           {MODES.map((m) => (
             <button
@@ -89,7 +94,9 @@ export default function AppearanceSection() {
               className="appearance-swatch"
               style={{ flex: "1 1 auto" }}
               aria-label={`${m} mode`}
-              aria-pressed={mode === m}
+              aria-pressed={(locked ?? mode) === m}
+              disabled={locked != null}
+              title={lockedNote ?? undefined}
               onClick={() => setMode(m)}
             >
               {m === "light" ? (

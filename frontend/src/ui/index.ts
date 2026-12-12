@@ -11,6 +11,7 @@ export type { Tone } from "./StatusChip";
 export { default as Swatch } from "./Swatch";
 export type { SwatchKind } from "./Swatch";
 
+export { default as Checkbox } from "./Checkbox";
 export { default as SectionLabel } from "./SectionLabel";
 export { default as ProgressBar } from "./ProgressBar";
 

@@ -714,6 +714,14 @@ pub(crate) fn parse_3mf<R: Read + Seek>(zip: &mut zip::ZipArchive<R>) -> Result<
         }
     };
 
+    // The bed the slice was made for (Bambu / Orca `curr_bed_type`).
+    if let Some(json) = read_entry(zip, "Metadata/project_settings.config", 8 << 20) {
+        meta.bed_type = serde_json::from_slice::<serde_json::Value>(&json)
+            .ok()
+            .and_then(|v| v.get("curr_bed_type")?.as_str().map(str::to_owned))
+            .filter(|s| !s.is_empty());
+    }
+
     if meta.slicer.is_none() {
         if let Some(model) = read_entry(zip, "3D/3dmodel.model", 64 << 10) {
             if let Some((name, version)) = application(&String::from_utf8_lossy(&model)) {

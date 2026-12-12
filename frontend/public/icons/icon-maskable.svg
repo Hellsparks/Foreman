@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 60" width="512" height="512">
+  <!-- Same as icon.svg with the mark inside the maskable safe zone (centre 80% circle). -->
+  <rect width="60" height="60" fill="#191B18"/>
+  <g transform="translate(10 10)" fill="none" stroke="#F57951" stroke-width="4" stroke-linecap="square" stroke-linejoin="miter">
+    <path d="M7 11 L7 5 L18 5"/>
+    <path d="M33 11 L33 5 L22 5"/>
+    <path d="M7 29 L7 35 L18 35"/>
+    <path d="M33 29 L33 35 L22 35"/>
+    <line x1="13" y1="20" x2="27" y2="20"/>
+  </g>
+</svg>

@@ -18,7 +18,7 @@ import {
 } from "./cockpitLogic";
 
 const FULL: PrinterFeatures = {
-  native_ui: true,
+  native_ui: true, speed_levels: false, fans: false, console_send_only: false,
   watch_only: false,
   console: true,
   macros: true,
@@ -80,6 +80,11 @@ describe("cardVerdict: one primary action only when a human must act", () => {
     expect(chipState("offline", { waiting_at_printer: true } as PrinterStatus)).toBe("offline");
     expect(chipState("paused", null)).toBe("paused");
     expect(statusWord("waiting")).toBe("Waiting at the printer");
+  });
+  it("no report yet: connecting, neither idle nor offline", () => {
+    expect(statusWord(chipState("offline", null))).toBe("Connecting");
+    expect(statusWord(chipState("offline", { state: "offline" } as PrinterStatus))).toBe("Offline");
+    expect(cardVerdict(input({ state: "offline", connecting: true }))).toEqual({ action: null, note: "Connecting: no report yet" });
   });
   it("watch-only never gets a control button, whatever its state", () => {
     for (const state of ["idle", "printing", "offline"]) {

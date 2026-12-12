@@ -1,3 +1,7 @@
+mod ams_engine;
+#[cfg(test)]
+mod ams_tests;
+mod ams_write;
 mod api;
 mod auth;
 #[cfg(test)]
@@ -7,6 +11,8 @@ mod backup;
 mod backup_tests;
 #[cfg(test)]
 mod bambu_accounts_tests;
+mod bambu_camera;
+mod bambu_send;
 mod calibration;
 #[cfg(test)]
 mod calibration_tests;
@@ -40,9 +46,13 @@ mod projects;
 mod projects_tests;
 #[cfg(test)]
 mod prusa_connect_tests;
+mod remote_access;
 mod scheduler;
 #[cfg(test)]
 mod scheduler_tests;
+mod search;
+#[cfg(test)]
+mod search_tests;
 pub mod setup;
 #[cfg(test)]
 mod setup_tests;
@@ -58,6 +68,7 @@ pub mod tracking;
 #[cfg(test)]
 mod transfer_tests;
 mod transfers;
+pub mod usage_engine;
 
 use axum::{
     extract::DefaultBodyLimit,
@@ -346,6 +357,7 @@ pub async fn serve_with(
             drivers: driver_manager.clone(),
             library: Arc::clone(&library),
             tracking: Arc::clone(&tracking),
+            sent_slots: Default::default(),
         }),
     );
     scheduler.spawn();
@@ -431,6 +443,24 @@ pub async fn serve_with(
     let stop = tokio_util::sync::CancellationToken::new();
     tracking.set_shutdown(stop.clone());
     spawn_spoolman(&cfg, &spoolman).await;
+    // The usage ledger: settle what a restart interrupted, listen to the Spoolman API.
+    usage_engine::start(
+        app_state.foreman_db.pool.clone(),
+        Arc::new(scheduler::LiveEnv {
+            pool: app_state.foreman_db.pool.clone(),
+            drivers: app_state.driver_manager.clone(),
+            library: Arc::clone(&app_state.library),
+            tracking: Arc::clone(&tracking),
+            sent_slots: Default::default(),
+        }),
+        spoolman.get().cloned(),
+        Arc::clone(&tx),
+    );
+    ams_engine::start(
+        app_state.foreman_db.pool.clone(),
+        Arc::clone(&tracking),
+        Arc::clone(&tx),
+    );
     match tracking::serve_api(&app_state.foreman_db.pool, tracking.mode()).await {
         Ok(true) if spoolman.get().is_some() => {
             info!(
@@ -885,6 +915,10 @@ fn api_routes() -> Router<AppState> {
         .route("/api/setup/slicer-key", post(api::setup::slicer_key))
         .route("/api/setup/backup", post(api::setup::backup))
         .route("/api/printers", get(api::printers::list_printers))
+        // Command palette (docs/02, docs/03)
+        .route("/api/search", get(api::search::search))
+        .route("/api/remote-access", get(api::remote_access::get))
+        .route("/api/remote-access/check", post(api::remote_access::check))
         // Library
         .route("/api/library", get(api::library::list))
         .route("/api/library/trash", get(api::library::list_trash))
@@ -920,6 +954,13 @@ fn api_routes() -> Router<AppState> {
         .route("/api/spools/loaded", get(api::spools::loaded))
         .route("/api/spools/locations", get(api::filaments::locations))
         .route("/api/spools/{id}", patch(api::spools::edit))
+        .route("/api/spools/{id}/reweigh", post(api::usage::reweigh))
+        .route("/api/spools/{id}/usage", get(api::usage::spool_usage))
+        .route("/api/jobs/{id}/attribute", post(api::usage::attribute))
+        .route(
+            "/api/settings/usage",
+            get(api::usage::get_settings).put(api::usage::put_settings),
+        )
         .route("/api/spools/{id}/clone", post(api::filaments::clone_spool))
         // Filaments + vendors (4.2)
         .route("/api/filament/catalogue", get(api::filaments::catalogue))
@@ -996,6 +1037,15 @@ fn api_routes() -> Router<AppState> {
         .route(
             "/api/printers/{id}/spools/candidates",
             get(api::spools::candidates),
+        )
+        .route(
+            "/api/printers/{id}/ams-write",
+            get(api::ams::get_write).put(api::ams::set_write),
+        )
+        .route("/api/printers/{id}/ams/{slot}", get(api::ams::question))
+        .route(
+            "/api/printers/{id}/ams/{slot}/assign",
+            post(api::ams::assign),
         )
         .route("/api/printers/{id}/spools/check", post(api::spools::check))
         .route("/api/printers/{id}/spools/load", post(api::spools::load))
@@ -1175,6 +1225,7 @@ fn api_routes() -> Router<AppState> {
                 .patch(api::jobs::rate)
                 .delete(api::jobs::delete),
         )
+        .route("/api/jobs/{id}/duration", put(api::jobs::set_duration))
         // Locations (printer G-code storage) + transfers
         .route("/api/locations", get(api::storage::locations))
         .route("/api/printers/{id}/storage", get(api::storage::list))
@@ -1219,6 +1270,20 @@ fn api_routes() -> Router<AppState> {
             "/api/files/local",
             post(api::library::octoprint_upload).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)),
         )
+        // The same, one base URL per printer (`/slicer/{id}`), for its "Connect your slicer".
+        .route(
+            "/slicer/{id}/api/version",
+            get(api::library::octoprint_version),
+        )
+        .route(
+            "/slicer/{id}/api/server",
+            get(api::library::octoprint_server),
+        )
+        .route(
+            "/slicer/{id}/api/files/local",
+            post(api::library::octoprint_printer_upload).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)),
+        )
+        .route("/api/slicers", get(api::slicers::overview))
         .route("/api/printers", post(api::printers::create_printer))
         .route(
             "/api/printers/camera-test",
@@ -1230,6 +1295,7 @@ fn api_routes() -> Router<AppState> {
             put(api::printer_paths::update_printer),
         )
         .route("/api/printers/{id}/snapshot", get(api::printers::snapshot))
+        .route("/api/printers/{id}/stream", get(bambu_camera::stream))
         .route(
             "/api/printers/{id}/trust-new-cert",
             post(api::printers::trust_new_cert),

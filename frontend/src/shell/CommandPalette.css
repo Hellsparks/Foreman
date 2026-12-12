@@ -1,0 +1,127 @@
+/* Command palette: Fieldwork .fw-dialog (raised fill, muted boundary, scrim,
+   square corners), a little wider and anchored near the top so the list
+   grows downward. Only --fw-* tokens. */
+.cmdk.fw-dialog {
+  width: min(640px, calc(100vw - 32px));
+  max-height: min(560px, calc(100dvh - 48px));
+  margin: 12vh auto auto;
+  padding: 0;
+  overflow: hidden;
+  flex-direction: column;
+}
+.cmdk[open] { display: flex; }
+
+.cmdk__title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.cmdk__bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--fw-space-3);
+  padding: 0 var(--fw-space-3) 0 var(--fw-space-4);
+  border-bottom: var(--fw-border-width) solid var(--fw-border);
+  color: var(--fw-muted);
+}
+.cmdk__input {
+  flex: 1;
+  min-width: 0;
+  min-height: 56px;
+  border: 0;
+  background: transparent;
+  color: var(--fw-text);
+  font: 17px var(--fw-sans);
+}
+/* Keep the focus ring (design: never remove it), drawn inside the bar. */
+.cmdk .cmdk__input:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: -2px; }
+.cmdk__input::placeholder { color: var(--fw-muted); }
+.cmdk__close {
+  min-height: 32px;
+  padding: 0 var(--fw-space-2);
+  border: var(--fw-border-width) solid var(--fw-border);
+  background: var(--fw-surface);
+  color: var(--fw-muted);
+  font: 12px var(--fw-mono);
+  cursor: pointer;
+}
+.cmdk__close:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: 3px; }
+
+.cmdk__list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--fw-space-2) 0;
+}
+.cmdk__group + .cmdk__group { margin-top: var(--fw-space-2); }
+.cmdk__group-k {
+  padding: var(--fw-space-2) var(--fw-space-4) 4px;
+  font: 11px var(--fw-mono);
+  letter-spacing: var(--fw-tracking-label);
+  text-transform: uppercase;
+  color: var(--fw-muted);
+}
+.cmdk__opt {
+  display: flex;
+  align-items: center;
+  gap: var(--fw-space-3);
+  min-height: 44px;
+  padding: 6px var(--fw-space-4);
+  border-left: 3px solid transparent;
+  cursor: pointer;
+  color: var(--fw-text);
+}
+.cmdk__opt--on {
+  background: var(--fw-surface);
+  border-left-color: var(--fw-focus);
+}
+.cmdk__icon { flex: none; color: var(--fw-muted); }
+.cmdk__opt--on .cmdk__icon { color: var(--fw-text); }
+.cmdk__swatch {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: var(--fw-border-width) solid var(--fw-border);
+}
+.cmdk__opt-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.cmdk__opt-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.cmdk__opt--cmd .cmdk__opt-title { font-weight: 600; }
+.cmdk__opt-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--fw-muted); }
+.cmdk__enter { flex: none; font: 13px var(--fw-mono); color: var(--fw-muted); }
+
+.cmdk__foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--fw-space-3);
+  min-height: 36px;
+  padding: 0 var(--fw-space-4);
+  border-top: var(--fw-border-width) solid var(--fw-border);
+  font-size: 12px;
+  color: var(--fw-muted);
+}
+.cmdk__status { flex: 1; min-width: 0; }
+.cmdk__keys { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+.cmdk__keys kbd {
+  padding: 0 5px;
+  border: var(--fw-border-width) solid var(--fw-border);
+  font: 11px var(--fw-mono);
+}
+
+/* Phone: the palette is the Search page (docs/03): full screen, no key hints. */
+@media (max-width: 759px) {
+  .cmdk.fw-dialog {
+    width: 100vw;
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    margin: 0;
+    border: 0;
+  }
+  .cmdk__keys { display: none; }
+}

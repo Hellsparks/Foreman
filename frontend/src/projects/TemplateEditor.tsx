@@ -23,7 +23,7 @@ import {
 } from "../api/projects";
 import Thumb, { Dot } from "./Thumb";
 import LibraryPicker from "./LibraryPicker";
-import { EmptyState, PageHeader } from "../ui";
+import { Checkbox, EmptyState, PageHeader } from "../ui";
 import { entrySlots } from "./grouping";
 
 const EMPTY: TemplateForm = { name: "", category: null, notes: null, thumb_file_id: null, slots: [], plates: [] };
@@ -62,24 +62,23 @@ export function TemplateList() {
       </Link>
       <PageHeader title="Templates" stats="Reusable plates + colour slots. Start a project from one." primary={{ label: "New template", to: "new" }} />
       {error && <p className="prj-note prj-note--bad" role="alert">{error}</p>}
-      <section className="prj-sec">
-        {rows == null && <EmptyState>Loading…</EmptyState>}
-        {rows?.length === 0 && <EmptyState action={{ label: "New template", to: "new" }}>No templates yet.</EmptyState>}
-        <div className="tpl-list">
-          {rows?.map((t) => (
-            <div key={t.id} className="tpl-list__row">
-              <Thumb url={t.template.thumb_file_id != null ? t.files.find((f) => f.file_id === t.template.thumb_file_id)?.thumb_url ?? t.files[0]?.thumb_url : t.files[0]?.thumb_url} />
-              <span style={{ flex: 1, minWidth: 0 }}>
-                <Link to={String(t.id)}>
-                  <b>{t.template.name}</b>
-                </Link>
-                <br />
-                <span className="prj-muted">
-                  {[t.template.category, `${t.template.plates.length} plates`, `${t.prints_per_set} prints per set`, `${t.template.slots.length} colours`, hours(t.print_time_secs)]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </span>
+      {rows == null && !error && <EmptyState>Loading…</EmptyState>}
+      {rows?.length === 0 && <EmptyState action={{ label: "New template", to: "new" }}>No templates yet.</EmptyState>}
+      <div className="prj-cards">
+        {rows?.map((t) => (
+          <article key={t.id} className="tpl-card">
+            <Thumb url={t.template.thumb_file_id != null ? t.files.find((f) => f.file_id === t.template.thumb_file_id)?.thumb_url ?? t.files[0]?.thumb_url : t.files[0]?.thumb_url} />
+            <div className="tpl-card__text">
+              <Link className="tpl-card__name" to={String(t.id)}>
+                {t.template.name}
+              </Link>
+              <span className="prj-muted">
+                {[t.template.category, `${t.template.plates.length} plates`, `${t.prints_per_set} prints per set`, `${t.template.slots.length} colours`, hours(t.print_time_secs)]
+                  .filter(Boolean)
+                  .join(" · ")}
               </span>
+            </div>
+            <div className="tpl-card__foot">
               <span className="prj-swatches">
                 {t.template.slots.map((s) => (
                   <Dot key={s.key} hex={s.hex} />
@@ -93,9 +92,9 @@ export function TemplateList() {
                 </Link>
               )}
             </div>
-          ))}
-        </div>
-      </section>
+          </article>
+        ))}
+      </div>
     </div>
   );
 }
@@ -384,11 +383,11 @@ export default function TemplateEditor() {
                         </span>
                       </td>
                       <td>
-                        <input
-                          type="checkbox"
+                        <Checkbox
+                          compact
                           aria-label={`Any colour may feed ${s.key}`}
                           checked={s.allow_swap}
-                          onChange={(e) => edit({ ...form, slots: form.slots.map((x, j) => (j === si ? { ...x, allow_swap: e.target.checked } : x)) })}
+                          onChange={(v) => edit({ ...form, slots: form.slots.map((x, j) => (j === si ? { ...x, allow_swap: v } : x)) })}
                         />
                       </td>
                       {form.plates.map((p, pi) => {
@@ -398,15 +397,16 @@ export default function TemplateEditor() {
                         return (
                           <td key={pi}>
                             {list.map((x) => (
-                              <label key={x.index} style={{ display: "inline-flex", alignItems: "center", gap: 2, marginRight: "var(--fw-space-1)" }}>
-                                <input
-                                  type="checkbox"
-                                  checked={slotOf(p, x.index) === s.key}
-                                  aria-label={`${s.key} used on ${p.name}${n > 1 ? ` ${x.label}` : ""}`}
-                                  onChange={(e) => setPlate(pi, setPlateSlot(p, x.index, e.target.checked ? s.key : null))}
-                                />
+                              <Checkbox
+                                key={x.index}
+                                compact
+                                style={{ marginRight: "var(--fw-space-1)" }}
+                                checked={slotOf(p, x.index) === s.key}
+                                aria-label={`${s.key} used on ${p.name}${n > 1 ? ` ${x.label}` : ""}`}
+                                onChange={(v) => setPlate(pi, setPlateSlot(p, x.index, v ? s.key : null))}
+                              >
                                 {n > 1 && <span className="prj-mono" style={{ fontSize: 11 }}>{x.label}</span>}
-                              </label>
+                              </Checkbox>
                             ))}
                           </td>
                         );

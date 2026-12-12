@@ -63,6 +63,7 @@ pub(crate) async fn app(dir: &tempfile::TempDir, with_admin: bool) -> (Router, A
             drivers: driver_manager.clone(),
             library: Arc::clone(&library),
             tracking: Arc::clone(&tracking),
+            sent_slots: Default::default(),
         }),
     );
     let state = AppState {
@@ -249,6 +250,71 @@ async fn login_rate_limited_after_five_failures() {
     );
     assert_eq!(b["code"], "rate_limited");
     assert!(h.get(header::RETRY_AFTER).is_some());
+}
+
+#[tokio::test]
+async fn parallel_guesses_share_the_five_tries() {
+    let dir = tempfile::TempDir::new().expect("dir");
+    let (app, _) = app(&dir, true).await;
+    let mut tries = tokio::task::JoinSet::new();
+    for _ in 0..12 {
+        let app = app.clone();
+        tries.spawn(async move {
+            let body = json!({ "username": "admin", "password": "wrong one!" });
+            call(&app, "POST", "/api/auth/login", &[], Some(body))
+                .await
+                .0
+        });
+    }
+    let got = tries.join_all().await;
+    let count = |s| got.iter().filter(|g| **g == s).count();
+    assert_eq!(count(StatusCode::UNAUTHORIZED), 5);
+    assert_eq!(count(StatusCode::TOO_MANY_REQUESTS), 7);
+}
+
+#[tokio::test]
+async fn phone_on_the_network_signs_in() {
+    let dir = tempfile::TempDir::new().expect("dir");
+    let (app, _) = app(&dir, true).await;
+    let login = json!({ "username": "admin", "password": PW });
+    let set_cookie = |h: &axum::http::HeaderMap| {
+        h.get(header::SET_COOKIE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_owned()
+    };
+
+    // Plain HTTP on the LAN: no `Secure`, or the phone would drop the cookie.
+    let (_, h, _) = call(&app, "POST", "/api/auth/login", &[], Some(login.clone())).await;
+    assert!(!set_cookie(&h).contains("Secure"));
+
+    // Behind a TLS proxy: `Secure` on login and on logout.
+    let tls = ("x-forwarded-proto", "https");
+    let (_, h, _) = call(&app, "POST", "/api/auth/login", &[tls], Some(login)).await;
+    assert!(set_cookie(&h).ends_with("; Secure"));
+    let cookie = cookie_of(&h);
+    let (s, h, _) = call(
+        &app,
+        "POST",
+        "/api/auth/logout",
+        &[tls, ("cookie", &cookie)],
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert!(set_cookie(&h).ends_with("; Secure"));
+
+    // No address is login-free: a proxy on this machine makes every phone look like loopback.
+    for peer in ["127.0.0.1:5000", "192.168.1.20:5000"] {
+        let peer: std::net::SocketAddr = peer.parse().expect("addr");
+        let req = Request::builder()
+            .uri("/api/printers")
+            .extension(axum::extract::ConnectInfo(peer))
+            .body(Body::empty())
+            .expect("request");
+        let res = app.clone().oneshot(req).await.expect("response");
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "{peer}");
+    }
 }
 
 #[tokio::test]
@@ -834,6 +900,88 @@ async fn library_rest_basics() {
 }
 
 #[tokio::test]
+async fn printer_slicer_url_records_the_last_upload() {
+    let dir = tempfile::TempDir::new().expect("dir");
+    let (app, state) = app(&dir, true).await;
+    let bearer = format!("Bearer {}", bearer_login(&app).await);
+    let auth = [("authorization", bearer.as_str())];
+    sqlx::query(
+        "INSERT INTO printer (id, name, firmware, tags, created_at, updated_at) \
+         VALUES (3, 'Sim', 'moonraker', '[]', 'x', 'x')",
+    )
+    .execute(&state.foreman_db.pool)
+    .await
+    .expect("printer");
+    let (s, _, k) = call(
+        &app,
+        "POST",
+        "/api/auth/api-keys",
+        &auth,
+        Some(json!({ "name": "Slicer" })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{k}");
+    let key = k["secret"].as_str().expect("secret").to_owned();
+
+    let (s, _, v) = call(&app, "GET", "/api/slicers", &auth, None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["printers"][0]["path"], "/slicer/3");
+    assert_eq!(v["printers"][0]["last_upload"], Value::Null);
+    assert!(!v.to_string().contains(&key));
+
+    let upload = |url: &str, key: &str| {
+        let (ct, body) = multipart(&[("print", "true")], ("benchy.gcode", b"G28\n"));
+        Request::builder()
+            .method("POST")
+            .uri(url)
+            .header("x-api-key", key)
+            .header(header::CONTENT_TYPE, ct)
+            .body(Body::from(body))
+            .expect("request")
+    };
+    // The per-printer URL needs the key like the rest of the API.
+    let (s, _, _) = raw(&app, upload("/slicer/3/api/files/local", "fmk_wrong")).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let (s, _, _) = call(&app, "GET", "/slicer/3/api/version", &[], None).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let (s, _, _) = call(
+        &app,
+        "GET",
+        "/slicer/3/api/version",
+        &[("x-api-key", key.as_str())],
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _, _) = raw(&app, upload("/slicer/99/api/files/local", &key)).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    // "Allow print from slicer" is off: stored, and the status says why.
+    let (s, _, _) = raw(&app, upload("/slicer/3/api/files/local", &key)).await;
+    assert_eq!(s, StatusCode::CREATED);
+    let (_, _, v) = call(&app, "GET", "/api/slicers", &auth, None).await;
+    let last = &v["printers"][0]["last_upload"];
+    assert_eq!(last["file"], "benchy.gcode");
+    assert_eq!(last["queued"], false);
+    assert!(last["at"].as_str().is_some());
+    assert!(
+        last["note"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Allow print from slicer"),
+        "{last}"
+    );
+
+    // Deleting the printer forgets it: the id can be reused.
+    let (s, _, _) = call(&app, "DELETE", "/api/printers/3", &auth, None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let left = foreman_core::repo::setting::get(&state.foreman_db.pool, "slicer.last_upload.3")
+        .await
+        .expect("q");
+    assert_eq!(left.as_deref(), Some(""));
+}
+
+#[tokio::test]
 async fn jobs_history_and_stats_rest() {
     use foreman_core::{
         domain::{JobEnd, JobTool},
@@ -925,6 +1073,28 @@ async fn jobs_history_and_stats_rest() {
     assert_eq!(v["by_material"][0]["key"], "ASA");
     assert_eq!(v["by_spool"][0]["spool_id"], 3);
     assert_eq!(v["printers"][0]["failure_rate"], 1.0);
+
+    // Correcting the duration to unknown takes its hours out of stats and maintenance.
+    let dur = format!("{path}/duration");
+    let hours = || async {
+        foreman_core::repo::maintenance::counters(pool, 1, None)
+            .await
+            .expect("counters")
+            .hours
+    };
+    assert_eq!(hours().await, 0.5);
+    for bad in [json!({}), json!({ "duration_secs": -1 })] {
+        let (s, _, _) = call(&app, "PUT", &dur, &auth, Some(bad)).await;
+        assert!(s.is_client_error(), "{s}");
+    }
+    assert_eq!(hours().await, 0.5, "a refused correction changes nothing");
+    let body = json!({ "duration_secs": null });
+    let (s, _, v) = call(&app, "PUT", &dur, &auth, Some(body)).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["duration_secs"], Value::Null);
+    assert_eq!(hours().await, 0.0);
+    let (_, _, v) = call(&app, "GET", "/api/jobs/stats", &auth, None).await;
+    assert_eq!(v["hours"], 0.0);
 
     let (s, _, _) = call(&app, "DELETE", &path, &auth, None).await;
     assert_eq!(s, StatusCode::NO_CONTENT);

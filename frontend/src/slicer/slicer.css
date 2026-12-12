@@ -1,0 +1,65 @@
+/* "Connect your slicer" (Config tab and Settings → Slicers). Tokens only. */
+.slicer-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fw-space-3);
+  min-width: 0;
+  padding: var(--fw-space-5);
+  border: var(--fw-border-width) solid var(--fw-border);
+  background: var(--fw-raised);
+}
+.set-section .slicer-box { margin-bottom: var(--fw-space-4); }
+.slicer-h2 { margin: 0 0 var(--fw-space-1); font: 500 18px/1.3 var(--fw-sans); }
+.slicer-h3 { margin: 0; font: 700 14px/1.3 var(--fw-sans); overflow-wrap: anywhere; }
+.slicer-box p,
+.slicer-box dl { margin: 0; }
+.slicer-muted { color: var(--fw-muted); font-size: 13px; }
+.slicer-error { color: var(--fw-danger); }
+.slicer-key { display: flex; flex-direction: column; align-items: flex-start; gap: var(--fw-space-2); }
+.slicer-key > .slicer-copy { align-self: stretch; }
+
+.slicer-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--fw-space-2);
+}
+.slicer-copy__label {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--fw-space-1);
+  min-width: 0;
+  font: 700 13px/1.3 var(--fw-sans);
+}
+.slicer-copy__label input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--fw-control-h);
+  padding: 0 var(--fw-space-3);
+  border: var(--fw-border-width) solid var(--fw-border);
+  background: var(--fw-surface);
+  color: var(--fw-text);
+  font: 13px var(--fw-mono);
+}
+.slicer-copy__label input:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: -2px; }
+.slicer-copy > .slicer-muted { flex-basis: 100%; }
+.slicer-others summary { cursor: pointer; font-size: 13px; }
+.slicer-others .slicer-copy { margin-top: var(--fw-space-2); }
+
+.slicer-steps { margin: 0; padding-left: 1.4em; line-height: 1.6; }
+.slicer-sends { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--fw-space-1) var(--fw-space-3); font-size: 13px; }
+.slicer-sends dt { font-weight: 700; }
+.slicer-sends dd { margin: 0; }
+.slicer-last { overflow-wrap: anywhere; }
+.slicer-last__ok { color: var(--fw-success); font-weight: 700; }
+.slicer-last__note { display: block; color: var(--fw-warning); font-size: 13px; }
+
+@media (max-width: 759px) {
+  .slicer-box { padding: var(--fw-space-3); }
+  .slicer-copy__label { flex-basis: 100%; }
+  .slicer-copy > button,
+  .slicer-key > button { width: 100%; min-height: 48px; }
+  .slicer-sends { grid-template-columns: minmax(0, 1fr); }
+  .slicer-others summary { min-height: 44px; display: flex; align-items: center; }
+}

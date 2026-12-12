@@ -49,12 +49,14 @@ pub async fn locations(State(state): State<AppState>) -> ApiResult<Json<serde_js
     let mut out = Vec::new();
     for p in printers
         .into_iter()
-        .filter(|p| p.firmware == FirmwareKind::Moonraker)
+        // A Bambu's SD card shows too (over LAN; Foreman writes only in /foreman/).
+        .filter(|p| matches!(p.firmware, FirmwareKind::Moonraker | FirmwareKind::Bambu))
     {
         let status = state.driver_manager.get_status(p.id).await;
         out.push(json!({
             "printer_id": p.id,
             "name": p.name,
+            "firmware": p.firmware,
             "browsable": state.driver_manager.storage(p.id).await.is_some(),
             "state": status.as_ref().map(|s| &s.state),
             "printing_file": status.and_then(|s| s.filename),

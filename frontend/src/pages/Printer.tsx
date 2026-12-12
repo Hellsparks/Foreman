@@ -5,7 +5,7 @@ import { api, viaPath } from "../api/client";
 import type { PrinterWithStatus, PrinterCapabilities, MacroFavourite, PrinterPath, PathTestResult } from "../api/client";
 import type { PrinterStatus } from "../api/types/PrinterStatus";
 import type { ShellContext } from "../shell/Shell";
-import { StatusChip, SectionLabel, Button, PhoneSheet, EdgePanel, HeaderActions, Menu, ToastStack, useToasts } from "../ui";
+import { StatusChip, SectionLabel, Button, Checkbox, PhoneSheet, EdgePanel, HeaderActions, Menu, ToastStack, useToasts } from "../ui";
 import { createPortal } from "react-dom";
 import { TOPBAR_SLOT_ID } from "../shell/TopBar";
 import { FilesTab, SshSettings, TerminalTab } from "./PrinterFiles";
@@ -17,6 +17,7 @@ import { JobsHistory } from "./JobsHistory";
 import { CloudHistoryPanel } from "../integrations/CloudHistory";
 import type { SshSettingsHandle } from "./PrinterFiles";
 import { useSignedUrl } from "../hooks/useSignedUrl";
+import ConnectSlicer from "../slicer/ConnectSlicer";
 import { usePhone } from "../hooks/useMediaQuery";
 import "./Printer.css";
 import { liveSections, noCameraText } from "./liveSections";
@@ -160,7 +161,15 @@ export default function Printer() {
   // Webcam
   const [activeCam, setActiveCam] = useState(0);
   const [camTs, setCamTs] = useState(Date.now());
-  const camSrc = useSignedUrl(printerId && printer?.capabilities.webcam ? api.snapshotPath(printerId, camTs) : null);
+  // A Bambu over LAN streams (the server holds the one camera session); others refresh a snapshot.
+  const liveCam = printer?.firmware === "bambu" && printer.reach === "lan";
+  const camSrc = useSignedUrl(
+    printerId && printer?.capabilities.webcam
+      ? liveCam
+        ? api.streamPath(printerId)
+        : api.snapshotPath(printerId, camTs)
+      : null,
+  );
 
   // Cancel dialog
   const [cancelOpen, setCancelOpen] = useState(false);
@@ -272,6 +281,13 @@ export default function Printer() {
   if (!printer) {
     return <div className="printer-placeholder">Loading...</div>;
   }
+
+  // No camera: the camera box shrinks to its bar and one line, and the panels take the width.
+  // A watch-only printer drops the box altogether; its status panel says why there is no picture.
+  const noCam = !can?.webcam;
+  const watchNoCam = noCam && !!can?.watch;
+  const camOverlayOpen = (consoleOpen && !!can?.console) || (macrosOpen && !!can?.macros);
+  const liveClass = `printer-live${noCam ? " printer-live--nocam" : ""}${camOverlayOpen ? " printer-live--overlay" : ""}`;
 
   // ---------------------------------------------------------------------------
   // Render
@@ -393,9 +409,10 @@ export default function Printer() {
 
       {/* ── Tab content ────────────────────────────────────────── */}
       {activeTab === "Live" ? (
-        <div className="printer-live" role="tabpanel" aria-label="Live">
+        <div className={liveClass} role="tabpanel" aria-label="Live">
 
           {/* Webcam: scales to fit the viewport */}
+          {!watchNoCam && (
           <div className="printer-live__cam">
             {liveStatus?.dialog && liveStatus.dialog.buttons.length > 0 && (
               <PrinterDialogBanner
@@ -462,9 +479,12 @@ export default function Printer() {
           <CamOverlay label="Console" onClose={() => setConsoleOpen(() => false)} width={340}>
               <div className="console-output" ref={consoleRef}>
                 {consoleLines.length === 0
-                  ? "Ready — type a G-code command below."
+                  ? can?.console_send_only
+                    ? "Send-only: commands are sent, but this printer never replies."
+                    : "Ready — type a G-code command below."
                   : consoleLines.join("\n")}
               </div>
+              {can?.console_send_only && <p className="console-note">Send-only — no replies from the printer.</p>}
               <div className="console-input">
                 <label style={{ position: "absolute", width: 1, height: 1, overflow: "hidden" }}>G-code command</label>
                 <input
@@ -535,6 +555,7 @@ export default function Printer() {
               </div>
             </section>
           </div>
+          )}
 
           {/* Phone (doc 06 §4): temperatures as one compact row; controls in a sheet behind one button. */}
           {phone && (
@@ -552,13 +573,13 @@ export default function Printer() {
             </div>
           )}
           {/* Watch-only printers: on phone the status panel sits in the page, not in a sheet. */}
-          {phone && can?.watch && <LiveWatch status={liveStatus} reason={noControl} />}
+          {phone && can?.watch && <LiveWatch status={liveStatus} reason={noControl} note={watchNoCam ? noCameraText(printer) : undefined} />}
 
           {/* RIGHT COLUMN: temps, toolhead, extruder — each only if the printer offers it */}
           {(!phone || can?.controlsSheet) && (
           <PhoneSheet open={controlsOpen} onClose={() => setControlsOpen(false)} label="Controls">
           <div className="printer-live__right">
-            {!phone && can?.watch && <LiveWatch status={liveStatus} reason={noControl} />}
+            {!phone && can?.watch && <LiveWatch status={liveStatus} reason={noControl} note={watchNoCam ? noCameraText(printer) : undefined} />}
 
             {/* Prusa printers: controls come with Foreman Connect pairing. */}
             {printer.firmware === "prusalink" && !printer.connect_linked && (
@@ -868,7 +889,7 @@ export default function Printer() {
       {/* Files and Terminal stay mounted once opened so SFTP state and the SSH shell survive tab switches. */}
       {visited.has("Files") && (
         <div className="printer-fill" hidden={activeTab !== "Files"}>
-          <FilesTab printerId={printerId} firmware={printer.firmware} isPrinting={isPrinting} />
+          <FilesTab printerId={printerId} firmware={printer.firmware} isPrinting={isPrinting} active={activeTab === "Files"} />
         </div>
       )}
       {visited.has("Terminal") && (
@@ -924,8 +945,8 @@ function PrinterHistoryTab({ printerId, cloudLinked }: { printerId: number; clou
   const { toasts, addToast, removeToast } = useToasts();
   return (
     <div className="printer-tabfill" role="tabpanel" aria-label="History">
-      {cloudLinked && <CloudHistoryPanel printerId={printerId} />}
       <JobsHistory notify={addToast} fixedPrinterId={printerId} />
+      {cloudLinked && <CloudHistoryPanel printerId={printerId} />}
       <ToastStack toasts={toasts} onDismiss={removeToast} />
     </div>
   );
@@ -964,6 +985,7 @@ function PrinterConfigTab({
   const [failAfter, setFailAfter] = useState(printer.fail_after_checks ?? 3);
   const [returnAfter, setReturnAfter] = useState(printer.return_after_secs ?? 60);
   const [hardenedNozzle, setHardenedNozzle] = useState(printer.hardened_nozzle);
+  const [developerMode, setDeveloperMode] = useState(printer.lan_developer_mode);
   const [authValue, setAuthValue] = useState(
     printer.firmware === "bambu" ? (printer.access_code ?? "") : (printer.api_key ?? "")
   );
@@ -1075,6 +1097,7 @@ function PrinterConfigTab({
         fail_after_checks: failAfter,
         return_after_secs: returnAfter,
         hardened_nozzle: hardenedNozzle,
+        ...(printer.firmware === "bambu" ? { lan_developer_mode: developerMode } : {}),
         ...(printer.firmware === "bambu"
           ? { access_code: authValue }
           : { api_key: authValue }),
@@ -1510,6 +1533,8 @@ function PrinterConfigTab({
         </label>
       </section>
 
+      <ConnectSlicer printerId={printerId} bambu={printer.firmware === "bambu"} />
+
       <SshSettings ref={sshRef} printerId={printerId} firmware={printer.firmware} />
 
       {/* Display (browser-local, applies immediately) */}
@@ -1584,15 +1609,20 @@ function PrinterConfigTab({
             </div>
           ))
         )}
-        <label style={{ display: "flex", alignItems: "center", gap: 10, minHeight: "var(--fw-control-h)" }}>
-          <input
-            type="checkbox"
-            checked={hardenedNozzle}
-            onChange={(e) => setHardenedNozzle(e.target.checked)}
-            style={{ width: 20, height: 20, accentColor: "var(--fw-accent-hover)" }}
-          />
+        <Checkbox checked={hardenedNozzle} onChange={setHardenedNozzle}>
           Hardened nozzle (abrasive filaments allowed)
-        </label>
+        </Checkbox>
+        {printer.firmware === "bambu" && (
+          <>
+            <Checkbox checked={developerMode} onChange={setDeveloperMode}>
+              LAN Developer Mode (this printer has it switched on)
+            </Checkbox>
+            <p style={{ color: "var(--fw-text-muted)", margin: 0 }}>
+              Firmware {printer.bambu_firmware ?? "not read yet"}.{" "}
+              {printer.control_unsupported ?? "Foreman can control this printer over LAN."}
+            </p>
+          </>
+        )}
       </section>
       </div>
     </div>

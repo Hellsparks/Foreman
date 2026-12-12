@@ -20,6 +20,13 @@ describe("loose-file colour slots", () => {
     expect(groupMaterials(g[2])).toEqual(["PETG"]);
   });
 
+  it("keeps the length of files that give no grams", () => {
+    const f = files();
+    f[0].slots[0] = { ...f[0].slots[0], grams: null as unknown as number, mm: 1000 as unknown as null };
+    const g = groupSlots(f, {});
+    expect([g[0].perSet, g[0].perSetMm]).toEqual([18, 2000]);
+  });
+
   it("splits a filament into its own slot", () => {
     const f = files();
     const own = choicesFor(groupSlots(f, {}), f[1], f[1].slots[1]).find((c) => c.own);

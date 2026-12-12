@@ -238,6 +238,8 @@ pub async fn update_printer(
             p.access_code.clone(),
             p.username.clone(),
             serde_json::to_string(&p.marlin).unwrap_or_default(),
+            // Bambu LAN Developer Mode: the driver reads it when it starts.
+            p.lan_developer_mode,
         )
     };
     let current = foreman_core::repo::printer::get(pool, id).await.ok();
@@ -287,6 +289,8 @@ pub async fn update_printer(
                 "username": printer.username,
                 "marlin": printer.marlin,
                 "camera_url": printer.camera_url,
+                "lan_developer_mode": printer.lan_developer_mode,
+                "bambu_firmware": printer.bambu_firmware,
                 "tls_fingerprint": printer.tls_fingerprint,
                 "tags": printer.tags,
                 "hardened_nozzle": printer.hardened_nozzle,

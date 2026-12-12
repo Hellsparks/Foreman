@@ -41,6 +41,10 @@ pub struct PrinterCapabilities {
     /// None when the component is not configured or unknown.
     #[serde(default)]
     pub spoolman_connected: Option<bool>,
+    /// The Spoolman server Moonraker's `[spoolman]` section points at (`server.config`),
+    /// as written there. None when not configured or not read yet.
+    #[serde(default)]
+    pub spoolman_url: Option<String>,
     /// Moonraker's active spool id (`server.spoolman.get_spool_id`).
     #[serde(default)]
     #[ts(type = "number | null")]
@@ -110,6 +114,56 @@ pub enum PrinterCommand {
     /// Press a button on the dialog shown on the printer's screen (Prusa printers
     /// linked through Foreman Connect).
     DialogAction { dialog_id: u32, button: String },
+    /// Print speed preset 1-4: silent, standard, sport, ludicrous (Bambu).
+    SetSpeedLevel { level: u8 },
+    /// Fan speed, 0-100 %. `fan`: `part`, `aux` or `chamber` (Bambu).
+    SetFan { fan: String, percent: u8 },
+}
+
+/// How a print is started, beyond the file: what a Bambu needs (`project_file`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartOptions {
+    /// Plate of a multi-plate 3MF (1-based). `None` = 1.
+    pub plate: Option<u32>,
+    /// File filament index → slot (AMS `ams_id * 4 + tray`, 254 = external spool).
+    /// Empty = match by what is loaded.
+    pub slots: Vec<(u32, u32)>,
+    /// Auto bed levelling before the print.
+    pub bed_levelling: bool,
+    /// Flow calibration before the print.
+    pub flow_cali: bool,
+    /// Record a timelapse.
+    pub timelapse: bool,
+    /// Bambu: MD5 of the file being started (hex). A `project_file` always carries it.
+    pub md5: Option<String>,
+}
+
+impl Default for StartOptions {
+    fn default() -> Self {
+        Self {
+            plate: None,
+            slots: Vec::new(),
+            bed_levelling: true,
+            flow_cali: false,
+            timelapse: false,
+            md5: None,
+        }
+    }
+}
+
+/// What an AMS slot is told is in it (Bambu `ams_filament_setting`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AmsSlotSetting {
+    /// `ams_id * 4 + tray`.
+    pub slot: u32,
+    /// Bambu filament preset id, e.g. `GFL99` (generic PLA).
+    pub tray_info_idx: String,
+    /// "PLA", "PETG-CF".
+    pub tray_type: String,
+    /// `RRGGBB`.
+    pub color: String,
+    pub nozzle_temp_min: u32,
+    pub nozzle_temp_max: u32,
 }
 
 /// A file entry on the printer's storage.
@@ -158,6 +212,13 @@ pub trait PrinterDriver: Send + Sync + 'static {
     /// Start printing a file already on the printer.
     async fn start_print(&self, path: &str) -> Result<(), AppError>;
 
+    /// [`start_print`](Self::start_print) with the options Send collected (plate, filament
+    /// slots, levelling...). Drivers that have none ignore them.
+    async fn start_print_with(&self, path: &str, opts: &StartOptions) -> Result<(), AppError> {
+        let _ = opts;
+        self.start_print(path).await
+    }
+
     /// Get the current status snapshot.
     async fn current_status(&self) -> Result<PrinterStatus, AppError>;
 
@@ -167,6 +228,14 @@ pub trait PrinterDriver: Send + Sync + 'static {
         let _ = (tool, spool_id);
         Err(AppError::NotImplemented(
             "this printer can't change its loaded spool from Foreman".into(),
+        ))
+    }
+
+    /// Tell an AMS slot which filament is in it. Bambu only.
+    async fn set_ams_filament(&self, setting: AmsSlotSetting) -> Result<(), AppError> {
+        let _ = setting;
+        Err(AppError::NotImplemented(
+            "this printer has no AMS slot settings".into(),
         ))
     }
 

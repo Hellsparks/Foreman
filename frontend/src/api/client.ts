@@ -9,6 +9,7 @@ import type { ShellMacro } from "./types/ShellMacro";
 import type { CreateShellMacro } from "./types/CreateShellMacro";
 import type { UpdateShellMacro } from "./types/UpdateShellMacro";
 import type { ApiKey } from "./types/ApiKey";
+import type { SlicerOverview } from "./types/SlicerOverview";
 import type { PrinterFeatures } from "./types/PrinterFeatures";
 import type { NativeUi } from "./types/NativeUi";
 import type { FilamentCaps } from "./types/FilamentCaps";
@@ -169,6 +170,10 @@ export interface PrinterWithStatus {
   connect_linked?: boolean;
   tags: string[];
   hardened_nozzle: boolean;
+  /** Bambu: LAN Developer Mode ticked by the owner. */
+  lan_developer_mode: boolean;
+  /** Bambu: firmware the printer reported (get_version), if read yet. */
+  bambu_firmware: string | null;
   sort_order: number;
   fail_after_checks: number;
   return_after_secs: number;
@@ -387,6 +392,8 @@ export const api = {
       fail_after_checks: number;
       return_after_secs: number;
       hardened_nozzle: boolean;
+      /** Bambu: the printer is in LAN Developer Mode, so control is allowed on any firmware. */
+      lan_developer_mode: boolean;
       tags: string[];
       sort_order: number;
       primary_url: string | null;
@@ -417,6 +424,8 @@ export const api = {
   /** Printers waiting to be paired by code. */
   connectRegistrations: () => get<ConnectRegistration[]>("/api/connect/registrations"),
   /** Camera snapshot path — turn into an <img src> with `useSignedUrl`; `t` busts the cache. */
+  /** Live camera (MJPEG, Bambu over LAN): the server proxies it, the access code stays there. */
+  streamPath: (id: number) => `/api/printers/${id}/stream`,
   snapshotPath: (id: number, t?: number) => `/api/printers/${id}/snapshot${t ? `?t=${t}` : ""}`,
   /** List active (uncleared) attention items. */
   listAttention: () => get<AttentionItem[]>("/api/attention"),
@@ -554,6 +563,7 @@ export const api = {
   createApiKey: (name: string) =>
     req<{ key: ApiKey; secret: string }>("POST", "/api/auth/api-keys", { name }),
   revokeApiKey: (id: number) => req<void>("DELETE", `/api/auth/api-keys/${id}`),
+  slicers: () => req<SlicerOverview>("GET", "/api/slicers"),
   getNetwork: () => req<NetworkSettings>("GET", "/api/settings/network"),
   setNetwork: (allow_lan: boolean) =>
     req<NetworkSettings>("PUT", "/api/settings/network", { allow_lan }),

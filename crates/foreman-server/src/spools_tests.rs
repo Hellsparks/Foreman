@@ -1,5 +1,5 @@
 //! Load spool flow (task 4.1): load / unload on mock drivers, guard + override,
-//! Bambu read-only, job need, compat with a loaded spool.
+//! Bambu slots assigned in Foreman, job need, compat with a loaded spool.
 
 use std::sync::{Arc, Mutex};
 
@@ -639,7 +639,7 @@ async fn no_spoolman_link_or_offline_is_read_only() {
 }
 
 #[tokio::test]
-async fn bambu_trays_are_read_only_in_cloud_mode() {
+async fn bambu_slots_take_a_spool_assigned_in_foreman() {
     let (_d, app, state, auth) = setup().await;
     let sm = state.tracking.store().expect("sm");
     let sid = add_spool(sm, "PLA", "ffffff", 900.0).await;
@@ -670,10 +670,8 @@ async fn bambu_trays_are_read_only_in_cloud_mode() {
     assert_eq!(s, StatusCode::OK, "{v}");
     let slots = v.as_array().expect("slots");
     assert_eq!(slots.len(), 4);
-    assert!(slots.iter().all(|s| s["writable"] == false));
-    assert!(slots[0]["read_only_reason"]
-        .as_str()
-        .is_some_and(|r| r.contains("cloud mode")));
+    assert!(slots.iter().all(|s| s["writable"] == true));
+    assert!(slots.iter().all(|s| s["spool_id"].is_null()));
     assert!(slots[0]["tray"].is_null(), "slot 1 is empty");
     assert_eq!(slots[1]["label"], "AMS 1 · slot 2");
     assert_eq!(slots[1]["tray"]["material"], "PETG");
@@ -699,11 +697,20 @@ async fn bambu_trays_are_read_only_in_cloud_mode() {
         Some(json!({ "tool": 1, "spool_id": sid })),
     )
     .await;
-    assert_eq!(s, StatusCode::CONFLICT, "{v}");
-    assert_eq!(v["read_only"], true);
-    assert!(v["error"]
-        .as_str()
-        .is_some_and(|e| e.contains("cloud mode")));
+    // Foreman's own assignment: loading is allowed (the guard only warned) and sticks.
+    assert!(s.is_success(), "{s} {v}");
+    let slot1 = |v: &serde_json::Value| v.as_array().expect("slots")[1].clone();
+    let (_, v) = call(
+        &app,
+        "GET",
+        &format!("/api/printers/{pid}/spools"),
+        &auth,
+        None,
+    )
+    .await;
+    assert_eq!(slot1(&v)["spool_id"], sid);
+    assert_eq!(slot1(&v)["spool"]["id"], sid);
+    assert!(v.as_array().expect("slots")[0]["spool_id"].is_null());
     let (s, _) = call(
         &app,
         "POST",
@@ -712,7 +719,16 @@ async fn bambu_trays_are_read_only_in_cloud_mode() {
         Some(json!({ "tool": 1 })),
     )
     .await;
-    assert_eq!(s, StatusCode::CONFLICT);
+    assert!(s.is_success(), "{s}");
+    let (_, v) = call(
+        &app,
+        "GET",
+        &format!("/api/printers/{pid}/spools"),
+        &auth,
+        None,
+    )
+    .await;
+    assert!(slot1(&v)["spool_id"].is_null());
 }
 
 #[tokio::test]

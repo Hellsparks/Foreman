@@ -148,6 +148,14 @@ impl RateLimiter {
         MAX_FAILED_TRIES - a.fails
     }
 
+    /// [`check`](Self::check) and [`fail`](Self::fail) in one step: the try is counted
+    /// before the password is looked at, so parallel requests can't all pass the check.
+    /// Call [`success`](Self::success) when it turns out right.
+    pub fn take(&mut self, ip: IpAddr, now: Instant) -> Result<u32, Duration> {
+        self.check(ip, now)?;
+        Ok(self.fail(ip, now))
+    }
+
     pub fn success(&mut self, ip: IpAddr) {
         self.by_ip.remove(&ip);
     }
@@ -381,17 +389,34 @@ pub fn effective_bind_host(
 // Cookies
 // ---------------------------------------------------------------------------
 
-pub fn session_cookie(token: &str, remember: bool) -> String {
+/// Whether the browser reached us over HTTPS. Foreman itself serves plain HTTP, so this
+/// is what a TLS proxy (Tailscale Serve, nginx, Caddy) or the browser's `Origin` says.
+/// A forged header only changes the flag on the forger's own cookie.
+pub fn is_https(headers: &HeaderMap) -> bool {
+    let value = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    let first = |v: &str| v.split(',').next().unwrap_or_default().trim().to_owned();
+    value("x-forwarded-proto").is_some_and(|v| first(v).eq_ignore_ascii_case("https"))
+        || value("forwarded").is_some_and(|v| {
+            first(v)
+                .split(';')
+                .any(|p| p.trim().eq_ignore_ascii_case("proto=https"))
+        })
+        || value("origin").is_some_and(|v| v.starts_with("https://"))
+}
+
+pub fn session_cookie(token: &str, remember: bool, secure: bool) -> String {
     let max_age = if remember {
         format!("; Max-Age={REMEMBER_TTL_SECS}")
     } else {
         String::new()
     };
-    format!("{SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/{max_age}")
+    let secure = if secure { "; Secure" } else { "" };
+    format!("{SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/{max_age}{secure}")
 }
 
-pub fn clear_session_cookie() -> String {
-    format!("{SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0")
+pub fn clear_session_cookie(secure: bool) -> String {
+    let secure = if secure { "; Secure" } else { "" };
+    format!("{SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0{secure}")
 }
 
 fn cookie_token(headers: &HeaderMap) -> Option<String> {
@@ -448,8 +473,14 @@ fn not_set_up() -> Response {
     r
 }
 
+/// The API surface: everything else is the static frontend. `/slicer/{id}/api/…`
+/// is the per-printer slicer upload.
+fn is_api_path(path: &str) -> bool {
+    path.starts_with("/api/") || path.starts_with("/ws/") || path.starts_with("/slicer/")
+}
+
 pub fn needs_auth(path: &str) -> bool {
-    (path.starts_with("/api/") || path.starts_with("/ws/")) && !OPEN_ROUTES.contains(&path)
+    is_api_path(path) && !OPEN_ROUTES.contains(&path)
 }
 
 /// Audit name for sessions minted in-process by the desktop app before an admin exists.
@@ -488,7 +519,7 @@ fn url_grant(state: &AppState, req: &Request, path: &str) -> Option<AuthCtx> {
 /// is 403 — except in-process desktop sessions (Mode A, loopback-only until setup).
 pub async fn require_auth(State(state): State<AppState>, req: Request, next: Next) -> Response {
     let path = req.uri().path().to_owned();
-    if !(path.starts_with("/api/") || path.starts_with("/ws/")) {
+    if !is_api_path(&path) {
         return next.run(req).await;
     }
     let ip = peer_ip(req.extensions());
@@ -747,6 +778,7 @@ mod tests {
         assert!(!needs_auth("/api/auth/setup"));
         assert!(!needs_auth("/assets/index.js"));
         assert!(!needs_auth("/"));
+        assert!(needs_auth("/slicer/1/api/files/local"));
         assert!(needs_auth("/api/printers"));
         assert!(needs_auth("/api/auth/logout"));
         assert!(needs_auth("/ws/events"));
@@ -763,8 +795,28 @@ mod tests {
         assert_eq!(session_token(&h).as_deref(), Some("fms_abc"));
         h.insert(header::AUTHORIZATION, "Bearer fms_xyz".parse().expect("hv"));
         assert_eq!(session_token(&h).as_deref(), Some("fms_xyz"));
-        assert!(session_cookie("t", false).contains("HttpOnly; SameSite=Strict"));
-        assert!(!session_cookie("t", false).contains("Max-Age"));
-        assert!(session_cookie("t", true).contains("Max-Age=2592000"));
+        assert!(session_cookie("t", false, false).contains("HttpOnly; SameSite=Strict"));
+        assert!(!session_cookie("t", false, false).contains("Max-Age"));
+        assert!(session_cookie("t", true, false).contains("Max-Age=2592000"));
+        assert!(!session_cookie("t", true, false).contains("Secure"));
+        assert!(session_cookie("t", true, true).ends_with("; Secure"));
+        assert!(clear_session_cookie(true).ends_with("; Secure"));
+    }
+
+    #[test]
+    fn https_detection() {
+        let https = |name: &'static str, value: &str| {
+            let mut h = HeaderMap::new();
+            h.insert(name, value.parse().expect("hv"));
+            is_https(&h)
+        };
+        assert!(!is_https(&HeaderMap::new()), "plain LAN http");
+        assert!(https("x-forwarded-proto", "https"));
+        assert!(https("x-forwarded-proto", "https, http"));
+        assert!(!https("x-forwarded-proto", "http"));
+        assert!(https("forwarded", "for=10.0.0.2;proto=https"));
+        assert!(!https("forwarded", "for=10.0.0.2;proto=http"));
+        assert!(https("origin", "https://print.example.ts.net"));
+        assert!(!https("origin", "http://10.0.0.10:9090"));
     }
 }

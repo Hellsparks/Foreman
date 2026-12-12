@@ -10,9 +10,12 @@ use async_trait::async_trait;
 use axum::{http::StatusCode, Router};
 use foreman_core::{
     bambu_cloud::Region,
-    compat::{Reach, CLOUD_MODE, CLOUD_ONLY},
+    compat::{Reach, CLOUD_ONLY},
     domain::{FirmwareKind, QueueSource},
     driver::{PrinterCapabilities, PrinterCommand, PrinterDriver, PrinterFile},
+    // These printers have no serial or firmware on record, so nothing proves LAN
+    // control: the reason is the one a Bambu without proof gets (docs/12).
+    drivers::bambu_control::NEEDS_DEVELOPER_MODE as CLOUD_MODE,
     error::AppError,
     events::{PrinterState, PrinterStatus},
     repo,

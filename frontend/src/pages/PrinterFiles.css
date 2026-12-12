@@ -507,6 +507,35 @@
   max-height: 100%;
 }
 
+/* Nothing picked: no empty preview panel. The list takes the width and is only
+   as tall as its rows (scrolling once it reaches the bottom). */
+.pf-split--nosel .pf-panel--browser {
+  flex: 1 1 auto;
+}
+.printer-fill .pf-split--nosel {
+  align-items: flex-start;
+}
+.printer-fill .pf-split--nosel .pf-panel--browser {
+  max-height: 100%;
+}
+.printer-fill .pf-split--nosel .pf-list {
+  flex: 0 1 auto;
+}
+/* One row: search, then the count. (Phone: the search is in the header.) */
+.pf-panel .pf-filter {
+  flex: none;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--fw-space-3);
+  margin: 0;
+  padding: var(--fw-space-2) 10px;
+  border-bottom: var(--fw-border-width) solid var(--fw-border);
+}
+.pf-filter .ui-fbar__row { flex: 1; }
+.pf-hint--list {
+  padding: var(--fw-space-2) 10px;
+}
+
 .printer-fill .pf-term {
   flex: 1;
   min-height: 0;

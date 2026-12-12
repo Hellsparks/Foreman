@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent, KeyboardEvent, MouseEvent, ReactNode } from "react";
-import { useOutletContext } from "react-router-dom";
+import { useOutletContext, useSearchParams } from "react-router-dom";
 import type { ShellContext } from "../shell/Shell";
 import { useEventStream } from "../hooks/useEventStream";
 import { useSignedUrl } from "../hooks/useSignedUrl";
@@ -20,10 +20,13 @@ import {
   type TransferInfo,
 } from "../api/library";
 import { kindLabel } from "../api/projects";
-import { EdgePanel, HeaderActions, HeaderSearch, OverflowMenu } from "../ui";
+import { Checkbox, EdgePanel, HeaderActions, HeaderSearch, OverflowMenu } from "../ui";
 import { OVERLAY_INSPECTOR_QUERY, usePhone } from "../hooks/useMediaQuery";
 import { useSend } from "../send/SendProvider";
 import "./Library.css";
+
+/** What a printer's browsable storage is called. */
+const storageLabel = (p?: { firmware?: string }) => (p?.firmware === "bambu" ? "Bambu · SD card" : "Moonraker · gcodes");
 
 /** Library page — one browser for the Library and each Klipper printer's G-code storage. */
 
@@ -98,6 +101,8 @@ const join = (a: string, b: string) => (a ? `${a}/${b}` : b);
 const parentOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
 const leafOf = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+const LAYOUT_KEY = "foreman.library.layout";
 
 function kindOf(name: string, format?: string | null): string {
   if (format && format !== "other") return format.toUpperCase();
@@ -247,6 +252,14 @@ export default function Library() {
   const [drag, setDrag] = useState<Item[] | null>(null);
   const [sftp, setSftp] = useState<Record<number, "open" | "closed" | "busy">>({});
   const fileInput = useRef<HTMLInputElement>(null);
+  // Grid or list, remembered; until picked, phones get the list.
+  const [layoutPick, setLayoutPick] = useState<string | null>(() => globalThis.localStorage?.getItem(LAYOUT_KEY) ?? null);
+  const layout = layoutPick === "grid" || layoutPick === "list" ? layoutPick : phone ? "list" : "grid";
+  const otherLayout = layout === "grid" ? "list" : "grid";
+  const toggleLayout = () => {
+    globalThis.localStorage?.setItem(LAYOUT_KEY, otherLayout);
+    setLayoutPick(otherLayout);
+  };
 
   const printerName = useCallback(
     (id: number) => printers.find((p) => p.printer_id === id)?.name ?? `Printer ${id}`,
@@ -389,6 +402,27 @@ export default function Library() {
     setCreating(false);
     setBulkArm(false);
   };
+  // Deep link (command palette): ?file=12 opens the file's folder with the file
+  // selected (its inspector open). Handled once, then cleared.
+  const [params, setParams] = useSearchParams();
+  useEffect(() => {
+    const id = Number(params.get("file"));
+    if (!params.size) return;
+    setParams({}, { replace: true });
+    if (!(id > 0)) return;
+    // No cleanup guard: clearing the params re-runs this effect, which must
+    // not cancel the lookup it started.
+    lib.details(id).then(
+      (d) => {
+        go({ kind: "library", path: parentOf(d.entry.path) });
+        setSelKey(`lib:${d.entry.path}`);
+      },
+      (e) => setNotice(`Could not open file #${id}: ${e instanceof Error ? e.message : String(e)}`),
+    );
+    // go() reads the current trail; this runs once per link.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params]);
+
   const upTarget: Where | null =
     where.kind === "library" && where.path
       ? { kind: "library", path: parentOf(where.path) }
@@ -422,7 +456,7 @@ export default function Library() {
     where.kind === "library"
       ? "FOREMAN LIBRARY · ON THE SERVER"
       : where.kind === "printer"
-        ? `${printerName(where.id).toUpperCase()} · MOONRAKER · GCODES`
+        ? `${printerName(where.id).toUpperCase()} · ${storageLabel(printers.find((p) => p.printer_id === where.id)).toUpperCase()}`
         : `TRASH · KEPT ${trashDays} DAYS`;
   const whereLabel = (w: Where) =>
     w.kind === "library"
@@ -837,11 +871,15 @@ export default function Library() {
                     { label: bulkDelLabel, onSelect: bulkDel, disabled: !curN, danger: !!curN && !isTrash },
                     { label: pasteLabel, onSelect: paste, disabled: !clip || isTrash },
                     { label: "+ Folder", onSelect: () => { setCreating(!creating); setFname(""); setFerr(""); }, disabled: isTrash },
+                    { label: `Show as ${otherLayout}`, onSelect: toggleLayout },
                   ]}
                 />
               </>
             ) : (
               <>
+            <button type="button" className="fb-button" onClick={toggleLayout} aria-label={`Show as ${otherLayout}`}>
+              {otherLayout === "list" ? "List" : "Grid"}
+            </button>
             <button type="button" className="fb-button" onClick={() => clipItems(curPick(), "copy")} disabled={!curN || isTrash}>
               Copy
             </button>
@@ -1003,10 +1041,9 @@ export default function Library() {
           <div className="fw-browser-banner fw-browser-banner--warn" role="alertdialog" aria-label="Name conflict">
             <span>{conflictText}</span>
             {c.conflicts.length - c.idx > 1 && (
-              <label>
-                <input type="checkbox" checked={c.applyAll} onChange={(e) => setConflict({ ...c, applyAll: e.target.checked })} />
+              <Checkbox compact checked={c.applyAll} onChange={(v) => setConflict({ ...c, applyAll: v })}>
                 Apply to all
-              </label>
+              </Checkbox>
             )}
             <button type="button" className="fb-button fb-small" onClick={() => resolve("keep_both")}>
               Keep both
@@ -1065,7 +1102,7 @@ export default function Library() {
               <span className="fw-loc-name">Trash</span>
             </button>
             <span>PRINTERS</span>
-            {printers.length === 0 && <span style={{ letterSpacing: 0 }}>No Klipper printers yet.</span>}
+            {printers.length === 0 && <span style={{ letterSpacing: 0 }}>No printers with browsable storage yet.</span>}
             {printers.map((p) => {
               const w: Where = { kind: "printer", id: p.printer_id, path: "" };
               const s = sftp[p.printer_id];
@@ -1078,7 +1115,7 @@ export default function Library() {
                     <span className="fw-loc-name">
                       {p.name}
                       <br />
-                      <span className="fw-loc-sub">{p.browsable ? "Moonraker · gcodes" : "not connected"}</span>
+                      <span className="fw-loc-sub">{p.browsable ? storageLabel(p) : "not connected"}</span>
                     </span>
                   </button>
                   <button
@@ -1101,7 +1138,7 @@ export default function Library() {
           <div className="fw-browser-content">
             <h3 className="fw-file-location-title">{locTitle}</h3>
             {vis.length > 0 ? (
-              <div className="fw-file-grid" data-picking={pickN > 0 ? "true" : undefined}>
+              <div className="fw-file-grid" data-layout={layout} data-picking={pickN > 0 ? "true" : undefined}>
                 {vis.map((it) => {
                   const pk = picked.has(it.key);
                   const isCut = clip?.mode === "cut" && clip.items.some((x) => x.key === it.key);
@@ -1239,14 +1276,7 @@ export default function Library() {
                   Close ×
                 </button>
               </div>
-              <div className="fw-facts">
-                {facts.map((f) => (
-                  <div key={f.k} className="fw-fact">
-                    <div>{f.k}</div>
-                    <div>{f.v}</div>
-                  </div>
-                ))}
-              </div>
+              {/* Actions before the facts: Send… must not sit below the fold. */}
               {sel.printing && (
                 <p className="fw-inspector-eyebrow" style={{ color: "var(--fw-info)" }}>
                   ▶ PRINTING NOW · CAN'T BE MOVED, REPLACED OR DELETED
@@ -1308,6 +1338,14 @@ export default function Library() {
                     </button>
                   </>
                 )}
+              </div>
+              <div className="fw-facts">
+                {facts.map((f) => (
+                  <div key={f.k} className="fw-fact">
+                    <div>{f.k}</div>
+                    <div>{f.v}</div>
+                  </div>
+                ))}
               </div>
               {!isTrash && (
                 <div className="fw-browser-form" style={{ padding: 0, border: 0 }}>

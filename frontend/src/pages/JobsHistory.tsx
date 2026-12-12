@@ -108,10 +108,13 @@ const OUTCOMES: [string, string][] = [
 export function JobsHistory({
   notify,
   fixedPrinterId,
+  openJob,
 }: {
   notify: (text: string) => void;
   /** Printer page → History: one printer's jobs, no printer filter or column. */
   fixedPrinterId?: number;
+  /** Open this job's inspector (deep link); a new object each time it should open. */
+  openJob?: { id: number } | null;
 }) {
   const phone = usePhone();
   const printers = usePrinters();
@@ -163,7 +166,22 @@ export function JobsHistory({
     return [...s].sort();
   }, [list]);
 
-  const selected = list.find((j) => j.id === sel) ?? null;
+  // A deep-linked job may be older than the loaded list: fetch it on its own.
+  const [linked, setLinked] = useState<Job | null>(null);
+  useEffect(() => {
+    if (!openJob) return;
+    setSel(openJob.id);
+    let live = true;
+    jobs.get(openJob.id).then(
+      (j) => live && setLinked(j),
+      (e) => live && notify(`Could not open job #${openJob.id}: ${errText(e)}`),
+    );
+    return () => {
+      live = false;
+    };
+  }, [openJob, notify]);
+
+  const selected = list.find((j) => j.id === sel) ?? (linked?.id === sel ? linked : null);
 
   const rate = async (j: Job, o: JobOutcome, reason?: string | null) => {
     try {

@@ -325,7 +325,9 @@ fn lane_tag(r: &CompatResult, is_head: bool, auto_start: bool) -> (&'static str,
         Verdict::Busy => ("info", format!("◷ Waits · {}", r.reason)),
         Verdict::Plate => ("warn", "◐ Clear plate first".into()),
         Verdict::Offline => ("off", "○ Printer offline".into()),
-        Verdict::Material | Verdict::NoSpool => ("warn", format!("⚠ {}", r.reason)),
+        Verdict::Material | Verdict::NoSpool | Verdict::NotEnough => {
+            ("warn", format!("⚠ {}", r.reason))
+        }
         Verdict::TooBig | Verdict::Nozzle | Verdict::Unsupported => {
             ("bad", format!("✖ {}", r.reason))
         }
@@ -445,8 +447,21 @@ pub async fn start_next(
 /// `POST /api/printers/{id}/plate-cleared`
 pub async fn plate_cleared(
     State(state): State<AppState>,
+    axum::Extension(ctx): axum::Extension<AuthCtx>,
+    headers: axum::http::HeaderMap,
     Path(printer_id): Path<i64>,
 ) -> Result<StatusCode, ApiErr> {
+    // Who opened the plate gate: a person's click, a script, or an old browser tab.
+    let agent = headers
+        .get(axum::http::header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("-");
+    tracing::info!(
+        printer_id,
+        user = %ctx.username,
+        user_agent = %agent,
+        "plate-cleared requested"
+    );
     state
         .scheduler
         .plate_cleared(printer_id)

@@ -15,7 +15,7 @@ import type { ShellContext } from "../shell/Shell";
 import { SPOOL_TOPICS, spools, type LoadedSlot } from "../api/spools";
 import LoadSpoolPanel from "../filament/LoadSpoolPanel";
 import { useFilament } from "../filament/policy";
-import { StatusChip, ProgressBar, Swatch, Menu, PageHeader } from "../ui";
+import { Checkbox, StatusChip, ProgressBar, Swatch, Menu, PageHeader } from "../ui";
 import { useSignedUrl } from "../hooks/useSignedUrl";
 import { usePhone } from "../hooks/useMediaQuery";
 import { everyText, maintenanceApi, type TaskTemplate } from "../api/maintenance";
@@ -389,7 +389,7 @@ export function PrinterCard({
   const chips = amsChips(status, printer.firmware, slots);
   const openNativeUi = useOpenNativeUi();
   const menuItems = printerMenuItems(printer, state, slots, onOpenPage, onLoadSpool, openNativeUi);
-  const jobName = status?.filename ?? (state === "offline" ? "Not reachable" : "Ready for next job");
+  const jobName = status?.filename ?? (!status ? "No report yet" : state === "offline" ? "Not reachable" : "Ready for next job");
   const sub = jobSubLine(status);
   const isOffline = state === "offline";
   // Only printers whose capabilities include a camera are asked for a snapshot (no 404s for Bambu).
@@ -463,7 +463,7 @@ export function PrinterCard({
       {chips.length > 0 && (
         <div className="fleet-card__chips">
           {chips.map((c, i) => (
-            <span key={i} className="fleet-card__chip">
+            <span key={i} className="fleet-card__chip" title={c.source}>
               <Swatch
                 kind={c.empty ? "empty" : "solid"}
                 color={c.hex}
@@ -561,7 +561,7 @@ function PrinterInspector({
       <div className="fleet-insp__section">
         <div className="fleet-insp__section-label">Current job</div>
         <div className="fleet-insp__job-name">
-          {status?.filename ?? (state === "offline" ? "Not reachable" : "Ready for next job")}
+          {status?.filename ?? (!status ? "No report yet" : state === "offline" ? "Not reachable" : "Ready for next job")}
         </div>
         {jobSubLine(status) && (
           <div className="fleet-insp__job-sub">{jobSubLine(status)}</div>
@@ -592,6 +592,7 @@ function PrinterInspector({
                 size={20}
               />
               <span className="fleet-insp__chip-label">{c.label}</span>
+              {c.source && <span className="fleet-insp__job-sub"> · {c.source}</span>}
             </div>
           ))}
           {canLoad ? (
@@ -842,23 +843,23 @@ function AddPrinterForm({ onSubmit }: { onSubmit: (data: AddPrinterData) => Prom
         <fieldset className="fleet__form-tasks">
           <legend className="fleet__form-label">Service tasks to start with (optional)</legend>
           {templates.map((t) => (
-            <label key={t.key} className="fleet__form-task">
-              <input
-                type="checkbox"
-                checked={picked.has(t.key)}
-                onChange={(e) =>
-                  setPicked((s) => {
-                    const n = new Set(s);
-                    if (e.target.checked) n.add(t.key);
-                    else n.delete(t.key);
-                    return n;
-                  })
-                }
-              />
+            <Checkbox
+              key={t.key}
+              className="fleet__form-task"
+              checked={picked.has(t.key)}
+              onChange={(v) =>
+                setPicked((s) => {
+                  const n = new Set(s);
+                  if (v) n.add(t.key);
+                  else n.delete(t.key);
+                  return n;
+                })
+              }
+            >
               <span>
                 {t.name} <span className="fleet__form-task-every">· every {everyText(t)}</span>
               </span>
-            </label>
+            </Checkbox>
           ))}
         </fieldset>
       )}

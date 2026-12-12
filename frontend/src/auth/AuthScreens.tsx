@@ -1,4 +1,5 @@
 import { useState, type FormEvent, type ReactNode } from "react";
+import Checkbox from "../ui/Checkbox";
 import { api, type ServerInfo } from "../api/client";
 import { IS_TAURI, WindowControls, onTitleBarMouseDown } from "../shell/window";
 
@@ -272,10 +273,9 @@ export function LoginView({ info, addr, returnToken, onDone, onChange }: ViewPro
             {error}
           </div>
         )}
-        <label className="auth__check">
-          <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+        <Checkbox className="auth__check" checked={remember} onChange={setRemember}>
           <span>Keep me signed in on this device</span>
-        </label>
+        </Checkbox>
         <div className="auth__actions">
           <button type="submit" className="auth__btn auth__btn--pri" disabled={busy}>
             {busy ? "Signing in…" : "Sign in"}

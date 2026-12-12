@@ -5,12 +5,15 @@
 //!
 //! Used by Send, fleet queue, and (future) MCP.
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
     domain::{FileMeta, FirmwareKind, Printer, ToolUsage},
     driver::PrinterCapabilities,
+    drivers::bambu_control::{match_slots, EXTERNAL_SLOT},
     events::{AmsTray, PrinterState, PrinterStatus},
     filament::{self, LoadedSlot, SpoolFacts},
     tracking::FilamentMode,
@@ -35,6 +38,8 @@ pub enum Verdict {
     Material,
     /// No spool / AMS tray detected for the needed material.
     NoSpool,
+    /// The loaded spool can't hold what the file needs, even at the top of its range.
+    NotEnough,
     /// File exceeds the printer's bed dimensions.
     TooBig,
     /// Nozzle mismatch (e.g. file needs hardened nozzle for abrasive material).
@@ -82,7 +87,9 @@ impl Verdict {
         match self {
             Verdict::Ready | Verdict::Plate | Verdict::Busy => SendGroup::Now,
             // Offline: queue it now, it starts when the printer is back.
-            Verdict::Material | Verdict::NoSpool | Verdict::Offline => SendGroup::Fix,
+            Verdict::Material | Verdict::NoSpool | Verdict::NotEnough | Verdict::Offline => {
+                SendGroup::Fix
+            }
             Verdict::TooBig | Verdict::Nozzle | Verdict::Unsupported | Verdict::CloudOnly => {
                 SendGroup::Cannot
             }
@@ -142,8 +149,18 @@ pub fn control_refusal(p: &Printer, reach: Reach) -> Option<(Verdict, &'static s
     if !reach.can_send() {
         return Some((Verdict::CloudOnly, CLOUD_ONLY));
     }
-    // Bambu over LAN stays read-only until signed / Developer-Mode dispatch exists.
-    (p.firmware == FirmwareKind::Bambu).then_some((Verdict::Unsupported, CLOUD_MODE))
+    // Bambu over LAN: control only when proven (docs/12): firmware below the series'
+    // authorization cutoff, or the owner ticked LAN Developer Mode. Else watch-only.
+    if p.firmware != FirmwareKind::Bambu {
+        return None;
+    }
+    crate::drivers::bambu_control::lan_control(
+        p.serial_number.as_deref(),
+        p.bambu_firmware.as_deref(),
+        p.lan_developer_mode,
+    )
+    .err()
+    .map(|reason| (Verdict::Unsupported, reason))
 }
 
 /// What the UI may offer on one printer, from its driver and active connection
@@ -181,6 +198,15 @@ pub struct PrinterFeatures {
     /// The printer's own web UI (Mainsail / Fluidd) can be opened in a Foreman
     /// window; `PrinterWithStatus.native_ui` says which and where.
     pub native_ui: bool,
+    /// Print speed presets 1-4 (silent … ludicrous).
+    #[serde(default)]
+    pub speed_levels: bool,
+    /// Named fans (part, aux, chamber) with a percentage.
+    #[serde(default)]
+    pub fans: bool,
+    /// The console sends G-code but the printer never answers with text (Bambu).
+    #[serde(default)]
+    pub console_send_only: bool,
 }
 
 /// A Klipper printer's own web UI, for "Open Mainsail" / "Open Fluidd".
@@ -317,6 +343,7 @@ pub fn printer_features(
     let klipper = p.firmware == FirmwareKind::Moonraker;
     let octoprint = p.firmware == FirmwareKind::Octoprint;
     let prusalink = p.firmware == FirmwareKind::Prusalink;
+    let bambu = p.firmware == FirmwareKind::Bambu;
     // PrusaLink's API starts, pauses, resumes and cancels prints, nothing more:
     // no G-code, jog, motors, extruder or temperatures. Paired with Foreman Connect
     // (Foreman is the printer's Connect server) it takes G-code: all of those.
@@ -354,6 +381,9 @@ pub fn printer_features(
         // Klipper's / OctoPrint's / PrusaLink's web UI over LAN only, and only where
         // one answered.
         native_ui: (klipper || octoprint || prusalink) && lan && has_native_ui,
+        speed_levels: cmds && bambu,
+        fans: cmds && bambu,
+        console_send_only: machine && bambu,
     }
 }
 
@@ -402,6 +432,17 @@ pub struct CompatResult {
     /// Where Send lists this printer: always `verdict.group()`.
     #[serde(default)]
     pub group: SendGroup,
+    /// A slot the file would print from is known only by what the printer says is in
+    /// it (Bambu AMS): no spool is assigned there.
+    #[serde(default)]
+    pub unconfirmed: bool,
+}
+
+/// What one tool of a file would print from.
+#[derive(Default, Clone, Copy)]
+struct Feed<'a> {
+    spool: Option<&'a SpoolFacts>,
+    tray: Option<&'a AmsTray>,
 }
 
 // ---------------------------------------------------------------------------
@@ -458,6 +499,83 @@ impl PrinterSnapshot {
             .or_else(|| if with.len() == 1 { with.first() } else { None })
             .and_then(|s| s.spool.as_ref())
     }
+
+    /// The AMS trays (only a Bambu reports any).
+    fn trays(&self) -> &[AmsTray] {
+        self.status.as_ref().map_or(&[], |s| &s.ams_trays)
+    }
+
+    /// What each tool of `file` would print from, by tool index. On a Bambu the file's
+    /// tool numbers are not AMS slots: the slot is the one Send would pick.
+    fn feeds(&self, file: &FileMeta) -> HashMap<u32, Feed<'_>> {
+        let trays = self.trays();
+        if trays.is_empty() {
+            return file
+                .tools
+                .iter()
+                .map(|t| {
+                    let feed = Feed {
+                        spool: self.spool_for(t.index),
+                        tray: None,
+                    };
+                    (t.index, feed)
+                })
+                .collect();
+        }
+        // No AMS: the external holder feeds everything.
+        let external = trays.iter().all(|t| t.slot == EXTERNAL_SLOT);
+        let slots: Vec<(u32, u32)> = if external {
+            file.tools
+                .iter()
+                .map(|t| (t.index, EXTERNAL_SLOT))
+                .collect()
+        } else {
+            // All together so tools spread over the slots; if one can't be fed, the
+            // others still get theirs.
+            match_slots(&file.tools, trays, &[]).unwrap_or_else(|_| {
+                file.tools
+                    .iter()
+                    .filter_map(|t| match_slots(std::slice::from_ref(t), trays, &[]).ok())
+                    .flatten()
+                    .collect()
+            })
+        };
+        slots
+            .into_iter()
+            .map(|(tool, slot)| {
+                let feed = Feed {
+                    spool: self
+                        .loaded
+                        .iter()
+                        .find(|s| s.tool == slot)
+                        .and_then(|s| s.spool.as_ref()),
+                    tray: trays.iter().find(|t| t.slot == slot),
+                };
+                (tool, feed)
+            })
+            .collect()
+    }
+}
+
+/// Match one file tool against a tray known only by what the printer says.
+fn tray_match(t: &ToolUsage, tray: &AmsTray) -> FilamentMatch {
+    let Some(want) = t.material.as_deref() else {
+        return FilamentMatch::Unknown;
+    };
+    if !filament::materials_match(want, tray.material.as_deref().unwrap_or("")) {
+        return FilamentMatch::Mismatch;
+    }
+    let colour_ok = match (t.colour.as_deref(), tray.color.as_deref()) {
+        (Some(w), Some(c)) => {
+            filament::hex_distance(w, c).is_some_and(|d| d <= filament::COLOUR_MATCH_DISTANCE)
+        }
+        _ => false,
+    };
+    if colour_ok {
+        FilamentMatch::Colour
+    } else {
+        FilamentMatch::Material
+    }
 }
 
 /// Match one file tool against a loaded spool.
@@ -508,11 +626,28 @@ fn filament_check(file: &FileMeta, snap: &PrinterSnapshot) -> (FilamentMatch, Op
     let tools: Vec<&ToolUsage> = file.tools.iter().filter(|t| t.material.is_some()).collect();
     let has_guess =
         file.tools.iter().any(|t| t.spool_id.is_some()) || file.suggested_spool_id.is_some();
-    let ams = snap
-        .status
-        .as_ref()
-        .map(|s| &s.ams_trays[..])
-        .unwrap_or(&[]);
+    // Bambu: tool by tool, whatever sits in the slot it would print from.
+    if !snap.trays().is_empty() {
+        if tools.is_empty() {
+            return (FilamentMatch::Unknown, None);
+        }
+        let feeds = snap.feeds(file);
+        let m = worst(tools.iter().map(|t| match feeds.get(&t.index) {
+            Some(Feed {
+                spool: Some(sp), ..
+            }) => spool_match(t, sp),
+            Some(Feed {
+                tray: Some(tray), ..
+            }) => tray_match(t, tray),
+            _ => FilamentMatch::Mismatch,
+        }))
+        .unwrap_or(FilamentMatch::Unknown);
+        let note = tools
+            .iter()
+            .find_map(|t| feeds.get(&t.index).and_then(|f| f.spool))
+            .map(|sp| format!("{} {} loaded", sp.label(), sp.material_label()));
+        return (m, note);
+    }
 
     // Loaded spools (Klipper active spool) win over everything else.
     if snap.loaded.iter().any(|s| s.spool.is_some()) {
@@ -527,30 +662,6 @@ fn filament_check(file: &FileMeta, snap: &PrinterSnapshot) -> (FilamentMatch, Op
         }))
         .unwrap_or(FilamentMatch::Unknown);
         return (m, note);
-    }
-    if !ams.is_empty() {
-        if tools.is_empty() {
-            return (FilamentMatch::Unknown, None);
-        }
-        let m = worst(tools.iter().map(|t| {
-            let mat = t.material.as_deref().unwrap_or("");
-            let want = t.colour.as_deref();
-            let same: Vec<&AmsTray> = ams.iter().filter(|tr| tray_has_material(tr, mat)).collect();
-            let colour_ok = same.iter().any(|tr| match (want, tr.color.as_deref()) {
-                (Some(w), Some(c)) => filament::hex_distance(w, c)
-                    .is_some_and(|d| d <= filament::COLOUR_MATCH_DISTANCE),
-                _ => false,
-            });
-            if same.is_empty() {
-                FilamentMatch::Mismatch
-            } else if colour_ok {
-                FilamentMatch::Colour
-            } else {
-                FilamentMatch::Material
-            }
-        }))
-        .unwrap_or(FilamentMatch::Unknown);
-        return (m, None);
     }
     if snap.tracks_spools() && !tools.is_empty() {
         return (FilamentMatch::Empty, None);
@@ -570,6 +681,14 @@ fn filament_check(file: &FileMeta, snap: &PrinterSnapshot) -> (FilamentMatch, Op
 pub fn check(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
     let view = snap.for_mode();
     let mut r = check_view(file, &view);
+    r.unconfirmed = !view.trays().is_empty() && {
+        let feeds = view.feeds(file);
+        file.tools.iter().any(|t| {
+            feeds
+                .get(&t.index)
+                .is_some_and(|f| f.spool.is_none() && f.tray.is_some())
+        })
+    };
     r.actions = r.verdict.actions();
     r.group = r.verdict.group();
     debug_assert!(
@@ -603,7 +722,27 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
             filament: fil,
             actions: SendActions::default(),
             group: SendGroup::Cannot,
+            unconfirmed: false,
         };
+    }
+    // A file a Bambu can never print: not a sliced 3MF, or sliced for another model.
+    // (Another nozzle is the generic nozzle check below.)
+    if p.firmware == FirmwareKind::Bambu {
+        if let Some(reason) =
+            crate::drivers::bambu_control::file_refusal(file, p.serial_number.as_deref())
+        {
+            return CompatResult {
+                printer_id: id,
+                printer_name: name,
+                verdict: Verdict::Unsupported,
+                reason,
+                quick_fix: None,
+                filament: fil,
+                actions: SendActions::default(),
+                group: SendGroup::Cannot,
+                unconfirmed: false,
+            };
+        }
     }
     if *state == PrinterState::Offline {
         return CompatResult {
@@ -615,6 +754,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
             filament: fil,
             actions: SendActions::default(),
             group: SendGroup::Cannot,
+            unconfirmed: false,
         };
     }
 
@@ -632,6 +772,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
                         filament: fil,
                         actions: SendActions::default(),
                         group: SendGroup::Cannot,
+                        unconfirmed: false,
                     };
                 }
             }
@@ -641,9 +782,18 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
     // 3. Nozzle: abrasive filament needs a hardened nozzle. The loaded spool's
     //    stored `abrasive` flag decides; the file's material string is only used
     //    when no spool is known for that tool (it carries no flag).
-    let needs_hardened = file.tools.iter().any(|t| match snap.spool_for(t.index) {
-        Some(sp) => sp.abrasive,
-        None => crate::materials::is_abrasive_filament(t.material.as_deref(), None),
+    let feeds = snap.feeds(file);
+    let needs_hardened = file.tools.iter().any(|t| {
+        let feed = feeds.get(&t.index).copied().unwrap_or_default();
+        match feed.spool {
+            Some(sp) => sp.abrasive,
+            None => [
+                t.material.as_deref(),
+                feed.tray.and_then(|tr| tr.material.as_deref()),
+            ]
+            .into_iter()
+            .any(|m| crate::materials::is_abrasive_filament(m, None)),
+        }
     });
     if needs_hardened && !p.hardened_nozzle {
         return CompatResult {
@@ -655,6 +805,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
             filament: fil,
             actions: SendActions::default(),
             group: SendGroup::Cannot,
+            unconfirmed: false,
         };
     }
 
@@ -674,6 +825,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
                         filament: fil,
                         actions: SendActions::default(),
             group: SendGroup::Cannot,
+            unconfirmed: false,
                     };
                 }
             }
@@ -691,6 +843,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
             filament: fil,
             actions: SendActions::default(),
             group: SendGroup::Cannot,
+            unconfirmed: false,
         };
     }
 
@@ -718,6 +871,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
             filament: fil,
             actions: SendActions::default(),
             group: SendGroup::Cannot,
+            unconfirmed: false,
         };
     }
 
@@ -733,6 +887,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
             filament: fil,
             actions: SendActions::default(),
             group: SendGroup::Cannot,
+            unconfirmed: false,
         };
     }
 
@@ -760,6 +915,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
                 filament: fil,
                 actions: SendActions::default(),
                 group: SendGroup::Cannot,
+                unconfirmed: false,
             };
         }
         FilamentMatch::Empty if snap.mode.allows(&Verdict::NoSpool) => {
@@ -772,6 +928,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
                 filament: fil,
                 actions: SendActions::default(),
                 group: SendGroup::Cannot,
+                unconfirmed: false,
             };
         }
         _ => {}
@@ -812,13 +969,42 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
         reason.push_str(&note);
     }
     let mut quick_fix = None;
-    // Enough filament left on the loaded spool?
+    // Enough filament left on the loaded spool? Files that give only a length (plain
+    // G-code headers) count too, weighed as this spool's filament like a reservation.
     for t in &file.tools {
-        if let (Some(g), Some(sp)) = (t.grams, snap.spool_for(t.index)) {
-            if let Some(left) = sp.remaining_weight {
-                if left < g {
-                    reason.push_str(&format!(" · only {left:.0} g left, needs {g:.0} g"));
-                    quick_fix = Some("Load a fuller spool".into());
+        if let (Some(need), Some(sp)) = (
+            crate::usage::Need::of(t.grams, t.mm),
+            feeds.get(&t.index).and_then(|f| f.spool),
+        ) {
+            let g = need.at(sp.grams_per_mm());
+            if let Some(left) = sp.left() {
+                // By the guaranteed minimum: more than it can hold is not enough (doc 11:
+                // block), between the minimum and the maximum it might not be (warning).
+                match crate::usage::enough(g, &left) {
+                    crate::usage::Enough::No => {
+                        return CompatResult {
+                            printer_id: id,
+                            printer_name: name,
+                            verdict: Verdict::NotEnough,
+                            reason: format!(
+                                "not enough filament: {} left, needs {g:.0} g",
+                                crate::usage::range_label(&left)
+                            ),
+                            quick_fix: Some("Load a fuller spool".into()),
+                            filament: fil,
+                            actions: SendActions::default(),
+                            group: SendGroup::Cannot,
+                            unconfirmed: false,
+                        };
+                    }
+                    crate::usage::Enough::Maybe => {
+                        reason.push_str(&format!(
+                            " · might not be enough - reweigh to be sure: {} left, needs {g:.0} g",
+                            crate::usage::range_label(&left)
+                        ));
+                        quick_fix.get_or_insert_with(|| "Reweigh the spool to be sure".into());
+                    }
+                    crate::usage::Enough::Yes => {}
                 }
             }
         }
@@ -833,6 +1019,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
         filament: fil,
         actions: SendActions::default(),
         group: SendGroup::Cannot,
+        unconfirmed: false,
     }
 }
 
@@ -926,11 +1113,12 @@ fn verdict_order(v: &Verdict) -> u8 {
         Verdict::Plate => 2,
         Verdict::Material => 3,
         Verdict::NoSpool => 4,
-        Verdict::TooBig => 5,
-        Verdict::Nozzle => 6,
-        Verdict::Offline => 7,
-        Verdict::Unsupported => 8,
-        Verdict::CloudOnly => 9,
+        Verdict::NotEnough => 5,
+        Verdict::TooBig => 6,
+        Verdict::Nozzle => 7,
+        Verdict::Offline => 8,
+        Verdict::Unsupported => 9,
+        Verdict::CloudOnly => 10,
     }
 }
 
@@ -940,51 +1128,27 @@ fn verdict_order(v: &Verdict) -> u8 {
 pub fn filament_score(file: &FileMeta, snap: &PrinterSnapshot) -> u32 {
     let view = snap.for_mode();
     let snap: &PrinterSnapshot = &view;
-    let trays = snap
-        .status
-        .as_ref()
-        .map(|s| &s.ams_trays[..])
-        .unwrap_or(&[]);
-    let mut score = 0;
-    for tool in &file.tools {
-        if let Some(sp) = snap.spool_for(tool.index) {
-            score += match spool_match(tool, sp) {
+    let feeds = snap.feeds(file);
+    file.tools
+        .iter()
+        .map(|tool| {
+            let found = match feeds.get(&tool.index) {
+                Some(Feed {
+                    spool: Some(sp), ..
+                }) => spool_match(tool, sp),
+                Some(Feed {
+                    tray: Some(tray), ..
+                }) => tray_match(tool, tray),
+                _ => return 0,
+            };
+            match found {
                 FilamentMatch::Exact => 4,
                 FilamentMatch::Colour => 3,
                 FilamentMatch::Material => 2,
                 _ => 0,
-            };
-            continue;
-        }
-        let Some(mat) = tool.material.as_deref() else {
-            continue;
-        };
-        let want_colour = tool
-            .colour
-            .as_deref()
-            .map(|c| c.trim_start_matches('#').to_uppercase());
-        let mut best = 0;
-        for t in trays.iter().filter(|t| tray_has_material(t, mat)) {
-            let colour_ok = match (&want_colour, t.color.as_deref()) {
-                (Some(w), Some(c)) => c.trim_start_matches('#').to_uppercase().starts_with(w),
-                _ => false,
-            };
-            best = best.max(if colour_ok { 3 } else { 2 });
-        }
-        score += best;
-    }
-    score
-}
-
-fn tray_has_material(t: &AmsTray, needed: &str) -> bool {
-    let needed_up = needed.to_uppercase();
-    t.material
-        .as_deref()
-        .map(|m| {
-            let m_up = m.to_uppercase();
-            m_up.starts_with(&needed_up) || needed_up.starts_with(&m_up)
+            }
         })
-        .unwrap_or(false)
+        .sum()
 }
 
 // ---------------------------------------------------------------------------
@@ -1020,6 +1184,8 @@ mod tests {
             auto_start_from_queue: true,
             usage_reporter: Default::default(),
             bambu_account_id: None,
+            bambu_firmware: None,
+            lan_developer_mode: false,
             created_at: chrono::Utc::now(),
             updated_at: chrono::Utc::now(),
         }
@@ -1197,6 +1363,72 @@ mod tests {
         assert_eq!(r.verdict, Verdict::Ready);
     }
 
+    /// A file's tool 0 is not AMS slot 1: it prints from the slot that has its
+    /// material, and another slot's assigned spool doesn't make that one empty.
+    #[test]
+    fn ams_judges_the_slot_the_file_would_print_from() {
+        let tray = |slot, material: &str| AmsTray {
+            slot,
+            color: Some("FFFFFF".into()),
+            material: Some(material.into()),
+            remaining: None,
+        };
+        let mut status = make_status(PrinterState::Idle);
+        status.ams_trays = vec![tray(0, "PETG"), tray(1, "PLA")];
+        let mut printer = make_printer(1, "A1");
+        printer.firmware = FirmwareKind::Bambu;
+        printer.lan_developer_mode = true;
+        let slot = |tool, spool: Option<SpoolFacts>| LoadedSlot {
+            printer_id: 1,
+            printer_name: "A1".into(),
+            tool,
+            label: String::new(),
+            spool_id: spool.as_ref().map(|s| s.id),
+            spool,
+            tray: None,
+            writable: true,
+            read_only_reason: None,
+            usage: None,
+            usage_label: None,
+            usage_hint: None,
+        };
+        let petg = SpoolFacts {
+            id: 9,
+            material: Some("PETG".into()),
+            remaining_weight: Some(1.0),
+            ..Default::default()
+        };
+        let mut meta = make_meta(); // needs PLA
+        meta.format = "3mf".into();
+        meta.plates = vec![crate::domain::PlateSummary {
+            index: 1,
+            print_time_secs: None,
+            weight_g: None,
+            tools: meta.tools.clone(),
+        }];
+        let mut snap = PrinterSnapshot {
+            printer,
+            caps: Some(make_caps(256.0, 256.0)),
+            status: Some(status),
+            loaded: vec![slot(0, Some(petg.clone())), slot(1, None)],
+            mode: FilamentMode::Full,
+            reach: Reach::Lan,
+        };
+        let r = check(&meta, &snap);
+        assert_eq!(r.verdict, Verdict::Ready, "{}", r.reason);
+        assert!(r.unconfirmed);
+
+        // A spool assigned to that slot is judged, amount left and all.
+        let pla = SpoolFacts {
+            material: Some("PLA".into()),
+            ..petg
+        };
+        snap.loaded = vec![slot(0, None), slot(1, Some(pla))];
+        let r = check(&meta, &snap);
+        assert_eq!(r.verdict, Verdict::NotEnough, "{}", r.reason);
+        assert!(!r.unconfirmed);
+    }
+
     #[test]
     fn ready_idle_klipper() {
         let meta = make_meta();
@@ -1299,6 +1531,9 @@ mod tests {
             tray: None,
             writable: true,
             read_only_reason: None,
+            usage: None,
+            usage_label: None,
+            usage_hint: None,
         }
     }
 
@@ -1335,15 +1570,17 @@ mod tests {
                 terminal: true,
                 send: true,
                 native_ui: true,
+                speed_levels: false,
+                fans: false,
+                console_send_only: false,
             }
         );
         assert!(!printer_features(&p, Reach::Lan, false, true).webcam);
         // No web UI answered: no button.
         assert!(!printer_features(&p, Reach::Lan, true, false).native_ui);
 
-        // Bambu over LAN: the server refuses every command (control_refusal) and the
-        // driver implements none, so only what is watched; no SSH; camera if reported;
-        // never a native web UI, whatever the probe said.
+        // Bambu over LAN without proof of control (no firmware known): only what is
+        // watched; no SSH; camera if reported; never a native web UI.
         p.firmware = FirmwareKind::Bambu;
         let b = printer_features(&p, Reach::Lan, false, true);
         assert_eq!(
@@ -1354,6 +1591,31 @@ mod tests {
             }
         );
         assert!(printer_features(&p, Reach::Lan, true, true).webcam);
+        // Proven (an A1 below the cutoff): print control, temperatures, jog, a send-only
+        // console, speed levels, fans and Send; still no SSH, macros or babystep.
+        p.serial_number = Some("03900000000".into());
+        p.bambu_firmware = Some("01.04.00.00".into());
+        let proven = printer_features(&p, Reach::Lan, true, true);
+        assert_eq!(
+            proven,
+            PrinterFeatures {
+                watch_only: false,
+                console: true,
+                jog: true,
+                motors_off: true,
+                extruder: true,
+                set_temps: true,
+                print_control: true,
+                webcam: true,
+                send: true,
+                speed_levels: true,
+                fans: true,
+                console_send_only: true,
+                ..PrinterFeatures::default()
+            }
+        );
+        p.serial_number = None;
+        p.bambu_firmware = None;
 
         // Cloud only: watch-only, and no camera even if one is known.
         let c = printer_features(&p, Reach::Cloud, true, true);
@@ -1532,6 +1794,7 @@ mod tests {
             Verdict::Busy,
             Verdict::Material,
             Verdict::NoSpool,
+            Verdict::NotEnough,
             Verdict::Offline,
         ] {
             assert_eq!(a(v.clone()), (false, false, true), "{v:?}");
@@ -1568,7 +1831,12 @@ mod tests {
         for v in [Verdict::Ready, Verdict::Plate, Verdict::Busy] {
             assert_eq!(v.group(), SendGroup::Now, "{v:?}");
         }
-        for v in [Verdict::Material, Verdict::NoSpool, Verdict::Offline] {
+        for v in [
+            Verdict::Material,
+            Verdict::NoSpool,
+            Verdict::NotEnough,
+            Verdict::Offline,
+        ] {
             assert_eq!(v.group(), SendGroup::Fix, "{v:?}");
             // A spool fix or an offline printer never offers Print now; the file
             // can still wait in the queue.
@@ -1609,10 +1877,39 @@ mod tests {
         let mut bambu = idle_klipper(vec![]);
         bambu.printer.firmware = FirmwareKind::Bambu;
         let r = check(&meta, &bambu);
+        // No serial, no firmware: nothing proves control.
         assert_eq!(
             (r.verdict, r.reason.as_str()),
-            (Verdict::Unsupported, CLOUD_MODE)
+            (
+                Verdict::Unsupported,
+                crate::drivers::bambu_control::NEEDS_DEVELOPER_MODE
+            )
         );
+
+        // An A1 (serial 039…) on 01.04 is proven controllable; on 01.07 it is not,
+        // unless the owner ticked LAN Developer Mode.
+        bambu.printer.serial_number = Some("03900000000".into());
+        bambu.printer.bambu_firmware = Some("01.04.00.00".into());
+        assert_eq!(control_refusal(&bambu.printer, Reach::Lan), None);
+        assert!(printer_features(&bambu.printer, Reach::Lan, false, false).send);
+        bambu.printer.bambu_firmware = Some("01.07.00.00".into());
+        assert!(control_refusal(&bambu.printer, Reach::Lan).is_some());
+        assert!(printer_features(&bambu.printer, Reach::Lan, false, false).watch_only);
+        bambu.printer.lan_developer_mode = true;
+        assert_eq!(control_refusal(&bambu.printer, Reach::Lan), None);
+        // Firmware not reported yet: watch-only.
+        bambu.printer.lan_developer_mode = false;
+        bambu.printer.bambu_firmware = None;
+        assert_eq!(
+            control_refusal(&bambu.printer, Reach::Lan).map(|(_, r)| r),
+            Some(crate::drivers::bambu_control::FIRMWARE_UNKNOWN)
+        );
+        // Both P1S printers (01P…) on a recent firmware: watch-only.
+        bambu.printer.serial_number = Some("01P00000000".into());
+        bambu.printer.bambu_firmware = Some("01.09.00.00".into());
+        assert!(printer_features(&bambu.printer, Reach::Lan, false, false).watch_only);
+        bambu.printer.serial_number = None;
+        bambu.printer.bambu_firmware = None;
 
         // Same printer, reachable only over Bambu Cloud: watch, can't send.
         bambu.reach = Reach::Cloud;
@@ -1809,14 +2106,40 @@ mod tests {
             &meta,
             &idle_klipper(vec![klipper_slot(Some(pla_white(1, 30.0)))]),
         );
-        assert_eq!(r.verdict, Verdict::Ready);
+        // Not enough on the spool is a block (doc 11), not a note on a Ready printer.
+        assert_eq!(r.verdict, Verdict::NotEnough);
         assert_eq!(r.filament, FilamentMatch::Material);
+        assert_eq!(r.reason, "not enough filament: 30 g left, needs 50 g");
+        assert_eq!(r.quick_fix.as_deref(), Some("Load a fuller spool"));
+        assert!(!r.actions.print_now && r.actions.queue);
+
+        // A plain G-code header gives only a length: 4000 mm of PLA is 11.9 g.
+        meta.tools[0].grams = None;
+        meta.tools[0].mm = Some(4000.0);
+        let with = |grams: f64| {
+            check(
+                &meta,
+                &idle_klipper(vec![klipper_slot(Some(pla_white(1, grams)))]),
+            )
+        };
+        assert_eq!(with(11.0).verdict, Verdict::NotEnough);
+        assert_eq!(with(13.0).verdict, Verdict::Ready);
+    }
+
+    #[test]
+    fn a_spool_that_might_not_hold_enough_warns_and_stays_ready() {
+        let mut sp = pla_white(1, 50.0);
+        sp.remaining_min = Some(40.0);
+        sp.remaining_max = Some(60.0);
+        let r = check(&make_meta(), &idle_klipper(vec![klipper_slot(Some(sp))]));
+        assert_eq!(r.verdict, Verdict::Ready);
         assert!(
-            r.reason.contains("only 30 g left, needs 50 g"),
+            r.reason
+                .contains("might not be enough - reweigh to be sure"),
             "{}",
             r.reason
         );
-        assert_eq!(r.quick_fix.as_deref(), Some("Load a fuller spool"));
+        assert!(r.actions.print_now);
     }
 
     fn off(mut snap: PrinterSnapshot) -> PrinterSnapshot {

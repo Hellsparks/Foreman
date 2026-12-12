@@ -438,6 +438,8 @@
 .fp-grams--none { font-family: inherit; font-style: italic; white-space: nowrap; }
 .fp-tick { color: var(--fw-success); font-size: 13px; }
 .fp-empty { padding: var(--fw-space-3); color: var(--fw-muted); font-size: 13px; }
+/* ui/Checkbox in a table cell or dense list: the Fieldwork mark, without the 48px row. */
+.fw-control.ui-check--compact { display: inline-flex; min-height: 0; gap: var(--fw-space-2); font-size: inherit; }
 @media (max-width: 759px) {
   .fp-opt { min-height: var(--fw-control-h); }
   .fp-close { width: var(--fw-control-h); height: var(--fw-control-h); }

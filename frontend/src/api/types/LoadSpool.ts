@@ -4,4 +4,8 @@ export type LoadSpool = { tool: number, spool_id: number,
 /**
  * Required when the guard blocks; written to the audit log.
  */
-override_reason: string | null, };
+override_reason: string | null, 
+/**
+ * The owner confirmed writing this spool over a slot that says otherwise.
+ */
+confirm_write?: boolean, };

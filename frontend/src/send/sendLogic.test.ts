@@ -7,7 +7,7 @@ describe("groupRows", () => {
   it("puts each printer in the group the server gave it", () => {
     const g = groupRows(ALL.map((v, i) => result(i + 1, v)));
     expect(g.now.map((r) => r.verdict)).toEqual(["ready", "plate", "busy"]);
-    expect(g.fix.map((r) => r.verdict)).toEqual(["material", "no_spool", "offline"]);
+    expect(g.fix.map((r) => r.verdict)).toEqual(["material", "no_spool", "offline", "not_enough"]);
     expect(g.cannot.map((r) => r.verdict)).toEqual(["too_big", "nozzle", "unsupported", "cloud_only"]);
   });
 
@@ -40,6 +40,7 @@ describe("rowButtons", () => {
   it("names the inline spool fix", () => {
     expect(fixLabel("no_spool")).toBe("Load spool…");
     expect(fixLabel("material")).toBe("Swap spool…");
+    expect(fixLabel("not_enough")).toBe("Swap spool…");
     expect(fixLabel("ready")).toBeNull();
   });
 });

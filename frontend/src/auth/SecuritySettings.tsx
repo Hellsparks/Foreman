@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, request, type ApiKey, type NetworkSettings } from "../api/client";
 import Button from "../ui/Button";
+import Checkbox from "../ui/Checkbox";
 import { useAuth } from "./AuthGate";
 import { useRoute } from "../desktop/route";
 import McpSettings from "./McpSettings";
@@ -229,22 +230,21 @@ export default function SecuritySettings() {
       <McpSettings keysVersion={keys.map((k) => k.id).join(",")} />
 
       {slicerPrint != null && (
-        <label className="auth__check security__row" style={{ marginTop: "var(--fw-space-3)" }}>
-          <input
-            type="checkbox"
-            checked={slicerPrint}
-            onChange={async (e) => {
-              const want = e.target.checked;
-              try {
-                const v = await request<{ allow_slicer_print: boolean }>("PUT", "/api/settings/library", {
-                  allow_slicer_print: want,
-                });
-                setSlicerPrint(v.allow_slicer_print);
-              } catch (err) {
-                setError(errText(err));
-              }
-            }}
-          />
+        <Checkbox
+          className="auth__check security__row"
+          style={{ marginTop: "var(--fw-space-3)" }}
+          checked={slicerPrint}
+          onChange={async (want) => {
+            try {
+              const v = await request<{ allow_slicer_print: boolean }>("PUT", "/api/settings/library", {
+                allow_slicer_print: want,
+              });
+              setSlicerPrint(v.allow_slicer_print);
+            } catch (err) {
+              setError(errText(err));
+            }
+          }}
+        >
           <span style={{ flex: 1 }}>
             Allow print from slicer
             <span className="auth__hint" style={{ display: "block" }}>
@@ -252,7 +252,7 @@ export default function SecuritySettings() {
               only lands in the Library&apos;s Slicer inbox.
             </span>
           </span>
-        </label>
+        </Checkbox>
       )}
 
       {net?.desktop_mode && (
@@ -260,8 +260,7 @@ export default function SecuritySettings() {
           <h3 className="auth__cap" style={{ margin: "var(--fw-space-6) 0 var(--fw-space-2)", fontWeight: "normal" }}>
             Network
           </h3>
-          <label className="auth__check security__row">
-            <input type="checkbox" checked={net.allow_lan} onChange={(e) => void toggleLan(e.target.checked)} />
+          <Checkbox className="auth__check security__row" checked={net.allow_lan} onChange={(v) => void toggleLan(v)}>
             <span style={{ flex: 1 }}>
               Let other devices connect
               <span className="auth__hint" style={{ display: "block" }}>
@@ -269,7 +268,7 @@ export default function SecuritySettings() {
                 {net.restart_required && " Restart Foreman to apply."}
               </span>
             </span>
-          </label>
+          </Checkbox>
         </>
       )}
 

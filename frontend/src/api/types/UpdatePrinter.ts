@@ -11,4 +11,8 @@ export type UpdatePrinter = { name: string | null, firmware: FirmwareKind | null
 /**
  * Camera URL set by hand; `""` removes it.
  */
-camera_url?: string, tags: Array<string> | null, hardened_nozzle: boolean | null, slicer_profiles: Array<string> | null, sort_order: bigint | null, fail_after_checks: bigint | null, return_after_secs: bigint | null, plate_clear: boolean | null, auto_start_from_queue: boolean | null, usage_reporter?: UsageReporter, };
+camera_url?: string, tags: Array<string> | null, hardened_nozzle: boolean | null, slicer_profiles: Array<string> | null, sort_order: bigint | null, fail_after_checks: bigint | null, return_after_secs: bigint | null, plate_clear: boolean | null, auto_start_from_queue: boolean | null, usage_reporter?: UsageReporter, 
+/**
+ * Bambu: the owner ticked (or cleared) "LAN Developer Mode" on the printer.
+ */
+lan_developer_mode?: boolean, };

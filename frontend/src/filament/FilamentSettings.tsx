@@ -7,6 +7,8 @@ import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { trackingApi, type FilamentMode, type FilamentSettings as Settings, type SwitchPreview } from "../api/tracking";
 import Button from "../ui/Button";
+import Checkbox from "../ui/Checkbox";
+import UsageAccuracy from "./UsageAccuracy";
 import { useFilament } from "./policy";
 
 const MODES: { mode: FilamentMode; title: string; means: string }[] = [
@@ -156,8 +158,7 @@ export default function FilamentSettings() {
         </div>
       )}
 
-      <label style={{ ...box, marginTop: "var(--fw-space-4)" }}>
-        <input type="checkbox" checked={s.serve_api} disabled={busy} onChange={(e) => void serve(e.target.checked)} style={{ marginTop: 3 }} />
+      <Checkbox style={{ ...box, marginTop: "var(--fw-space-4)" }} checked={s.serve_api} disabled={busy} onChange={(v) => void serve(v)}>
         <span style={{ display: "flex", flexDirection: "column", gap: 2 }}>
           <b>Serve the Spoolman API{s.api_port != null ? ` on port ${s.api_port}` : ""}</b>
           <span style={{ fontSize: 13, color: "var(--fw-muted)" }}>
@@ -165,10 +166,11 @@ export default function FilamentSettings() {
             off silently. {s.api_running ? "Listening now." : "Not listening."}
           </span>
         </span>
-      </label>
+      </Checkbox>
 
       {note && <p className="auth__hint auth__hint--ok" role="status">✓ {note}</p>}
       {error && <p className="auth__hint auth__hint--warn" role="alert">⚠ {error}</p>}
+      {current !== "off" && <UsageAccuracy />}
     </section>
   );
 }

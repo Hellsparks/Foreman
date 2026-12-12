@@ -10,9 +10,14 @@ export type SpoolOption = { spool: SpoolFacts,
  */
 free: number, reserved: number, 
 /**
- * `free ≥ need`.
+ * `free ≥ need`, counting the spool's guaranteed minimum.
  */
 fits: boolean, 
+/**
+ * Not guaranteed, but within the spool's range: "Might not be enough - reweigh to
+ * be sure".
+ */
+might_not_fit: boolean, 
 /**
  * The spool's material matches what the plate files were sliced for.
  */

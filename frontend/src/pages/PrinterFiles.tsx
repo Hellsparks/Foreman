@@ -5,7 +5,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { api, ApiError } from "../api/client";
 import type { FilesInfo, PrinterSsh, SftpEntry, ShellMacro, TextFile } from "../api/client";
-import { ToastStack, useToasts } from "../ui";
+import { Checkbox, EmptyState, FilterBar, ToastStack, useToasts } from "../ui";
 import { useSignedUrl } from "../hooks/useSignedUrl";
 import "./PrinterFiles.css";
 
@@ -130,10 +130,13 @@ export function FilesTab({
   printerId,
   firmware,
   isPrinting,
+  active,
 }: {
   printerId: number;
   firmware: string;
   isPrinting: boolean;
+  /** The tab is showing (it stays mounted when hidden). */
+  active: boolean;
 }) {
   const label = "Files";
   const [info, setInfo] = useState<FilesInfo | null>(null);
@@ -225,7 +228,7 @@ export function FilesTab({
         </div>
       )}
 
-      {info && <FileBrowser printerId={printerId} info={info} isPrinting={isPrinting} toast={addToast} />}
+      {info && <FileBrowser printerId={printerId} info={info} isPrinting={isPrinting} active={active} toast={addToast} />}
 
       <ToastStack toasts={toasts} onDismiss={removeToast} />
     </div>
@@ -240,15 +243,18 @@ function FileBrowser({
   printerId,
   info,
   isPrinting,
+  active,
   toast,
 }: {
   printerId: number;
   info: FilesInfo;
   isPrinting: boolean;
+  active: boolean;
   toast: (text: string) => void;
 }) {
   const roots = info.roots;
   const [path, setPath] = useState(roots.config);
+  const [query, setQuery] = useState("");
   const [entries, setEntries] = useState<SftpEntry[]>([]);
   const [listErr, setListErr] = useState("");
   const [loading, setLoading] = useState(false);
@@ -282,7 +288,11 @@ function FileBrowser({
 
   useEffect(() => load(path), [load, path]);
 
+  const needle = query.trim().toLowerCase();
+  const shown = needle ? entries.filter((e) => e.name.toLowerCase().includes(needle)) : entries;
+
   const go = (p: string) => {
+    setQuery("");
     setPath(p);
     setSel(null);
     setFile(null);
@@ -454,7 +464,7 @@ function FileBrowser({
       : "Save + FIRMWARE_RESTART";
 
   return (
-    <div className="pf-split" ref={split.ref} style={{ "--pf-split": `${split.pct}%` } as CSSProperties}>
+    <div className={`pf-split${sel ? "" : " pf-split--nosel"}`} ref={split.ref} style={{ "--pf-split": `${split.pct}%` } as CSSProperties}>
       <section aria-label="File browser" className="pf-panel pf-panel--browser">
         <div className="pf-bar">
           {crumbs.map((c) => (
@@ -506,12 +516,24 @@ function FileBrowser({
             Refresh
           </button>
         </div>
+        {active && entries.length > 0 && (
+          <FilterBar
+            className="pf-filter"
+            label="Filter files"
+            search={{ value: query, onChange: setQuery, label: "Filter this folder" }}
+            filters={[]}
+            count={needle ? `${shown.length} of ${entries.length}` : `${entries.length} ${entries.length === 1 ? "item" : "items"}`}
+          />
+        )}
         <div role="list" className="pf-list">
           {loading && <div className="pf-empty">Loading…</div>}
           {!loading && listErr && <div className="pf-empty pf-err">{listErr}</div>}
-          {!loading && !listErr && entries.length === 0 && <div className="pf-empty">Empty folder.</div>}
+          {!loading && !listErr && entries.length === 0 && <EmptyState>Empty folder.</EmptyState>}
+          {!loading && entries.length > 0 && shown.length === 0 && (
+            <EmptyState action={{ label: "Clear filter", onClick: () => setQuery("") }}>Nothing here matches “{query.trim()}”.</EmptyState>
+          )}
           {!loading &&
-            entries.map((e) => (
+            shown.map((e) => (
               <button
                 key={e.path}
                 type="button"
@@ -532,8 +554,11 @@ function FileBrowser({
               </button>
             ))}
         </div>
+        {!sel && <div className="pf-hint pf-hint--list">Pick a file to read, edit or download it.</div>}
       </section>
 
+      {sel && (
+      <>
       <div
         className="pf-divider"
         role="separator"
@@ -549,12 +574,6 @@ function FileBrowser({
       />
 
       <section aria-label="File" className={`pf-panel pf-panel--file${dirty ? " pf-panel--dirty" : ""}`}>
-        {!sel ? (
-          <div className="pf-empty">
-            Pick a file. Text files (.cfg, .conf, .log, .sh) open here to read or edit; others can be downloaded.
-          </div>
-        ) : (
-          <>
             <div className="pf-bar">
               {renaming === null ? (
                 <b className="pf-fname">{sel.path}</b>
@@ -646,9 +665,9 @@ function FileBrowser({
                   : "Binary file. Download to open it."}
               </div>
             )}
-          </>
-        )}
       </section>
+      </>
+      )}
     </div>
   );
 }
@@ -1014,15 +1033,14 @@ function SshTerminal({ printerId }: { printerId: number }) {
               <option value="all">All SSH printers</option>
             </select>
           </label>
-          <label className="pf-snipform__check">
-            <input
-              type="checkbox"
-              checked={form.ask}
-              disabled={DANGER_RE.test(form.commands)}
-              onChange={() => setForm({ ...form, ask: !form.ask })}
-            />
+          <Checkbox
+            className="pf-snipform__check"
+            checked={form.ask}
+            disabled={DANGER_RE.test(form.commands)}
+            onChange={(v) => setForm({ ...form, ask: v })}
+          >
             Ask before running
-          </label>
+          </Checkbox>
           <button
             type="button"
             className="pf-btn--primary"

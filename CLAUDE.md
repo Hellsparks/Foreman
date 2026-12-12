@@ -2,6 +2,7 @@
 
 ## Hard rules
 - Session start: `gh pr list`; if a PR other than this session's is open, list it and ask whether to merge first.
+- "merge #N" means merge once ALL CI jobs on that PR are green. If any are still running, wait. If any fail, stop and report - never merge red or pending.
 - Never start a shell command with `cd`; the shell starts in the repo root (use `git -C`, `npm --prefix`).
 - Read/Grep tools to read and search, Edit/Write to edit (no python/sed/heredoc); Bash only for what must run (cargo, npm, git, gh, servers).
 - Scratch files go in `.dev-logs/scratch/` only, never `/tmp` or elsewhere outside the repo.
@@ -10,6 +11,8 @@
 - Never edit Claude Code settings (`~/.claude/`, repo `.claude/`); if one gets in the way, tell the owner.
 - Never write a secret (e.g. signing key password) to a file; secrets go to the password manager and GitHub secrets only.
 - Window chrome (`frontend/src/shell/window/`, `crates/foreman-desktop/capabilities/default.json`) is protected; if its tests fail after a layout change, fix the layout.
+- Builds run niced (`nice -n 19 ionice -c3`) with the limits in `.cargo/config.toml`. Never run two builds/check-alls at once. Never raise these limits. (Scripts already do this via `scripts/lib-nice.sh`; for a bare `cargo`/`npm` run, prefix it yourself.)
+- Never chain edit/format/commit in one command. Run the commit as its own step only after the previous step succeeded.
 - Max 3 attempts per failure, then stop and paste the actual error.
 - Never control the owner's mouse, keyboard or screen (xdotool, ydotool, input injection, screen automation). Test through headless browsers, the app's inspector or test hooks only.
 - On Sim, never cancel or touch a job you didn't start. If Sim is busy, wait for it or tell the owner.
@@ -36,18 +39,18 @@
 - `user_version` follows automatically, never lowered; don't touch Spoolman's `alembic_version`.
 
 ## Machines and shell
-- Dev: CachyOS, fish, Wayland, NVIDIA. Second: Windows 11. Printers: Sim (test), HellV0 and the Bambus (real, read-only).
+- Dev: CachyOS, fish, Wayland, NVIDIA. Second: Windows 11. Printers: Sim (test), HellV0, the P1Ss (real, read-only) and the A1 (real; actions only on "A1 go").
 - Commands in docs/README must work in fish and on Windows: cargo aliases and npm scripts, no bash-only scripts, no `export VAR=…`.
 - rust-analyzer (LSP) is installed: prefer it for types, definitions and references.
 
 ## Test hardware
-- Simulators on 10.0.0.11 (docs/test-printers.md) are free to use - never touch a job you didn't start. Real hardware (HellV0, Bambus) stays read-only.
+- Simulators on 10.0.0.11 (docs/test-printers.md) are free to use - never touch a job you didn't start. HellV0 and the P1Ss stay read-only. The A1 may run real actions only after the owner writes "A1 go" (one go = one test, plate clear).
 - Their logins live only in `test-printers.local.toml` (gitignored); `bash scripts/test-printers-probe.sh` checks them read-only.
 
 ## Testing
 - Testing is automatic and runs against Sim (Klipper simulator, 10.0.0.11). Sessions run print flows on Sim themselves - send, progress, finish, plate cleared, start next, cancel - and verify with assertions and screenshots, never by asking the owner to check.
 - Every session that touches printing, the queue, jobs or Fleet runs `bash scripts/e2e-sim.sh` (about 5 min, not in check-all) and reports its PASS/FAIL lines. It needs `[spoolman]` on Sim (`bash scripts/sim-enable-spoolman.sh`, once).
-- Ask the owner only about real hardware (HellV0 and the Bambus stay read-only) and how a desktop window feels to drag/resize on KDE Wayland.
+- Ask the owner only about real hardware (HellV0 and the P1Ss stay read-only; the A1 needs "A1 go") and how a desktop window feels to drag/resize on KDE Wayland.
 - Sim's SSH login lives only in `test-printers.local.toml` (gitignored) under `[sim]`; never in code, commits or logs.
 
 ## Layout
@@ -65,7 +68,7 @@
 - Before server tests: free the port, rebuild, start in the background with a log, wait for `/api/health`; its `commit` must match HEAD.
 - Desktop dev: from `crates/foreman-desktop/` run `../../frontend/node_modules/.bin/tauri dev` (Windows: `..\..\frontend\node_modules\.bin\tauri dev`); `cargo tauri-dev` doesn't work.
 - Auth token: `cargo server -- dev-token` (30 min admin, `Authorization: Bearer <token>`); never hand-edit the DB.
-- On HellV0 and the Bambus test Send only with `POST /api/send` and `"dry_run": true`; never start a real print there.
+- On HellV0 and the P1Ss test Send only with `POST /api/send` and `"dry_run": true`; never start a real print there. On the A1 a real start needs "A1 go" from the owner (one go = one test).
 - Only ask the owner for physical actions; decide everything else and say what you chose.
 - Finish the task before reporting; report with real command output.
 - Never `tail -N` build/test output; use `grep -E "test result|FAILED|panicked|^error"`.

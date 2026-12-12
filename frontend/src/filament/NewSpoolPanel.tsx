@@ -5,7 +5,10 @@
  * Then the spool fields and how many. The SpoolmanDB catalogue step is skipped
  * until the external catalogue exists (spoolman-rs C.3 is a stub).
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { amsApi, confirmWriteOf, type AmsQuestion } from "../api/ams";
+import { bambuSpool, sameFilament } from "./amsSpool";
+import ConfirmWrite from "./ConfirmWrite";
 import {
   draftToForm,
   emptyDraft,
@@ -34,6 +37,7 @@ export default function NewSpoolPanel({
   locations,
   preset,
   presetQty,
+  ams,
   onClose,
   onCreated,
   onLoad,
@@ -46,6 +50,8 @@ export default function NewSpoolPanel({
   preset?: FilamentRow | null;
   /** Start with this many spools (shopping list "Bought → add N"). */
   presetQty?: number;
+  /** The Bambu spool in this AMS slot: prefill from it, then put the new spool there. */
+  ams?: { printer: number; slot: number } | null;
   onClose: () => void;
   onCreated: (c: CreatedSpools) => void;
   /** "Load onto a printer…" after creating. */
@@ -63,8 +69,37 @@ export default function NewSpoolPanel({
   const [lot, setLot] = useState("");
   const [qty, setQty] = useState(Math.min(MAX_QTY, Math.max(1, presetQty ?? 1)));
   const [busy, setBusy] = useState(false);
+  const [ask, setAsk] = useState<{ id: number; question: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<CreatedSpools | null>(null);
+
+  // What the AMS read off the spool's tag fills the form (once, when both are here).
+  const [seen, setSeen] = useState<AmsQuestion | null>(null);
+  const filled = useRef(false);
+  useEffect(() => {
+    if (!ams) return;
+    amsApi
+      .question(ams.printer, ams.slot)
+      .then(setSeen)
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+  }, [ams?.printer, ams?.slot]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!seen || !catalogue || filled.current) return;
+    filled.current = true;
+    const spool = bambuSpool(seen, catalogue);
+    const known = filaments.find((f) => sameFilament(f, spool.draft));
+    if (known) pick(known);
+    else {
+      setCreating(true);
+      setPicked(null);
+      setComboOpen(false);
+      setFq(spool.draft.name);
+      setDraft(spool.draft);
+    }
+    setWeight(String(spool.weight));
+    // pick() only sets state; the form is filled once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seen, catalogue]);
 
   const hits = useMemo(() => {
     const words = fq.toLowerCase().split(/\s+/).filter(Boolean);
@@ -127,6 +162,7 @@ export default function NewSpoolPanel({
       });
       setDone(res);
       onCreated(res);
+      if (ams && res.spools[0]) await assignToSlot(res.spools[0].id);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -134,7 +170,22 @@ export default function NewSpoolPanel({
     }
   };
 
+  // Opened from an AMS question: the new spool goes into that slot. A colour that
+  // differs from the printer's is asked about before it is written there.
+  const assignToSlot = async (id: number, confirmed = false) => {
+    if (!ams) return;
+    setAsk(null);
+    try {
+      await amsApi.assign(ams.printer, ams.slot, id, confirmed);
+    } catch (e) {
+      const question = confirmWriteOf(e);
+      if (question) setAsk({ id, question });
+      else setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   const reset = () => {
+    setAsk(null);
     setDone(null);
     setQty(1);
     setLot("");
@@ -163,6 +214,19 @@ export default function NewSpoolPanel({
           ✓ Added {done.spools.length} spool{done.spools.length === 1 ? "" : "s"} ({ids}) of {label(done.filament)}
           {done.filament_created ? " — new filament saved" : ""}.
         </p>
+        {ask && (
+          <ConfirmWrite
+            question={ask.question}
+            busy={busy}
+            onConfirm={() => void assignToSlot(ask.id, true)}
+            onCancel={() => setAsk(null)}
+          />
+        )}
+        {error && (
+          <p className="fil-note fil-note--bad" role="alert">
+            {error}
+          </p>
+        )}
         <p className="fil-muted">What next?</p>
         <div className="spool-insp__actions">
           {done.spools[0] && (

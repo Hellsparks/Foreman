@@ -549,7 +549,9 @@
     min-height: 0;
   }
   .shell .prj-card--phone .prj-card__swatch { grid-row: 1 / span 2; display: flex; gap: 2px; }
-  .shell .prj-card--phone .prj-card__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: bold; }
+  .shell .prj-card--phone .prj-card__name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-weight: bold; }
+  /* Templates: the card's one action spans it. */
+  .shell .tpl-card__foot .prj-btn { flex: 1; max-width: 70%; }
   .shell .prj-card--phone .prj-card__count { font-size: var(--fw-type-label); color: var(--fw-muted); white-space: nowrap; }
   .shell .prj-card--phone .prj-bar { grid-column: 2 / -1; margin: 0; }
   .prj-phone-add { display: grid; grid-template-columns: 1fr 1fr; gap: var(--fw-space-2); }
@@ -603,7 +605,9 @@
 }
 @media (max-width: 759px) {
   /* Tall sheet (PhoneSheet): full height, its body scrolls. */
-  .phone-sheet--tall { top: 0; max-height: none; }
+  /* Two classes: the base sheet's 80dvh cap (Shell.css) loads later and otherwise
+     wins, leaving a gap under a top-anchored sheet. */
+  .phone-sheet.phone-sheet--tall { top: 0; max-height: none; }
   .phone-sheet__body { flex: 1; min-height: 0; overflow-y: auto; padding: var(--fw-space-3); }
 
   /* Printer Live: webcam first, one compact temperature row, controls in a sheet. */
@@ -662,9 +666,11 @@
   }
   .shell .svc-row__open b,
   .shell .svc-row__meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .shell .svc-row__prog { grid-column: 1 / -1; flex-direction: row; align-items: center; gap: var(--fw-space-2); }
+  /* Name and its buttons on one line, the meter under both. */
+  .shell .svc-row__open { grid-row: 1; grid-column: 1; }
+  .shell .svc-row > .svc-btn { grid-row: 1; }
+  .shell .svc-row__prog { grid-row: 2; grid-column: 1 / -1; flex-direction: row; align-items: center; gap: var(--fw-space-2); }
   .shell .svc-row__prog .svc-meter { flex: 1; }
-  .shell .svc-row .svc-btn:disabled { display: none; }
   .shell .svc-btn,
   .shell .svc-btn--small { min-height: var(--fw-control-h); }
   .ui-filter-body .svc-seg button,
@@ -737,6 +743,12 @@
   }
   .shell .fw-file-tick[aria-checked="true"] { background: transparent; }
   .shell .fw-file-tick[aria-checked="true"]::before { background: var(--fw-accent-hover); border-color: var(--fw-accent-hover); }
+  /* List rows: the 44 px tick sits at the left, centred; the name takes the rest. */
+  .shell .fw-file-grid[data-layout="list"] { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 0; }
+  .shell .fw-file-grid[data-layout="list"] .fw-file-card { gap: var(--fw-space-2); min-height: 56px; padding: var(--fw-space-1) var(--fw-space-2) var(--fw-space-1) var(--fw-control-h); }
+  .shell .fw-file-grid[data-layout="list"] .fw-file-art { width: 112px; height: 96px; margin: 0; }
+  .shell .fw-file-grid[data-layout="list"] strong { flex: 1; width: auto; font-size: 13px; }
+  .shell .fw-file-grid[data-layout="list"] .fw-file-tick { left: 0; }
 
   /* Remaining small controls. */
   .shell .prj-btn { min-height: var(--fw-control-h); }

@@ -274,8 +274,18 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../migrations/0026_printer_camera_url.sql"),
     },
     Migration {
+        id: "0027_bambu_lan_control",
+        sql: include_str!("../migrations/0027_bambu_lan_control.sql"),
+    },
+    // Shares number 0027 and is not renumbered: databases that ran this branch
+    // already recorded the id, and running it twice would stop startup.
+    Migration {
         id: "0027_printer_connect_token",
         sql: include_str!("../migrations/0027_printer_connect_token.sql"),
+    },
+    Migration {
+        id: "0028_usage_ledger",
+        sql: include_str!("../migrations/0028_usage_ledger.sql"),
     },
 ];
 
@@ -496,6 +506,11 @@ pub(crate) async fn reset_to_pre_tracking(pool: &SqlitePool, version: u32) {
         .execute(pool)
         .await
         .expect("undo 0027 index");
+    // 0028_usage_ledger
+    sqlx::query("DROP TABLE IF EXISTS usage_ledger")
+        .execute(pool)
+        .await
+        .expect("undo 0028 table");
     const UNDO_COLUMNS: &[(&str, &str)] = &[
         ("job", "usage_source"),
         ("job", "progress_confirmed"),
@@ -508,6 +523,10 @@ pub(crate) async fn reset_to_pre_tracking(pool: &SqlitePool, version: u32) {
         ("printer", "camera_url"),
         // 0027_printer_connect_token
         ("printer", "connect_token_hash"),
+        // 0027_bambu_lan_control
+        ("printer", "bambu_firmware"),
+        ("printer", "lan_developer_mode"),
+        ("file_meta", "bed_type"),
     ];
     for (table, column) in UNDO_COLUMNS {
         let present: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(

@@ -19,6 +19,7 @@ use foreman_core::{
     filament::SpoolFacts,
     inventory::{self, JobDemand, Reservation, SlotSpool, StockStatus, ToolDemand},
     repo::{self, tracked_filament::Tracked},
+    usage::Need,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -109,7 +110,7 @@ pub async fn demands(
                     .and_then(|m| m.get(&t.index).copied());
                 Some(ToolDemand {
                     tool: t.tool,
-                    grams: t.grams.filter(|g| *g > 0.0)?,
+                    need: Need::of(t.grams, t.mm)?,
                     spool_id: slot_spool.or(t.spool_id),
                 })
             })
@@ -171,9 +172,11 @@ pub async fn reservations(
     let remaining: HashMap<i64, f64> = spools
         .iter()
         .filter(|s| !s.archived)
-        .map(|s| (s.id, s.remaining_weight.unwrap_or(0.0).max(0.0)))
+        // Reservations count with what is certainly there (the range's low end).
+        .map(|s| (s.id, s.guaranteed()))
         .collect();
-    Ok(inventory::reservations(&jobs, &slots, &remaining))
+    let per_mm = spools.iter().map(|s| (s.id, s.grams_per_mm())).collect();
+    Ok(inventory::reservations(&jobs, &slots, &remaining, &per_mm))
 }
 
 // ---------------------------------------------------------------------------
@@ -244,10 +247,11 @@ pub fn row(
         .collect();
     let grams = gsum(mine.iter().filter_map(|s| s.remaining_weight));
     let grams_reserved = gsum(mine.iter().filter_map(|s| reserved.get(&s.id).copied()));
-    let stock =
-        inventory::usable(mine.iter().map(|s| {
-            s.remaining_weight.unwrap_or(0.0) - reserved.get(&s.id).copied().unwrap_or(0.0)
-        }));
+    // The shopping list counts the guaranteed minimum, not the best guess.
+    let stock = inventory::usable(
+        mine.iter()
+            .map(|s| s.guaranteed() - reserved.get(&s.id).copied().unwrap_or(0.0)),
+    );
     let target = t.target.clamp(0, MAX_TARGET as i64) as u32;
     let buy_below = t.buy_below.clamp(0, target as i64) as u32;
     let (status, buy) = inventory::stock_status(stock, target, buy_below);

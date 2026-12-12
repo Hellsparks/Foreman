@@ -297,6 +297,7 @@ impl LibraryStore {
             printer_settings_id: r.try_get("printer_settings_id").map_err(db)?,
             printer_model_id: r.try_get("printer_model_id").map_err(db)?,
             nozzle_diameter: r.try_get("nozzle_diameter").map_err(db)?,
+            bed_type: r.try_get("bed_type").map_err(db)?,
             print_time_secs: r.try_get("print_time_secs").map_err(db)?,
             layer_count: r
                 .try_get::<Option<i64>, _>("layer_count")
@@ -435,7 +436,7 @@ impl LibraryStore {
              slicer_version, printer_model, printer_settings_id, printer_model_id, nozzle_diameter, \
              print_time_secs, layer_count, bed_width, bed_depth, filament_settings_id, \
              suggested_spool_id, tools_json, plates_json, thumb_file, parsed_at, slot_kind, \
-             slots_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             slots_json, bed_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(id)
         .bind(&m.format)
@@ -459,6 +460,7 @@ impl LibraryStore {
         .bind(now())
         .bind(m.slot_kind.as_str())
         .bind(serde_json::to_string(&m.slots).unwrap_or_else(|_| "[]".into()))
+        .bind(&m.bed_type)
         .execute(&self.pool)
         .await
         .map_err(db)?;
@@ -621,6 +623,35 @@ impl LibraryStore {
             let e = entry_from_row(r)?;
             let name = e.name.to_lowercase();
             if words.iter().all(|w| name.contains(w.as_str())) {
+                out.push(e);
+                if out.len() >= limit {
+                    break;
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Live files of any format (models too) anywhere in the Library whose path
+    /// holds every word of `query` (case ignored), newest first, at most `limit`.
+    /// For the command palette.
+    pub async fn search_files(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<LibraryEntry>, AppError> {
+        let rows = sqlx::query(select_entries!(
+            "WHERE e.kind = 'file' AND e.deleted_at IS NULL ORDER BY e.added_at DESC, e.id DESC"
+        ))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db)?;
+        let words: Vec<String> = query.split_whitespace().map(|w| w.to_lowercase()).collect();
+        let mut out = Vec::new();
+        for r in &rows {
+            let e = entry_from_row(r)?;
+            let path = e.path.to_lowercase();
+            if words.iter().all(|w| path.contains(w.as_str())) {
                 out.push(e);
                 if out.len() >= limit {
                     break;

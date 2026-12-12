@@ -18,6 +18,8 @@
 //! - Bambu wiki: wiki.bambulab.com/en/knowledge-sharing/developer-resources
 //! - ha-bambulab: github.com/greghesp/ha-bambulab (Home Assistant integration)
 
+use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -26,14 +28,17 @@ use rumqttc::{AsyncClient, Event, MqttOptions, Packet, QoS, TlsConfiguration, Tr
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
-use tokio::sync::{broadcast, watch, Mutex, RwLock};
+use tokio::sync::{broadcast, mpsc, oneshot, watch, Mutex, RwLock};
 use tracing::{debug, error, info, warn};
 
-use crate::driver::{PrinterCapabilities, PrinterCommand, PrinterDriver, PrinterFile};
+use crate::driver::{
+    AmsSlotSetting, PrinterCapabilities, PrinterCommand, PrinterDriver, PrinterFile, StartOptions,
+};
+use crate::drivers::bambu_control as ctl;
 use crate::error::AppError;
 use crate::events::{
     AmsTray, ConnectionEvent, ConnectionEventKind, FanSpeeds, HmsCode, PrintEnd, PrinterState,
-    PrinterStatus, ServerEvent, TempReading,
+    PrinterStatus, ServerEvent, TempReading, TrayIdentity,
 };
 
 // ---------------------------------------------------------------------------
@@ -55,6 +60,45 @@ pub struct BambuConfig {
     pub tls_fingerprint: Option<String>,
     /// Database pool for persisting the fingerprint on first connect.
     pub pool: SqlitePool,
+    /// The firmware version stored from the last connection (docs/12: control needs
+    /// proof; the driver re-reads it from `get_version` on every connect).
+    pub firmware: Option<String>,
+    /// The owner ticked "LAN Developer Mode" on the printer.
+    pub developer_mode: bool,
+}
+
+/// Requests published and not yet answered, by `sequence_id`.
+type Pending = Arc<Mutex<HashMap<String, oneshot::Sender<ctl::CmdReply>>>>;
+
+/// How long a published command waits for the printer's echo.
+const REPLY_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// How long a start with no echo waits for the printer to leave IDLE.
+const JOB_START_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// Wait until `gcode_state` is PREPARE, SLICING or RUNNING; `false` after `timeout`.
+async fn wait_job_started(
+    status: &RwLock<CachedStatus>,
+    timeout: Duration,
+    poll: Duration,
+) -> bool {
+    let end = Instant::now() + timeout;
+    loop {
+        if ctl::job_started(status.read().await.gcode_state.as_deref()) {
+            return true;
+        }
+        if Instant::now() >= end {
+            return false;
+        }
+        tokio::time::sleep(poll).await;
+    }
+}
+
+/// A command waiting for the connection loop to publish it.
+struct Outbound {
+    payload: Value,
+    qos1: bool,
+    done: oneshot::Sender<Result<(), AppError>>,
 }
 
 // ---------------------------------------------------------------------------
@@ -99,19 +143,18 @@ pub fn mqtt_host_port(host: &str) -> (String, u16) {
     }
 }
 
-/// Derive printer model from serial number prefix.
+/// Derive printer model from serial number prefix. Table as in ha-bambulab's
+/// `const.py` (SERIAL_PREFIX); checked against the owner's printers: the A1 is `039`
+/// and both P1Ss are `01P`.
 pub fn model_from_serial(serial: &str) -> Option<&'static str> {
-    if serial.len() < 3 {
-        return None;
-    }
-    match &serial[..3] {
+    match serial.get(..3)? {
         "00M" => Some("X1 Carbon"),
-        "00W" => Some("A1"),
-        "01P" => Some("P1P"),
-        "01S" => Some("A1 Mini"),
-        "03P" => Some("P1S"),
-        "030" => Some("X1E"),
-        "039" => Some("A1"), // newer A1 serial prefix
+        "00W" => Some("X1"),
+        "03W" => Some("X1E"),
+        "01S" => Some("P1P"),
+        "01P" => Some("P1S"),
+        "030" => Some("A1 Mini"),
+        "039" => Some("A1"),
         _ => None,
     }
 }
@@ -119,7 +162,7 @@ pub fn model_from_serial(serial: &str) -> Option<&'static str> {
 /// Derive bed size from model.
 fn bed_size_from_model(model: &str) -> Option<(f64, f64)> {
     match model {
-        "X1 Carbon" | "X1E" | "P1P" | "P1S" => Some((256.0, 256.0)),
+        "X1 Carbon" | "X1" | "X1E" | "P1P" | "P1S" => Some((256.0, 256.0)),
         "A1" => Some((256.0, 256.0)),
         "A1 Mini" => Some((180.0, 180.0)),
         _ => None,
@@ -129,7 +172,7 @@ fn bed_size_from_model(model: &str) -> Option<(f64, f64)> {
 /// Is the model's build chamber enclosed? (A1 / A1 Mini / P1P are open-frame.)
 fn enclosed_from_model(model: &str) -> Option<bool> {
     match model {
-        "X1 Carbon" | "X1E" | "P1S" => Some(true),
+        "X1 Carbon" | "X1" | "X1E" | "P1S" => Some(true),
         "A1" | "A1 Mini" | "P1P" => Some(false),
         _ => None,
     }
@@ -139,7 +182,7 @@ fn enclosed_from_model(model: &str) -> Option<bool> {
 fn max_nozzle_temp_from_model(model: &str) -> Option<f64> {
     match model {
         "X1E" => Some(320.0),
-        "X1 Carbon" | "P1P" | "P1S" | "A1" | "A1 Mini" => Some(300.0),
+        "X1 Carbon" | "X1" | "P1P" | "P1S" | "A1" | "A1 Mini" => Some(300.0),
         _ => None,
     }
 }
@@ -177,6 +220,8 @@ pub(crate) struct CachedStatus {
     /// P1/A1 send deltas, so a subscriber that can't ask for `pushall` (cloud)
     /// may not know whether the printer is printing.
     pub(crate) state_known: bool,
+    /// The raw `gcode_state` of the last report that carried one.
+    gcode_state: Option<String>,
     nozzle_actual: f64,
     nozzle_target: f64,
     bed_actual: f64,
@@ -188,6 +233,18 @@ pub(crate) struct CachedStatus {
     remaining_time: Option<u32>,
     fans: FanSpeeds,
     ams_trays: Vec<AmsTray>,
+    tray_identity: Vec<TrayIdentity>,
+    /// The merged raw fields of every AMS tray heard of, by global slot.
+    ams_raw: BTreeMap<u32, serde_json::Map<String, Value>>,
+    /// `tray_exist_bits` / `tray_reading_bits` (bit = global slot) and `ams_exist_bits`
+    /// (bit = unit), as last reported.
+    tray_exist: Option<u64>,
+    tray_reading: Option<u64>,
+    ams_exist: Option<u64>,
+    /// An AMS Lite (A1, A1 Mini): no RFID reader, so no remaining %.
+    ams_lite: bool,
+    /// The light the printer reports (`lights_report`): `chamber_light` or `work_light`.
+    light_node: Option<String>,
     hms_codes: Vec<HmsCode>,
     print_end: Option<PrintEnd>,
     /// Last non-zero `print_error` code.
@@ -221,10 +278,26 @@ impl CachedStatus {
             total_layers: self.total_layers,
             remaining_time: self.remaining_time,
             fans: Some(self.fans.clone()),
-            ams_trays: self.ams_trays.clone(),
+            ams_trays: self
+                .ams_trays
+                .iter()
+                .cloned()
+                .map(|mut t| {
+                    if self.ams_lite || t.slot == EXTERNAL_SLOT {
+                        t.remaining = None;
+                    }
+                    t
+                })
+                .collect(),
+            tray_identity: self.tray_identity.clone(),
             hms_codes: self.hms_codes.clone(),
             print_end: self.print_end,
-            print_message: self.print_error.map(|c| format!("print_error {c:#010X}")),
+            // The printer's cancel code is a confirmation, not an error: `print_end`
+            // says cancelled, so no error text goes on the status or the job.
+            print_message: self
+                .print_error
+                .filter(|c| *c != BAMBU_CANCELLED)
+                .map(|c| format!("print_error {c:#010X}")),
             filament_used_mm: None,
             tool_estimates_mm: Vec::new(),
             print_end_guessed: false,
@@ -234,6 +307,11 @@ impl CachedStatus {
             dialog: None,
             printer_material: None,
         }
+    }
+
+    /// Which printer this is: decides what its AMS can tell.
+    pub(crate) fn set_serial(&mut self, serial: &str) {
+        self.ams_lite = matches!(model_from_serial(serial), Some("A1" | "A1 Mini"));
     }
 
     /// Take the print state from a status another path reported (the printer's
@@ -290,6 +368,7 @@ impl CachedStatus {
         // as Error when there are active HMS codes.
         if let Some(s) = print.get("gcode_state").and_then(|v| v.as_str()) {
             self.state_known = true;
+            self.gcode_state = Some(s.to_string());
             self.state = match s {
                 "RUNNING" | "PREPARE" => PrinterState::Printing,
                 "PAUSE" => PrinterState::Paused,
@@ -376,6 +455,18 @@ impl CachedStatus {
         if let Some(ams) = print.get("ams") {
             self.merge_ams(ams);
         }
+        // The external spool holder is its own object at the top of the report.
+        if let Some(vt) = print.get("vt_tray") {
+            self.merge_vt_tray(vt);
+        }
+
+        // Lights: control the one the printer has (A1: chamber_light in its report).
+        if let Some(l) = print.get("lights_report").and_then(|v| v.as_array()) {
+            self.light_node = l
+                .iter()
+                .find_map(|x| x.get("node").and_then(|n| n.as_str()))
+                .map(str::to_owned);
+        }
 
         // (HMS error codes are parsed at the top of merge_report.)
 
@@ -402,100 +493,185 @@ impl CachedStatus {
         }
     }
 
+    /// Merge an `ams` report. P1 / A1 send deltas: a unit or slot that isn't in one is
+    /// unchanged, and a tray object may carry only the fields that changed.
     fn merge_ams(&mut self, ams: &Value) {
-        // Parse AMS unit array.
-        let units = match ams.get("ams").and_then(|v| v.as_array()) {
-            Some(a) => a,
-            None => return,
-        };
-
-        let mut trays = Vec::new();
+        if let Some(b) = hex_bits(ams.get("tray_exist_bits")) {
+            self.tray_exist = Some(b);
+        }
+        if let Some(b) = hex_bits(ams.get("tray_reading_bits")) {
+            self.tray_reading = Some(b);
+        }
+        if let Some(b) = hex_bits(ams.get("ams_exist_bits")) {
+            self.ams_exist = Some(b);
+        }
         let mut unit_count: u32 = 0;
-
-        for unit in units {
-            let unit_id: u32 = unit
-                .get("id")
-                .and_then(|v| v.as_str())
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(0);
+        for unit in ams
+            .get("ams")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let unit_id = id_of(unit);
             unit_count = unit_count.max(unit_id + 1);
-
-            if let Some(tray_arr) = unit.get("tray").and_then(|v| v.as_array()) {
-                for tray in tray_arr {
-                    let tray_id: u32 = tray
-                        .get("id")
-                        .and_then(|v| v.as_str())
-                        .and_then(|s| s.parse().ok())
-                        .unwrap_or(0);
-
-                    let slot = unit_id * 4 + tray_id;
-
-                    // If a tray has only "id" and nothing else, it's empty — skip.
-                    let tray_type = tray.get("tray_type").and_then(|v| v.as_str());
-                    if tray_type.is_none() || tray_type == Some("") {
-                        continue;
-                    }
-
-                    let color = tray.get("tray_color").and_then(|v| v.as_str()).map(|c| {
-                        // Strip alpha if present (RRGGBBAA → RRGGBB).
-                        if c.len() == 8 {
-                            c[..6].to_owned()
-                        } else {
-                            c.to_owned()
-                        }
-                    });
-
-                    let material = tray_type.map(|s| s.to_owned());
-
-                    let remaining = tray
-                        .get("remain")
-                        .and_then(|v| v.as_u64())
-                        .map(|r| r.min(100) as u8);
-
-                    trays.push(AmsTray {
-                        slot,
-                        color,
-                        material,
-                        remaining,
-                    });
+            for tray in unit
+                .get("tray")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                let slot = unit_id * 4 + id_of(tray);
+                let Some(fields) = tray.as_object() else {
+                    continue;
+                };
+                let kept = self.ams_raw.entry(slot).or_default();
+                // Only an "id": the slot is empty, or loaded with nothing set.
+                if fields.len() <= 1 {
+                    kept.clear();
                 }
+                kept.extend(fields.clone());
             }
         }
-
-        // Also parse vt_tray (external spool, slot 254) — check ams root level
-        // first, then the top-level print object.
+        // A slot whose exist bit is off holds nothing: forget what was in it.
+        let exist = self.tray_exist;
+        for (&slot, tray) in self.ams_raw.iter_mut() {
+            if bit(exist, slot) == Some(false) {
+                tray.retain(|k, _| k == "id");
+            }
+        }
+        self.publish_trays();
+        // `ams.vt_tray` (some firmwares nest it) counts as the external spool too.
         if let Some(vt) = ams.get("vt_tray") {
-            Self::push_vt_tray(&mut trays, vt);
+            self.merge_vt_tray(vt);
         }
-
-        self.ams_trays = trays;
-        self.ams_count = unit_count;
+        match self.ams_exist {
+            Some(b) => self.ams_count = u64::BITS - b.leading_zeros(),
+            None => self.ams_count = self.ams_count.max(unit_count),
+        }
     }
 
-    fn push_vt_tray(trays: &mut Vec<AmsTray>, vt: &Value) {
-        let tray_type = vt.get("tray_type").and_then(|v| v.as_str());
-        if tray_type.is_none() || tray_type == Some("") {
-            return;
-        }
-        let color = vt.get("tray_color").and_then(|v| v.as_str()).map(|c| {
-            if c.len() == 8 {
-                c[..6].to_owned()
-            } else {
-                c.to_owned()
+    /// Rebuild the published trays from the merged raw ones.
+    fn publish_trays(&mut self) {
+        let before_trays = std::mem::take(&mut self.ams_trays);
+        let before_ids = std::mem::take(&mut self.tray_identity);
+        for (&slot, raw) in &self.ams_raw {
+            // While the AMS is reading a slot it reports half a tray: keep what we had.
+            if bit(self.tray_reading, slot) == Some(true) {
+                self.ams_trays
+                    .extend(before_trays.iter().filter(|t| t.slot == slot).cloned());
+                self.tray_identity
+                    .extend(before_ids.iter().filter(|i| i.slot == slot).cloned());
+                continue;
             }
-        });
-        let material = tray_type.map(|s| s.to_owned());
-        let remaining = vt
-            .get("remain")
-            .and_then(|v| v.as_u64())
-            .map(|r| r.min(100) as u8);
-        trays.push(AmsTray {
-            slot: 254,
-            color,
-            material,
-            remaining,
-        });
+            // Half a tray (a delta on a slot never reported whole): unknown, not empty.
+            if raw.len() > 1 && !raw.contains_key("tray_type") {
+                continue;
+            }
+            let material = text(raw, "tray_type");
+            let loaded = bit(self.tray_exist, slot).unwrap_or(material.is_some());
+            let Some(material) = material.filter(|_| loaded) else {
+                self.tray_identity.push(TrayIdentity {
+                    slot,
+                    identity: if loaded { "unset" } else { "empty" }.to_owned(),
+                    ..Default::default()
+                });
+                continue;
+            };
+            let (identity, tray) = tray_of(slot, material, raw);
+            self.tray_identity.push(identity);
+            self.ams_trays.push(tray);
+        }
+        // The external spool (slot 254) is reported apart from the AMS units: keep it
+        // across AMS-only reports.
+        self.ams_trays
+            .extend(before_trays.into_iter().filter(|t| t.slot == EXTERNAL_SLOT));
+        self.tray_identity
+            .extend(before_ids.into_iter().filter(|i| i.slot == EXTERNAL_SLOT));
     }
+
+    /// The external spool holder (`vt_tray`, slot 254): replaces the previous one.
+    fn merge_vt_tray(&mut self, vt: &Value) {
+        self.ams_trays.retain(|t| t.slot != EXTERNAL_SLOT);
+        self.tray_identity.retain(|i| i.slot != EXTERNAL_SLOT);
+        let Some(raw) = vt.as_object() else {
+            return;
+        };
+        let Some(material) = text(raw, "tray_type") else {
+            return;
+        };
+        let (identity, tray) = tray_of(EXTERNAL_SLOT, material, raw);
+        self.tray_identity.push(identity);
+        self.ams_trays.push(tray);
+    }
+}
+
+/// Slot number of the external spool holder.
+const EXTERNAL_SLOT: u32 = ctl::EXTERNAL_SLOT;
+
+/// A numeric `id` field (a string in Bambu reports).
+fn id_of(v: &Value) -> u32 {
+    v.get("id")
+        .and_then(Value::as_str)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0)
+}
+
+/// A hex bit field such as `tray_exist_bits: "f"`.
+fn hex_bits(v: Option<&Value>) -> Option<u64> {
+    u64::from_str_radix(v?.as_str()?, 16).ok()
+}
+
+/// Bit `n` of a reported bit field; `None` when the printer didn't say.
+fn bit(bits: Option<u64>, n: u32) -> Option<bool> {
+    bits.filter(|_| n < u64::BITS).map(|b| b & (1u64 << n) != 0)
+}
+
+/// A non-empty text field of a tray.
+fn text(raw: &serde_json::Map<String, Value>, key: &str) -> Option<String> {
+    raw.get(key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+/// A loaded tray with a type set. Only `tray_uuid` marks a Bambu spool the AMS read (a
+/// spool carries two tags but one uuid; the AMS reports zeros for "no tag"), and only
+/// such a tray has a meaningful `remain` (docs/12).
+fn tray_of(
+    slot: u32,
+    material: String,
+    raw: &serde_json::Map<String, Value>,
+) -> (TrayIdentity, AmsTray) {
+    let uuid = text(raw, "tray_uuid").filter(|s| s.chars().any(|c| c != '0'));
+    let remaining = uuid
+        .as_ref()
+        .and_then(|_| raw.get("remain").and_then(Value::as_u64))
+        .map(|r| r.min(100) as u8);
+    // Strip alpha if present (RRGGBBAA → RRGGBB).
+    let color =
+        raw.get("tray_color")
+            .and_then(Value::as_str)
+            .map(|c| match (c.len(), c.get(..6)) {
+                (8, Some(rgb)) => rgb.to_owned(),
+                _ => c.to_owned(),
+            });
+    let identity = TrayIdentity {
+        slot,
+        identity: if uuid.is_some() { "rfid" } else { "reported" }.to_owned(),
+        tray_uuid: uuid,
+        tray_info_idx: text(raw, "tray_info_idx"),
+        weight_g: text(raw, "tray_weight")
+            .and_then(|w| w.parse().ok())
+            .filter(|w| *w > 0),
+        name: text(raw, "tray_sub_brands"),
+    };
+    let tray = AmsTray {
+        slot,
+        color,
+        material: Some(material),
+        remaining,
+    };
+    (identity, tray)
 }
 
 // ---------------------------------------------------------------------------
@@ -599,7 +775,7 @@ fn build_tls_config() -> (TlsConfiguration, Arc<std::sync::Mutex<Option<String>>
 /// Connect to the printer's implicit FTPS (port 990) using sync suppaftp
 /// wrapped in spawn_blocking. Uses native-tls with danger_accept_invalid_certs
 /// since Bambu printers use self-signed certs.
-fn ftps_connect_sync(
+pub(crate) fn ftps_connect_sync(
     host: &str,
     access_code: &str,
 ) -> Result<suppaftp::NativeTlsFtpStream, AppError> {
@@ -744,19 +920,129 @@ pub struct BambuDriver {
     capabilities: Arc<RwLock<Option<PrinterCapabilities>>>,
     shutdown_tx: watch::Sender<bool>,
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// Commands for the connection loop to publish on `device/<serial>/request`.
+    cmd_tx: mpsc::UnboundedSender<Outbound>,
+    cmd_rx: Arc<Mutex<mpsc::UnboundedReceiver<Outbound>>>,
+    /// The MQTT session is up (commands fail fast when it is not).
+    online: Arc<AtomicBool>,
+    /// Published requests waiting for their reply, and the next `sequence_id`.
+    pending: Pending,
+    seq: AtomicU64,
+    /// The firmware version: the stored one until `get_version` answers.
+    firmware: Arc<RwLock<Option<String>>>,
 }
 
 impl BambuDriver {
     pub fn new(config: BambuConfig, bus_tx: Arc<broadcast::Sender<ServerEvent>>) -> Self {
         let (shutdown_tx, _) = watch::channel(false);
+        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let mut status = CachedStatus::default();
+        status.set_serial(&config.serial);
         Self {
+            firmware: Arc::new(RwLock::new(config.firmware.clone())),
             config,
             bus_tx,
-            status: Arc::new(RwLock::new(CachedStatus::default())),
+            status: Arc::new(RwLock::new(status)),
             capabilities: Arc::new(RwLock::new(None)),
             shutdown_tx,
             task: Mutex::new(None),
+            cmd_tx,
+            cmd_rx: Arc::new(Mutex::new(cmd_rx)),
+            online: Arc::new(AtomicBool::new(false)),
+            pending: Arc::new(Mutex::new(HashMap::new())),
+            // Seeded from the clock (seconds, fits the printer's 32-bit field), so a
+            // fresh run never repeats an id the printer has already seen.
+            seq: AtomicU64::new(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(1),
+            ),
         }
+    }
+
+    /// Publish one payload through the connection loop and wait until it went out,
+    /// then for the printer's echo (`result`/`reason`, same `sequence_id`). A refusal
+    /// is an error with the printer's reason. No echo in time is logged, not an error:
+    /// whether every firmware answers every command is not proven.
+    async fn publish(&self, payload: Value, qos1: bool) -> Result<(), AppError> {
+        self.publish_replied(payload, qos1).await.map(|_| ())
+    }
+
+    /// [`Self::publish`], telling whether the printer answered (`true`) or stayed silent.
+    async fn publish_replied(&self, mut payload: Value, qos1: bool) -> Result<bool, AppError> {
+        if !self.online.load(Ordering::SeqCst) {
+            return Err(AppError::Driver("the printer is offline".into()));
+        }
+        let printer_id = self.config.printer_id;
+        let seq = self.seq.fetch_add(1, Ordering::SeqCst);
+        let id = ctl::stamp_sequence(&mut payload, seq);
+        let command = payload
+            .as_object()
+            .and_then(|o| o.values().find_map(|v| v.get("command")))
+            .and_then(|c| c.as_str())
+            .unwrap_or("?")
+            .to_string();
+        let reply_rx = match &id {
+            Some(id) => {
+                let (tx, rx) = oneshot::channel();
+                self.pending.lock().await.insert(id.clone(), tx);
+                Some(rx)
+            }
+            None => None,
+        };
+        info!(printer_id, %command, sequence_id = ?id, "bambu: request published");
+        let (done, rx) = oneshot::channel();
+        let sent = self
+            .cmd_tx
+            .send(Outbound {
+                payload,
+                qos1,
+                done,
+            })
+            .map_err(|_| AppError::Driver("the connection loop has stopped".into()));
+        let went = match sent {
+            Ok(()) => match tokio::time::timeout(Duration::from_secs(10), rx).await {
+                Ok(Ok(r)) => r,
+                Ok(Err(_)) => Err(AppError::Driver("the connection dropped".into())),
+                Err(_) => Err(AppError::Driver(
+                    "the printer did not take the command".into(),
+                )),
+            },
+            Err(e) => Err(e),
+        };
+        if let Err(e) = went {
+            if let Some(id) = &id {
+                self.pending.lock().await.remove(id);
+            }
+            return Err(e);
+        }
+        let (Some(id), Some(rx)) = (id, reply_rx) else {
+            return Ok(false);
+        };
+        match tokio::time::timeout(REPLY_TIMEOUT, rx).await {
+            Ok(Ok(reply)) => match reply.refusal() {
+                Some(why) => Err(AppError::Driver(why)),
+                None => Ok(true),
+            },
+            _ => {
+                self.pending.lock().await.remove(&id);
+                warn!(printer_id, %command, sequence_id = %id, "bambu: no reply from the printer");
+                Ok(false)
+            }
+        }
+    }
+
+    /// Control only when proven (docs/12), checked again here so no caller can skip it.
+    async fn ensure_control(&self) -> Result<(), AppError> {
+        let fw = self.firmware.read().await.clone();
+        ctl::lan_control(
+            Some(&self.config.serial),
+            fw.as_deref(),
+            self.config.developer_mode,
+        )
+        .map(|_| ())
+        .map_err(|why| AppError::InvalidInput(why.into()))
     }
 
     fn spawn_loop(&self) -> tokio::task::JoinHandle<()> {
@@ -769,6 +1055,10 @@ impl BambuDriver {
         let bus_tx = Arc::clone(&self.bus_tx);
         let status = Arc::clone(&self.status);
         let capabilities = Arc::clone(&self.capabilities);
+        let cmd_rx = Arc::clone(&self.cmd_rx);
+        let online = Arc::clone(&self.online);
+        let firmware = Arc::clone(&self.firmware);
+        let pending = Arc::clone(&self.pending);
         let mut shutdown_rx = self.shutdown_tx.subscribe();
 
         tokio::spawn(async move {
@@ -792,15 +1082,21 @@ impl BambuDriver {
                     &bus_tx,
                     &status,
                     &capabilities,
+                    &cmd_rx,
+                    &online,
+                    &firmware,
+                    &pending,
                     &mut shutdown_rx,
                 )
                 .await
                 {
                     Ok(()) => {
+                        online.store(false, Ordering::SeqCst);
                         info!(printer_id, "bambu: disconnected cleanly");
                         break;
                     }
                     Err(e) => {
+                        online.store(false, Ordering::SeqCst);
                         warn!(printer_id, "bambu: connection lost: {e}");
                         let _ = bus_tx.send(ServerEvent::PrinterConnection {
                             printer_id,
@@ -849,6 +1145,10 @@ impl BambuDriver {
         bus_tx: &broadcast::Sender<ServerEvent>,
         status: &RwLock<CachedStatus>,
         capabilities: &RwLock<Option<PrinterCapabilities>>,
+        cmd_rx: &Mutex<mpsc::UnboundedReceiver<Outbound>>,
+        online: &AtomicBool,
+        firmware: &RwLock<Option<String>>,
+        pending: &Pending,
         shutdown_rx: &mut watch::Receiver<bool>,
     ) -> Result<(), AppError> {
         let report_topic = format!("device/{serial}/report");
@@ -959,24 +1259,20 @@ impl BambuDriver {
             },
         });
 
-        // Send pushall to get full state dump.
-        let pushall = serde_json::json!({
-            "pushing": {
-                "sequence_id": "0",
-                "command": "pushall",
-                "version": 1,
-                "push_target": 1
-            }
-        });
-        client
-            .publish(
-                &request_topic,
-                QoS::AtMostOnce,
-                false,
-                serde_json::to_vec(&pushall).unwrap_or_default(),
-            )
-            .await
-            .map_err(|e| AppError::Driver(format!("mqtt pushall: {e}")))?;
+        // Send pushall to get the full state dump, and get_version for the firmware
+        // (control is allowed by proof: docs/12). Both are read-only requests.
+        for payload in [ctl::pushall(), ctl::get_version()] {
+            client
+                .publish(
+                    &request_topic,
+                    QoS::AtMostOnce,
+                    false,
+                    serde_json::to_vec(&payload).unwrap_or_default(),
+                )
+                .await
+                .map_err(|e| AppError::Driver(format!("mqtt request: {e}")))?;
+        }
+        online.store(true, Ordering::SeqCst);
 
         // Init capabilities from serial.
         caps_from_serial(
@@ -991,6 +1287,9 @@ impl BambuDriver {
         let min_interval = Duration::from_millis(500);
         let mut last_publish = Instant::now() - min_interval;
         let mut camera_logged = false;
+        let mut state_logged = false;
+        // Reports that came before one named the printer's state (not published).
+        let mut held_back = 0u32;
 
         // Event loop.
         loop {
@@ -1008,6 +1307,41 @@ impl BambuDriver {
                                     continue;
                                 }
                             };
+
+                            // The echo of a request: logged, and handed to the waiting
+                            // publish (matched by sequence_id).
+                            if let Some(reply) = ctl::parse_reply(&payload) {
+                                info!(
+                                    printer_id,
+                                    kind = %reply.kind,
+                                    command = %reply.command,
+                                    sequence_id = %reply.sequence_id,
+                                    result = %reply.result,
+                                    reason = %reply.reason,
+                                    "bambu: reply"
+                                );
+                                if let Some(tx) = pending.lock().await.remove(&reply.sequence_id) {
+                                    let _ = tx.send(reply);
+                                }
+                            }
+
+                            // `get_version` answer: the firmware, kept for the proof.
+                            if let Some(v) = payload
+                                .get("info")
+                                .filter(|i| i.get("command").and_then(|c| c.as_str()) == Some("get_version"))
+                                .and_then(ctl::firmware_from_version_report)
+                            {
+                                info!(printer_id, firmware = %v, "bambu: firmware version");
+                                *firmware.write().await = Some(v.clone());
+                                capabilities
+                                    .write()
+                                    .await
+                                    .get_or_insert_with(PrinterCapabilities::default)
+                                    .firmware_version = Some(v.clone());
+                                if let Err(e) = crate::repo::printer::set_bambu_firmware(pool, printer_id, &v).await {
+                                    warn!(printer_id, "bambu: could not store firmware version: {e}");
+                                }
+                            }
 
                             if let Some(print) = payload.get("print") {
                                 let mut s = status.write().await;
@@ -1027,23 +1361,44 @@ impl BambuDriver {
                                     }
                                 }
 
+                                // Until a report names the state, "idle" is only the
+                                // default: said mid-print it would end the open job.
+                                let state_known = s.state_known;
+                                if !state_known {
+                                    held_back += 1;
+                                } else if !state_logged {
+                                    state_logged = true;
+                                    info!(
+                                        printer_id,
+                                        gcode_state = s.gcode_state.as_deref().unwrap_or("-"),
+                                        held_back,
+                                        "bambu: first state on this connection"
+                                    );
+                                }
                                 drop(s);
 
                                 // Throttled status publish.
                                 let now = Instant::now();
-                                if now.duration_since(last_publish) >= min_interval {
+                                if state_known && now.duration_since(last_publish) >= min_interval {
                                     last_publish = now;
 
                                     let s = status.read().await;
                                     let ps = s.to_printer_status();
 
                                     // Update capabilities from dynamic status fields.
-                                    s.update_caps(
-                                        capabilities
-                                            .write()
-                                            .await
-                                            .get_or_insert_with(PrinterCapabilities::default),
-                                    );
+                                    let mut caps_guard = capabilities.write().await;
+                                    let caps = caps_guard.get_or_insert_with(PrinterCapabilities::default);
+                                    s.update_caps(caps);
+                                    // The chamber camera is proxied by Foreman (JPEG on TCP 6000):
+                                    // the paths below answer from the printer's own address.
+                                    if s.has_camera == Some(true) && caps.webcams.is_empty() {
+                                        caps.webcams = vec![crate::driver::WebcamInfo {
+                                            name: "Chamber camera".into(),
+                                            stream_url: Some(format!("/api/printers/{printer_id}/stream")),
+                                            snapshot_url: Some(format!("/api/printers/{printer_id}/snapshot")),
+                                        }];
+                                    }
+                                    drop(caps_guard);
 
                                     let _ = bus_tx.send(ServerEvent::PrinterStatus {
                                         printer_id,
@@ -1052,6 +1407,18 @@ impl BambuDriver {
                                 }
                             }
                         }
+                    }
+                }
+
+                // A command from send_command / start_print_with.
+                out = async { cmd_rx.lock().await.recv().await } => {
+                    if let Some(o) = out {
+                        let qos = if o.qos1 { QoS::AtLeastOnce } else { QoS::AtMostOnce };
+                        let sent = client
+                            .publish(&request_topic, qos, false, serde_json::to_vec(&o.payload).unwrap_or_default())
+                            .await
+                            .map_err(|e| AppError::Driver(format!("mqtt publish: {e}")));
+                        let _ = o.done.send(sent);
                     }
                 }
 
@@ -1097,10 +1464,34 @@ impl PrinterDriver for BambuDriver {
         Ok(caps.clone().unwrap_or_default())
     }
 
-    async fn send_command(&self, _cmd: PrinterCommand) -> Result<(), AppError> {
-        Err(AppError::NotImplemented(
-            "Bambu commands deferred to a future session".into(),
-        ))
+    async fn send_command(&self, cmd: PrinterCommand) -> Result<(), AppError> {
+        self.ensure_control().await?;
+        let node = self
+            .status
+            .read()
+            .await
+            .light_node
+            .clone()
+            .unwrap_or_else(|| "chamber_light".to_owned());
+        // Validate everything first, then send: a bad value never half-applies.
+        let payloads = ctl::payloads_for(&cmd, &node)?;
+        for (payload, qos1) in payloads {
+            self.publish(payload, qos1).await?;
+        }
+        Ok(())
+    }
+
+    async fn set_ams_filament(&self, setting: AmsSlotSetting) -> Result<(), AppError> {
+        self.ensure_control().await?;
+        self.publish(ctl::ams_filament_setting(&setting)?, false)
+            .await
+    }
+
+    fn storage(&self) -> Option<Arc<dyn crate::storage::PrinterStorage>> {
+        Some(Arc::new(crate::drivers::bambu_files::BambuStorage::new(
+            self.config.host.clone(),
+            self.config.access_code.clone(),
+        )))
     }
 
     async fn list_files(&self, path: Option<&str>) -> Result<Vec<PrinterFile>, AppError> {
@@ -1144,7 +1535,8 @@ impl PrinterDriver for BambuDriver {
     async fn upload_file(&self, path: &str, data: Vec<u8>) -> Result<(), AppError> {
         let host = self.config.host.clone();
         let access_code = self.config.access_code.clone();
-        let path = path.to_owned();
+        // Writes stay inside /foreman/ on the SD card.
+        let path = format!("/{}", crate::drivers::bambu_files::foreman_path(path)?);
 
         tokio::task::spawn_blocking(move || {
             let mut ftp = ftps_connect_sync(&host, &access_code)?;
@@ -1163,7 +1555,8 @@ impl PrinterDriver for BambuDriver {
     async fn delete_file(&self, path: &str) -> Result<(), AppError> {
         let host = self.config.host.clone();
         let access_code = self.config.access_code.clone();
-        let path = path.to_owned();
+        // Deletes stay inside /foreman/ on the SD card.
+        let path = format!("/{}", crate::drivers::bambu_files::foreman_path(path)?);
 
         tokio::task::spawn_blocking(move || {
             let mut ftp = ftps_connect_sync(&host, &access_code)?;
@@ -1178,10 +1571,44 @@ impl PrinterDriver for BambuDriver {
         .map_err(|e| AppError::Driver(format!("ftps task join: {e}")))?
     }
 
-    async fn start_print(&self, _path: &str) -> Result<(), AppError> {
-        Err(AppError::NotImplemented(
-            "Bambu commands deferred to a future session".into(),
-        ))
+    async fn start_print(&self, path: &str) -> Result<(), AppError> {
+        self.start_print_with(path, &StartOptions::default()).await
+    }
+
+    /// `print.project_file` for a plate Foreman uploaded to `/foreman/` (mqtt.md
+    /// "print.project_file"). The filament slots come from Send's match.
+    async fn start_print_with(&self, path: &str, opts: &StartOptions) -> Result<(), AppError> {
+        self.ensure_control().await?;
+        let rel = crate::drivers::bambu_files::foreman_path(path)?;
+        {
+            let st = self.status.read().await;
+            if let Some(why) = ctl::start_blocker(st.gcode_state.as_deref(), st.hms_codes.len()) {
+                return Err(AppError::Driver(format!("start refused: {why}")));
+            }
+        }
+        // ha-bambulab: `subtask_name = os.path.basename(filepath)`, extension included.
+        let name = rel.rsplit('/').next().unwrap_or(&rel);
+        // Every `project_file` carries the file's real MD5 (the cloud's own echo does).
+        let md5 = opts.md5.as_deref().ok_or_else(|| {
+            AppError::InvalidInput("a Bambu start needs the file's md5 (internal)".into())
+        })?;
+        // The file is already on the SD card: `file:///sdcard/foreman/<name>`.
+        let payload = ctl::project_file(
+            &format!("file:///sdcard/{rel}"),
+            name,
+            md5,
+            opts,
+            &ctl::build_mapping(&opts.slots),
+        );
+        let replied = self.publish_replied(payload, true).await?;
+        if !replied {
+            // No echo to trust: the printer has to show the job by leaving IDLE.
+            if !wait_job_started(&self.status, JOB_START_TIMEOUT, Duration::from_millis(500)).await
+            {
+                return Err(AppError::Driver("printer didn't start the job".into()));
+            }
+        }
+        Ok(())
     }
 
     async fn current_status(&self) -> Result<PrinterStatus, AppError> {
@@ -1193,6 +1620,56 @@ impl PrinterDriver for BambuDriver {
 mod end_state_tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn a_start_with_no_echo_needs_the_printer_to_leave_idle() {
+        use std::sync::Arc;
+        let st = Arc::new(RwLock::new(CachedStatus::default()));
+        st.write()
+            .await
+            .merge_report(&json!({"gcode_state": "IDLE"}));
+        let none =
+            wait_job_started(&st, Duration::from_millis(120), Duration::from_millis(10)).await;
+        assert!(!none, "still IDLE: the job did not start");
+        let st2 = st.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            st2.write()
+                .await
+                .merge_report(&json!({"gcode_state": "PREPARE"}));
+        });
+        assert!(wait_job_started(&st, Duration::from_millis(500), Duration::from_millis(10)).await);
+    }
+
+    /// A delta without `gcode_state` (what a P1/A1 sends between full reports) says
+    /// nothing about the state: the run loop publishes only once it is known.
+    #[test]
+    fn a_delta_before_the_first_full_report_leaves_the_state_unknown() {
+        let mut c = CachedStatus::default();
+        c.merge_report(&json!({"nozzle_temper": 219.9, "mc_percent": 40}));
+        assert!(!c.state_known, "\"idle\" is only the default here");
+        c.merge_report(&json!({"gcode_state": "RUNNING"}));
+        assert!(c.state_known);
+        assert_eq!(c.to_printer_status().state, PrinterState::Printing);
+    }
+
+    #[test]
+    fn a_start_is_blocked_from_the_reported_state() {
+        let blocked =
+            |c: &CachedStatus| ctl::start_blocker(c.gcode_state.as_deref(), c.hms_codes.len());
+        let mut c = CachedStatus::default();
+        assert!(blocked(&c).is_some(), "no report yet");
+        c.merge_report(&json!({"gcode_state": "IDLE"}));
+        assert_eq!(blocked(&c), None);
+        c.merge_report(&json!({"gcode_state": "PREPARE"}));
+        assert!(blocked(&c).is_some(), "a printer that is preparing is busy");
+        c.merge_report(&json!({"gcode_state": "RUNNING"}));
+        assert!(blocked(&c).is_some());
+        c.merge_report(&json!({"gcode_state": "FINISH", "hms": [{"attr": 1, "code": 2}]}));
+        assert!(blocked(&c).is_some(), "HMS pending");
+        c.merge_report(&json!({"hms": []}));
+        assert_eq!(blocked(&c), None);
+    }
 
     #[test]
     fn finish_failed_and_cancel_are_told_apart() {
@@ -1213,6 +1690,8 @@ mod end_state_tests {
             (c.state.clone(), c.print_end),
             (PrinterState::Idle, Some(PrintEnd::Cancelled))
         );
+        // The cancel code is not shown as an error text.
+        assert_eq!(c.to_printer_status().print_message, None);
 
         // Cancel code arriving after the FAILED state still counts as a cancel.
         c.merge_report(&json!({"gcode_state": "RUNNING", "print_error": 0}));
@@ -1227,5 +1706,222 @@ mod end_state_tests {
         let st = c.to_printer_status();
         assert_eq!(st.print_end, Some(PrintEnd::Error));
         assert_eq!(st.print_message.as_deref(), Some("print_error 0x07008203"));
+    }
+}
+
+#[cfg(test)]
+mod ams_report_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn report(c: &mut CachedStatus, ams: Value) {
+        c.merge_report(&json!({ "ams": ams }));
+    }
+
+    fn pla(id: &str, color: &str) -> Value {
+        json!({"id": id, "tray_type": "PLA", "tray_color": color, "tray_info_idx": "GFL99",
+               "tray_uuid": "00000000000000000000000000000000", "tray_weight": "0",
+               "tag_uid": "A1B2C3D400000100", "remain": 100, "tray_sub_brands": ""})
+    }
+
+    fn unit(trays: Vec<Value>) -> Value {
+        json!([{"id": "0", "tray": trays}])
+    }
+
+    fn kinds(c: &CachedStatus) -> Vec<(u32, String)> {
+        c.tray_identity
+            .iter()
+            .map(|i| (i.slot, i.identity.clone()))
+            .collect()
+    }
+
+    fn full() -> CachedStatus {
+        let mut c = CachedStatus::default();
+        report(
+            &mut c,
+            json!({"tray_exist_bits": "3", "tray_reading_bits": "0", "ams_exist_bits": "1",
+                   "ams": unit(vec![pla("0", "FFFFFFFF"), pla("1", "000000FF"),
+                                    json!({"id": "2"}), json!({"id": "3"})])}),
+        );
+        c
+    }
+
+    #[test]
+    fn a_full_report_lists_every_slot() {
+        let c = full();
+        assert_eq!(
+            kinds(&c),
+            [(0, "reported"), (1, "reported"), (2, "empty"), (3, "empty")]
+                .map(|(s, k)| (s, k.to_owned()))
+        );
+        assert_eq!(c.ams_trays.len(), 2);
+        // A third-party tray: no uuid (the tag id doesn't count), no percentage, no weight.
+        let i = &c.tray_identity[0];
+        assert_eq!((&i.tray_uuid, i.weight_g, &i.name), (&None, None, &None));
+        assert_eq!(c.ams_trays[0].remaining, None);
+        assert_eq!(c.ams_count, 1);
+    }
+
+    #[test]
+    fn a_delta_leaves_what_it_does_not_mention() {
+        let mut c = full();
+        report(&mut c, json!({"tray_now": "0"}));
+        report(
+            &mut c,
+            json!({"ams": unit(vec![json!({"id": "1", "tray_color": "FF0000FF"})])}),
+        );
+        assert_eq!(c.ams_trays.len(), 2);
+        assert_eq!(c.ams_trays[0].color.as_deref(), Some("FFFFFF"));
+        assert_eq!(c.ams_trays[1].color.as_deref(), Some("FF0000"));
+        assert_eq!(c.ams_trays[1].material.as_deref(), Some("PLA"));
+    }
+
+    #[test]
+    fn insert_remove_and_loaded_but_unset() {
+        let mut c = full();
+        // Removed: the exist bit goes, whatever fields are still around.
+        report(&mut c, json!({"tray_exist_bits": "2"}));
+        assert_eq!(kinds(&c)[0], (0, "empty".to_owned()));
+        assert_eq!(c.ams_trays.len(), 1);
+        // Back, before any type is set: nothing of the old spool comes with it.
+        report(
+            &mut c,
+            json!({"tray_exist_bits": "3", "ams": unit(vec![json!({"id": "0"})])}),
+        );
+        assert_eq!(kinds(&c)[0], (0, "unset".to_owned()));
+        report(&mut c, json!({"ams": unit(vec![pla("0", "00FF00FF")])}));
+        assert_eq!(c.ams_trays[0].color.as_deref(), Some("00FF00"));
+    }
+
+    #[test]
+    fn a_slot_being_read_keeps_its_previous_value() {
+        let mut c = full();
+        report(
+            &mut c,
+            json!({"tray_reading_bits": "1", "tray_exist_bits": "2",
+                   "ams": unit(vec![json!({"id": "0"})])}),
+        );
+        assert_eq!(kinds(&c)[0], (0, "reported".to_owned()));
+        assert_eq!(c.ams_trays[0].color.as_deref(), Some("FFFFFF"));
+        report(&mut c, json!({"tray_reading_bits": "0"}));
+        assert_eq!(kinds(&c)[0], (0, "empty".to_owned()));
+    }
+
+    #[test]
+    fn only_a_full_ams_reports_how_much_is_left() {
+        let tray = json!({"tray_exist_bits": "1", "ams": unit(vec![json!({
+            "id": "0", "tray_type": "PLA", "remain": 50,
+            "tray_uuid": "0123456789ABCDEF0123456789ABCDEF"})])});
+        for (serial, want) in [("01P00A000000000", Some(50)), ("03900A000000000", None)] {
+            let mut c = CachedStatus::default();
+            c.set_serial(serial);
+            report(&mut c, tray.clone());
+            assert_eq!(
+                c.to_printer_status().ams_trays[0].remaining,
+                want,
+                "{serial}"
+            );
+        }
+    }
+
+    #[test]
+    fn half_a_tray_on_an_unknown_slot_says_nothing() {
+        let mut c = CachedStatus::default();
+        report(
+            &mut c,
+            json!({"ams": unit(vec![json!({"id": "1", "remain": 50})])}),
+        );
+        assert!(c.tray_identity.is_empty());
+    }
+
+    #[test]
+    fn an_rfid_tray_carries_its_tag_weight_and_name() {
+        let mut c = CachedStatus::default();
+        report(
+            &mut c,
+            json!({"tray_exist_bits": "1", "ams": unit(vec![json!({
+                "id": "0", "tray_type": "PLA", "tray_color": "FFFFFFFF", "remain": 73,
+                "tray_uuid": "0123456789ABCDEF0123456789ABCDEF", "tray_weight": "1000",
+                "tray_sub_brands": "PLA Basic", "tray_info_idx": "GFA00"})])}),
+        );
+        let i = &c.tray_identity[0];
+        assert_eq!(i.identity, "rfid");
+        assert_eq!(i.weight_g, Some(1000));
+        assert_eq!(i.name.as_deref(), Some("PLA Basic"));
+        assert_eq!(c.ams_trays[0].remaining, Some(73));
+    }
+}
+
+#[cfg(test)]
+mod ams_write_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn config(developer_mode: bool, pool: SqlitePool) -> BambuConfig {
+        BambuConfig {
+            printer_id: 1,
+            host: "192.0.2.1".into(),
+            serial: "03900TEST".into(),
+            access_code: "00000000".into(),
+            tls_fingerprint: None,
+            pool,
+            firmware: None,
+            developer_mode,
+        }
+    }
+
+    fn setting(slot: u32) -> AmsSlotSetting {
+        AmsSlotSetting {
+            slot,
+            tray_info_idx: "GFG99".into(),
+            tray_type: "PETG".into(),
+            color: "0086d6".into(),
+            nozzle_temp_min: 220,
+            nozzle_temp_max: 270,
+        }
+    }
+
+    fn driver(developer_mode: bool) -> Arc<BambuDriver> {
+        let pool = SqlitePool::connect_lazy("sqlite::memory:").expect("pool");
+        let (bus, _) = broadcast::channel(4);
+        let d = BambuDriver::new(config(developer_mode, pool), Arc::new(bus));
+        d.online.store(true, Ordering::SeqCst);
+        Arc::new(d)
+    }
+
+    /// The connection loop is stood in for by this test: nothing goes on a network.
+    #[tokio::test]
+    async fn setting_a_slot_publishes_ams_filament_setting() {
+        let d = driver(true);
+        let sender = Arc::clone(&d);
+        let task = tokio::spawn(async move { sender.set_ams_filament(setting(6)).await });
+        let out = d.cmd_rx.lock().await.recv().await.expect("published");
+        let _ = out.done.send(Ok(()));
+        let mut p = out.payload;
+        let id = p["print"]["sequence_id"].as_str().expect("id").to_owned();
+        p["print"]["sequence_id"] = json!("0");
+        assert_eq!(
+            p,
+            json!({"print": {"sequence_id": "0", "command": "ams_filament_setting",
+                "ams_id": 1, "tray_id": 2, "tray_info_idx": "GFG99", "tray_color": "0086D6FF",
+                "nozzle_temp_min": 220, "nozzle_temp_max": 270, "tray_type": "PETG"}})
+        );
+        let reply = ctl::parse_reply(&json!({"print": {"command": "ams_filament_setting",
+            "sequence_id": id, "result": "success"}}))
+        .expect("reply");
+        if let Some(tx) = d.pending.lock().await.remove(&reply.sequence_id) {
+            let _ = tx.send(reply);
+        }
+        task.await.expect("join").expect("sent");
+    }
+
+    #[tokio::test]
+    async fn watch_only_printers_and_the_external_spool_get_nothing() {
+        let watch_only = driver(false);
+        assert!(watch_only.set_ams_filament(setting(0)).await.is_err());
+        assert!(watch_only.cmd_rx.lock().await.try_recv().is_err());
+        let d = driver(true);
+        assert!(d.set_ams_filament(setting(254)).await.is_err());
+        assert!(d.cmd_rx.lock().await.try_recv().is_err());
     }
 }

@@ -352,6 +352,7 @@ impl MarlinState {
             remaining_time: None,
             fans: None,
             ams_trays: Vec::new(),
+            tray_identity: Vec::new(),
             hms_codes: Vec::new(),
             print_end: self.print_end,
             print_message: self.print_message.clone(),
@@ -435,6 +436,8 @@ pub fn command_gcode(cmd: &PrinterCommand) -> Option<Result<Vec<String>, AppErro
         | PrinterCommand::Resume
         | PrinterCommand::Cancel
         | PrinterCommand::SetLight { .. }
+        | PrinterCommand::SetSpeedLevel { .. }
+        | PrinterCommand::SetFan { .. }
         | PrinterCommand::Macro { .. }
         | PrinterCommand::DialogAction { .. } => return None,
     }))

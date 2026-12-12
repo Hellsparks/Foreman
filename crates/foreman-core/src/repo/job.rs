@@ -415,6 +415,30 @@ pub async fn set_outcome(
     get(pool, id).await
 }
 
+/// Correct how long an ended job ran; `None` = unknown (it then counts no hours).
+pub async fn set_duration(
+    pool: &SqlitePool,
+    id: i64,
+    duration_secs: Option<i64>,
+) -> Result<Job, AppError> {
+    let job = get(pool, id).await?;
+    if job.end == JobEnd::Running {
+        return Err(AppError::InvalidInput(
+            "job is still running; correct it after it ends".into(),
+        ));
+    }
+    if duration_secs.is_some_and(|s| s < 0) {
+        return Err(AppError::InvalidInput("duration must be 0 or more".into()));
+    }
+    sqlx::query("UPDATE job SET duration_secs = ? WHERE id = ?")
+        .bind(duration_secs)
+        .bind(id)
+        .execute(pool)
+        .await
+        .map_err(db)?;
+    get(pool, id).await
+}
+
 pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), AppError> {
     let n = sqlx::query("DELETE FROM job WHERE id = ?")
         .bind(id)

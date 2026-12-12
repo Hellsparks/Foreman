@@ -17,6 +17,7 @@ use axum::{
     Extension, Json,
 };
 use foreman_core::{
+    domain::FirmwareKind,
     error::AppError,
     filament::{self, GuardWarning, LoadedSlot, SpoolFacts},
     repo,
@@ -26,6 +27,7 @@ use serde_json::json;
 use ts_rs::TS;
 
 use crate::{
+    ams_engine, ams_write,
     auth::AuthCtx,
     spools::{self, Spoolman},
     state::AppState,
@@ -72,6 +74,9 @@ pub struct LoadedAt {
     pub printer_name: String,
     pub tool: u32,
     pub label: String,
+    /// How its use is known on that printer ("measured by Klipper", …).
+    #[ts(optional)]
+    pub usage_label: Option<String>,
 }
 
 impl From<&LoadedSlot> for LoadedAt {
@@ -81,6 +86,7 @@ impl From<&LoadedSlot> for LoadedAt {
             printer_name: s.printer_name.clone(),
             tool: s.tool,
             label: s.label.clone(),
+            usage_label: s.usage_label.clone(),
         }
     }
 }
@@ -127,6 +133,18 @@ pub struct LoadSpool {
     /// Required when the guard blocks; written to the audit log.
     #[serde(default)]
     pub override_reason: Option<String>,
+    /// The owner confirmed writing this spool over a slot that says otherwise.
+    #[serde(default)]
+    #[ts(optional)]
+    pub confirm_write: Option<bool>,
+}
+
+/// Nothing was changed: the same request with `confirm_write` goes ahead.
+pub(crate) fn confirm_write(question: String) -> ApiErr {
+    (
+        StatusCode::CONFLICT,
+        Json(json!({ "error": question, "code": "confirm_write" })),
+    )
 }
 
 #[derive(Debug, Deserialize, TS)]
@@ -356,6 +374,15 @@ pub async fn load(
         ));
     }
 
+    // A mismatched spool would be written to the printer: ask before anything moves.
+    if req.confirm_write != Some(true) {
+        if let Some(question) =
+            ams_write::confirmation(&state, &p, req.tool, &plan.spool, &plan.warnings).await
+        {
+            return Err(confirm_write(question));
+        }
+    }
+
     // One spool, one slot: unload it wherever else Foreman can.
     let mut unloaded_from = Vec::new();
     for other in plan.elsewhere.iter().filter(|s| s.writable) {
@@ -387,6 +414,10 @@ pub async fn load(
     spools::set_slot(drivers, Some(sm), id, req.tool, Some(req.spool_id))
         .await
         .map_err(err)?;
+    if p.firmware == FirmwareKind::Bambu {
+        ams_engine::clear_questions(pool, &state.bus_tx, id, req.tool).await;
+        ams_write::write_slot(&state, &p, req.tool, &plan.spool, Some(&ctx.username)).await;
+    }
 
     let line = format!("spool.load {} → {}", plan.spool.label(), plan.slot.label);
     if blocked {
@@ -453,6 +484,9 @@ pub async fn unload(
     spools::set_slot(drivers, sm, id, req.tool, None)
         .await
         .map_err(err)?;
+    if p.firmware == FirmwareKind::Bambu {
+        ams_engine::clear_questions(&state.foreman_db.pool, &state.bus_tx, id, req.tool).await;
+    }
     let what = slot
         .spool
         .as_ref()

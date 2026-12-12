@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError } from "../api/client";
 import { setupApi, type FoundPrinter, type ProbeResult, type ScanResult } from "../api/setup";
 import type { FirmwareKind } from "../api/types/FirmwareKind";
-import { Button, StatusChip } from "../ui";
+import { Button, Checkbox, StatusChip } from "../ui";
 import { usePhone } from "../hooks/useMediaQuery";
 import {
   addLabel,
@@ -170,20 +170,18 @@ export default function FoundPrinters({ onAdded }: { onAdded: () => void }) {
         const c = credsOf(p.key);
         return (
           <div key={p.key} className={`su-row${isPicked ? " su-row--picked" : ""}`}>
-            <label className="su-row__main">
-              <input
-                type="checkbox"
-                className="su-check"
-                checked={isPicked}
-                disabled={p.added_as != null || adding}
-                onChange={(e) => setPicked((prev) => ({ ...prev, [p.key]: e.target.checked }))}
-              />
+            <Checkbox
+              className="su-row__main"
+              checked={isPicked}
+              disabled={p.added_as != null || adding}
+              onChange={(v) => setPicked((prev) => ({ ...prev, [p.key]: v }))}
+            >
               <span className="su-row__text">
                 <b className="su-trunc">{p.name}</b>
                 <span className="su-row__sub su-trunc">{foundSubline(p)}</span>
               </span>
               <StatusChip tone={chip.tone} symbol={chip.symbol} word={chip.word} short={chip.short} />
-            </label>
+            </Checkbox>
             {isPicked && (
               <div className="su-row__fields">
                 <label className="su-field">

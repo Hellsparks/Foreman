@@ -5,8 +5,10 @@ import { useOutletContext } from "react-router-dom";
 import { queue, type QueueBoard as Board, type QueueCard, type QueueLane } from "../api/queue";
 import type { PrinterStatus } from "../api/types/PrinterStatus";
 import { useEventStream } from "../hooks/useEventStream";
+import { usePhone } from "../hooks/useMediaQuery";
 import { useSignedUrl } from "../hooks/useSignedUrl";
 import type { ShellContext } from "../shell/Shell";
+import { useSend } from "../send/SendProvider";
 import { EmptyState, Menu, StatusChip, type Tone } from "../ui";
 import "./Jobs.css";
 
@@ -114,6 +116,7 @@ export function QueueBoard({
   printerId?: number;
 }) {
   const { statuses } = useOutletContext<ShellContext>();
+  const { openSend } = useSend();
   const [menu, setMenu] = useState<number | null>(null);
   const [drag, setDrag] = useState<number | null>(null);
   const [dropAt, setDropAt] = useState<{ lane: string; index: number } | null>(null);
@@ -121,7 +124,24 @@ export function QueueBoard({
 
   const lanes = board?.lanes ?? [];
   const allCards = lanes.flatMap((l) => l.items);
-  const shown = printerId == null ? lanes : lanes.filter((l) => l.printer_id === printerId);
+
+  // Phone, whole board: one lane at a time behind a switcher. Opens on the first
+  // lane with cards, else one waiting for a plate clear, and then stays put.
+  const phone = usePhone();
+  const switching = phone && printerId == null;
+  const [picked, setPicked] = useState<string | null>(null);
+  const needsPlate = (l: QueueLane) => l.printer_id != null && !l.plate_clear && !l.control_unsupported;
+  const startLane = lanes.find((l) => l.items.length > 0) ?? lanes.find(needsPlate) ?? lanes[0];
+  const startKey = startLane ? laneKey(startLane) : null;
+  useEffect(() => {
+    if (startKey != null) setPicked((p) => p ?? startKey);
+  }, [startKey]);
+  const current = lanes.some((l) => laneKey(l) === picked) ? picked : startKey;
+  const shown = switching
+    ? lanes.filter((l) => laneKey(l) === current)
+    : printerId == null
+      ? lanes
+      : lanes.filter((l) => l.printer_id === printerId);
 
   const laneName = (k: LaneKey) => lanes.find((l) => l.printer_id === k)?.name ?? "queue";
   const waitingIndex = (c: QueueCard) => {
@@ -221,12 +241,31 @@ export function QueueBoard({
 
   return (
     <main className="jobs-main">
-      <p className="jobs-hint">
-        {printerId == null
-          ? "Drag cards between lanes, or use ⋯ on a card. The fleet lane feeds any compatible printer, preferring one that already has the right filament loaded. A printer starts the next job only after its plate is cleared."
-          : "Drag to reorder, or use ⋯ on a card to move it to another printer or remove it. The next job starts only after the plate is cleared."}
-      </p>
+      {/* One printer's empty lane needs no instructions about cards. */}
+      {(printerId == null || shown.some((l) => l.items.length > 0)) && (
+        <p className="jobs-hint">
+          {printerId == null
+            ? "Drag cards between lanes, or use ⋯ on a card. The fleet lane feeds any compatible printer, preferring one that already has the right filament loaded. A printer starts the next job only after its plate is cleared."
+            : "Drag to reorder, or use ⋯ on a card to move it to another printer or remove it. The next job starts only after the plate is cleared."}
+        </p>
+      )}
       {loadErr && <p className="jobs-err">{loadErr}</p>}
+      {switching && lanes.length > 0 && (
+        <div role="group" aria-label="Choose lane" className="jobs-switch">
+          {lanes.map((l) => {
+            const key = laneKey(l);
+            const n = l.items.filter((x) => x.item.status === "waiting").length;
+            const plate = needsPlate(l) && !["printing", "paused"].includes(statuses[l.printer_id!]?.state ?? l.status?.state ?? "");
+            return (
+              <button key={key} type="button" className="jobs-switch__btn" aria-pressed={current === key} onClick={() => setPicked(key)}>
+                {l.name}
+                <span className="jobs-switch__n">{n}</span>
+                {plate && <span className="jobs-switch__plate" aria-label="Plate needs clearing">◐</span>}
+              </button>
+            );
+          })}
+        </div>
+      )}
       <div className="jobs-board">
         <div className="jobs-lanes">
           {shown.map((lane) => {
@@ -242,7 +281,7 @@ export function QueueBoard({
               <section
                 key={key}
                 aria-label={`${lane.name} queue`}
-                className={`jobs-lane${lane.printer_id == null ? " jobs-lane--fleet" : ""}${isDrop ? " jobs-lane--drop" : ""}`}
+                className={`jobs-lane${lane.printer_id == null ? " jobs-lane--fleet" : ""}${lane.items.length === 0 ? " jobs-lane--empty" : ""}${isDrop ? " jobs-lane--drop" : ""}`}
                 onDragOver={(e) => {
                   // A watch-only printer never takes a queued job: no drop target.
                   if (drag == null || lane.control_unsupported) return;
@@ -265,7 +304,7 @@ export function QueueBoard({
                   <span className="jobs-lane__now">{ls.now}</span>
                   {lane.printer_id != null && (
                     <div className="jobs-lane__actions">
-                      {!lane.plate_clear && st?.state !== "printing" && st?.state !== "paused" && (
+                      {!lane.plate_clear && !lane.control_unsupported && st?.state !== "printing" && st?.state !== "paused" && (
                         <button
                           type="button"
                           className="jobs-btn jobs-btn--primary"
@@ -289,7 +328,10 @@ export function QueueBoard({
                 </div>
                 <div className="jobs-lane__body">
                   {lane.items.length === 0 && (
-                    <EmptyState className="jobs-lane__empty">
+                    <EmptyState
+                      className="jobs-lane__empty"
+                      action={printerId != null && !lane.control_unsupported ? { label: "Send a file…", onClick: () => openSend() } : null}
+                    >
                       {lane.printer_id == null ? "Nothing waiting." : "Nothing queued here."}
                     </EmptyState>
                   )}

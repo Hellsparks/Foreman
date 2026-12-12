@@ -4,8 +4,9 @@
  * Reference: docs/ui-ref/Printer.dc.html lines 459–487 (load panel).
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Checkbox from "../ui/Checkbox";
 import {
-  grams,
+  leftLabel,
   materialLabel,
   spools,
   whereLabel,
@@ -14,6 +15,8 @@ import {
   type LoadResult,
   type GuardWarning,
 } from "../api/spools";
+import { confirmWriteOf } from "../api/ams";
+import ConfirmWrite from "./ConfirmWrite";
 import SpoolSwatch from "./SpoolSwatch";
 import "./filament.css";
 
@@ -92,6 +95,15 @@ export default function LoadSpoolPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  /** The server's question before it writes a mismatched spool to the printer. */
+  const [ask, setAsk] = useState<string | null>(null);
+
+  // A pick belongs to the slot it was made for: another slot starts with nothing
+  // selected (a spool row's spool was chosen before the panel opened).
+  useEffect(() => {
+    setPick(spoolId ?? null);
+    setAsk(null);
+  }, [pid, toolSel, spoolId]);
 
   const loadSlots = useCallback(async () => {
     try {
@@ -150,12 +162,13 @@ export default function LoadSpoolPanel({
     setError(null);
   };
 
-  const doLoad = async () => {
+  const doLoad = async (confirmed = false) => {
     if (!slot || !picked || pid == null) return;
     setBusy(true);
     setError(null);
+    setAsk(null);
     try {
-      const r = await spools.load(pid, slot.tool, picked.spool.id, blocked ? reason.trim() : undefined);
+      const r = await spools.load(pid, slot.tool, picked.spool.id, blocked ? reason.trim() : undefined, confirmed);
       const moved = r.unloaded_from.length
         ? ` Unloaded from ${r.unloaded_from.map((u) => `${u.printer_name} ${u.label}`).join(", ")}.`
         : "";
@@ -166,7 +179,9 @@ export default function LoadSpoolPanel({
       await loadSlots();
       onLoaded?.(r);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      const question = confirmWriteOf(e);
+      if (question) setAsk(question);
+      else setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
@@ -292,6 +307,7 @@ export default function LoadSpoolPanel({
                       setPick(c.spool.id);
                       setOverride(false);
                       setDone(null);
+                      setAsk(null);
                     }}
                   >
                     <span className="load-cand__row">
@@ -302,7 +318,7 @@ export default function LoadSpoolPanel({
                       <span className={`fil-tag fil-tag--${t.tone}`}>{t.text}</span>
                     </span>
                     <span className="load-cand__sub">
-                      {materialLabel(c.spool)} · {grams(c.spool.remaining_weight)} ·{" "}
+                      {materialLabel(c.spool)} · {leftLabel(c.spool)} ·{" "}
                       {c.loaded.length ? `loaded on ${c.loaded.map((l) => l.printer_name).join(", ")}` : whereLabel(c.spool, [])}
                       {c.spool.vendor ? ` · ${c.spool.vendor}` : ""}
                     </span>
@@ -321,10 +337,9 @@ export default function LoadSpoolPanel({
 
           {blocked && (
             <div className="load-override">
-              <label className="load-override__check">
-                <input type="checkbox" checked={override} onChange={(e) => setOverride(e.target.checked)} />
+              <Checkbox className="load-override__check" checked={override} onChange={setOverride}>
                 <span>Load anyway. I know why the guard blocks this.</span>
-              </label>
+              </Checkbox>
               {override && (
                 <label className="fil-field">
                   <span className="fil-field__label">Reason (saved in the audit log)</span>
@@ -344,9 +359,13 @@ export default function LoadSpoolPanel({
       {error && <p className="fil-note fil-note--bad" role="alert">{error}</p>}
       {done && <p className="fil-note fil-note--ok" role="status">{done}</p>}
 
+      {ask && (
+        <ConfirmWrite question={ask} busy={busy} onConfirm={() => void doLoad(true)} onCancel={() => setAsk(null)} />
+      )}
+
       <div style={{ flex: 1 }} />
       <div className="load-panel__foot">
-        <button type="button" className="fil-btn fil-btn--primary" disabled={!canLoad} onClick={() => void doLoad()}>
+        <button type="button" className="fil-btn fil-btn--primary" disabled={!canLoad || !!ask} onClick={() => void doLoad()}>
           {busy ? "Loading…" : picked && slot ? `Load #${picked.spool.id} into ${slot.label}` : "Load"}
         </button>
         <button type="button" className="fil-btn" onClick={onClose}>

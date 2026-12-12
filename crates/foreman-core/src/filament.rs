@@ -2,7 +2,7 @@
 //!
 //! - [`LoadedSlot`]: which spool sits in which tool / AMS slot of a printer.
 //!   Klipper: Moonraker's active spool (its `[spoolman]` link), tool 0 only.
-//!   Bambu: the AMS trays the printer reports, read-only (cloud mode).
+//!   Bambu: the AMS trays the printer reports; the spool in a slot is assigned in Foreman.
 //! - [`guard`]: checks a spool against a printer slot before it is loaded and
 //!   returns warnings with a severity and a plain-language reason. Blocking
 //!   warnings need an explicit override with a reason (written to `audit_log`
@@ -44,7 +44,16 @@ pub struct SpoolFacts {
     pub multi_color_hexes: Vec<String>,
     /// `coaxial` (coextruded, side by side) or `longitudinal` (gradient).
     pub multi_color_direction: Option<String>,
+    /// The best estimate of what is left, g.
     pub remaining_weight: Option<f64>,
+    /// The least it could be (guaranteed minimum), g; `None` when there is no range.
+    #[serde(default)]
+    #[ts(optional)]
+    pub remaining_min: Option<f64>,
+    /// The most it could be, g; `None` when there is no range.
+    #[serde(default)]
+    #[ts(optional)]
+    pub remaining_max: Option<f64>,
     pub initial_weight: Option<f64>,
     pub used_weight: f64,
     pub spool_weight: Option<f64>,
@@ -52,6 +61,9 @@ pub struct SpoolFacts {
     pub lot_nr: Option<String>,
     pub price: Option<f64>,
     pub diameter: f64,
+    /// Filament density, g/cm³.
+    #[serde(default)]
+    pub density: f64,
     /// Filament nozzle temperature, °C.
     #[ts(type = "number | null")]
     pub extruder_temp: Option<i64>,
@@ -62,9 +74,43 @@ pub struct SpoolFacts {
     pub registered: String,
     pub archived: bool,
     pub comment: Option<String>,
+    /// `tray_uuid` extra field: the RFID id of a Bambu spool.
+    #[serde(default)]
+    #[ts(optional)]
+    pub tray_uuid: Option<String>,
 }
 
 impl SpoolFacts {
+    /// What is left as a range (best, lowest, highest); `None` when the weight is unknown.
+    /// A spool with no recorded range is exact.
+    pub fn left(&self) -> Option<crate::usage::Range> {
+        let best = self.remaining_weight?;
+        Some(match (self.remaining_min, self.remaining_max) {
+            (Some(min), Some(max)) => crate::usage::Range {
+                best,
+                min: min.min(best),
+                max: max.max(best),
+            },
+            _ => crate::usage::Range::exact(best),
+        })
+    }
+
+    /// Grams that are certainly there: the low end of the range (0 when unknown). Verdicts,
+    /// reservations and the shopping list count with this.
+    pub fn guaranteed(&self) -> f64 {
+        self.left().map_or(0.0, |r| r.min).max(0.0)
+    }
+
+    /// Grams per mm, from the filament's own density and diameter (the material's usual
+    /// density at 1.75 mm when the record has none).
+    pub fn grams_per_mm(&self) -> f64 {
+        if self.density > 0.0 && self.diameter > 0.0 {
+            crate::usage::grams_per_mm(self.diameter, self.density)
+        } else {
+            crate::usage::grams_from_mm(1.0, self.material.as_deref())
+        }
+    }
+
     /// "PLA" / "PA12-CF" / "PLA Silk" — material with its modifier.
     pub fn material_label(&self) -> String {
         match (&self.material, &self.modifier) {
@@ -173,6 +219,19 @@ pub struct LoadedSlot {
     pub writable: bool,
     /// Why not, when `writable` is false.
     pub read_only_reason: Option<String>,
+    /// Who reports this printer's filament use (doc 11): `host_live`, `foreman_stream`,
+    /// `foreman_progress`, `end_only`, `none`.
+    #[serde(default)]
+    #[ts(optional)]
+    pub usage: Option<crate::host_spool::FilamentUsage>,
+    /// "measured by Klipper", "estimated from progress", …
+    #[serde(default)]
+    #[ts(optional)]
+    pub usage_label: Option<String>,
+    /// OctoPrint without the plugin: how to get exact live tracking.
+    #[serde(default)]
+    #[ts(optional)]
+    pub usage_hint: Option<String>,
 }
 
 /// Label for an AMS global slot index.
@@ -183,10 +242,6 @@ pub fn ams_slot_label(slot: u32) -> String {
         format!("AMS {} · slot {}", slot / 4 + 1, slot % 4 + 1)
     }
 }
-
-/// Why a Bambu tray can't be changed from Foreman.
-pub const BAMBU_READ_ONLY: &str =
-    "Bambu trays are set on the printer. Read-only while the printer is in cloud mode.";
 
 // ---------------------------------------------------------------------------
 // Guard
@@ -328,17 +383,36 @@ pub fn guard(input: &GuardInput<'_>) -> Vec<GuardWarning> {
     }
 
     // Remaining weight vs the job that will use it.
-    if let Some(left) = sp.remaining_weight {
-        match &input.need {
-            Some(n) if left < n.grams => out.push(GuardWarning {
+    // The verdict counts with the guaranteed minimum (doc 11): more than the spool can
+    // have is not enough (block); between the minimum and the maximum it might not be
+    // (a warning, overridable).
+    if let Some(left) = sp.left() {
+        let shown = crate::usage::range_label(&left);
+        let verdict = input
+            .need
+            .as_ref()
+            .map(|n| crate::usage::enough(n.grams, &left));
+        match (&input.need, verdict) {
+            (Some(n), Some(crate::usage::Enough::No)) => out.push(GuardWarning {
                 code: GuardCode::LowRemaining,
-                severity: GuardSeverity::Warn,
-                reason: format!("Only {left:.0} g left; {} needs {:.0} g.", n.what, n.grams),
+                severity: GuardSeverity::Block,
+                reason: format!(
+                    "Not enough on this spool: {shown} left; {} needs {:.0} g.",
+                    n.what, n.grams
+                ),
             }),
-            _ if left < LOW_GRAMS => out.push(GuardWarning {
+            (Some(n), Some(crate::usage::Enough::Maybe)) => out.push(GuardWarning {
                 code: GuardCode::LowRemaining,
                 severity: GuardSeverity::Warn,
-                reason: format!("Only {left:.0} g left. Weigh it to be sure before a long print."),
+                reason: format!(
+                    "Might not be enough - reweigh to be sure: {shown} left; {} needs {:.0} g.",
+                    n.what, n.grams
+                ),
+            }),
+            _ if left.min < LOW_GRAMS => out.push(GuardWarning {
+                code: GuardCode::LowRemaining,
+                severity: GuardSeverity::Warn,
+                reason: format!("Only {shown} left. Weigh it to be sure before a long print."),
             }),
             _ => {}
         }
@@ -446,6 +520,8 @@ mod tests {
             auto_start_from_queue: true,
             usage_reporter: Default::default(),
             bambu_account_id: None,
+            bambu_firmware: None,
+            lan_developer_mode: false,
             created_at: chrono::Utc::now(),
             updated_at: chrono::Utc::now(),
         }
@@ -596,14 +672,15 @@ mod tests {
             grams: 58.0,
             what: "the next queued job (chess_4.gcode)".into(),
         };
+        // More than the spool can have: not enough (block).
         let ws = run(&p, None, &spool("PLA", 40.0), None, Some(need.clone()), &[]);
         assert_eq!(
             codes(&ws),
-            vec![(GuardCode::LowRemaining, GuardSeverity::Warn)]
+            vec![(GuardCode::LowRemaining, GuardSeverity::Block)]
         );
         assert!(ws[0].reason.contains("40 g"), "{}", ws[0].reason);
         assert!(ws[0].reason.contains("58 g"));
-        assert!(!is_blocked(&ws));
+        assert!(is_blocked(&ws));
         // Enough for the job and above the floor: fine.
         let ws = run(&p, None, &spool("PLA", 400.0), None, Some(need), &[]);
         assert!(ws.is_empty());
@@ -655,6 +732,9 @@ mod tests {
             tray: None,
             writable: true,
             read_only_reason: None,
+            usage: None,
+            usage_label: None,
+            usage_hint: None,
         };
         let mut s = spool("PLA", 800.0);
         s.archived = true;
@@ -667,6 +747,60 @@ mod tests {
             ]
         );
         assert!(ws[0].reason.contains("unloads it there"));
+    }
+
+    #[test]
+    fn a_range_decides_by_its_minimum_and_maximum() {
+        let p = printer(false);
+        let need = |g: f64| JobNeed {
+            grams: g,
+            what: "this job".into(),
+        };
+        // About 450 g left, 440-460.
+        let mut s = spool("PLA", 450.0);
+        s.remaining_min = Some(440.0);
+        s.remaining_max = Some(460.0);
+        // Under the guaranteed minimum: fine.
+        let ws = run(&p, None, &s, None, Some(need(430.0)), &[]);
+        assert!(ws.is_empty(), "{ws:?}");
+        // Between the minimum and the maximum: a warning that can be overridden.
+        for g in [450.0, 460.0] {
+            let ws = run(&p, None, &s, None, Some(need(g)), &[]);
+            assert_eq!(
+                codes(&ws),
+                vec![(GuardCode::LowRemaining, GuardSeverity::Warn)],
+                "need {g}"
+            );
+            assert!(
+                ws[0]
+                    .reason
+                    .contains("Might not be enough - reweigh to be sure"),
+                "{}",
+                ws[0].reason
+            );
+            assert!(
+                ws[0].reason.contains("≈ 450 g (440-460)"),
+                "{}",
+                ws[0].reason
+            );
+            assert!(!is_blocked(&ws));
+        }
+        // More than the most it could hold: blocked.
+        let ws = run(&p, None, &s, None, Some(need(461.0)), &[]);
+        assert_eq!(
+            codes(&ws),
+            vec![(GuardCode::LowRemaining, GuardSeverity::Block)]
+        );
+        assert!(is_blocked(&ws));
+        // The 150 g floor counts the minimum too.
+        let mut low = spool("PLA", 160.0);
+        low.remaining_min = Some(140.0);
+        low.remaining_max = Some(170.0);
+        let ws = run(&p, None, &low, None, None, &[]);
+        assert_eq!(
+            codes(&ws),
+            vec![(GuardCode::LowRemaining, GuardSeverity::Warn)]
+        );
     }
 
     #[test]

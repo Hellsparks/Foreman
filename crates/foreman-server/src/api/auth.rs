@@ -15,8 +15,8 @@ use tracing::{info, warn};
 
 use crate::{
     auth::{
-        clear_session_cookie, session_cookie, AuthCtx, AuthKind, ClientIp, SetupCodeError,
-        REMEMBER_TTL_SECS, SESSION_TTL_SECS,
+        clear_session_cookie, is_https, session_cookie, AuthCtx, AuthKind, ClientIp,
+        SetupCodeError, REMEMBER_TTL_SECS, SESSION_TTL_SECS,
     },
     state::AppState,
 };
@@ -133,7 +133,10 @@ async fn start_session(
                     .into_response()
             } else {
                 (
-                    [(header::SET_COOKIE, session_cookie(&token, remember))],
+                    [(
+                        header::SET_COOKIE,
+                        session_cookie(&token, remember, is_https(headers)),
+                    )],
                     Json(json!({ "username": username, "expires_at": expires_at })),
                 )
                     .into_response()
@@ -264,22 +267,18 @@ pub async fn login(
     Json(body): Json<LoginBody>,
 ) -> Response {
     let now = Instant::now();
-    if let Ok(mut l) = state.auth.limiter.lock() {
-        if let Err(wait) = l.check(ip.0, now) {
-            return too_many(wait);
-        }
-    }
+    let left = match state.auth.limiter.lock() {
+        Ok(mut l) => match l.take(ip.0, now) {
+            Ok(left) => left,
+            Err(wait) => return too_many(wait),
+        },
+        Err(_) => return internal("login limiter lock poisoned"),
+    };
     let ok = match auth::check_login(&state.foreman_db.pool, &body.username, &body.password).await {
         Ok(ok) => ok,
         Err(e) => return internal(e),
     };
     if !ok {
-        let left = state
-            .auth
-            .limiter
-            .lock()
-            .map(|mut l| l.fail(ip.0, now))
-            .unwrap_or(0);
         let msg = if left == 0 {
             "Too many tries. Wait 60 s before trying again.".to_owned()
         } else {
@@ -303,7 +302,11 @@ pub async fn login(
 }
 
 /// `POST /api/auth/logout`
-pub async fn logout(State(state): State<AppState>, Extension(ctx): Extension<AuthCtx>) -> Response {
+pub async fn logout(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
+    headers: HeaderMap,
+) -> Response {
     if let AuthKind::Session { token } = &ctx.kind {
         if let Err(e) = auth::delete_session(&state.foreman_db.pool, token).await {
             return internal(e);
@@ -311,7 +314,7 @@ pub async fn logout(State(state): State<AppState>, Extension(ctx): Extension<Aut
     }
     (
         StatusCode::NO_CONTENT,
-        [(header::SET_COOKIE, clear_session_cookie())],
+        [(header::SET_COOKIE, clear_session_cookie(is_https(&headers)))],
     )
         .into_response()
 }

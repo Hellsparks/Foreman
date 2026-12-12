@@ -30,6 +30,7 @@
 set -u
 ROOT="$(git rev-parse --show-toplevel)"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$HERE/lib-nice.sh"
 GCODE="$HERE/sim/Foreman_sim_short_square.gcode"
 PRINTER="${1:-sim}"
 PLUGIN=0; [[ "${2:-}" == --plugin ]] && PLUGIN=1
@@ -308,7 +309,7 @@ if [[ "$PRINTER" == octoprint-sim ]]; then
 fi
 
 # --- Server on a scratch data dir ----------------------------------------------------
-cargo build -q -p foreman-server --manifest-path "$ROOT/Cargo.toml" 2>&1 | grep -E "^error" && { fail build; exit 1; }
+"${NICE[@]}" cargo build -q -p foreman-server --manifest-path "$ROOT/Cargo.toml" 2>&1 | grep -E "^error" && { fail build; exit 1; }
 LISTEN=127.0.0.1
 # This repo's dev server (scripts/server-restart.sh) steps aside for the run, and is
 # started again at the end:

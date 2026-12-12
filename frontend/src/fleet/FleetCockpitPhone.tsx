@@ -204,7 +204,7 @@ function PhoneCard({
   const noCamera = printer.reach === "cloud" ? "No camera over Bambu Cloud" : "No camera";
   const via = viaPath(printer);
   const path = via ? `via ${via}` : (printer.active_path_name ?? "Direct");
-  const job = status?.filename ?? (offline ? "Not reachable" : "No job");
+  const job = status?.filename ?? (!status ? "No report yet" : offline ? "Not reachable" : "No job");
   const progress = active ? progressLine(status) : "";
 
   return (
@@ -255,7 +255,7 @@ function PhoneCard({
         {chips.length > 0 && (
           <div className="cockpit-card__chips">
             {chips.map((ch, i) => (
-              <span key={i} className="cockpit-card__chip">
+              <span key={i} className="cockpit-card__chip" title={ch.source}>
                 <Swatch kind={ch.empty ? "empty" : "solid"} color={ch.hex} size={14} />
                 {ch.label}
               </span>
