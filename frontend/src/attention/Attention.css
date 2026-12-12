@@ -100,6 +100,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A question that ends in the slot number: never cut. */
+.attn-card--wrap .attn-card__title {
+  white-space: normal;
+}
 .attn-card__body,
 .attn-card__meta {
   font-size: var(--fw-type-label);

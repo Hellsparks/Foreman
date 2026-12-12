@@ -109,7 +109,7 @@ export default function AttentionList({ items, printerNames = {}, onResolved, on
           const ams = item.printer_id != null ? amsAskOf(item.kind) : null;
           const pid = item.printer_id ?? 0;
           return (
-            <li key={item.id} className="attn-card">
+            <li key={item.id} className={`attn-card${ams ? " attn-card--wrap" : ""}`}>
               <div className="attn-card__head">
                 <StatusChip tone={attentionTone(item.kind)} symbol={attentionSymbol(item.kind)} word={attentionWord(item.kind)} />
                 <div className="attn-card__text">
