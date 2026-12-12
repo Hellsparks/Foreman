@@ -368,10 +368,10 @@ export default function PrinterSpoolsTab({ printerId }: { printerId: number }) {
           </ul>
         )}
 
-        {slot && target.material && (hidden > 0 || showAll) && (
+        {slot && (hidden > 0 || showAll) && (
           <label className="pspools__all">
             <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />
-            Show all spools ({hidden} hidden: not {target.material})
+            Assign any spool ({hidden} hidden: {target.material ? `not ${target.material} or ` : ""}won’t print here)
           </label>
         )}
       </div>

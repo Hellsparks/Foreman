@@ -44,6 +44,12 @@ describe("the finder", () => {
     expect(ids(finderList(all, target, { ...filters, showAll: true }))).toEqual([1, 2, 3]);
   });
 
+  it("hides what the printer can't take until asked", () => {
+    const all = [blue, offer(6, "PLA", "0086D6", { blocked: true })] as never[];
+    expect(ids(finderList(all, target, filters))).toEqual([1]);
+    expect(ids(finderList(all, target, { ...filters, showAll: true }))).toEqual([1, 6]);
+  });
+
   it("searches and filters by the chips", () => {
     const loaded = offer(4, "PLA", "000000", { loaded: [{ printer_id: 4, tool: 1, label: "s", printer_name: "A1" }] });
     const low = offer(5, "PLA", "FFFFFF");

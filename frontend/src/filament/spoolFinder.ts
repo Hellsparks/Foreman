@@ -12,6 +12,8 @@ export const LOW_CHIP_GRAMS = 100;
 export interface Offer {
   spool: SpoolFacts;
   loaded: LoadedAt[];
+  /** The guard refuses it on this printer (nozzle temperature and such). */
+  blocked?: boolean;
 }
 
 /** What a slot holds, as far as anyone says: the tray first, else the assigned spool. */
@@ -88,9 +90,9 @@ export function searchHit(o: Offer, q: string): boolean {
 }
 
 /**
- * The spools to list for a slot: the search and chips applied, then only the slot's
- * material (unless asked for all), nearest colour first. `hidden` counts what the
- * material rule took out.
+ * The spools to list for a slot: the search and chips applied, then only those that
+ * fit (the slot's material, and nothing the guard refuses) unless asked for all,
+ * nearest colour first. `hidden` counts what that rule took out.
  */
 export function finderList<T extends Offer>(offers: T[], target: Target, f: Filters): { shown: T[]; hidden: number } {
   const found = offers.filter(
@@ -99,7 +101,9 @@ export function finderList<T extends Offer>(offers: T[], target: Target, f: Filt
       !(f.notLoaded && o.loaded.length > 0) &&
       !(f.low && !(o.spool.remaining_weight != null && o.spool.remaining_weight < LOW_CHIP_GRAMS)),
   );
-  const same = found.filter((o) => !target.material || matchOf(o.spool, { ...target, colour: null }) !== "material");
+  const same = found.filter(
+    (o) => !o.blocked && (!target.material || matchOf(o.spool, { ...target, colour: null }) !== "material"),
+  );
   const list = f.showAll ? found : same;
   const colour = target.colour;
   const shown = colour
