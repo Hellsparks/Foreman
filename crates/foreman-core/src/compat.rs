@@ -35,6 +35,8 @@ pub enum Verdict {
     Material,
     /// No spool / AMS tray detected for the needed material.
     NoSpool,
+    /// The loaded spool can't hold what the file needs, even at the top of its range.
+    NotEnough,
     /// File exceeds the printer's bed dimensions.
     TooBig,
     /// Nozzle mismatch (e.g. file needs hardened nozzle for abrasive material).
@@ -82,7 +84,9 @@ impl Verdict {
         match self {
             Verdict::Ready | Verdict::Plate | Verdict::Busy => SendGroup::Now,
             // Offline: queue it now, it starts when the printer is back.
-            Verdict::Material | Verdict::NoSpool | Verdict::Offline => SendGroup::Fix,
+            Verdict::Material | Verdict::NoSpool | Verdict::NotEnough | Verdict::Offline => {
+                SendGroup::Fix
+            }
             Verdict::TooBig | Verdict::Nozzle | Verdict::Unsupported | Verdict::CloudOnly => {
                 SendGroup::Cannot
             }
@@ -845,17 +849,31 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
             .unwrap_or_else(|| "idle".into()),
     };
     let mut quick_fix = None;
-    // Enough filament left on the loaded spool?
+    // Enough filament left on the loaded spool? Files that give only a length (plain
+    // G-code headers) count too, as they do when the job is deducted.
     for t in &file.tools {
-        if let (Some(g), Some(sp)) = (t.grams, snap.spool_for(t.index)) {
+        let need = t.grams.or_else(|| {
+            t.mm.map(|mm| crate::usage::grams_from_mm(mm, t.material.as_deref()))
+        });
+        if let (Some(g), Some(sp)) = (need, snap.spool_for(t.index)) {
             if let Some(left) = sp.left() {
-                // By the guaranteed minimum: more than it can hold is not enough, between
-                // the minimum and the maximum it might not be.
+                // By the guaranteed minimum: more than it can hold is not enough (doc 11:
+                // block), between the minimum and the maximum it might not be (warning).
                 match crate::usage::enough(g, &left) {
                     crate::usage::Enough::No => {
-                        reason
-                            .push_str(&format!(" · only {:.0} g left, needs {g:.0} g", left.best));
-                        quick_fix = Some("Load a fuller spool".into());
+                        return CompatResult {
+                            printer_id: id,
+                            printer_name: name,
+                            verdict: Verdict::NotEnough,
+                            reason: format!(
+                                "not enough filament: {} left, needs {g:.0} g",
+                                crate::usage::range_label(&left)
+                            ),
+                            quick_fix: Some("Load a fuller spool".into()),
+                            filament: fil,
+                            actions: SendActions::default(),
+                            group: SendGroup::Cannot,
+                        };
                     }
                     crate::usage::Enough::Maybe => {
                         reason.push_str(&format!(
@@ -897,11 +915,12 @@ fn verdict_order(v: &Verdict) -> u8 {
         Verdict::Plate => 2,
         Verdict::Material => 3,
         Verdict::NoSpool => 4,
-        Verdict::TooBig => 5,
-        Verdict::Nozzle => 6,
-        Verdict::Offline => 7,
-        Verdict::Unsupported => 8,
-        Verdict::CloudOnly => 9,
+        Verdict::NotEnough => 5,
+        Verdict::TooBig => 6,
+        Verdict::Nozzle => 7,
+        Verdict::Offline => 8,
+        Verdict::Unsupported => 9,
+        Verdict::CloudOnly => 10,
     }
 }
 
@@ -1526,6 +1545,7 @@ mod tests {
             Verdict::Busy,
             Verdict::Material,
             Verdict::NoSpool,
+            Verdict::NotEnough,
             Verdict::Offline,
         ] {
             assert_eq!(a(v.clone()), (false, false, true), "{v:?}");
@@ -1562,7 +1582,12 @@ mod tests {
         for v in [Verdict::Ready, Verdict::Plate, Verdict::Busy] {
             assert_eq!(v.group(), SendGroup::Now, "{v:?}");
         }
-        for v in [Verdict::Material, Verdict::NoSpool, Verdict::Offline] {
+        for v in [
+            Verdict::Material,
+            Verdict::NoSpool,
+            Verdict::NotEnough,
+            Verdict::Offline,
+        ] {
             assert_eq!(v.group(), SendGroup::Fix, "{v:?}");
             // A spool fix or an offline printer never offers Print now; the file
             // can still wait in the queue.
@@ -1764,14 +1789,35 @@ mod tests {
             &meta,
             &idle_klipper(vec![klipper_slot(Some(pla_white(1, 30.0)))]),
         );
-        assert_eq!(r.verdict, Verdict::Ready);
+        // Not enough on the spool is a block (doc 11), not a note on a Ready printer.
+        assert_eq!(r.verdict, Verdict::NotEnough);
         assert_eq!(r.filament, FilamentMatch::Material);
-        assert!(
-            r.reason.contains("only 30 g left, needs 50 g"),
-            "{}",
-            r.reason
-        );
+        assert_eq!(r.reason, "not enough filament: 30 g left, needs 50 g");
         assert_eq!(r.quick_fix.as_deref(), Some("Load a fuller spool"));
+        assert!(!r.actions.print_now && r.actions.queue);
+
+        // A plain G-code header gives only a length: 4000 mm of PLA is 11.9 g.
+        meta.tools[0].grams = None;
+        meta.tools[0].mm = Some(4000.0);
+        let with = |grams: f64| {
+            check(
+                &meta,
+                &idle_klipper(vec![klipper_slot(Some(pla_white(1, grams)))]),
+            )
+        };
+        assert_eq!(with(11.0).verdict, Verdict::NotEnough);
+        assert_eq!(with(13.0).verdict, Verdict::Ready);
+    }
+
+    #[test]
+    fn a_spool_that_might_not_hold_enough_warns_and_stays_ready() {
+        let mut sp = pla_white(1, 50.0);
+        sp.remaining_min = Some(40.0);
+        sp.remaining_max = Some(60.0);
+        let r = check(&make_meta(), &idle_klipper(vec![klipper_slot(Some(sp))]));
+        assert_eq!(r.verdict, Verdict::Ready);
+        assert!(r.reason.contains("might not be enough"), "{}", r.reason);
+        assert!(r.actions.print_now);
     }
 
     fn off(mut snap: PrinterSnapshot) -> PrinterSnapshot {

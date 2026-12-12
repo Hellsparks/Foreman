@@ -27,7 +27,7 @@ pub enum FilamentMode {
 }
 
 /// Verdicts that need spools. They exist only while spools are tracked.
-const SPOOL_VERDICTS: &[Verdict] = &[Verdict::Material, Verdict::NoSpool];
+const SPOOL_VERDICTS: &[Verdict] = &[Verdict::Material, Verdict::NoSpool, Verdict::NotEnough];
 
 /// Every verdict, in display order.
 const ALL_VERDICTS: &[Verdict] = &[
@@ -36,6 +36,7 @@ const ALL_VERDICTS: &[Verdict] = &[
     Verdict::Plate,
     Verdict::Material,
     Verdict::NoSpool,
+    Verdict::NotEnough,
     Verdict::TooBig,
     Verdict::Nozzle,
     Verdict::Offline,

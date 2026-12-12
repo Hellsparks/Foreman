@@ -14,6 +14,7 @@ use axum::{
 use foreman_core::{
     domain::{CreatePrinter, FirmwareKind, Printer},
     events::PrinterStatus,
+    host_spool::{moonraker_link, MoonrakerLink},
 };
 use serde::Serialize;
 
@@ -82,12 +83,18 @@ pub async fn list_printers(State(state): State<AppState>) -> impl IntoResponse {
                             .await
                             .is_some_and(|h| h.reports_to_foreman())
                     }
-                    FirmwareKind::Moonraker => state
-                        .driver_manager
-                        .get_capabilities(p.id)
-                        .await
-                        .and_then(|c| c.spoolman_connected)
-                        .unwrap_or(false),
+                    FirmwareKind::Moonraker => {
+                        let caps = state.driver_manager.get_capabilities(p.id).await;
+                        let own = crate::host_link::own_spoolman(&state.tracking)
+                            .await
+                            .unwrap_or_default();
+                        // The same rule a job's reporter is decided by.
+                        moonraker_link(
+                            caps.as_ref().and_then(|c| c.spoolman_connected),
+                            caps.as_ref().and_then(|c| c.spoolman_url.as_deref()),
+                            &own,
+                        ) == MoonrakerLink::Foreman
+                    }
                     _ => false,
                 };
                 let filament = foreman_core::host_spool::printer_filament_caps(

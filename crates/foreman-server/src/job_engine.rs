@@ -24,8 +24,8 @@ use foreman_core::{
     error::AppError,
     events::{PrintEnd, PrinterState, PrinterStatus, ServerEvent},
     host_spool::{
-        decide_reporter, moonraker_link, FilamentUsage, HostSpoolLink, ReporterDecision,
-        ReporterFacts,
+        decide_reporter, moonraker_link, FilamentUsage, HostSpoolLink, MoonrakerLink,
+        ReporterDecision, ReporterFacts,
     },
     repo::{
         self,
@@ -155,6 +155,7 @@ pub async fn job_started(
                 .collect()
         })
         .unwrap_or_default();
+    let own = env.own_spoolman().await;
     if env.filament_mode().tracks_spools() {
         // A single-tool file whose preset names a Spoolman spool.
         if let (Some(m), [t]) = (&meta, tools.as_mut_slice()) {
@@ -182,12 +183,15 @@ pub async fn job_started(
         // decision below), and Moonraker's active spool is released so the same
         // filament isn't counted twice.
         let multi = is_multi_slot(&tools);
+        // A link to Foreman that is down now still counts: it sends its backlog later.
         let moonraker_reports = snap.as_ref().is_some_and(|s| {
+            let caps = s.caps.as_ref();
             s.printer.firmware == FirmwareKind::Moonraker
-                && s.caps
-                    .as_ref()
-                    .and_then(|c| c.spoolman_connected)
-                    .unwrap_or(false)
+                && moonraker_link(
+                    caps.and_then(|c| c.spoolman_connected),
+                    caps.and_then(|c| c.spoolman_url.as_deref()),
+                    &own,
+                ) != MoonrakerLink::Off
         });
         if multi && moonraker_reports {
             match env.release_active_spool(printer_id).await {
@@ -268,7 +272,6 @@ pub async fn job_started(
     // One reporter per job, decided now and stored on the job; never changed mid-job.
     // Marlin streamed by Foreman counts the extrusion exactly (`foreman_stream`); a
     // print the printer runs from its SD card (started there, or SD mode) does not.
-    let own = env.own_spoolman().await;
     let (decision, firmware) = match &snap {
         Some(s) => {
             let caps = s.caps.as_ref();
@@ -551,16 +554,7 @@ pub async fn job_ended(
     Ok(Some(repo::job::get(pool, job.id).await?))
 }
 
-/// Grams of 1.75 mm filament for a length, at the material's density (PLA's 1.24
-/// g/cm³ when unknown).
-pub fn grams_from_mm(mm: f64, material: Option<&str>) -> f64 {
-    let density = material
-        .and_then(foreman_core::materials::material_info)
-        .map(|m| m.density)
-        .unwrap_or(1.24);
-    let r = 1.75 / 2.0;
-    mm * std::f64::consts::PI * r * r / 1000.0 * density
-}
+pub use foreman_core::usage::grams_from_mm;
 
 fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0

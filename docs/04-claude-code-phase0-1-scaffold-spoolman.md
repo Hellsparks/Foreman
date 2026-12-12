@@ -141,7 +141,13 @@ Clients that must keep working: Moonraker `[spoolman]` (uses Spoolman's websocke
 
 ### Filament engine (doc 11 "Usage", "Uncertainty", "Rules", build order step 2) — 2026-12-12
 
-Built and unit/integration-tested. **Not run on the simulators**: Sim, MK4-emu, OctoPrint-sim and Ender3-sim (10.0.0.11) did not answer on any port from 2026-12-12 on (the box pings, every simulator port times out; `scripts/test-printers-probe.sh` FAILs all four). So `e2e-sim.sh` (Sim with/without Moonraker spoolman, OctoPrint-sim with/without plugin, Ender3 lost connection) and the Send "might not be enough" shot are **untested**, and the OctoPrint plugin case is untested. `scripts/usage-check.sh` covers what needs no printer (below).
+Built in #71 without the simulators (they were down); run on them afterwards, 2026-12-12: `e2e-sim.sh` on Sim, OctoPrint-sim with and without the plugin, and Ender3-sim; `e2e-usage-sim.sh` (Moonraker link up, link down at the start, live steps with a `kill -9` mid-print, enough filament in Send); `e2e-marlin-lost.sh` (connection lost mid-stream). `scripts/usage-check.sh` covers what needs no printer (below). Found and fixed there:
+
+- **Double deduction when Moonraker's link was down at job start.** Moonraker keeps counting while disconnected and sends the backlog on reconnect (`spoolman.py`, `pending_reports`), so a print started just after a Foreman restart was deducted by both (Sim: 0.58 g for a 0.29 g print). A Moonraker pointed at this Foreman is now the reporter whether or not it is connected at that moment. If Moonraker itself restarts before it reconnects, its backlog is lost and that part is not deducted.
+- **Send and the queue did not block on "not enough".** Only loading a spool did; a printer whose spool could not hold the job was still Ready, and the queue would have started it. New verdict `not_enough` (group fix: swap the spool, or queue).
+- **Files that give only a length** (plain G-code headers) skipped the enough check; the length is now converted as it is for the deduction.
+
+As built:
 
 - **One reporter per job, stored at job start** (`decide_reporter`, `FilamentUsage`: host_live / foreman_stream / foreman_progress / end_only / none). It replaces `resolve_reporter` and `deduct_once`. A job never changes reporter.
 - **Moonraker pointed at "another Spoolman" is detected with the `server.config` RPC** (`[spoolman] server`), because `server.spoolman.status` only says connected or not. Connected with an unknown URL is treated as Foreman, as before. Another URL means foreman_progress plus the Attention item "Point it at Foreman". OctoPrint's equivalent (`spoolman_elsewhere`) already existed.

@@ -146,6 +146,12 @@ impl SchedEnv for MockEnv {
         self.lock().released.push(printer_id);
         Ok(())
     }
+    async fn own_spoolman(&self) -> foreman_core::host_spool::OwnSpoolman {
+        foreman_core::host_spool::OwnSpoolman {
+            port: 7912,
+            hosts: vec!["10.0.0.5".into()],
+        }
+    }
     async fn host_spool(
         &self,
         printer_id: i64,
@@ -1624,6 +1630,30 @@ mod jobs {
             .await;
         assert_eq!(r.jobs().await[0].usage_reporter, "foreman");
         assert_eq!(r.deductions(), vec![(7, 12.5)]);
+    }
+
+    /// Moonraker is pointed at Foreman but the link is down when the print starts
+    /// (Foreman just restarted). It sends its backlog on reconnect, so Foreman must not
+    /// deduct too. Found on Sim: a 0.29 g print took 0.58 g.
+    #[tokio::test]
+    async fn moonraker_link_to_foreman_down_at_start_is_still_the_reporter() {
+        let r = rig(None).await;
+        r.env.lock().caps.insert(
+            1,
+            PrinterCapabilities {
+                spoolman_connected: Some(false),
+                spoolman_url: Some("http://10.0.0.5:7912".into()),
+                spoolman_spool_id: Some(7),
+                ..Default::default()
+            },
+        );
+        r.start_one().await;
+        r.push(1, progress(0.5)).await;
+        r.push(1, st(PrinterState::Idle, Some(PrintEnd::Complete)))
+            .await;
+        let j = &r.jobs().await[0];
+        assert_eq!(j.usage_source.as_deref(), Some("host_live"));
+        assert!(r.deductions().is_empty());
     }
 
     #[tokio::test]

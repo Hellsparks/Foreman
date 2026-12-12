@@ -325,7 +325,9 @@ fn lane_tag(r: &CompatResult, is_head: bool, auto_start: bool) -> (&'static str,
         Verdict::Busy => ("info", format!("◷ Waits · {}", r.reason)),
         Verdict::Plate => ("warn", "◐ Clear plate first".into()),
         Verdict::Offline => ("off", "○ Printer offline".into()),
-        Verdict::Material | Verdict::NoSpool => ("warn", format!("⚠ {}", r.reason)),
+        Verdict::Material | Verdict::NoSpool | Verdict::NotEnough => {
+            ("warn", format!("⚠ {}", r.reason))
+        }
         Verdict::TooBig | Verdict::Nozzle | Verdict::Unsupported => {
             ("bad", format!("✖ {}", r.reason))
         }
