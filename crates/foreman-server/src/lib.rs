@@ -461,6 +461,7 @@ pub async fn serve_with(
         Arc::clone(&tracking),
         Arc::clone(&tx),
     );
+    ams_write::start(app_state.clone());
     match tracking::serve_api(&app_state.foreman_db.pool, tracking.mode()).await {
         Ok(true) if spoolman.get().is_some() => {
             info!(
@@ -1038,10 +1039,6 @@ fn api_routes() -> Router<AppState> {
             "/api/printers/{id}/spools/candidates",
             get(api::spools::candidates),
         )
-        .route(
-            "/api/printers/{id}/ams-write",
-            get(api::ams::get_write).put(api::ams::set_write),
-        )
         .route("/api/printers/{id}/ams/{slot}", get(api::ams::question))
         .route(
             "/api/printers/{id}/ams/{slot}/assign",
@@ -1053,6 +1050,7 @@ fn api_routes() -> Router<AppState> {
             "/api/printers/{id}/spools/unload",
             post(api::spools::unload),
         )
+        .route("/api/printers/{id}/spools/undo", post(api::spools::undo))
         .route("/api/send/check/{file_id}", get(api::send::check_file))
         .route("/api/send/files", get(api::send::files))
         .route("/api/send", post(api::send::send_file))

@@ -3,9 +3,8 @@
 //! - `GET  /api/printers/{id}/ams/{slot}`         — what the slot reports now, and which
 //!   spools could be in it
 //! - `POST /api/printers/{id}/ams/{slot}/assign`  — `{spool_id}`: that one is
-//! - `GET/PUT /api/printers/{id}/ams-write`     — also set the slot on the printer?
 //!
-//! Only Foreman's own records change unless that is on (`ams_write`).
+//! An assignment also sets the slot on a printer that allows it (`ams_write`).
 
 use axum::{
     extract::{Path, State},
@@ -13,7 +12,6 @@ use axum::{
 };
 use foreman_core::{
     ams,
-    domain::FirmwareKind,
     error::AppError,
     events::{AmsTray, TrayIdentity},
     filament::{ams_slot_label, SpoolFacts},
@@ -76,66 +74,6 @@ async fn live(
             ams_slot_label(slot)
         )))
     })
-}
-
-/// Whether assigning a spool also sets the slot on the printer.
-#[derive(Debug, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct AmsWrite {
-    /// The printer has AMS slots to set (Bambu).
-    pub supported: bool,
-    pub enabled: bool,
-}
-
-#[derive(Debug, Deserialize, TS)]
-#[ts(export)]
-pub struct SetAmsWrite {
-    pub enabled: bool,
-    /// Switch off again after one send (a live test).
-    #[serde(default)]
-    #[ts(optional)]
-    pub once: Option<bool>,
-}
-
-async fn write_state(state: &AppState, id: i64) -> Result<Json<AmsWrite>, ApiErr> {
-    let pool = &state.foreman_db.pool;
-    let printer = repo::printer::get(pool, id).await.map_err(err)?;
-    Ok(Json(AmsWrite {
-        supported: printer.firmware == FirmwareKind::Bambu,
-        enabled: ams_write::enabled(pool, id).await.map_err(err)?,
-    }))
-}
-
-/// `GET /api/printers/{id}/ams-write`.
-pub async fn get_write(
-    State(state): State<AppState>,
-    Path(id): Path<i64>,
-) -> Result<Json<AmsWrite>, ApiErr> {
-    write_state(&state, id).await
-}
-
-/// `PUT /api/printers/{id}/ams-write`. Nothing is sent by switching it on.
-pub async fn set_write(
-    State(state): State<AppState>,
-    Extension(ctx): Extension<AuthCtx>,
-    Path(id): Path<i64>,
-    Json(req): Json<SetAmsWrite>,
-) -> Result<Json<AmsWrite>, ApiErr> {
-    let pool = &state.foreman_db.pool;
-    let printer = repo::printer::get(pool, id).await.map_err(err)?;
-    let once = req.once.unwrap_or(false);
-    ams_write::set_enabled(pool, id, req.enabled, once)
-        .await
-        .map_err(err)?;
-    let line = format!(
-        "ams.write {} {}",
-        printer.name,
-        if req.enabled { "on" } else { "off" }
-    );
-    if let Err(e) = repo::audit_log::insert(pool, Some(id), Some(&ctx.username), &line).await {
-        tracing::warn!(printer_id = id, "audit_log insert failed: {e}");
-    }
-    write_state(&state, id).await
 }
 
 /// `GET /api/printers/{id}/ams/{slot}`.
@@ -209,6 +147,9 @@ pub async fn assign(
         sm,
         bus: &state.bus_tx,
     };
+    ams_engine::set_assumed(pool, id, slot, None)
+        .await
+        .map_err(err)?;
     ams_engine::move_spool(&engine, id, slot, spool.id)
         .await
         .map_err(err)?;

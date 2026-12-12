@@ -232,6 +232,43 @@ pub struct LoadedSlot {
     #[serde(default)]
     #[ts(optional)]
     pub usage_hint: Option<String>,
+    /// What assigning a spool here does on the printer. Absent: the printer is never
+    /// told (not an AMS slot, or a printer that doesn't allow control).
+    #[serde(default)]
+    #[ts(optional)]
+    pub printer_write: Option<SlotWrite>,
+    /// Foreman put the spool here itself, as the only one that fit; not yet confirmed.
+    #[serde(default)]
+    #[ts(optional)]
+    pub assumed: Option<bool>,
+}
+
+/// What assigning a spool to an AMS slot does on the printer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum SlotWrite {
+    /// The slot is set right away.
+    Now,
+    /// Printing: the slot is set when the print ends.
+    AfterPrint,
+    /// A change is already waiting for the print to end.
+    Queued,
+    /// The AMS read a Bambu tag: the slot is never written.
+    Rfid,
+}
+
+/// What an assignment or undo did on the printer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum PrinterWrite {
+    Written,
+    /// Waits for the print to end.
+    Queued,
+    Unchanged,
+    /// Not set; the reason is in Attention.
+    Failed,
 }
 
 /// Label for an AMS global slot index.
@@ -735,6 +772,8 @@ mod tests {
             usage: None,
             usage_label: None,
             usage_hint: None,
+            printer_write: None,
+            assumed: None,
         };
         let mut s = spool("PLA", 800.0);
         s.archived = true;

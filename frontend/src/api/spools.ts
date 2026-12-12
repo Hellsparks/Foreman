@@ -10,6 +10,7 @@ import type { LoadResult } from "./types/LoadResult";
 import type { Range } from "./types/Range";
 import type { SpoolFacts } from "./types/SpoolFacts";
 import type { SpoolRow } from "./types/SpoolRow";
+import type { UndoResult } from "./types/UndoResult";
 import type { UsageEntry } from "./types/UsageEntry";
 
 export type { EditSpool, GuardResult, GuardWarning, LoadCandidate, LoadedAt, LoadedSlot, LoadResult, Range, SpoolFacts, SpoolRow, UsageEntry };
@@ -34,6 +35,9 @@ export const spools = {
     }),
   unload: (printerId: number, tool: number) =>
     request<LoadedSlot>("POST", `/api/printers/${printerId}/spools/unload`, { tool }),
+  /** Take back the last assignment to a slot, including what it set on the printer. */
+  undo: (printerId: number, tool: number) =>
+    request<UndoResult>("POST", `/api/printers/${printerId}/spools/undo`, { tool }),
   edit: (id: number, body: EditSpool) => request<SpoolFacts>("PATCH", `/api/spools/${id}`, body),
   /** The owner weighed the spool: it holds `remaining_weight` g (filament only). Resets its range. */
   reweigh: (id: number, remaining_weight: number) =>

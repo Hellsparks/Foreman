@@ -19,7 +19,7 @@ use axum::{
 use foreman_core::{
     domain::FirmwareKind,
     error::AppError,
-    filament::{self, GuardWarning, LoadedSlot, SpoolFacts},
+    filament::{self, GuardWarning, LoadedSlot, PrinterWrite, SpoolFacts},
     repo,
 };
 use serde::{Deserialize, Serialize};
@@ -161,6 +161,29 @@ pub struct LoadResult {
     pub overridden: bool,
     /// Slots the spool was unloaded from.
     pub unloaded_from: Vec<LoadedAt>,
+    /// What happened on the printer.
+    pub printer_write: PrinterWrite,
+}
+
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct UndoResult {
+    pub slot: LoadedSlot,
+    pub printer_write: PrinterWrite,
+}
+
+/// The last assignment to a slot, kept so it can be undone.
+#[derive(Debug, Serialize, Deserialize)]
+struct Undo {
+    loaded: i64,
+    previous: Option<i64>,
+    moved_from: Vec<(i64, u32)>,
+    /// What the slot reported, when the assignment set it on the printer.
+    tray: Option<(String, String)>,
+}
+
+fn undo_key(printer_id: i64, tool: u32) -> String {
+    format!("spool.undo.{printer_id}.{tool}")
 }
 
 /// Spool fields the inspector can edit (the filament form is separate).
@@ -414,10 +437,33 @@ pub async fn load(
     spools::set_slot(drivers, Some(sm), id, req.tool, Some(req.spool_id))
         .await
         .map_err(err)?;
+    let mut printer_write = PrinterWrite::Unchanged;
     if p.firmware == FirmwareKind::Bambu {
+        ams_engine::set_assumed(pool, id, req.tool, None)
+            .await
+            .map_err(err)?;
         ams_engine::clear_questions(pool, &state.bus_tx, id, req.tool).await;
-        ams_write::write_slot(&state, &p, req.tool, &plan.spool, Some(&ctx.username)).await;
+        printer_write =
+            ams_write::write_slot(&state, &p, req.tool, &plan.spool, Some(&ctx.username)).await;
     }
+    for other in &unloaded_from {
+        ams_write::drop_queued(pool, other.printer_id, other.tool).await;
+    }
+    let sent = matches!(printer_write, PrinterWrite::Written | PrinterWrite::Queued);
+    let tray = plan.slot.tray.as_ref().filter(|_| sent);
+    let undo = Undo {
+        loaded: req.spool_id,
+        previous: plan.slot.spool_id,
+        moved_from: unloaded_from
+            .iter()
+            .map(|u| (u.printer_id, u.tool))
+            .collect(),
+        tray: tray.and_then(|t| t.material.clone().zip(t.color.clone())),
+    };
+    let raw = serde_json::to_string(&undo).map_err(|e| err(AppError::Internal(e.to_string())))?;
+    repo::setting::set(pool, &undo_key(id, req.tool), &raw)
+        .await
+        .map_err(err)?;
 
     let line = format!("spool.load {} → {}", plan.spool.label(), plan.slot.label);
     if blocked {
@@ -452,6 +498,78 @@ pub async fn load(
         warnings: plan.warnings,
         overridden: blocked,
         unloaded_from,
+        printer_write,
+    }))
+}
+
+/// `POST /api/printers/{id}/spools/undo`: take back the last assignment to a slot,
+/// including what it set on the printer.
+pub async fn undo(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
+    Path(id): Path<i64>,
+    Json(req): Json<UnloadSpool>,
+) -> Result<Json<UndoResult>, ApiErr> {
+    let sm = sm(&state)?;
+    let p = printer(&state, id).await?;
+    let pool = &state.foreman_db.pool;
+    let drivers = &state.driver_manager;
+    let key = undo_key(id, req.tool);
+    let record: Undo = repo::setting::get(pool, &key)
+        .await
+        .map_err(err)?
+        .and_then(|r| serde_json::from_str(&r).ok())
+        .ok_or_else(|| err(AppError::NotFound("nothing to undo".into())))?;
+    let current = spools::slots_for(drivers, Some(sm), &p)
+        .await
+        .into_iter()
+        .find(|s| s.tool == req.tool);
+    if current.and_then(|s| s.spool_id) != Some(record.loaded) {
+        return Err((
+            StatusCode::CONFLICT,
+            Json(json!({ "error": "The slot has changed since: nothing was undone." })),
+        ));
+    }
+    spools::set_slot(drivers, Some(sm), id, req.tool, record.previous)
+        .await
+        .map_err(err)?;
+    // Back where it came from.
+    for (printer_id, tool) in &record.moved_from {
+        ams_write::drop_queued(pool, *printer_id, *tool).await;
+        if let Err(e) =
+            spools::set_slot(drivers, Some(sm), *printer_id, *tool, Some(record.loaded)).await
+        {
+            tracing::warn!(printer_id, "undo: put spool #{} back: {e}", record.loaded);
+        }
+    }
+    ams_write::drop_queued(pool, id, req.tool).await;
+    let printer_write = match &record.tray {
+        Some((material, color)) => {
+            ams_write::restore(
+                &state,
+                &p,
+                req.tool,
+                material,
+                color,
+                record.previous,
+                Some(&ctx.username),
+            )
+            .await
+        }
+        None => PrinterWrite::Unchanged,
+    };
+    // One undo per assignment.
+    repo::setting::set(pool, &key, "").await.map_err(err)?;
+    let line = format!("spool.undo #{} {}", record.loaded, req.tool);
+    audit(&state, id, &ctx.username, &line).await;
+    let slot = spools::slots_for(drivers, Some(sm), &p)
+        .await
+        .into_iter()
+        .find(|s| s.tool == req.tool)
+        .ok_or_else(|| err(AppError::NotFound(format!("{} has no such slot", p.name))))?;
+    Ok(Json(UndoResult {
+        slot,
+        printer_write,
     }))
 }
 
@@ -484,6 +602,7 @@ pub async fn unload(
     spools::set_slot(drivers, sm, id, req.tool, None)
         .await
         .map_err(err)?;
+    ams_write::drop_queued(&state.foreman_db.pool, id, req.tool).await;
     if p.firmware == FirmwareKind::Bambu {
         ams_engine::clear_questions(&state.foreman_db.pool, &state.bus_tx, id, req.tool).await;
     }

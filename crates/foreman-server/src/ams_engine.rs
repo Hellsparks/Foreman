@@ -171,6 +171,34 @@ async fn assigned(ctx: &Ctx<'_>, printer_id: i64, slot: u32) -> Result<Option<i6
         .map(|(_, s)| s))
 }
 
+/// The spools Foreman put on a printer's slots by itself and nobody has confirmed, by
+/// slot. A mark counts only while that spool is still the one assigned.
+pub async fn assumed(pool: &SqlitePool, printer_id: i64) -> Result<BTreeMap<u32, i64>, AppError> {
+    let raw = repo::setting::get(pool, &format!("ams.assumed.{printer_id}")).await?;
+    Ok(raw
+        .and_then(|r| serde_json::from_str(&r).ok())
+        .unwrap_or_default())
+}
+
+/// Mark a slot's spool as assumed, or (`None`) as the owner's own choice.
+pub async fn set_assumed(
+    pool: &SqlitePool,
+    printer_id: i64,
+    slot: u32,
+    spool_id: Option<i64>,
+) -> Result<(), AppError> {
+    let mut marks = assumed(pool, printer_id).await?;
+    let changed = match spool_id {
+        Some(id) => marks.insert(slot, id) != Some(id),
+        None => marks.remove(&slot).is_some(),
+    };
+    if changed {
+        let raw = serde_json::to_string(&marks).map_err(|e| AppError::Internal(e.to_string()))?;
+        repo::setting::set(pool, &format!("ams.assumed.{printer_id}"), &raw).await?;
+    }
+    Ok(())
+}
+
 /// Set a slot's spool in Foreman and tell clients to refetch.
 async fn assign(
     ctx: &Ctx<'_>,
@@ -291,7 +319,8 @@ async fn apply(
         let question = format!("new Bambu spool in {place}");
         return ask(ctx, printer_id, slot, KIND_NEW_SPOOL, &question).await;
     }
-    // No tag: offer the one spool that fits, never assign it unasked.
+    // No tag: the one spool that fits goes on the slot, marked as assumed. The printer
+    // is not written: nobody picked this spool.
     let spools = spools::all(ctx.sm, false).await?;
     let taken: Vec<i64> = repo::printer_spool::all(ctx.pool)
         .await?
@@ -302,8 +331,8 @@ async fn apply(
     let material = cur.material.as_deref();
     match ams::candidates(&spools, material, cur.color.as_deref(), &taken).as_slice() {
         [one] => {
-            let question = format!("is it {} in {place}?", one.label());
-            ask(ctx, printer_id, slot, KIND_CONFIRM, &question).await
+            set_assumed(ctx.pool, printer_id, slot, Some(one.id)).await?;
+            assign(ctx, printer_id, slot, Some(one.id)).await
         }
         _ => {
             let what = material.map(|m| format!("{m} ")).unwrap_or_default();
