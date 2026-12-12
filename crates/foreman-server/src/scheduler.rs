@@ -42,7 +42,10 @@ use tokio::{
 };
 use tracing::{debug, info, warn};
 
-use crate::{driver_manager::DriverManager, job_engine};
+use crate::{
+    driver_manager::DriverManager,
+    job_engine::{self, ENDED_UNSEEN},
+};
 
 /// Attention kind raised when a print ends; its action is "Plate cleared".
 pub const PLATE_ATTENTION: &str = "print_finished";
@@ -50,9 +53,6 @@ pub const PLATE_ATTENTION: &str = "print_finished";
 /// A printing item whose printer stays idle this long without ever being seen
 /// printing is marked failed.
 const NEVER_STARTED_AFTER: Duration = Duration::from_secs(120);
-
-/// Error text of a job (and its queue item) that ended while nobody watched.
-const ENDED_UNSEEN: &str = "ended while Foreman wasn't watching; how it ended is unknown";
 
 /// The end of a print nobody saw end: the job is closed unrated, its outcome unknown,
 /// and its filament runs from the last confirmed progress to all of it (doc 11).

@@ -75,6 +75,9 @@ fn emit(bus: &broadcast::Sender<ServerEvent>, printer_id: i64, kind: &str, job_i
     });
 }
 
+/// Error text of a job (and its queue item) that ended while nobody watched.
+pub const ENDED_UNSEEN: &str = "ended while Foreman wasn't watching; how it ended is unknown";
+
 /// `setting` key: the active spool taken from a printer's Moonraker for the running job
 /// (empty: none). In the database, so a restart mid-print doesn't lose it.
 fn taken_key(printer_id: i64) -> String {
@@ -569,7 +572,10 @@ pub async fn job_ended(
         .collect();
     let duration_secs = chrono::DateTime::parse_from_rfc3339(&job.started_at)
         .ok()
-        .map(|s| (Utc::now() - s.with_timezone(&Utc)).num_seconds().max(0));
+        .map(|s| (Utc::now() - s.with_timezone(&Utc)).num_seconds().max(0))
+        // Noticed only now, maybe days later: nobody knows how long it ran, and the
+        // time until now would count as print hours (maintenance, statistics).
+        .filter(|_| status.print_message.as_deref() != Some(ENDED_UNSEEN));
     let (outcome, error) = match end {
         JobEnd::Cancelled => (Some(JobOutcome::Cancelled), None),
         JobEnd::Error => (

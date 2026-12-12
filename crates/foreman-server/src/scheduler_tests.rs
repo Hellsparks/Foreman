@@ -1779,6 +1779,7 @@ mod jobs {
             Some(foreman_core::domain::OutcomeConfirmed::Unknown)
         );
         assert_eq!(j.outcome, None, "nobody knows: unrated, not failed");
+        assert_eq!(j.duration_secs, None, "no false print hours");
         assert!(j.error.as_deref().unwrap_or("").contains("unknown"));
         // Unknown end: from the last confirmed progress to all of it (doc 11).
         let rows = repo::usage_ledger::for_job(&r.pool, j.id).await.expect("q");
