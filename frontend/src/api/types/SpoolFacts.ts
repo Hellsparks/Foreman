@@ -46,6 +46,10 @@ remaining_min?: number,
  */
 remaining_max?: number, initial_weight: number | null, used_weight: number, spool_weight: number | null, location: string | null, lot_nr: string | null, price: number | null, diameter: number, 
 /**
+ * Filament density, g/cm³.
+ */
+density: number, 
+/**
  * Filament nozzle temperature, °C.
  */
 extruder_temp: number | null, bed_temp: number | null, first_used: string | null, last_used: string | null, registered: string, archived: boolean, comment: string | null, };

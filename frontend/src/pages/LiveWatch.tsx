@@ -21,7 +21,7 @@ export default function LiveWatch({ status, reason }: { status: PrinterStatus | 
       </div>
       <div className="live-watch__row">
         <span className="live-watch__k">State</span>
-        <span>{status?.state ?? "offline"}</span>
+        <span>{status?.state ?? "connecting"}</span>
       </div>
       {active && (
         <>

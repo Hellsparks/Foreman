@@ -19,6 +19,7 @@ use foreman_core::{
     filament::SpoolFacts,
     inventory::{self, JobDemand, Reservation, SlotSpool, StockStatus, ToolDemand},
     repo::{self, tracked_filament::Tracked},
+    usage::Need,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -109,7 +110,7 @@ pub async fn demands(
                     .and_then(|m| m.get(&t.index).copied());
                 Some(ToolDemand {
                     tool: t.tool,
-                    grams: t.grams.filter(|g| *g > 0.0)?,
+                    need: Need::of(t.grams, t.mm)?,
                     spool_id: slot_spool.or(t.spool_id),
                 })
             })
@@ -174,7 +175,8 @@ pub async fn reservations(
         // Reservations count with what is certainly there (the range's low end).
         .map(|s| (s.id, s.guaranteed()))
         .collect();
-    Ok(inventory::reservations(&jobs, &slots, &remaining))
+    let per_mm = spools.iter().map(|s| (s.id, s.grams_per_mm())).collect();
+    Ok(inventory::reservations(&jobs, &slots, &remaining, &per_mm))
 }
 
 // ---------------------------------------------------------------------------

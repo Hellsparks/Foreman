@@ -50,7 +50,7 @@ function spool(id: number, name: string, hex: string, material: string): SpoolFa
     id, filament_id: id, name, vendor: LONG_VENDOR, material, modifier: null, abrasive: material.includes("CF"),
     color_hex: hex, multi_color_hexes: [], multi_color_direction: null, remaining_weight: 1000,
     initial_weight: 1000, used_weight: 0, spool_weight: 250, location: null, lot_nr: null, price: null,
-    diameter: 1.75, extruder_temp: null, bed_temp: null, first_used: null, last_used: null,
+    diameter: 1.75, density: 1.24, extruder_temp: null, bed_temp: null, first_used: null, last_used: null,
     registered: "2026-01-01T00:00:00Z", archived: false, comment: null,
   };
 }

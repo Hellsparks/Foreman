@@ -27,8 +27,10 @@ export interface ChipData {
 }
 
 /** What a status chip shows: `waiting` while the printer waits for an answer on its
- *  own screen (PrusaLink ATTENTION). Logic keeps using `state` (paused / idle). */
+ *  own screen (PrusaLink ATTENTION), `connecting` until its first report (no status yet;
+ *  logic treats that as offline). Logic keeps using `state` (paused / idle). */
 export function chipState(state: string, status: PrinterStatus | null | undefined): string {
+  if (!status && state === "offline") return "connecting";
   return status?.waiting_at_printer && state !== "offline" ? "waiting" : state;
 }
 
@@ -38,6 +40,7 @@ export function statusTone(state: string): Tone {
     case "paused":   return "warn";
     case "waiting":  return "warn";
     case "error":    return "bad";
+    case "connecting":
     case "offline":  return "off";
     default:         return "ok";
   }
@@ -49,6 +52,7 @@ export function statusSymbol(state: string): string {
     case "paused":   return "‖";
     case "waiting":  return "!";
     case "error":    return "✖";
+    case "connecting":
     case "offline":  return "○";
     default:         return "●";
   }
@@ -60,6 +64,7 @@ export function statusWord(state: string): string {
     case "paused":   return "Paused";
     case "waiting":  return "Waiting at the printer";
     case "error":    return "Error";
+    case "connecting": return "Connecting";
     case "offline":  return "Offline";
     default:         return "Idle";
   }

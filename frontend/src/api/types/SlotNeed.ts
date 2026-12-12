@@ -9,6 +9,10 @@ export type SlotNeed = { key: string,
  */
 need: number, 
 /**
+ * Plus this length, for every print, of files that give no grams.
+ */
+mm: number, 
+/**
  * Materials the files were sliced with.
  */
 materials: Array<string>, 

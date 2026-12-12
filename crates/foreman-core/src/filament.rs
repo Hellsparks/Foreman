@@ -61,6 +61,9 @@ pub struct SpoolFacts {
     pub lot_nr: Option<String>,
     pub price: Option<f64>,
     pub diameter: f64,
+    /// Filament density, g/cm³.
+    #[serde(default)]
+    pub density: f64,
     /// Filament nozzle temperature, °C.
     #[ts(type = "number | null")]
     pub extruder_temp: Option<i64>,
@@ -92,6 +95,16 @@ impl SpoolFacts {
     /// reservations and the shopping list count with this.
     pub fn guaranteed(&self) -> f64 {
         self.left().map_or(0.0, |r| r.min).max(0.0)
+    }
+
+    /// Grams per mm, from the filament's own density and diameter (the material's usual
+    /// density at 1.75 mm when the record has none).
+    pub fn grams_per_mm(&self) -> f64 {
+        if self.density > 0.0 && self.diameter > 0.0 {
+            crate::usage::grams_per_mm(self.diameter, self.density)
+        } else {
+            crate::usage::grams_from_mm(1.0, self.material.as_deref())
+        }
     }
 
     /// "PLA" / "PA12-CF" / "PLA Silk" — material with its modifier.

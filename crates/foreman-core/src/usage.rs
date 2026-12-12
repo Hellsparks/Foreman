@@ -294,8 +294,55 @@ pub fn grams_from_mm(mm: f64, material: Option<&str>) -> f64 {
         .and_then(crate::materials::material_info)
         .map(|m| m.density)
         .unwrap_or(1.24);
-    let r = 1.75 / 2.0;
-    mm * std::f64::consts::PI * r * r / 1000.0 * density
+    mm * grams_per_mm(1.75, density)
+}
+
+/// Grams in one mm of filament of `diameter` mm and `density` g/cm³.
+pub fn grams_per_mm(diameter: f64, density: f64) -> f64 {
+    let r = diameter / 2.0;
+    std::f64::consts::PI * r * r / 1000.0 * density
+}
+
+/// What a print needs: grams from the slicer, plus the length of filaments the file gives
+/// no grams for. That length weighs something only once the filament is known.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Need {
+    pub grams: f64,
+    pub mm: f64,
+}
+
+impl Need {
+    pub fn grams(grams: f64) -> Self {
+        Self { grams, mm: 0.0 }
+    }
+
+    /// One tool or slot of a file; `None` when the file says nothing about its use.
+    pub fn of(grams: Option<f64>, mm: Option<f64>) -> Option<Self> {
+        match (grams, mm) {
+            (Some(g), _) => (g > 0.0).then(|| Self::grams(g)),
+            (None, Some(mm)) => (mm > 0.0).then_some(Self { grams: 0.0, mm }),
+            (None, None) => None,
+        }
+    }
+
+    pub fn times(self, n: f64) -> Self {
+        Self {
+            grams: self.grams * n,
+            mm: self.mm * n,
+        }
+    }
+
+    /// Total grams on a filament of `per_mm` g/mm (see [`grams_per_mm`]).
+    pub fn at(self, per_mm: f64) -> f64 {
+        self.grams + self.mm * per_mm
+    }
+}
+
+impl std::ops::AddAssign for Need {
+    fn add_assign(&mut self, o: Self) {
+        self.grams += o.grams;
+        self.mm += o.mm;
+    }
 }
 
 /// "450 g" for an exact amount, "≈ 450 g (440-460)" when there is a range.

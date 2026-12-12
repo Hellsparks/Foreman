@@ -234,6 +234,26 @@ async fn queued_jobs_reserve_weight_on_the_loaded_spool() {
     assert_eq!(inv.reservations.len(), 3);
     assert!(inv.reservations.iter().all(|r| r.spool_id == spare));
     assert_eq!(inv.grams_reserved, 300.0);
+
+    // A file that gives only a length holds its weight too, by the filament's own
+    // density and diameter (1.24 g/cm³, 1.75 mm): 100 m = 298.3 g. The loaded spool
+    // drops out of stock, so it goes on the shopping list.
+    let length = FileMeta {
+        tools: vec![ToolUsage {
+            index: 0,
+            material: Some("ABS".into()), // not what is loaded: the spool decides
+            mm: Some(100_000.0),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let inv = inventory::inventory(pool, &state.driver_manager, sm, &NoMeta(Some(length)))
+        .await
+        .expect("inventory");
+    assert!((inv.reservations[0].grams - 298.26).abs() < 0.05);
+    let row = &inv.tracked[0];
+    assert_eq!(row.stock, 0);
+    assert_eq!(row.buy, 2, "on the shopping list");
 }
 
 #[tokio::test]

@@ -850,12 +850,13 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
     };
     let mut quick_fix = None;
     // Enough filament left on the loaded spool? Files that give only a length (plain
-    // G-code headers) count too, as they do when the job is deducted.
+    // G-code headers) count too, weighed as this spool's filament like a reservation.
     for t in &file.tools {
-        let need = t.grams.or_else(|| {
-            t.mm.map(|mm| crate::usage::grams_from_mm(mm, t.material.as_deref()))
-        });
-        if let (Some(g), Some(sp)) = (need, snap.spool_for(t.index)) {
+        if let (Some(need), Some(sp)) = (
+            crate::usage::Need::of(t.grams, t.mm),
+            snap.spool_for(t.index),
+        ) {
+            let g = need.at(sp.grams_per_mm());
             if let Some(left) = sp.left() {
                 // By the guaranteed minimum: more than it can hold is not enough (doc 11:
                 // block), between the minimum and the maximum it might not be (warning).

@@ -651,6 +651,35 @@ async fn loose_files_share_a_slot_and_queue_per_print() {
         .expect("b");
     assert_eq!(petg["material_ok"], false);
 
+    // Files that give only a length: 10 g plus 100 m. Shown as the sliced material (PETG,
+    // 1.27); each spool is judged by its own filament (these are 1.24: 308.3 g).
+    let (_, opts) = call(
+        &app,
+        "POST",
+        "/api/projects/spool-options",
+        &auth,
+        Some(json!([{ "key": "K", "need": 10.0, "mm": 100_000.0, "materials": ["PETG"] }])),
+    )
+    .await;
+    let need = opts[0]["need"].as_f64().expect("need");
+    assert!((need - 315.5).abs() < 0.5, "{need}");
+    let small = add_spool(sm, "PETG", "000000", 310.0).await;
+    let (_, opts) = call(
+        &app,
+        "POST",
+        "/api/projects/spool-options",
+        &auth,
+        Some(json!([{ "key": "K", "need": 10.0, "mm": 100_000.0, "materials": ["PETG"] }])),
+    )
+    .await;
+    let fits = |id: i64| {
+        opts[0]["options"]
+            .as_array()
+            .and_then(|o| o.iter().find(|o| o["spool"]["id"] == id))
+            .map(|o| o["fits"].clone())
+    };
+    assert_eq!(fits(small), Some(json!(true)), "308.3 g on a 310 g spool");
+
     let body = json!({
         "sets": 1,
         "files": [
