@@ -10,6 +10,7 @@ import { IS_TAURI } from "../shell/window";
 import Button from "../ui/Button";
 import Checkbox from "../ui/Checkbox";
 import ExternalLink from "../ui/ExternalLink";
+import { BUNDLED_FONTS } from "../theme/fonts";
 import { desktop, type AppInfo, type DesktopPrefs } from "./bridge";
 import { useRoute } from "./route";
 import { checkForUpdate, installUpdate, useUpdate } from "./updates";
@@ -256,6 +257,18 @@ export function AboutSettings() {
           <ExternalLink href={`${REPO}/blob/${commit || "main"}/LICENSE`}>Licence text (GPL-3.0)</ExternalLink>
           <ExternalLink href={REPO}>Source code</ExternalLink>
         </div>
+        <h3 className="auth__cap">Bundled fonts</h3>
+        <p className="auth__hint" style={{ margin: 0 }}>
+          These fonts come with Foreman and are free software under the SIL Open Font License, version 1.1
+          (copies may be shared and bundled; they may not be sold on their own).
+        </p>
+        <ul className="auth__hint" style={{ margin: 0, paddingLeft: "var(--fw-space-5)" }} aria-label="Bundled fonts">
+          {BUNDLED_FONTS.map((f) => (
+            <li key={f.family}>
+              {f.family} ({f.weights}) · {f.licence} · © {f.holder} · <ExternalLink href={f.source}>source</ExternalLink>
+            </li>
+          ))}
+        </ul>
       </div>
     </section>
   );

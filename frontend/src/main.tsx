@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./design/tokens.css";
 import "./theme/theme.css";
+import "./theme/fonts";
 import "./ui/ui.css";
 import "./ui/phone.css";
 import "./ui/layout.css";

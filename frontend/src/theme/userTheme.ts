@@ -44,6 +44,7 @@ const LAYOUT: Record<string, TokenSpec> = {
 const TYPE: Record<string, TokenSpec> = {
   "--fw-font-body": { kind: "font", label: "Body font" },
   "--fw-font-mono": { kind: "font", label: "Mono font" },
+  "--fw-font-heading": { kind: "font", label: "Heading font" },
   "--fw-font-size": { kind: "length", label: "UI font size" },
   "--fw-line-height": { kind: "number", label: "Line height" },
 };
@@ -61,7 +62,11 @@ const COLORS: Record<string, TokenSpec> = Object.fromEntries(
 
 export const TOKENS: Record<string, TokenSpec> = { ...LAYOUT, ...TYPE, ...COLORS };
 
-const TOP_KEYS = new Set(["name", "description", "tokens", "fonts"]);
+const TOP_KEYS = new Set(["name", "description", "tokens", "fonts", "modes"]);
+
+/** The two colour modes. A theme lists the ones it has colours for. */
+export type ThemeMode = "light" | "dark";
+const THEME_MODES: ThemeMode[] = ["light", "dark"];
 const FONT_KEYS = new Set(["family", "file", "weight", "style"]);
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -78,6 +83,27 @@ export interface UserTheme {
   description?: string;
   tokens: Record<string, string>;
   fonts?: ThemeFont[];
+  /**
+   * The modes the theme's colours are made for. `["dark"]` = dark only (the light/dark
+   * toggle is locked to dark); absent or both = the theme works in either mode.
+   */
+  modes?: ThemeMode[];
+}
+
+/** The one mode a theme insists on, or null when the owner may choose. */
+export function lockedMode(theme: UserTheme | null | undefined): ThemeMode | null {
+  return theme?.modes?.length === 1 ? theme.modes[0] : null;
+}
+
+/** The mode to show: the theme's, when it has only one, else the owner's choice. */
+export function effectiveMode(chosen: ThemeMode, theme: UserTheme | null | undefined): ThemeMode {
+  return lockedMode(theme) ?? chosen;
+}
+
+/** The sentence the mode toggle shows for a locked theme. */
+export function lockedModeNote(theme: UserTheme | null | undefined): string | null {
+  const m = lockedMode(theme);
+  return m ? `This theme is ${m} only` : null;
 }
 
 export type ParseResult = { ok: true; theme: UserTheme } | { ok: false; errors: string[] };
@@ -133,6 +159,22 @@ export function parseTheme(text: string): ParseResult {
   else if (obj.name.length > 80) errors.push(`"name" is longer than 80 characters`);
   if (obj.description !== undefined && typeof obj.description !== "string") {
     errors.push(`"description" must be a string`);
+  }
+
+  let modes: ThemeMode[] | undefined;
+  if (obj.modes !== undefined) {
+    const m = obj.modes;
+    if (
+      !Array.isArray(m) ||
+      m.length === 0 ||
+      m.length > 2 ||
+      new Set(m).size !== m.length ||
+      !m.every((x) => THEME_MODES.includes(x as ThemeMode))
+    ) {
+      errors.push(`"modes" must be ["dark"], ["light"] or ["light", "dark"]`);
+    } else {
+      modes = m as ThemeMode[];
+    }
   }
 
   const tokens: Record<string, string> = {};
@@ -196,6 +238,7 @@ export function parseTheme(text: string): ParseResult {
       ...(typeof obj.description === "string" ? { description: obj.description } : {}),
       tokens,
       ...(fonts.length ? { fonts } : {}),
+      ...(modes ? { modes } : {}),
     },
   };
 }
@@ -352,7 +395,12 @@ export function themeCss(theme: UserTheme): string {
   const lines = Object.entries(theme.tokens)
     .filter(([k]) => k in TOKENS)
     .map(([k, v]) => `  ${k}: ${v};`);
-  return `html:root[data-fw-theme][data-fw-mode] {\n${lines.join("\n")}\n}\n`;
+  // Headings carry their own font shorthand inline in places, so the heading font needs
+  // !important; it is emitted only for a theme that sets one (the default look is untouched).
+  const heading = theme.tokens["--fw-font-heading"]
+    ? `html:root[data-fw-theme][data-fw-mode] :is(h1, h2, h3, h4, [role="heading"]) {\n  font-family: var(--fw-font-heading) !important;\n}\n`
+    : "";
+  return `html:root[data-fw-theme][data-fw-mode] {\n${lines.join("\n")}\n}\n${heading}`;
 }
 
 /** Apply (or clear, with null) a theme on the page, keeping custom.css last. */
@@ -364,6 +412,9 @@ export function applyTheme(theme: UserTheme | null): void {
     el.textContent = themeCss(theme);
     document.head.appendChild(el);
   }
+  // A dark-only (or light-only) theme forces its mode; without one the owner's choice returns.
+  const chosen = read("fw-mode") === "light" ? "light" : "dark";
+  document.documentElement.setAttribute("data-fw-mode", effectiveMode(chosen, theme));
   const link = document.getElementById(CUSTOM_LINK_ID);
   if (link) document.head.appendChild(link); // move after the theme
 }
@@ -424,6 +475,7 @@ export function exportCurrent(name: string): UserTheme {
     name: saved?.name ?? name,
     tokens,
     ...(saved?.fonts ? { fonts: saved.fonts } : {}),
+    ...(saved?.modes ? { modes: saved.modes } : {}),
   };
 }
 

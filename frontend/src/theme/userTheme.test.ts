@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import sampleTheme from "../../public/themes/compact-rounded.json?raw";
 import wrayth from "../../public/themes/wrayth.json?raw";
-import { contrastRatio, contrastWarnings, parseTheme, themeCss, TOKENS } from "./userTheme";
+import { unavailableFonts } from "./fonts";
+import { contrastRatio, contrastWarnings, effectiveMode, lockedMode, lockedModeNote, parseTheme, themeCss, TOKENS } from "./userTheme";
 
 const ok = (text: string) => {
   const r = parseTheme(text);
@@ -75,12 +76,53 @@ describe("contrast", () => {
     expect(f.some((x) => x.includes("focus outline") && x.includes("3:1"))).toBe(true);
   });
 
-  it("ships the Wrayth theme: valid, and readable against its own colours", () => {
+  it("ships the Wrayth theme: valid, dark only, readable against its own colours", () => {
     const r = parseTheme(wrayth);
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     expect(r.theme.name).toBe("Wrayth");
+    expect(r.theme.modes).toEqual(["dark"]);
+    expect(lockedMode(r.theme)).toBe("dark");
+    expect(r.theme.tokens["--fw-font-heading"]).toContain("Chakra Petch");
     expect(contrastWarnings(r.theme.tokens, (t) => r.theme.tokens[t] ?? "#000000")).toEqual([]);
+  });
+
+  it("shipped themes name only bundled fonts, system fonts, or fonts they declare", () => {
+    const files = import.meta.glob("../../public/themes/*.json", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+    expect(Object.keys(files).length).toBeGreaterThanOrEqual(2);
+    for (const [path, text] of Object.entries(files)) {
+      const t = ok(text);
+      expect(unavailableFonts(t.tokens, (t.fonts ?? []).map((f) => f.family)), path).toEqual([]);
+    }
+  });
+
+  it("flags a font that is neither bundled, system nor declared", () => {
+    expect(unavailableFonts({ "--fw-font-body": '"Comic Sans MS", Arial, sans-serif', "--fw-font-size": "14px" })).toEqual(["Comic Sans MS"]);
+    expect(unavailableFonts({ "--fw-font-body": '"JetBrains Mono", monospace', "--fw-font-heading": "Chakra Petch" })).toEqual([]);
+    expect(unavailableFonts({ "--fw-font-body": "My Sans" }, ["My Sans"])).toEqual([]);
+  });
+
+  it("a theme may declare itself dark only or light only; the toggle says so", () => {
+    const base = { name: "T", tokens: { "--fw-radius": "0" } };
+    expect(ok(JSON.stringify({ ...base, modes: ["light"] })).modes).toEqual(["light"]);
+    expect(lockedMode(ok(JSON.stringify({ ...base, modes: ["light"] })))).toBe("light");
+    expect(lockedMode(ok(JSON.stringify({ ...base, modes: ["light", "dark"] })))).toBeNull();
+    expect(lockedMode(ok(JSON.stringify(base)))).toBeNull();
+    expect(lockedMode(null)).toBeNull();
+    expect(lockedModeNote(ok(wrayth))).toBe("This theme is dark only");
+    expect(lockedModeNote(ok(JSON.stringify({ ...base, modes: ["light"] })))).toBe("This theme is light only");
+    expect(lockedModeNote(ok(JSON.stringify(base)))).toBeNull();
+    // The owner's choice is overridden only while a one-mode theme is on.
+    expect(effectiveMode("light", ok(wrayth))).toBe("dark");
+    expect(effectiveMode("light", null)).toBe("light");
+    for (const bad of [[], ["sepia"], ["dark", "dark"], "dark", ["light", "dark", "dark"]]) {
+      expect(errs({ ...base, modes: bad }).join(" ")).toContain('"modes"');
+    }
+  });
+
+  it("emits the heading font rule only for a theme that sets one", () => {
+    expect(themeCss(ok(wrayth))).toContain("font-family: var(--fw-font-heading) !important");
+    expect(themeCss(ok(sampleTheme))).not.toContain("--fw-font-heading");
   });
 
   it("covers every colour token in the catalogue with a valid kind", () => {

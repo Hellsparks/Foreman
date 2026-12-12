@@ -1,11 +1,13 @@
 {
   "name": "Wrayth",
-  "description": "Dark cyberpunk, after bowenbride/wrayth (Circuit preset): square corners, hairline borders, teal signal, red accent, JetBrains Mono and Chakra Petch when installed.",
+  "description": "Dark cyberpunk, after bowenbride/wrayth (Circuit preset): square corners, hairline borders, teal signal, red accent, JetBrains Mono with Chakra Petch headings (both bundled). Dark only.",
+  "modes": ["dark"],
   "tokens": {
     "--fw-radius": "0",
     "--fw-border-width": "1px",
     "--fw-font-body": "\"JetBrains Mono\", \"DejaVu Sans Mono\", Consolas, monospace",
     "--fw-font-mono": "\"JetBrains Mono\", \"DejaVu Sans Mono\", Consolas, monospace",
+    "--fw-font-heading": "\"Chakra Petch\", \"JetBrains Mono\", \"DejaVu Sans Mono\", sans-serif",
     "--fw-font-size": "13px",
     "--fw-line-height": "1.45",
     "--fw-background": "#0B0D10",
