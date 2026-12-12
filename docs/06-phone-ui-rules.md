@@ -83,7 +83,7 @@ These apply at every width, phone and desktop.
 - No page max-widths. Only reading text keeps a measure: paragraphs `max-width: 70ch`.
 - Groups of cards and sections are an auto-fit grid: `repeat(auto-fit, minmax(min(100%, <track>), 1fr))` (`.auto-cols`). They reflow to 1–4 columns, and with few items the items take the row instead of leaving empty tracks.
 - Tables use the full width with proportional columns. A table gets a minimum width only where its columns would otherwise crush (640 px); below that it scrolls inside its own frame.
-- Lanes (Jobs queue) share the width, each at least 272 px.
+- Lanes (Jobs queue) share the width, each at least 272 px (176 px for a lane with no cards); the board scrolls sideways only when those add up to more than it. On phone one lane shows at a time, picked in a switcher row.
 
 ## 11. Breakpoints (from content, not round numbers)
 | Value | Where | Why |

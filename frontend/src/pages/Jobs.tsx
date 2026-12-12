@@ -41,7 +41,7 @@ export default function Jobs() {
     const stOf = (l: QueueLane) => (l.printer_id != null ? (statuses[l.printer_id] ?? l.status) : null);
     const printing = lanes.filter((l) => stOf(l)?.state === "printing").length;
     const plate = lanes.filter(
-      (l) => l.printer_id != null && !l.plate_clear && !["printing", "paused"].includes(stOf(l)?.state ?? ""),
+      (l) => l.printer_id != null && !l.plate_clear && !l.control_unsupported && !["printing", "paused"].includes(stOf(l)?.state ?? ""),
     ).length;
     const grams = waitingCards.reduce((a, c) => a + (c.grams ?? 0), 0);
     return [

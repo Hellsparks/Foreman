@@ -68,11 +68,11 @@
   gap: var(--fw-space-3);
   /* Lanes size to their content (doc 06 §9). */
   align-items: flex-start;
-  min-width: max-content;
 }
 
 .jobs-lane {
-  /* Lanes share the width (doc 06 §10); 272 px is the narrowest that fits a card. */
+  /* Lanes share the width (doc 06 §10); 272 px is the narrowest that fits a card.
+     The board scrolls sideways only when the minimums add up to more than it. */
   flex: 1 1 272px;
   min-width: 272px;
   background: var(--fw-surface);
@@ -80,7 +80,33 @@
   display: flex;
   flex-direction: column;
 }
+/* No cards: only the header and its two buttons, so it gets by with less. */
+.jobs-lane--empty { flex-basis: 176px; min-width: 176px; }
 .jobs-lane--fleet { border-color: var(--fw-accent); }
+
+/* Phone: one lane at a time; this row picks which. */
+.jobs-switch { display: flex; gap: var(--fw-space-2); overflow-x: auto; scrollbar-width: none; flex: none; }
+.jobs-switch__btn {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--fw-space-2);
+  min-height: var(--fw-control-h);
+  padding: 0 var(--fw-space-3);
+  border: var(--fw-border-width) solid var(--fw-muted);
+  border-radius: var(--fw-radius-control);
+  background: var(--fw-raised);
+  color: var(--fw-text);
+  font: var(--fw-type-ui) var(--fw-sans);
+  cursor: pointer;
+}
+.jobs-switch__btn[aria-pressed="true"] { border-color: var(--fw-accent-hover); background: var(--fw-accent-hover); color: var(--fw-on-accent); }
+.jobs-switch__btn:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: -3px; }
+.jobs-switch__n { font: 12px var(--fw-mono); }
+@media (max-width: 759px) {
+  /* The one lane fills the screen. */
+  .jobs-lane, .jobs-lane--empty { flex-basis: 100%; min-width: 0; }
+}
 .jobs-lane--drop { outline: 2px dashed var(--fw-focus); outline-offset: -2px; }
 
 .jobs-lane__head {

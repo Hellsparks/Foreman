@@ -924,8 +924,8 @@ function PrinterHistoryTab({ printerId, cloudLinked }: { printerId: number; clou
   const { toasts, addToast, removeToast } = useToasts();
   return (
     <div className="printer-tabfill" role="tabpanel" aria-label="History">
-      {cloudLinked && <CloudHistoryPanel printerId={printerId} />}
       <JobsHistory notify={addToast} fixedPrinterId={printerId} />
+      {cloudLinked && <CloudHistoryPanel printerId={printerId} />}
       <ToastStack toasts={toasts} onDismiss={removeToast} />
     </div>
   );
