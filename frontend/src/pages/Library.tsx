@@ -102,6 +102,8 @@ const parentOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")
 const leafOf = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+const LAYOUT_KEY = "foreman.library.layout";
+
 function kindOf(name: string, format?: string | null): string {
   if (format && format !== "other") return format.toUpperCase();
   const lower = name.toLowerCase();
@@ -250,6 +252,14 @@ export default function Library() {
   const [drag, setDrag] = useState<Item[] | null>(null);
   const [sftp, setSftp] = useState<Record<number, "open" | "closed" | "busy">>({});
   const fileInput = useRef<HTMLInputElement>(null);
+  // Grid or list, remembered; until picked, phones get the list.
+  const [layoutPick, setLayoutPick] = useState<string | null>(() => globalThis.localStorage?.getItem(LAYOUT_KEY) ?? null);
+  const layout = layoutPick === "grid" || layoutPick === "list" ? layoutPick : phone ? "list" : "grid";
+  const otherLayout = layout === "grid" ? "list" : "grid";
+  const toggleLayout = () => {
+    globalThis.localStorage?.setItem(LAYOUT_KEY, otherLayout);
+    setLayoutPick(otherLayout);
+  };
 
   const printerName = useCallback(
     (id: number) => printers.find((p) => p.printer_id === id)?.name ?? `Printer ${id}`,
@@ -861,11 +871,15 @@ export default function Library() {
                     { label: bulkDelLabel, onSelect: bulkDel, disabled: !curN, danger: !!curN && !isTrash },
                     { label: pasteLabel, onSelect: paste, disabled: !clip || isTrash },
                     { label: "+ Folder", onSelect: () => { setCreating(!creating); setFname(""); setFerr(""); }, disabled: isTrash },
+                    { label: `Show as ${otherLayout}`, onSelect: toggleLayout },
                   ]}
                 />
               </>
             ) : (
               <>
+            <button type="button" className="fb-button" onClick={toggleLayout} aria-label={`Show as ${otherLayout}`}>
+              {otherLayout === "list" ? "List" : "Grid"}
+            </button>
             <button type="button" className="fb-button" onClick={() => clipItems(curPick(), "copy")} disabled={!curN || isTrash}>
               Copy
             </button>
@@ -1124,7 +1138,7 @@ export default function Library() {
           <div className="fw-browser-content">
             <h3 className="fw-file-location-title">{locTitle}</h3>
             {vis.length > 0 ? (
-              <div className="fw-file-grid" data-picking={pickN > 0 ? "true" : undefined}>
+              <div className="fw-file-grid" data-layout={layout} data-picking={pickN > 0 ? "true" : undefined}>
                 {vis.map((it) => {
                   const pk = picked.has(it.key);
                   const isCut = clip?.mode === "cut" && clip.items.some((x) => x.key === it.key);
@@ -1262,14 +1276,7 @@ export default function Library() {
                   Close ×
                 </button>
               </div>
-              <div className="fw-facts">
-                {facts.map((f) => (
-                  <div key={f.k} className="fw-fact">
-                    <div>{f.k}</div>
-                    <div>{f.v}</div>
-                  </div>
-                ))}
-              </div>
+              {/* Actions before the facts: Send… must not sit below the fold. */}
               {sel.printing && (
                 <p className="fw-inspector-eyebrow" style={{ color: "var(--fw-info)" }}>
                   ▶ PRINTING NOW · CAN'T BE MOVED, REPLACED OR DELETED
@@ -1331,6 +1338,14 @@ export default function Library() {
                     </button>
                   </>
                 )}
+              </div>
+              <div className="fw-facts">
+                {facts.map((f) => (
+                  <div key={f.k} className="fw-fact">
+                    <div>{f.k}</div>
+                    <div>{f.v}</div>
+                  </div>
+                ))}
               </div>
               {!isTrash && (
                 <div className="fw-browser-form" style={{ padding: 0, border: 0 }}>

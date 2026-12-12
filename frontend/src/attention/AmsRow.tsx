@@ -87,7 +87,7 @@ export default function AmsRow({ printerId, slot, ask, onDone, onCreate }: Props
   }
 
   return (
-    <div className="attn-rate" role="group" aria-label="Which spool is in the slot?" style={{ flexWrap: "wrap" }}>
+    <div className="attn-rate attn-rate--ams" role="group" aria-label="Which spool is in the slot?">
       {q && (
         <span className="attn-rate__label" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
           {colour && <FilamentSwatch colours={[colour]} />}
@@ -99,22 +99,24 @@ export default function AmsRow({ printerId, slot, ask, onDone, onCreate }: Props
           Yes, #{suggestion.id} {suggestion.name}
         </Button>
       )}
-      <div style={{ minWidth: 220, flex: "1 1 220px" }}>
-        <FilamentPicker
-          options={options}
-          value={spool}
-          onChange={(id) => {
-            setSpool(id);
-            setConfirming(null);
-          }}
-          label="Spool in the slot"
-          placeholder={q == null ? "Loading spools…" : suggestion ? "Or another spool" : "Pick the spool"}
-          disabled={q == null}
-        />
+      <div className="attn-rate__pick">
+        <div>
+          <FilamentPicker
+            options={options}
+            value={spool}
+            onChange={(id) => {
+              setSpool(id);
+              setConfirming(null);
+            }}
+            label="Spool in the slot"
+            placeholder={q == null ? "Loading spools…" : suggestion ? "Or another spool" : "Pick the spool"}
+            disabled={q == null}
+          />
+        </div>
+        <Button variant={suggestion ? "secondary" : "primary"} disabled={busy || spool == null} onClick={() => spool != null && void assign(spool)}>
+          Assign
+        </Button>
       </div>
-      <Button variant={suggestion ? "secondary" : "primary"} disabled={busy || spool == null} onClick={() => spool != null && void assign(spool)}>
-        Assign
-      </Button>
       {ask === "new_spool" && (
         <Button variant="secondary" disabled={q == null} onClick={onCreate}>
           Create spool…

@@ -19,7 +19,11 @@ use serde_json::json;
 use tokio::io::AsyncWriteExt as _;
 use tracing::{info, warn};
 
-use crate::{auth::AuthCtx, state::AppState};
+use crate::{
+    api::slicers::{self, SlicerUpload},
+    auth::AuthCtx,
+    state::AppState,
+};
 
 /// Library folder that slicer uploads land in.
 pub const SLICER_INBOX: &str = "Slicer inbox";
@@ -422,6 +426,27 @@ pub async fn octoprint_upload(
     Extension(ctx): Extension<AuthCtx>,
     mp: Multipart,
 ) -> ApiResult<Response> {
+    slicer_upload(state, ctx, mp, None).await
+}
+
+/// `POST /slicer/{id}/api/files/local` — the same upload through one printer's URL:
+/// `print=true` queues for that printer, and the upload shows on its Config tab.
+pub async fn octoprint_printer_upload(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Extension(ctx): Extension<AuthCtx>,
+    mp: Multipart,
+) -> ApiResult<Response> {
+    repo::printer::get(&state.foreman_db.pool, id).await?;
+    slicer_upload(state, ctx, mp, Some(id)).await
+}
+
+async fn slicer_upload(
+    state: AppState,
+    ctx: AuthCtx,
+    mp: Multipart,
+    printer_id: Option<i64>,
+) -> ApiResult<Response> {
     let (files, fields) = spool_multipart(&state, mp).await?;
     let field = |k: &str| {
         fields
@@ -446,27 +471,44 @@ pub async fn octoprint_upload(
     for e in &entries {
         info!(path = %e.path, user = %ctx.username, print, plate = plate.as_deref().unwrap_or("-"), "slicer upload");
     }
+    let mut queued = false;
+    let mut note = (asked_print && !print)
+        .then(|| "\"Allow print from slicer\" is off, so the file was only stored.".to_owned());
     if print {
-        // "Upload and print" from the slicer: the file joins the fleet queue; the
-        // scheduler starts it on a free, compatible printer with a clear plate.
+        // "Upload and print" from the slicer: the file joins the printer's lane (or the
+        // fleet queue); the scheduler starts it once a compatible printer is free with
+        // a clear plate.
         for e in &entries {
             match crate::api::queue::enqueue(
                 &state,
                 e.id,
-                None,
+                printer_id,
                 foreman_core::domain::QueueSource::Slicer,
                 &ctx.username,
             )
             .await
             {
                 Ok(p) => {
-                    info!(path = %e.path, position = p.position, "slicer print: added to the fleet queue")
+                    queued = true;
+                    info!(path = %e.path, position = p.position, ?printer_id, "slicer print: queued")
                 }
-                Err(err) => warn!(path = %e.path, "slicer print: could not queue: {err}"),
+                Err(err) => {
+                    warn!(path = %e.path, "slicer print: could not queue: {err}");
+                    note = Some(format!("Stored, not queued: {err}"));
+                }
             }
         }
     }
     let first = &entries[0];
+    if let Some(pid) = printer_id {
+        let upload = SlicerUpload {
+            at: chrono::Utc::now().to_rfc3339(),
+            file: first.name.clone(),
+            queued,
+            note,
+        };
+        slicers::record(&state, pid, &upload).await;
+    }
     let resource = format!("/api/library/files/{}", first.id);
     let body = json!({
         "done": true,

@@ -448,8 +448,14 @@ fn not_set_up() -> Response {
     r
 }
 
+/// The API surface: everything else is the static frontend. `/slicer/{id}/api/…`
+/// is the per-printer slicer upload.
+fn is_api_path(path: &str) -> bool {
+    path.starts_with("/api/") || path.starts_with("/ws/") || path.starts_with("/slicer/")
+}
+
 pub fn needs_auth(path: &str) -> bool {
-    (path.starts_with("/api/") || path.starts_with("/ws/")) && !OPEN_ROUTES.contains(&path)
+    is_api_path(path) && !OPEN_ROUTES.contains(&path)
 }
 
 /// Audit name for sessions minted in-process by the desktop app before an admin exists.
@@ -488,7 +494,7 @@ fn url_grant(state: &AppState, req: &Request, path: &str) -> Option<AuthCtx> {
 /// is 403 — except in-process desktop sessions (Mode A, loopback-only until setup).
 pub async fn require_auth(State(state): State<AppState>, req: Request, next: Next) -> Response {
     let path = req.uri().path().to_owned();
-    if !(path.starts_with("/api/") || path.starts_with("/ws/")) {
+    if !is_api_path(&path) {
         return next.run(req).await;
     }
     let ip = peer_ip(req.extensions());
@@ -747,6 +753,7 @@ mod tests {
         assert!(!needs_auth("/api/auth/setup"));
         assert!(!needs_auth("/assets/index.js"));
         assert!(!needs_auth("/"));
+        assert!(needs_auth("/slicer/1/api/files/local"));
         assert!(needs_auth("/api/printers"));
         assert!(needs_auth("/api/auth/logout"));
         assert!(needs_auth("/ws/events"));

@@ -15,6 +15,7 @@ import { AboutSettings, AppSettings } from "../desktop/AboutSettings";
 import AppearanceSection from "../settings/AppearanceSection";
 import PrintersSection from "../settings/PrintersSection";
 import InstallItem from "../pwa/InstallItem";
+import { SlicerSettings } from "../slicer/ConnectSlicer";
 import { IS_TAURI } from "../shell/window";
 import { usePhone } from "../hooks/useMediaQuery";
 import { BackButton, PageHeader } from "../ui";
@@ -29,6 +30,7 @@ export interface SettingsSection {
 export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: "appearance", label: "Appearance", render: () => <AppearanceSection /> },
   { id: "printers", label: "Printers", render: () => <PrintersSection /> },
+  { id: "slicers", label: "Slicers", render: () => <SlicerSettings /> },
   { id: "filament", label: "Filament", render: () => <FilamentSettings /> },
   {
     id: "integrations",

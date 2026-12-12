@@ -146,6 +146,10 @@
   font-size: var(--fw-type-label);
   color: var(--fw-muted);
 }
+/* "Printer says …" on its own line, so the picker and Assign stay together. */
+.attn-rate--ams > .attn-rate__label { flex: 1 0 100%; }
+.attn-rate__pick { flex: 1 0 100%; display: flex; gap: var(--fw-space-2); }
+.attn-rate__pick > div { flex: 1; min-width: 0; }
 .attn-chip {
   min-height: var(--fw-control-h);
   padding: 0 var(--fw-space-3);
@@ -176,12 +180,13 @@
 /* The list sizes to its content (doc 06 §9); empty, it is one line. */
 .attn-page__list { display: flex; flex-direction: column; }
 .attn-page > .ui-page-head { margin-bottom: 0; }
-/* Cards reflow into columns on wide screens (doc 06 §10). */
+/* Cards reflow into columns on wide screens (doc 06 §10). auto-fill, so one
+   lone card stays card-sized; cards in a row share its height, actions low. */
 .attn-page__list .attn-list {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr));
-  align-items: start;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 460px), 1fr));
 }
+.attn-page__list .attn-card__actions { margin-top: auto; }
 .attn-page__filters {
   display: flex;
   flex-wrap: wrap;
@@ -200,6 +205,9 @@
     padding: 0 var(--fw-space-2);
   }
   .shell .attn-page { gap: var(--fw-space-3); }
+  /* Phone: the chip on its own line, so the question gets the full width. */
+  .shell .attn-page .attn-card__head { flex-direction: column; gap: var(--fw-space-1); }
+  .shell .attn-page .attn-card__text { flex: none; width: 100%; }
   .attn-page__filters {
     flex-wrap: nowrap;
     overflow-x: auto;

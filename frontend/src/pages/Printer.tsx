@@ -17,6 +17,7 @@ import { JobsHistory } from "./JobsHistory";
 import { CloudHistoryPanel } from "../integrations/CloudHistory";
 import type { SshSettingsHandle } from "./PrinterFiles";
 import { useSignedUrl } from "../hooks/useSignedUrl";
+import ConnectSlicer from "../slicer/ConnectSlicer";
 import { usePhone } from "../hooks/useMediaQuery";
 import "./Printer.css";
 import { liveSections, noCameraText } from "./liveSections";
@@ -1511,6 +1512,8 @@ function PrinterConfigTab({
           <span style={{ fontSize: 12, color: "var(--fw-muted)" }}>{authHelp}</span>
         </label>
       </section>
+
+      <ConnectSlicer printerId={printerId} bambu={printer.firmware === "bambu"} />
 
       <SshSettings ref={sshRef} printerId={printerId} firmware={printer.firmware} />
 

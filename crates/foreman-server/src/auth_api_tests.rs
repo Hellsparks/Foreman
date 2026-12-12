@@ -835,6 +835,88 @@ async fn library_rest_basics() {
 }
 
 #[tokio::test]
+async fn printer_slicer_url_records_the_last_upload() {
+    let dir = tempfile::TempDir::new().expect("dir");
+    let (app, state) = app(&dir, true).await;
+    let bearer = format!("Bearer {}", bearer_login(&app).await);
+    let auth = [("authorization", bearer.as_str())];
+    sqlx::query(
+        "INSERT INTO printer (id, name, firmware, tags, created_at, updated_at) \
+         VALUES (3, 'Sim', 'moonraker', '[]', 'x', 'x')",
+    )
+    .execute(&state.foreman_db.pool)
+    .await
+    .expect("printer");
+    let (s, _, k) = call(
+        &app,
+        "POST",
+        "/api/auth/api-keys",
+        &auth,
+        Some(json!({ "name": "Slicer" })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{k}");
+    let key = k["secret"].as_str().expect("secret").to_owned();
+
+    let (s, _, v) = call(&app, "GET", "/api/slicers", &auth, None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["printers"][0]["path"], "/slicer/3");
+    assert_eq!(v["printers"][0]["last_upload"], Value::Null);
+    assert!(!v.to_string().contains(&key));
+
+    let upload = |url: &str, key: &str| {
+        let (ct, body) = multipart(&[("print", "true")], ("benchy.gcode", b"G28\n"));
+        Request::builder()
+            .method("POST")
+            .uri(url)
+            .header("x-api-key", key)
+            .header(header::CONTENT_TYPE, ct)
+            .body(Body::from(body))
+            .expect("request")
+    };
+    // The per-printer URL needs the key like the rest of the API.
+    let (s, _, _) = raw(&app, upload("/slicer/3/api/files/local", "fmk_wrong")).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let (s, _, _) = call(&app, "GET", "/slicer/3/api/version", &[], None).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let (s, _, _) = call(
+        &app,
+        "GET",
+        "/slicer/3/api/version",
+        &[("x-api-key", key.as_str())],
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _, _) = raw(&app, upload("/slicer/99/api/files/local", &key)).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    // "Allow print from slicer" is off: stored, and the status says why.
+    let (s, _, _) = raw(&app, upload("/slicer/3/api/files/local", &key)).await;
+    assert_eq!(s, StatusCode::CREATED);
+    let (_, _, v) = call(&app, "GET", "/api/slicers", &auth, None).await;
+    let last = &v["printers"][0]["last_upload"];
+    assert_eq!(last["file"], "benchy.gcode");
+    assert_eq!(last["queued"], false);
+    assert!(last["at"].as_str().is_some());
+    assert!(
+        last["note"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Allow print from slicer"),
+        "{last}"
+    );
+
+    // Deleting the printer forgets it: the id can be reused.
+    let (s, _, _) = call(&app, "DELETE", "/api/printers/3", &auth, None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let left = foreman_core::repo::setting::get(&state.foreman_db.pool, "slicer.last_upload.3")
+        .await
+        .expect("q");
+    assert_eq!(left.as_deref(), Some(""));
+}
+
+#[tokio::test]
 async fn jobs_history_and_stats_rest() {
     use foreman_core::{
         domain::{JobEnd, JobTool},

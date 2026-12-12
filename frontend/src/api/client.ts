@@ -9,6 +9,7 @@ import type { ShellMacro } from "./types/ShellMacro";
 import type { CreateShellMacro } from "./types/CreateShellMacro";
 import type { UpdateShellMacro } from "./types/UpdateShellMacro";
 import type { ApiKey } from "./types/ApiKey";
+import type { SlicerOverview } from "./types/SlicerOverview";
 import type { PrinterFeatures } from "./types/PrinterFeatures";
 import type { NativeUi } from "./types/NativeUi";
 import type { FilamentCaps } from "./types/FilamentCaps";
@@ -524,6 +525,7 @@ export const api = {
   createApiKey: (name: string) =>
     req<{ key: ApiKey; secret: string }>("POST", "/api/auth/api-keys", { name }),
   revokeApiKey: (id: number) => req<void>("DELETE", `/api/auth/api-keys/${id}`),
+  slicers: () => req<SlicerOverview>("GET", "/api/slicers"),
   getNetwork: () => req<NetworkSettings>("GET", "/api/settings/network"),
   setNetwork: (allow_lan: boolean) =>
     req<NetworkSettings>("PUT", "/api/settings/network", { allow_lan }),
