@@ -51,7 +51,7 @@ export default function PrinterSpoolsTab({ printerId }: { printerId: number }) {
           </p>
         )}
         {error && <p className="fil-note fil-note--bad" role="alert">{error}</p>}
-        <AmsWriteToggle printerId={printerId} />
+        <AmsWriteToggle printerId={printerId} refresh={slots} />
         {slots?.[0]?.usage_hint && (
           <p className="fil-muted" role="note" style={{ fontSize: "var(--fw-font-size)" }}>
             {slots[0].usage_hint}

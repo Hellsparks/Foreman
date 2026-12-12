@@ -133,6 +133,18 @@ pub struct LoadSpool {
     /// Required when the guard blocks; written to the audit log.
     #[serde(default)]
     pub override_reason: Option<String>,
+    /// The owner confirmed writing this spool over a slot that says otherwise.
+    #[serde(default)]
+    #[ts(optional)]
+    pub confirm_write: Option<bool>,
+}
+
+/// Nothing was changed: the same request with `confirm_write` goes ahead.
+pub(crate) fn confirm_write(question: String) -> ApiErr {
+    (
+        StatusCode::CONFLICT,
+        Json(json!({ "error": question, "code": "confirm_write" })),
+    )
 }
 
 #[derive(Debug, Deserialize, TS)]
@@ -360,6 +372,15 @@ pub async fn load(
                 "blocked": true,
             })),
         ));
+    }
+
+    // A mismatched spool would be written to the printer: ask before anything moves.
+    if req.confirm_write != Some(true) {
+        if let Some(question) =
+            ams_write::confirmation(&state, &p, req.tool, &plan.spool, &plan.warnings).await
+        {
+            return Err(confirm_write(question));
+        }
     }
 
     // One spool, one slot: unload it wherever else Foreman can.

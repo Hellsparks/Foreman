@@ -13,9 +13,20 @@ export const amsApi = {
   setWrite: (printerId: number, enabled: boolean) =>
     request<AmsWrite>("PUT", `/api/printers/${printerId}/ams-write`, { enabled } satisfies SetAmsWrite),
   question: (printerId: number, slot: number) => request<AmsQuestion>("GET", `/api/printers/${printerId}/ams/${slot}`),
-  assign: (printerId: number, slot: number, spool_id: number) =>
-    request<SpoolFacts>("POST", `/api/printers/${printerId}/ams/${slot}/assign`, { spool_id } satisfies AssignAmsSpool),
+  assign: (printerId: number, slot: number, spool_id: number, confirm_write?: boolean) =>
+    request<SpoolFacts>("POST", `/api/printers/${printerId}/ams/${slot}/assign`, {
+      spool_id,
+      ...(confirm_write ? { confirm_write } : {}),
+    } satisfies AssignAmsSpool),
 };
+
+/**
+ * The question in a "this would write to the printer" refusal ("Set AMS 1 · slot 1 to
+ * PLA #C12E1E?"), else `null`. Nothing has changed: send again with the confirmation.
+ */
+export function confirmWriteOf(e: unknown): string | null {
+  return e instanceof Error && (e as Error & { code?: unknown }).code === "confirm_write" ? e.message : null;
+}
 
 export type AmsAsk = "new_spool" | "confirm" | "which" | "remain";
 

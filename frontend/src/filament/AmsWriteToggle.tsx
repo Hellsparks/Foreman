@@ -6,7 +6,11 @@ import { useEffect, useState } from "react";
 import { amsApi, type AmsWrite } from "../api/ams";
 import Checkbox from "../ui/Checkbox";
 
-export default function AmsWriteToggle({ printerId }: { printerId: number }) {
+export default function AmsWriteToggle({ printerId, refresh }: {
+  printerId: number;
+  /** Anything that changes after a load: a one-time switch turns itself off. */
+  refresh?: unknown;
+}) {
   const [state, setState] = useState<AmsWrite | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -14,7 +18,7 @@ export default function AmsWriteToggle({ printerId }: { printerId: number }) {
 
   useEffect(() => {
     amsApi.writeState(printerId).then(setState).catch(fail);
-  }, [printerId]);
+  }, [printerId, refresh]);
 
   if (!state?.supported) {
     return error ? <p className="fil-note fil-note--bad" role="alert">{error}</p> : null;

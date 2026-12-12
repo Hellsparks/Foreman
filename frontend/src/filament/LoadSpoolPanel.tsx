@@ -15,6 +15,8 @@ import {
   type LoadResult,
   type GuardWarning,
 } from "../api/spools";
+import { confirmWriteOf } from "../api/ams";
+import ConfirmWrite from "./ConfirmWrite";
 import SpoolSwatch from "./SpoolSwatch";
 import "./filament.css";
 
@@ -93,6 +95,15 @@ export default function LoadSpoolPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  /** The server's question before it writes a mismatched spool to the printer. */
+  const [ask, setAsk] = useState<string | null>(null);
+
+  // A pick belongs to the slot it was made for: another slot starts with nothing
+  // selected (a spool row's spool was chosen before the panel opened).
+  useEffect(() => {
+    setPick(spoolId ?? null);
+    setAsk(null);
+  }, [pid, toolSel, spoolId]);
 
   const loadSlots = useCallback(async () => {
     try {
@@ -151,12 +162,13 @@ export default function LoadSpoolPanel({
     setError(null);
   };
 
-  const doLoad = async () => {
+  const doLoad = async (confirmed = false) => {
     if (!slot || !picked || pid == null) return;
     setBusy(true);
     setError(null);
+    setAsk(null);
     try {
-      const r = await spools.load(pid, slot.tool, picked.spool.id, blocked ? reason.trim() : undefined);
+      const r = await spools.load(pid, slot.tool, picked.spool.id, blocked ? reason.trim() : undefined, confirmed);
       const moved = r.unloaded_from.length
         ? ` Unloaded from ${r.unloaded_from.map((u) => `${u.printer_name} ${u.label}`).join(", ")}.`
         : "";
@@ -167,7 +179,9 @@ export default function LoadSpoolPanel({
       await loadSlots();
       onLoaded?.(r);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      const question = confirmWriteOf(e);
+      if (question) setAsk(question);
+      else setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
@@ -293,6 +307,7 @@ export default function LoadSpoolPanel({
                       setPick(c.spool.id);
                       setOverride(false);
                       setDone(null);
+                      setAsk(null);
                     }}
                   >
                     <span className="load-cand__row">
@@ -344,9 +359,13 @@ export default function LoadSpoolPanel({
       {error && <p className="fil-note fil-note--bad" role="alert">{error}</p>}
       {done && <p className="fil-note fil-note--ok" role="status">{done}</p>}
 
+      {ask && (
+        <ConfirmWrite question={ask} busy={busy} onConfirm={() => void doLoad(true)} onCancel={() => setAsk(null)} />
+      )}
+
       <div style={{ flex: 1 }} />
       <div className="load-panel__foot">
-        <button type="button" className="fil-btn fil-btn--primary" disabled={!canLoad} onClick={() => void doLoad()}>
+        <button type="button" className="fil-btn fil-btn--primary" disabled={!canLoad || !!ask} onClick={() => void doLoad()}>
           {busy ? "Loading…" : picked && slot ? `Load #${picked.spool.id} into ${slot.label}` : "Load"}
         </button>
         <button type="button" className="fil-btn" onClick={onClose}>

@@ -53,6 +53,10 @@ pub struct AmsQuestion {
 pub struct AssignAmsSpool {
     #[ts(type = "number")]
     pub spool_id: i64,
+    /// The owner confirmed writing this spool over a slot that says otherwise.
+    #[serde(default)]
+    #[ts(optional)]
+    pub confirm_write: Option<bool>,
 }
 
 async fn live(
@@ -87,6 +91,10 @@ pub struct AmsWrite {
 #[ts(export)]
 pub struct SetAmsWrite {
     pub enabled: bool,
+    /// Switch off again after one send (a live test).
+    #[serde(default)]
+    #[ts(optional)]
+    pub once: Option<bool>,
 }
 
 async fn write_state(state: &AppState, id: i64) -> Result<Json<AmsWrite>, ApiErr> {
@@ -115,7 +123,8 @@ pub async fn set_write(
 ) -> Result<Json<AmsWrite>, ApiErr> {
     let pool = &state.foreman_db.pool;
     let printer = repo::printer::get(pool, id).await.map_err(err)?;
-    ams_write::set_enabled(pool, id, req.enabled)
+    let once = req.once.unwrap_or(false);
+    ams_write::set_enabled(pool, id, req.enabled, once)
         .await
         .map_err(err)?;
     let line = format!(
@@ -184,6 +193,11 @@ pub async fn assign(
     let printer = repo::printer::get(pool, id).await.map_err(err)?;
     let spool = spools::spool(sm, req.spool_id).await.map_err(err)?;
     let (identity, _) = live(&state, id, slot).await?;
+    if req.confirm_write != Some(true) {
+        if let Some(question) = ams_write::confirmation(&state, &printer, slot, &spool, &[]).await {
+            return Err(crate::api::spools::confirm_write(question));
+        }
+    }
     // The tag goes on the record first: from now on this spool is known on sight.
     if let Some(uuid) = identity.tray_uuid.as_deref() {
         spools::set_tray_uuid(sm, spool.id, uuid)
