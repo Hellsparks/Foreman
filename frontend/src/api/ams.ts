@@ -1,16 +1,32 @@
 /** AMS questions (doc 11 "identity"): which spool is in a slot. */
 import { request } from "./client";
 import type { AmsQuestion } from "./types/AmsQuestion";
+import type { AmsWrite } from "./types/AmsWrite";
 import type { AssignAmsSpool } from "./types/AssignAmsSpool";
+import type { SetAmsWrite } from "./types/SetAmsWrite";
 import type { SpoolFacts } from "./types/SpoolFacts";
 
-export type { AmsQuestion };
+export type { AmsQuestion, AmsWrite };
 
 export const amsApi = {
+  writeState: (printerId: number) => request<AmsWrite>("GET", `/api/printers/${printerId}/ams-write`),
+  setWrite: (printerId: number, enabled: boolean) =>
+    request<AmsWrite>("PUT", `/api/printers/${printerId}/ams-write`, { enabled } satisfies SetAmsWrite),
   question: (printerId: number, slot: number) => request<AmsQuestion>("GET", `/api/printers/${printerId}/ams/${slot}`),
-  assign: (printerId: number, slot: number, spool_id: number) =>
-    request<SpoolFacts>("POST", `/api/printers/${printerId}/ams/${slot}/assign`, { spool_id } satisfies AssignAmsSpool),
+  assign: (printerId: number, slot: number, spool_id: number, confirm_write?: boolean) =>
+    request<SpoolFacts>("POST", `/api/printers/${printerId}/ams/${slot}/assign`, {
+      spool_id,
+      ...(confirm_write ? { confirm_write } : {}),
+    } satisfies AssignAmsSpool),
 };
+
+/**
+ * The question in a "this would write to the printer" refusal ("Set AMS 1 · slot 1 to
+ * PLA #C12E1E?"), else `null`. Nothing has changed: send again with the confirmation.
+ */
+export function confirmWriteOf(e: unknown): string | null {
+  return e instanceof Error && (e as Error & { code?: unknown }).code === "confirm_write" ? e.message : null;
+}
 
 export type AmsAsk = "new_spool" | "confirm" | "which" | "remain";
 

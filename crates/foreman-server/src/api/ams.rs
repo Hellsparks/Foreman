@@ -3,8 +3,9 @@
 //! - `GET  /api/printers/{id}/ams/{slot}`         — what the slot reports now, and which
 //!   spools could be in it
 //! - `POST /api/printers/{id}/ams/{slot}/assign`  — `{spool_id}`: that one is
+//! - `GET/PUT /api/printers/{id}/ams-write`     — also set the slot on the printer?
 //!
-//! Only Foreman's own records change; nothing is sent to the printer.
+//! Only Foreman's own records change unless that is on (`ams_write`).
 
 use axum::{
     extract::{Path, State},
@@ -12,6 +13,7 @@ use axum::{
 };
 use foreman_core::{
     ams,
+    domain::FirmwareKind,
     error::AppError,
     events::{AmsTray, TrayIdentity},
     filament::{ams_slot_label, SpoolFacts},
@@ -21,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    ams_engine,
+    ams_engine, ams_write,
     api::spools::{err, sm, ApiErr},
     auth::AuthCtx,
     spools,
@@ -51,6 +53,10 @@ pub struct AmsQuestion {
 pub struct AssignAmsSpool {
     #[ts(type = "number")]
     pub spool_id: i64,
+    /// The owner confirmed writing this spool over a slot that says otherwise.
+    #[serde(default)]
+    #[ts(optional)]
+    pub confirm_write: Option<bool>,
 }
 
 async fn live(
@@ -70,6 +76,66 @@ async fn live(
             ams_slot_label(slot)
         )))
     })
+}
+
+/// Whether assigning a spool also sets the slot on the printer.
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AmsWrite {
+    /// The printer has AMS slots to set (Bambu).
+    pub supported: bool,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Deserialize, TS)]
+#[ts(export)]
+pub struct SetAmsWrite {
+    pub enabled: bool,
+    /// Switch off again after one send (a live test).
+    #[serde(default)]
+    #[ts(optional)]
+    pub once: Option<bool>,
+}
+
+async fn write_state(state: &AppState, id: i64) -> Result<Json<AmsWrite>, ApiErr> {
+    let pool = &state.foreman_db.pool;
+    let printer = repo::printer::get(pool, id).await.map_err(err)?;
+    Ok(Json(AmsWrite {
+        supported: printer.firmware == FirmwareKind::Bambu,
+        enabled: ams_write::enabled(pool, id).await.map_err(err)?,
+    }))
+}
+
+/// `GET /api/printers/{id}/ams-write`.
+pub async fn get_write(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<AmsWrite>, ApiErr> {
+    write_state(&state, id).await
+}
+
+/// `PUT /api/printers/{id}/ams-write`. Nothing is sent by switching it on.
+pub async fn set_write(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
+    Path(id): Path<i64>,
+    Json(req): Json<SetAmsWrite>,
+) -> Result<Json<AmsWrite>, ApiErr> {
+    let pool = &state.foreman_db.pool;
+    let printer = repo::printer::get(pool, id).await.map_err(err)?;
+    let once = req.once.unwrap_or(false);
+    ams_write::set_enabled(pool, id, req.enabled, once)
+        .await
+        .map_err(err)?;
+    let line = format!(
+        "ams.write {} {}",
+        printer.name,
+        if req.enabled { "on" } else { "off" }
+    );
+    if let Err(e) = repo::audit_log::insert(pool, Some(id), Some(&ctx.username), &line).await {
+        tracing::warn!(printer_id = id, "audit_log insert failed: {e}");
+    }
+    write_state(&state, id).await
 }
 
 /// `GET /api/printers/{id}/ams/{slot}`.
@@ -127,6 +193,11 @@ pub async fn assign(
     let printer = repo::printer::get(pool, id).await.map_err(err)?;
     let spool = spools::spool(sm, req.spool_id).await.map_err(err)?;
     let (identity, _) = live(&state, id, slot).await?;
+    if req.confirm_write != Some(true) {
+        if let Some(question) = ams_write::confirmation(&state, &printer, slot, &spool, &[]).await {
+            return Err(crate::api::spools::confirm_write(question));
+        }
+    }
     // The tag goes on the record first: from now on this spool is known on sight.
     if let Some(uuid) = identity.tray_uuid.as_deref() {
         spools::set_tray_uuid(sm, spool.id, uuid)
@@ -142,6 +213,7 @@ pub async fn assign(
         .await
         .map_err(err)?;
     ams_engine::clear_questions(pool, &state.bus_tx, id, slot).await;
+    ams_write::write_slot(&state, &printer, slot, &spool, Some(&ctx.username)).await;
     let line = format!(
         "spool.assign {} → {} {}",
         spool.label(),

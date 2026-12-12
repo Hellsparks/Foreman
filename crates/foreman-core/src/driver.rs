@@ -148,6 +148,21 @@ impl Default for StartOptions {
     }
 }
 
+/// What an AMS slot is told is in it (Bambu `ams_filament_setting`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AmsSlotSetting {
+    /// `ams_id * 4 + tray`.
+    pub slot: u32,
+    /// Bambu filament preset id, e.g. `GFL99` (generic PLA).
+    pub tray_info_idx: String,
+    /// "PLA", "PETG-CF".
+    pub tray_type: String,
+    /// `RRGGBB`.
+    pub color: String,
+    pub nozzle_temp_min: u32,
+    pub nozzle_temp_max: u32,
+}
+
 /// A file entry on the printer's storage.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PrinterFile {
@@ -210,6 +225,14 @@ pub trait PrinterDriver: Send + Sync + 'static {
         let _ = (tool, spool_id);
         Err(AppError::NotImplemented(
             "this printer can't change its loaded spool from Foreman".into(),
+        ))
+    }
+
+    /// Tell an AMS slot which filament is in it. Bambu only.
+    async fn set_ams_filament(&self, setting: AmsSlotSetting) -> Result<(), AppError> {
+        let _ = setting;
+        Err(AppError::NotImplemented(
+            "this printer has no AMS slot settings".into(),
         ))
     }
 

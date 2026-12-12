@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use super::bambu::model_from_serial;
 use crate::{
     domain::{FileMeta, ToolUsage},
-    driver::{PrinterCommand, StartOptions},
+    driver::{AmsSlotSetting, PrinterCommand, StartOptions},
     error::AppError,
     events::AmsTray,
 };
@@ -179,6 +179,30 @@ pub fn gcode_line(gcode: &str) -> Result<Value, AppError> {
         return Err(AppError::InvalidInput("empty G-code".into()));
     }
     Ok(json!({"print": {"sequence_id": "0", "command": "gcode_line", "param": format!("{g}\n")}}))
+}
+
+/// `print.ams_filament_setting` (mqtt.md "print.ams_filament_setting", fields as
+/// ha-bambulab sends them): `tray_id` is the tray within its AMS, `tray_color` is
+/// `RRGGBBAA` with alpha `FF`. Only the four-tray AMS units (slots 0-15); `slot_id`
+/// is for the external spool alone, which Foreman never writes.
+pub fn ams_filament_setting(s: &AmsSlotSetting) -> Result<Value, AppError> {
+    if s.slot >= 16 {
+        return Err(AppError::InvalidInput(format!(
+            "slot {} is not an AMS tray Foreman can set",
+            s.slot
+        )));
+    }
+    Ok(json!({"print": {
+        "sequence_id": "0",
+        "command": "ams_filament_setting",
+        "ams_id": s.slot / 4,
+        "tray_id": s.slot % 4,
+        "tray_info_idx": s.tray_info_idx,
+        "tray_color": format!("{}FF", s.color.to_ascii_uppercase()),
+        "nozzle_temp_min": s.nozzle_temp_min,
+        "nozzle_temp_max": s.nozzle_temp_max,
+        "tray_type": s.tray_type,
+    }}))
 }
 
 /// What one [`PrinterCommand`] becomes on the wire: payloads for `device/<serial>/request`,

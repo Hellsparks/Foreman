@@ -25,11 +25,12 @@ export const spools = {
     request<LoadCandidate[]>("GET", `/api/printers/${printerId}/spools/candidates?tool=${tool}`),
   check: (printerId: number, tool: number, spool_id: number) =>
     request<GuardResult>("POST", `/api/printers/${printerId}/spools/check`, { tool, spool_id }),
-  load: (printerId: number, tool: number, spool_id: number, override_reason?: string) =>
+  load: (printerId: number, tool: number, spool_id: number, override_reason?: string, confirm_write?: boolean) =>
     request<LoadResult>("POST", `/api/printers/${printerId}/spools/load`, {
       tool,
       spool_id,
       override_reason: override_reason ?? null,
+      ...(confirm_write ? { confirm_write } : {}),
     }),
   unload: (printerId: number, tool: number) =>
     request<LoadedSlot>("POST", `/api/printers/${printerId}/spools/unload`, { tool }),

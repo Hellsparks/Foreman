@@ -6,8 +6,9 @@
  * until the external catalogue exists (spoolman-rs C.3 is a stub).
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { amsApi, type AmsQuestion } from "../api/ams";
+import { amsApi, confirmWriteOf, type AmsQuestion } from "../api/ams";
 import { bambuSpool, sameFilament } from "./amsSpool";
+import ConfirmWrite from "./ConfirmWrite";
 import {
   draftToForm,
   emptyDraft,
@@ -68,6 +69,7 @@ export default function NewSpoolPanel({
   const [lot, setLot] = useState("");
   const [qty, setQty] = useState(Math.min(MAX_QTY, Math.max(1, presetQty ?? 1)));
   const [busy, setBusy] = useState(false);
+  const [ask, setAsk] = useState<{ id: number; question: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<CreatedSpools | null>(null);
 
@@ -160,7 +162,7 @@ export default function NewSpoolPanel({
       });
       setDone(res);
       onCreated(res);
-      if (ams && res.spools[0]) await amsApi.assign(ams.printer, ams.slot, res.spools[0].id);
+      if (ams && res.spools[0]) await assignToSlot(res.spools[0].id);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -168,7 +170,22 @@ export default function NewSpoolPanel({
     }
   };
 
+  // Opened from an AMS question: the new spool goes into that slot. A colour that
+  // differs from the printer's is asked about before it is written there.
+  const assignToSlot = async (id: number, confirmed = false) => {
+    if (!ams) return;
+    setAsk(null);
+    try {
+      await amsApi.assign(ams.printer, ams.slot, id, confirmed);
+    } catch (e) {
+      const question = confirmWriteOf(e);
+      if (question) setAsk({ id, question });
+      else setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   const reset = () => {
+    setAsk(null);
     setDone(null);
     setQty(1);
     setLot("");
@@ -197,6 +214,19 @@ export default function NewSpoolPanel({
           ✓ Added {done.spools.length} spool{done.spools.length === 1 ? "" : "s"} ({ids}) of {label(done.filament)}
           {done.filament_created ? " — new filament saved" : ""}.
         </p>
+        {ask && (
+          <ConfirmWrite
+            question={ask.question}
+            busy={busy}
+            onConfirm={() => void assignToSlot(ask.id, true)}
+            onCancel={() => setAsk(null)}
+          />
+        )}
+        {error && (
+          <p className="fil-note fil-note--bad" role="alert">
+            {error}
+          </p>
+        )}
         <p className="fil-muted">What next?</p>
         <div className="spool-insp__actions">
           {done.spools[0] && (

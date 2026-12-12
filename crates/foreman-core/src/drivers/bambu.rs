@@ -32,7 +32,7 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch, Mutex, RwLock};
 use tracing::{debug, error, info, warn};
 
 use crate::driver::{
-    PrinterCapabilities, PrinterCommand, PrinterDriver, PrinterFile, StartOptions,
+    AmsSlotSetting, PrinterCapabilities, PrinterCommand, PrinterDriver, PrinterFile, StartOptions,
 };
 use crate::drivers::bambu_control as ctl;
 use crate::error::AppError;
@@ -1479,6 +1479,12 @@ impl PrinterDriver for BambuDriver {
         Ok(())
     }
 
+    async fn set_ams_filament(&self, setting: AmsSlotSetting) -> Result<(), AppError> {
+        self.ensure_control().await?;
+        self.publish(ctl::ams_filament_setting(&setting)?, false)
+            .await
+    }
+
     fn storage(&self) -> Option<Arc<dyn crate::storage::PrinterStorage>> {
         Some(Arc::new(crate::drivers::bambu_files::BambuStorage::new(
             self.config.host.clone(),
@@ -1841,5 +1847,79 @@ mod ams_report_tests {
         assert_eq!(i.weight_g, Some(1000));
         assert_eq!(i.name.as_deref(), Some("PLA Basic"));
         assert_eq!(c.ams_trays[0].remaining, Some(73));
+    }
+}
+
+#[cfg(test)]
+mod ams_write_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn config(developer_mode: bool, pool: SqlitePool) -> BambuConfig {
+        BambuConfig {
+            printer_id: 1,
+            host: "192.0.2.1".into(),
+            serial: "03900TEST".into(),
+            access_code: "00000000".into(),
+            tls_fingerprint: None,
+            pool,
+            firmware: None,
+            developer_mode,
+        }
+    }
+
+    fn setting(slot: u32) -> AmsSlotSetting {
+        AmsSlotSetting {
+            slot,
+            tray_info_idx: "GFG99".into(),
+            tray_type: "PETG".into(),
+            color: "0086d6".into(),
+            nozzle_temp_min: 220,
+            nozzle_temp_max: 270,
+        }
+    }
+
+    fn driver(developer_mode: bool) -> Arc<BambuDriver> {
+        let pool = SqlitePool::connect_lazy("sqlite::memory:").expect("pool");
+        let (bus, _) = broadcast::channel(4);
+        let d = BambuDriver::new(config(developer_mode, pool), Arc::new(bus));
+        d.online.store(true, Ordering::SeqCst);
+        Arc::new(d)
+    }
+
+    /// The connection loop is stood in for by this test: nothing goes on a network.
+    #[tokio::test]
+    async fn setting_a_slot_publishes_ams_filament_setting() {
+        let d = driver(true);
+        let sender = Arc::clone(&d);
+        let task = tokio::spawn(async move { sender.set_ams_filament(setting(6)).await });
+        let out = d.cmd_rx.lock().await.recv().await.expect("published");
+        let _ = out.done.send(Ok(()));
+        let mut p = out.payload;
+        let id = p["print"]["sequence_id"].as_str().expect("id").to_owned();
+        p["print"]["sequence_id"] = json!("0");
+        assert_eq!(
+            p,
+            json!({"print": {"sequence_id": "0", "command": "ams_filament_setting",
+                "ams_id": 1, "tray_id": 2, "tray_info_idx": "GFG99", "tray_color": "0086D6FF",
+                "nozzle_temp_min": 220, "nozzle_temp_max": 270, "tray_type": "PETG"}})
+        );
+        let reply = ctl::parse_reply(&json!({"print": {"command": "ams_filament_setting",
+            "sequence_id": id, "result": "success"}}))
+        .expect("reply");
+        if let Some(tx) = d.pending.lock().await.remove(&reply.sequence_id) {
+            let _ = tx.send(reply);
+        }
+        task.await.expect("join").expect("sent");
+    }
+
+    #[tokio::test]
+    async fn watch_only_printers_and_the_external_spool_get_nothing() {
+        let watch_only = driver(false);
+        assert!(watch_only.set_ams_filament(setting(0)).await.is_err());
+        assert!(watch_only.cmd_rx.lock().await.try_recv().is_err());
+        let d = driver(true);
+        assert!(d.set_ams_filament(setting(254)).await.is_err());
+        assert!(d.cmd_rx.lock().await.try_recv().is_err());
     }
 }

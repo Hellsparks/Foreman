@@ -4,8 +4,10 @@
  * without a tap.
  */
 import { useEffect, useMemo, useState } from "react";
-import { amsApi, type AmsAsk, type AmsQuestion } from "../api/ams";
+import { amsApi, confirmWriteOf, type AmsAsk, type AmsQuestion } from "../api/ams";
 import { spools } from "../api/spools";
+import ConfirmWrite from "../filament/ConfirmWrite";
+import "../filament/filament.css";
 import Button from "../ui/Button";
 import FilamentPicker, { FilamentSwatch } from "../ui/FilamentPicker";
 import { spoolPickOptions } from "./attentionLogic";
@@ -25,6 +27,8 @@ export default function AmsRow({ printerId, slot, ask, onDone, onCreate }: Props
   const [spool, setSpool] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  /** The server's question before it writes a mismatched spool to the printer. */
+  const [confirming, setConfirming] = useState<{ id: number; question: string } | null>(null);
 
   useEffect(() => {
     amsApi
@@ -35,14 +39,17 @@ export default function AmsRow({ printerId, slot, ask, onDone, onCreate }: Props
   const options = useMemo(() => spoolPickOptions((q?.spools ?? []).map((s) => ({ spool: s, loaded: [] }))), [q]);
   const suggestion = ask === "confirm" ? (q?.suggestion ?? null) : null;
 
-  const assign = async (id: number) => {
+  const assign = async (id: number, confirmed = false) => {
     setBusy(true);
     setError("");
+    setConfirming(null);
     try {
-      await amsApi.assign(printerId, slot, id);
+      await amsApi.assign(printerId, slot, id, confirmed);
       onDone();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      const question = confirmWriteOf(e);
+      if (question) setConfirming({ id, question });
+      else setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
@@ -96,7 +103,10 @@ export default function AmsRow({ printerId, slot, ask, onDone, onCreate }: Props
         <FilamentPicker
           options={options}
           value={spool}
-          onChange={setSpool}
+          onChange={(id) => {
+            setSpool(id);
+            setConfirming(null);
+          }}
           label="Spool in the slot"
           placeholder={q == null ? "Loading spools…" : suggestion ? "Or another spool" : "Pick the spool"}
           disabled={q == null}
@@ -109,6 +119,14 @@ export default function AmsRow({ printerId, slot, ask, onDone, onCreate }: Props
         <Button variant="secondary" disabled={q == null} onClick={onCreate}>
           Create spool…
         </Button>
+      )}
+      {confirming && (
+        <ConfirmWrite
+          question={confirming.question}
+          busy={busy}
+          onConfirm={() => void assign(confirming.id, true)}
+          onCancel={() => setConfirming(null)}
+        />
       )}
       {error && <span className="attn-error" role="alert">{error}</span>}
     </div>
