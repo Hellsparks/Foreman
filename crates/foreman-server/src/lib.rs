@@ -1017,10 +1017,6 @@ fn api_routes() -> Router<AppState> {
             "/api/printers/{id}/spools/candidates",
             get(api::spools::candidates),
         )
-        .route(
-            "/api/printers/{id}/ams-write",
-            get(api::ams::get_write).put(api::ams::set_write),
-        )
         .route("/api/printers/{id}/ams/{slot}", get(api::ams::question))
         .route(
             "/api/printers/{id}/ams/{slot}/assign",

@@ -1,17 +1,12 @@
 /** AMS questions (doc 11 "identity"): which spool is in a slot. */
 import { request } from "./client";
 import type { AmsQuestion } from "./types/AmsQuestion";
-import type { AmsWrite } from "./types/AmsWrite";
 import type { AssignAmsSpool } from "./types/AssignAmsSpool";
-import type { SetAmsWrite } from "./types/SetAmsWrite";
 import type { SpoolFacts } from "./types/SpoolFacts";
 
-export type { AmsQuestion, AmsWrite };
+export type { AmsQuestion };
 
 export const amsApi = {
-  writeState: (printerId: number) => request<AmsWrite>("GET", `/api/printers/${printerId}/ams-write`),
-  setWrite: (printerId: number, enabled: boolean) =>
-    request<AmsWrite>("PUT", `/api/printers/${printerId}/ams-write`, { enabled } satisfies SetAmsWrite),
   question: (printerId: number, slot: number) => request<AmsQuestion>("GET", `/api/printers/${printerId}/ams/${slot}`),
   assign: (printerId: number, slot: number, spool_id: number, confirm_write?: boolean) =>
     request<SpoolFacts>("POST", `/api/printers/${printerId}/ams/${slot}/assign`, {

@@ -1,51 +1,31 @@
 //! Telling the printer what the owner picked: after a spool is assigned to an AMS slot
 //! in Foreman, the slot is set to that material and colour (`ams_filament_setting`), so
-//! it is entered once. Off unless switched on for that printer; never for a spool the
-//! AMS read by RFID, never during a print. A spool that doesn't match what the slot
-//! reports is only written after the owner confirmed the exact change.
+//! it is entered once. Happens whenever the printer allows control over LAN (there is
+//! no switch); never for a spool the AMS read by RFID, never during a print. A spool
+//! that doesn't match what the slot reports is only written after the owner confirmed
+//! the exact change.
 
 use foreman_core::{
     ams,
     domain::{FirmwareKind, Printer},
     driver::AmsSlotSetting,
-    drivers::bambu_control::EXTERNAL_SLOT,
-    error::AppError,
+    drivers::bambu_control::{lan_control, EXTERNAL_SLOT},
     events::PrinterState,
     filament::{ams_slot_label, GuardCode, GuardWarning, SpoolFacts},
-    repo,
 };
-use sqlx::SqlitePool;
 
 use crate::{ams_engine, state::AppState, usage_engine};
 
-fn setting_key(printer_id: i64) -> String {
-    format!("ams.write.{printer_id}")
-}
-
-/// On for one send only (a live test): it switches itself off as it sends.
-const ONCE: &str = "once";
-
-async fn mode(pool: &SqlitePool, printer_id: i64) -> Result<Option<String>, AppError> {
-    repo::setting::get(pool, &setting_key(printer_id)).await
-}
-
-pub async fn enabled(pool: &SqlitePool, printer_id: i64) -> Result<bool, AppError> {
-    let raw = mode(pool, printer_id).await?;
-    Ok(matches!(raw.as_deref(), Some("1" | ONCE)))
-}
-
-pub async fn set_enabled(
-    pool: &SqlitePool,
-    printer_id: i64,
-    on: bool,
-    once: bool,
-) -> Result<(), AppError> {
-    let value = match (on, once) {
-        (false, _) => "0",
-        (true, false) => "1",
-        (true, true) => ONCE,
-    };
-    repo::setting::set(pool, &setting_key(printer_id), value).await
+/// Whether `printer` lets its AMS slots be set at all. A watch-only printer is left
+/// alone without a word: there is nothing the owner could do from here.
+fn can_write(printer: &Printer) -> bool {
+    printer.firmware == FirmwareKind::Bambu
+        && lan_control(
+            printer.serial_number.as_deref(),
+            printer.bambu_firmware.as_deref(),
+            printer.lan_developer_mode,
+        )
+        .is_ok()
 }
 
 /// What assigning `spool` to `slot` would send now. `Ok(None)` = nothing to write,
@@ -57,13 +37,7 @@ async fn planned(
     spool: &SpoolFacts,
 ) -> Result<Option<AmsSlotSetting>, String> {
     // The external holder is never written: nothing tells whether it holds anything.
-    if printer.firmware != FirmwareKind::Bambu || slot == EXTERNAL_SLOT {
-        return Ok(None);
-    }
-    if !enabled(&state.foreman_db.pool, printer.id)
-        .await
-        .map_err(|e| e.to_string())?
-    {
+    if !can_write(printer) || slot == EXTERNAL_SLOT {
         return Ok(None);
     }
     let Some(status) = state.driver_manager.get_status(printer.id).await else {
@@ -128,7 +102,7 @@ pub async fn confirmation(
     })
 }
 
-/// Set `slot` on the printer to `spool`, if this printer writes to its AMS. The
+/// Set `slot` on the printer to `spool`, if the printer lets its AMS be set. The
 /// assignment in Foreman stands either way: a write that doesn't happen is said in
 /// Attention. Ask [`confirmation`] first.
 pub async fn write_slot(
@@ -138,7 +112,7 @@ pub async fn write_slot(
     spool: &SpoolFacts,
     user: Option<&str>,
 ) {
-    if printer.firmware != FirmwareKind::Bambu || slot == EXTERNAL_SLOT {
+    if !can_write(printer) || slot == EXTERNAL_SLOT {
         return;
     }
     let kind = format!("{}:{slot}", ams_engine::KIND_WRITE);
@@ -176,18 +150,6 @@ async fn send(
     setting: AmsSlotSetting,
     user: Option<&str>,
 ) -> Result<(), String> {
-    let pool = &state.foreman_db.pool;
-    // Off before it goes out: a one-time switch never sends twice.
-    if mode(pool, printer_id)
-        .await
-        .map_err(|e| e.to_string())?
-        .as_deref()
-        == Some(ONCE)
-    {
-        set_enabled(pool, printer_id, false, false)
-            .await
-            .map_err(|e| e.to_string())?;
-    }
     state
         .driver_manager
         .set_ams_filament(printer_id, setting, user)

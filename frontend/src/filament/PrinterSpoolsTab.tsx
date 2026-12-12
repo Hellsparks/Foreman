@@ -6,7 +6,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useEventStream } from "../hooks/useEventStream";
 import { grams, leftLabel, materialLabel, SPOOL_TOPICS, spools, type LoadedSlot } from "../api/spools";
-import AmsWriteToggle from "./AmsWriteToggle";
 import LoadSpoolPanel from "./LoadSpoolPanel";
 import SpoolSwatch from "./SpoolSwatch";
 import "./filament.css";
@@ -51,7 +50,6 @@ export default function PrinterSpoolsTab({ printerId }: { printerId: number }) {
           </p>
         )}
         {error && <p className="fil-note fil-note--bad" role="alert">{error}</p>}
-        <AmsWriteToggle printerId={printerId} refresh={slots} />
         {slots?.[0]?.usage_hint && (
           <p className="fil-muted" role="note" style={{ fontSize: "var(--fw-font-size)" }}>
             {slots[0].usage_hint}
