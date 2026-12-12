@@ -389,7 +389,7 @@ export function PrinterCard({
   const chips = amsChips(status, printer.firmware, slots);
   const openNativeUi = useOpenNativeUi();
   const menuItems = printerMenuItems(printer, state, slots, onOpenPage, onLoadSpool, openNativeUi);
-  const jobName = status?.filename ?? (state === "offline" ? "Not reachable" : "Ready for next job");
+  const jobName = status?.filename ?? (!status ? "No report yet" : state === "offline" ? "Not reachable" : "Ready for next job");
   const sub = jobSubLine(status);
   const isOffline = state === "offline";
   // Only printers whose capabilities include a camera are asked for a snapshot (no 404s for Bambu).
@@ -561,7 +561,7 @@ function PrinterInspector({
       <div className="fleet-insp__section">
         <div className="fleet-insp__section-label">Current job</div>
         <div className="fleet-insp__job-name">
-          {status?.filename ?? (state === "offline" ? "Not reachable" : "Ready for next job")}
+          {status?.filename ?? (!status ? "No report yet" : state === "offline" ? "Not reachable" : "Ready for next job")}
         </div>
         {jobSubLine(status) && (
           <div className="fleet-insp__job-sub">{jobSubLine(status)}</div>

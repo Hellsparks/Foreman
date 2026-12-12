@@ -58,6 +58,7 @@ export default function ProjectNew() {
   const [files, setFiles] = useState<LooseFile[]>([]);
   const [assign, setAssign] = useState<Assign>({});
   const [fileOptions, setFileOptions] = useState<Record<string, SpoolOption[]>>({});
+  const [fileNeeds, setFileNeeds] = useState<Record<string, number>>({});
   const [picker, setPicker] = useState(false);
   const [pick, setPick] = useState<Record<string, number | null>>({});
   const [showAll, setShowAll] = useState<Record<string, boolean>>({});
@@ -94,15 +95,19 @@ export default function ProjectNew() {
 
   // Loose files: group filaments, then rank spools per group.
   const groups = useMemo(() => groupSlots(files, assign), [files, assign]);
-  const needsKey = JSON.stringify(groups.map((g) => [g.key, g.perSet * sets, groupMaterials(g), g.hex]));
+  const needsKey = JSON.stringify(groups.map((g) => [g.key, g.perSet * sets, g.perSetMm * sets, groupMaterials(g), g.hex]));
   useEffect(() => {
     if (!spools || source !== "files" || groups.length === 0) return;
     let live = true;
     const t = setTimeout(() => {
       projectsApi
-        .spoolOptions(groups.map((g) => ({ key: g.key, need: g.perSet * sets, materials: groupMaterials(g), hex: g.hex })))
+        .spoolOptions(groups.map((g) => ({ key: g.key, need: g.perSet * sets, mm: g.perSetMm * sets, materials: groupMaterials(g), hex: g.hex })))
         .then(
-          (r) => live && setFileOptions(Object.fromEntries(r.map((x) => [x.key, x.options]))),
+          (r) => {
+            if (!live) return;
+            setFileOptions(Object.fromEntries(r.map((x) => [x.key, x.options])));
+            setFileNeeds(Object.fromEntries(r.map((x) => [x.key, x.need])));
+          },
           (e) => live && setError(e instanceof Error ? e.message : String(e)),
         );
     }, 200);
@@ -131,11 +136,12 @@ export default function ProjectNew() {
       hex: g.hex,
       materials: groupMaterials(g),
       plates: g.members.map((m) => `${m.file.replace(/(\.gcode)?\.(gcode|bgcode|3mf)$/i, "")} ${m.slot.label}${m.copies > 1 ? ` ×${m.copies}` : ""}`).join(", "),
-      need: g.perSet * sets,
+      // A length is weighed by the server.
+      need: g.perSetMm > 0 ? fileNeeds[g.key] ?? g.perSet * sets : g.perSet * sets,
       keepColour: false,
       options: fileOptions[g.key] ?? [],
     }));
-  }, [source, plan, groups, fileOptions, sets]);
+  }, [source, plan, groups, fileOptions, fileNeeds, sets]);
 
   // The spool per slot: the user's choice (null = decide later), else the best
   // option of the sliced material (the server ranks them).

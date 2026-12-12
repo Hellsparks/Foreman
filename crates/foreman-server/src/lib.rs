@@ -1183,6 +1183,7 @@ fn api_routes() -> Router<AppState> {
                 .patch(api::jobs::rate)
                 .delete(api::jobs::delete),
         )
+        .route("/api/jobs/{id}/duration", put(api::jobs::set_duration))
         // Locations (printer G-code storage) + transfers
         .route("/api/locations", get(api::storage::locations))
         .route("/api/printers/{id}/storage", get(api::storage::list))

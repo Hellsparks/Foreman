@@ -927,6 +927,28 @@ async fn jobs_history_and_stats_rest() {
     assert_eq!(v["by_spool"][0]["spool_id"], 3);
     assert_eq!(v["printers"][0]["failure_rate"], 1.0);
 
+    // Correcting the duration to unknown takes its hours out of stats and maintenance.
+    let dur = format!("{path}/duration");
+    let hours = || async {
+        foreman_core::repo::maintenance::counters(pool, 1, None)
+            .await
+            .expect("counters")
+            .hours
+    };
+    assert_eq!(hours().await, 0.5);
+    for bad in [json!({}), json!({ "duration_secs": -1 })] {
+        let (s, _, _) = call(&app, "PUT", &dur, &auth, Some(bad)).await;
+        assert!(s.is_client_error(), "{s}");
+    }
+    assert_eq!(hours().await, 0.5, "a refused correction changes nothing");
+    let body = json!({ "duration_secs": null });
+    let (s, _, v) = call(&app, "PUT", &dur, &auth, Some(body)).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["duration_secs"], Value::Null);
+    assert_eq!(hours().await, 0.0);
+    let (_, _, v) = call(&app, "GET", "/api/jobs/stats", &auth, None).await;
+    assert_eq!(v["hours"], 0.0);
+
     let (s, _, _) = call(&app, "DELETE", &path, &auth, None).await;
     assert_eq!(s, StatusCode::NO_CONTENT);
     let (s, _, _) = call(&app, "GET", &path, &auth, None).await;

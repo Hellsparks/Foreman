@@ -31,6 +31,8 @@ export interface Group {
   members: Member[];
   /** Grams for one set (copies included). */
   perSet: number;
+  /** Plus this length (mm) for one set, of files that give no grams; the server weighs it. */
+  perSetMm: number;
 }
 
 /** Override per file filament: `"fileId:slotIndex"` → slot key. */
@@ -64,11 +66,12 @@ export function groupSlots(files: PickedFile[], assign: Assign): Group[] {
       const key = assign[memberId(f.file_id, s.index)] ?? autoKey(s);
       let g = out.find((x) => x.key === key);
       if (!g) {
-        g = { key, material: s.material, hex: normHex(s.colour), members: [], perSet: 0 };
+        g = { key, material: s.material, hex: normHex(s.colour), members: [], perSet: 0, perSetMm: 0 };
         out.push(g);
       }
       g.members.push({ file_id: f.file_id, file: f.name, slot: s, copies: f.copies });
-      g.perSet += (s.grams ?? 0) * f.copies;
+      if (s.grams != null) g.perSet += s.grams * f.copies;
+      else g.perSetMm += (s.mm ?? 0) * f.copies;
     }
   }
   return out;

@@ -81,6 +81,11 @@ describe("cardVerdict: one primary action only when a human must act", () => {
     expect(chipState("paused", null)).toBe("paused");
     expect(statusWord("waiting")).toBe("Waiting at the printer");
   });
+  it("no report yet: connecting, neither idle nor offline", () => {
+    expect(statusWord(chipState("offline", null))).toBe("Connecting");
+    expect(statusWord(chipState("offline", { state: "offline" } as PrinterStatus))).toBe("Offline");
+    expect(cardVerdict(input({ state: "offline", connecting: true }))).toEqual({ action: null, note: "Connecting: no report yet" });
+  });
   it("watch-only never gets a control button, whatever its state", () => {
     for (const state of ["idle", "printing", "offline"]) {
       const v = cardVerdict(input({ state, features: WATCH, plateClear: false, ownWaiting: 3, slots: [slot(null)] }));

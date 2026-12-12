@@ -201,16 +201,19 @@ pub fn all_done(plates: &[PlateCounts]) -> bool {
             .all(|c| c.printed >= c.copies && c.printing == 0 && c.queued == 0)
 }
 
-/// Grams one print of a plate takes from each slot: (slot key, grams).
-pub fn grams_per_slot(tools: &[ToolSlot], tool_grams: &[(u32, f64)]) -> Vec<(String, f64)> {
-    let mut out: Vec<(String, f64)> = Vec::new();
+/// What one print of a plate takes from each slot: (slot key, grams or need).
+pub fn grams_per_slot<T: Copy + std::ops::AddAssign>(
+    tools: &[ToolSlot],
+    tool_grams: &[(u32, T)],
+) -> Vec<(String, T)> {
+    let mut out: Vec<(String, T)> = Vec::new();
     for (tool, g) in tool_grams {
         let Some(ts) = tools.iter().find(|t| t.tool == *tool) else {
             continue;
         };
         let k = slot_key(&ts.slot);
         match out.iter_mut().find(|(s, _)| *s == k) {
-            Some((_, sum)) => *sum += g,
+            Some((_, sum)) => *sum += *g,
             None => out.push((k, *g)),
         }
     }

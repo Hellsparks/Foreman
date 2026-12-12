@@ -153,6 +153,12 @@ Built in #71 without the simulators (they were down); run on them afterwards, 20
 
 `bash scripts/e2e-all-sims.sh` runs all of these in sequence.
 
+Follow-up, 2026-12-12:
+
+- **Reservations, the shopping list, project needs and spool options count files that give only a length.** The length is weighed by the density and diameter of the spool's filament; with no spool picked yet, by the sliced material's usual density at 1.75 mm. The "enough filament" check uses the spool's filament too. The deduction itself still uses the material's usual density at 1.75 mm.
+- **`PUT /api/jobs/{id}/duration`** `{"duration_secs": n | null}` corrects how long an ended job ran (`null` = unknown). Statistics and maintenance hours are summed from the jobs, so they follow at once. No UI for it yet.
+- **A printer with no report yet shows "Connecting"**, not "Offline". The Bambu LAN driver logs the first state it was told on each connection; `scripts/startup-state-watch.sh <printer id>` records what the server says from its first answer on.
+
 As built:
 
 - **One reporter per job, stored at job start** (`decide_reporter`, `FilamentUsage`: host_live / foreman_stream / foreman_progress / end_only / none). It replaces `resolve_reporter` and `deduct_once`. A job never changes reporter.

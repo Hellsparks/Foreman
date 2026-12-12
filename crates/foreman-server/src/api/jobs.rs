@@ -138,6 +138,40 @@ pub async fn rate(
     Ok(Json(job))
 }
 
+/// `PUT /api/jobs/{id}/duration`: correct how long a job ran.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DurationUpdate {
+    /// Seconds; `null` = unknown. Must be given, so an empty body clears nothing.
+    #[serde(deserialize_with = "Option::deserialize")]
+    duration_secs: Option<i64>,
+}
+
+/// `PUT /api/jobs/{id}/duration` `{duration_secs}`. Statistics and maintenance hours are
+/// summed from the jobs, so they follow at once; due-service items are checked again.
+pub async fn set_duration(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(body): Json<DurationUpdate>,
+) -> Result<Json<Job>, ApiErr> {
+    let pool = &state.foreman_db.pool;
+    let before = repo::job::get(pool, id).await.map_err(err)?.duration_secs;
+    let job = repo::job::set_duration(pool, id, body.duration_secs)
+        .await
+        .map_err(err)?;
+    tracing::info!(job = id, ?before, after = ?job.duration_secs, "job duration corrected");
+    let _ = state.bus_tx.send(ServerEvent::Job {
+        printer_id: job.printer_id,
+        payload: json!({ "kind": "updated", "job_id": id }),
+    });
+    if let Some(pid) = job.printer_id {
+        if let Err(e) = crate::maintenance::evaluate_printer(pool, &state.bus_tx, pid).await {
+            tracing::warn!(printer_id = pid, "maintenance evaluate: {e}");
+        }
+    }
+    Ok(Json(job))
+}
+
 /// `DELETE /api/jobs/{id}`
 pub async fn delete(
     State(state): State<AppState>,

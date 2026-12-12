@@ -24,6 +24,8 @@ export interface CardVerdict {
 export interface CardInput {
   /** Live printer state ("idle" | "printing" | "paused" | "error" | "offline"). */
   state: string;
+  /** No status yet: Foreman is still connecting (`state` is then "offline"). */
+  connecting?: boolean;
   /** The printer waits for an answer on its own screen (PrusaLink ATTENTION). */
   waitingAtPrinter?: boolean;
   features: PrinterFeatures;
@@ -49,7 +51,7 @@ export function cardVerdict(i: CardInput): CardVerdict {
   if (i.waitingAtPrinter && i.state !== "offline") return none("Waiting at the printer - answer on its screen");
   switch (i.state) {
     case "offline":
-      return none("Offline: not reachable");
+      return none(i.connecting ? "Connecting: no report yet" : "Offline: not reachable");
     case "printing":
       return none("Printing - nothing needed");
     case "paused":

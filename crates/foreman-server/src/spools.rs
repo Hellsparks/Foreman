@@ -112,6 +112,7 @@ pub fn facts(s: &SpoolResponse) -> SpoolFacts {
         lot_nr: s.lot_nr.clone(),
         price: s.price.or(f.price),
         diameter: f.diameter,
+        density: f.density,
         extruder_temp: f.settings_extruder_temp,
         bed_temp: f.settings_bed_temp,
         first_used: s.first_used.clone(),

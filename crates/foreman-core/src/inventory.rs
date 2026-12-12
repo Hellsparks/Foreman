@@ -9,6 +9,8 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::usage::Need;
+
 /// A spool with this little left (after reservations) no longer counts as stock.
 pub const EMPTY_GRAMS: f64 = 50.0;
 
@@ -60,7 +62,7 @@ pub fn usable(free_grams: impl IntoIterator<Item = f64>) -> u32 {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolDemand {
     pub tool: u32,
-    pub grams: f64,
+    pub need: Need,
     /// The file was sliced for this Spoolman spool (a `… (#ID) - Spoolman` preset).
     pub spool_id: Option<i64>,
 }
@@ -110,20 +112,18 @@ pub struct Reservation {
 /// when it sits in a printer's lane and that printer has a spool in the tool.
 /// Fleet-queue jobs with no named spool hold nothing yet. A spool never has
 /// more reserved than it holds (`remaining`): queue order decides who gets it.
+/// A length-only need weighs what that spool's filament does (`per_mm`, g/mm).
 pub fn reservations(
     jobs: &[JobDemand],
     slots: &[SlotSpool],
     remaining: &HashMap<i64, f64>,
+    per_mm: &HashMap<i64, f64>,
 ) -> Vec<Reservation> {
     let mut left: HashMap<i64, f64> = remaining.clone();
     let mut out = Vec::new();
     for job in jobs {
         let share = job.left.clamp(0.0, 1.0);
         for t in &job.tools {
-            let grams = t.grams * share;
-            if grams.is_nan() || grams <= 0.0 {
-                continue;
-            }
             let spool = t.spool_id.or_else(|| {
                 let pid = job.printer_id?;
                 slots
@@ -132,6 +132,10 @@ pub fn reservations(
                     .map(|s| s.spool_id)
             });
             let Some(spool_id) = spool else { continue };
+            let grams = t.need.at(per_mm.get(&spool_id).copied().unwrap_or(0.0)) * share;
+            if grams.is_nan() || grams <= 0.0 {
+                continue;
+            }
             let Some(avail) = left.get_mut(&spool_id) else {
                 continue;
             };
@@ -227,7 +231,7 @@ mod tests {
                 .iter()
                 .map(|&(tool, grams, spool_id)| ToolDemand {
                     tool,
-                    grams,
+                    need: Need::grams(grams),
                     spool_id,
                 })
                 .collect(),
@@ -269,7 +273,7 @@ mod tests {
             // printer 3 has nothing loaded: holds nothing
             job(6, Some(3), &[(0, 77.0, None)], 1.0),
         ];
-        let rs = reservations(&jobs, &slots, &remaining);
+        let rs = reservations(&jobs, &slots, &remaining, &HashMap::new());
         let by = reserved_by_spool(&rs);
         assert!((by[&10] - 110.0).abs() < 1e-9, "{by:?}");
         assert_eq!(by[&20], 30.0);
@@ -292,11 +296,29 @@ mod tests {
             job(2, Some(1), &[(0, 100.0, None)], 1.0),
             job(3, Some(1), &[(0, 100.0, None)], 1.0),
         ];
-        let rs = reservations(&jobs, &slots, &remaining);
+        let rs = reservations(&jobs, &slots, &remaining, &HashMap::new());
         assert_eq!(rs.len(), 2);
         assert_eq!(rs[0].grams, 100.0);
         assert_eq!(rs[1].grams, 20.0);
         assert_eq!(reserved_by_spool(&rs)[&10], 120.0);
+    }
+
+    /// The same 10 m weighs what the spool it lands on is made of.
+    #[test]
+    fn a_length_is_weighed_as_the_spools_filament() {
+        use crate::usage::grams_per_mm;
+        let mut j = job(1, None, &[(0, 0.0, Some(10)), (1, 0.0, Some(20))], 0.5);
+        for t in &mut j.tools {
+            t.need = Need::of(None, Some(10_000.0)).expect("need");
+        }
+        let per_mm = HashMap::from([
+            (10, grams_per_mm(1.75, 1.24)),
+            (20, grams_per_mm(2.85, 1.27)),
+        ]);
+        let remaining = HashMap::from([(10, 500.0), (20, 500.0)]);
+        let by = reserved_by_spool(&reservations(&[j], &[], &remaining, &per_mm));
+        assert!((by[&10] - 29.83 / 2.0).abs() < 0.01, "{by:?}");
+        assert!((by[&20] - 81.02 / 2.0).abs() < 0.01, "{by:?}");
     }
 
     #[test]
@@ -305,6 +327,7 @@ mod tests {
         let rs = reservations(
             &[job(1, None, &[(0, 50.0, Some(99))], 1.0)],
             &[],
+            &HashMap::new(),
             &HashMap::new(),
         );
         assert!(rs.is_empty());

@@ -1216,6 +1216,9 @@ impl BambuDriver {
         let min_interval = Duration::from_millis(500);
         let mut last_publish = Instant::now() - min_interval;
         let mut camera_logged = false;
+        let mut state_logged = false;
+        // Reports that came before one named the printer's state (not published).
+        let mut held_back = 0u32;
 
         // Event loop.
         loop {
@@ -1290,6 +1293,17 @@ impl BambuDriver {
                                 // Until a report names the state, "idle" is only the
                                 // default: said mid-print it would end the open job.
                                 let state_known = s.state_known;
+                                if !state_known {
+                                    held_back += 1;
+                                } else if !state_logged {
+                                    state_logged = true;
+                                    info!(
+                                        printer_id,
+                                        gcode_state = s.gcode_state.as_deref().unwrap_or("-"),
+                                        held_back,
+                                        "bambu: first state on this connection"
+                                    );
+                                }
                                 drop(s);
 
                                 // Throttled status publish.
@@ -1548,6 +1562,18 @@ mod end_state_tests {
                 .merge_report(&json!({"gcode_state": "PREPARE"}));
         });
         assert!(wait_job_started(&st, Duration::from_millis(500), Duration::from_millis(10)).await);
+    }
+
+    /// A delta without `gcode_state` (what a P1/A1 sends between full reports) says
+    /// nothing about the state: the run loop publishes only once it is known.
+    #[test]
+    fn a_delta_before_the_first_full_report_leaves_the_state_unknown() {
+        let mut c = CachedStatus::default();
+        c.merge_report(&json!({"nozzle_temper": 219.9, "mc_percent": 40}));
+        assert!(!c.state_known, "\"idle\" is only the default here");
+        c.merge_report(&json!({"gcode_state": "RUNNING"}));
+        assert!(c.state_known);
+        assert_eq!(c.to_printer_status().state, PrinterState::Printing);
     }
 
     #[test]
