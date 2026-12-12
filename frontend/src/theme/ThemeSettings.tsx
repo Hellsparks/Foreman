@@ -19,6 +19,7 @@ import {
   type UserTheme,
 } from "./userTheme";
 import { announceThemeApplied } from "./events";
+import { unavailableFonts } from "./fonts";
 import LongestLabels from "./LongestLabels";
 import "./theme-settings.css";
 
@@ -28,6 +29,12 @@ export async function themeWarnings(theme: UserTheme): Promise<string[]> {
   const warnings = failed.map(
     (f) => `Font file "${f}" did not load. Put it in the data folder under fonts/ (falls back to the next font in the list).`,
   );
+  const unknown = unavailableFonts(theme.tokens, (theme.fonts ?? []).map((f) => f.family));
+  if (unknown.length) {
+    warnings.push(
+      `Fonts not bundled with Foreman and not declared by the theme: ${unknown.join(", ")}. They show only if the system has them.`,
+    );
+  }
   warnings.push(...contrastWarnings(theme.tokens, schemeValue));
   const mono = theme.tokens["--fw-font-mono"];
   if (mono) {
@@ -113,9 +120,11 @@ export default function ThemeSettings() {
           />
         </div>
         <p className="ths__help">
-          A theme is a JSON file of token values (radius, spacing, control heights, body and mono fonts,
-          colours). Export gives you the current values to edit. Fonts: put <code>.woff2</code> files in the
-          server's data folder under <code>fonts/</code> and list them in the theme's <code>fonts</code>.
+          A theme is a JSON file of token values (radius, spacing, control heights, body, mono and heading
+          fonts, colours). Export gives you the current values to edit. Add <code>"modes": ["dark"]</code> (or
+          <code>["light"]</code>) if its colours only work in one mode. Fonts: JetBrains Mono and Chakra Petch
+          come with Foreman; any other font needs a <code>.woff2</code> file in the server's data folder under{" "}
+          <code>fonts/</code>, listed in the theme's <code>fonts</code>.
         </p>
         {errors.length > 0 && (
           <div className="ths__msg ths__msg--bad" role="alert">
