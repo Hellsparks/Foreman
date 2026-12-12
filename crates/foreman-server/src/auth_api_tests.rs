@@ -253,6 +253,71 @@ async fn login_rate_limited_after_five_failures() {
 }
 
 #[tokio::test]
+async fn parallel_guesses_share_the_five_tries() {
+    let dir = tempfile::TempDir::new().expect("dir");
+    let (app, _) = app(&dir, true).await;
+    let mut tries = tokio::task::JoinSet::new();
+    for _ in 0..12 {
+        let app = app.clone();
+        tries.spawn(async move {
+            let body = json!({ "username": "admin", "password": "wrong one!" });
+            call(&app, "POST", "/api/auth/login", &[], Some(body))
+                .await
+                .0
+        });
+    }
+    let got = tries.join_all().await;
+    let count = |s| got.iter().filter(|g| **g == s).count();
+    assert_eq!(count(StatusCode::UNAUTHORIZED), 5);
+    assert_eq!(count(StatusCode::TOO_MANY_REQUESTS), 7);
+}
+
+#[tokio::test]
+async fn phone_on_the_network_signs_in() {
+    let dir = tempfile::TempDir::new().expect("dir");
+    let (app, _) = app(&dir, true).await;
+    let login = json!({ "username": "admin", "password": PW });
+    let set_cookie = |h: &axum::http::HeaderMap| {
+        h.get(header::SET_COOKIE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_owned()
+    };
+
+    // Plain HTTP on the LAN: no `Secure`, or the phone would drop the cookie.
+    let (_, h, _) = call(&app, "POST", "/api/auth/login", &[], Some(login.clone())).await;
+    assert!(!set_cookie(&h).contains("Secure"));
+
+    // Behind a TLS proxy: `Secure` on login and on logout.
+    let tls = ("x-forwarded-proto", "https");
+    let (_, h, _) = call(&app, "POST", "/api/auth/login", &[tls], Some(login)).await;
+    assert!(set_cookie(&h).ends_with("; Secure"));
+    let cookie = cookie_of(&h);
+    let (s, h, _) = call(
+        &app,
+        "POST",
+        "/api/auth/logout",
+        &[tls, ("cookie", &cookie)],
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert!(set_cookie(&h).ends_with("; Secure"));
+
+    // No address is login-free: a proxy on this machine makes every phone look like loopback.
+    for peer in ["127.0.0.1:5000", "192.168.1.20:5000"] {
+        let peer: std::net::SocketAddr = peer.parse().expect("addr");
+        let req = Request::builder()
+            .uri("/api/printers")
+            .extension(axum::extract::ConnectInfo(peer))
+            .body(Body::empty())
+            .expect("request");
+        let res = app.clone().oneshot(req).await.expect("response");
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "{peer}");
+    }
+}
+
+#[tokio::test]
 async fn login_logout_and_api_keys() {
     let dir = tempfile::TempDir::new().expect("dir");
     let (app, _) = app(&dir, true).await;
