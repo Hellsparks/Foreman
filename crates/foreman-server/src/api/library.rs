@@ -12,6 +12,7 @@ use axum::{
 use foreman_core::{
     domain::{LibraryEntry, LibraryFileDetails},
     error::AppError,
+    library::{model as scene, parse},
     repo,
 };
 use serde::Deserialize;
@@ -219,6 +220,21 @@ pub async fn thumb(State(state): State<AppState>, Path(id): Path<i64>) -> ApiRes
         bytes,
     )
         .into_response())
+}
+
+/// `GET /api/library/files/{id}/model`: the meshes of an STL / 3MF for the 3D view
+/// (the binary layout of [`foreman_core::library::model`]).
+pub async fn model(State(state): State<AppState>, Path(id): Path<i64>) -> ApiResult<Response> {
+    let path = state.library.file_path(id).await?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    let format = parse::format_of(name);
+    let blob = tokio::task::spawn_blocking(move || scene::load(&path, format))
+        .await
+        .map_err(|e| AppError::Internal(format!("3d view: {e}")))??;
+    Ok(([(header::CONTENT_TYPE, "application/octet-stream")], blob).into_response())
 }
 
 /// `GET /api/library/files/{id}/download` (URL-token aware for `<a href>`).

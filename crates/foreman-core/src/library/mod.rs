@@ -1,5 +1,6 @@
 //! Library: file store, print-file parser and thumbnails (task 3.1).
 
+pub mod model;
 pub mod parse;
 pub mod slots;
 pub mod stl;
