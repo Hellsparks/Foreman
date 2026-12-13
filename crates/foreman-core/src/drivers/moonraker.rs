@@ -120,6 +120,36 @@ fn config_query_params() -> Value {
     })
 }
 
+/// Klipper's two kinds of filament sensor. Their object names are per printer, so
+/// they are subscribed once `printer.objects.list` has named them.
+const FILAMENT_SENSOR_PREFIXES: [&str; 2] = ["filament_switch_sensor ", "filament_motion_sensor "];
+
+fn filament_sensors(objects_list: &Value) -> Vec<String> {
+    objects_list
+        .get("objects")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .filter(|n| FILAMENT_SENSOR_PREFIXES.iter().any(|p| n.starts_with(p)))
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A subscribe replaces the connection's earlier one, so this repeats the fixed
+/// objects along with the sensors.
+fn subscription_objects_with(sensors: &[String]) -> Value {
+    let mut objects = subscription_objects();
+    if let Some(map) = objects.as_object_mut() {
+        for name in sensors {
+            map.insert(name.clone(), json!(["filament_detected", "enabled"]));
+        }
+    }
+    objects
+}
+
 fn subscription_objects() -> Value {
     let mut map = serde_json::Map::new();
     for (name, fields) in SUBSCRIBED_OBJECTS {
@@ -150,9 +180,25 @@ struct CachedStatus {
     print_end: Option<PrintEnd>,
     print_message: Option<String>,
     filament_used_mm: Option<f64>,
+    /// Filament sensors by object name: (filament detected, enabled).
+    sensors: std::collections::BTreeMap<String, (Option<bool>, Option<bool>)>,
 }
 
 impl CachedStatus {
+    /// Name of an enabled sensor that sees no filament, while the print is paused.
+    fn filament_runout(&self) -> Option<String> {
+        if self.state != PrinterState::Paused {
+            return None;
+        }
+        self.sensors
+            .iter()
+            .find(|(_, (detected, enabled))| *detected == Some(false) && *enabled != Some(false))
+            .map(|(name, _)| {
+                name.split_once(' ')
+                    .map_or_else(|| name.clone(), |(_, short)| short.to_owned())
+            })
+    }
+
     fn to_printer_status(&self) -> PrinterStatus {
         PrinterStatus {
             state: self.state.clone(),
@@ -181,6 +227,7 @@ impl CachedStatus {
             tool_estimates_mm: Vec::new(),
             print_end_guessed: false,
             waiting_at_printer: false,
+            filament_runout: self.filament_runout(),
             tool_used_mm: Vec::new(),
             streamed_by_foreman: false,
             dialog: None,
@@ -274,6 +321,15 @@ impl CachedStatus {
                             if s == "shutdown" || s == "error" {
                                 self.state = PrinterState::Error;
                             }
+                        }
+                    }
+                    name if FILAMENT_SENSOR_PREFIXES.iter().any(|p| name.starts_with(p)) => {
+                        let sensor = self.sensors.entry(name.to_owned()).or_default();
+                        if let Some(d) = val.get("filament_detected").and_then(Value::as_bool) {
+                            sensor.0 = Some(d);
+                        }
+                        if let Some(e) = val.get("enabled").and_then(Value::as_bool) {
+                            sensor.1 = Some(e);
                         }
                     }
                     _ => {}
@@ -568,6 +624,9 @@ impl MoonrakerDriver {
         let moonraker_config_id = rpc_id;
         ws_send_rpc(&mut ws_tx, moonraker_config_id, "server.config", None).await?;
 
+        // Second subscribe, once the object list has named the filament sensors.
+        let sensor_subscribe_id = moonraker_config_id + 1;
+
         // Throttle: max 2 status events per second.
         let min_interval = Duration::from_millis(500);
         let mut last_publish = Instant::now() - min_interval;
@@ -609,9 +668,9 @@ impl MoonrakerDriver {
                                 if let Some(params) = &resp.params {
                                     if let Some(objects) = params.first() {
                                         let mut s = status.write().await;
-                                        let before = (s.state.clone(), s.print_end);
+                                        let before = (s.state.clone(), s.print_end, s.filament_runout());
                                         s.merge_update(objects);
-                                        let state_changed = before != (s.state.clone(), s.print_end);
+                                        let state_changed = before != (s.state.clone(), s.print_end, s.filament_runout());
                                         drop(s);
 
                                         // Throttled publish; state changes always go out
@@ -709,7 +768,7 @@ impl MoonrakerDriver {
                         if let Some(v) = version {
                             debug!(printer_id, klippy_state = %v, "server.info");
                         }
-                    } else if id == subscribe_id {
+                    } else if id == subscribe_id || id == sensor_subscribe_id {
                         // Initial status snapshot from subscribe response.
                         if let Some(status_obj) = result.get("status") {
                             let mut s = status.write().await;
@@ -730,6 +789,17 @@ impl MoonrakerDriver {
                     } else if id == macros_id {
                         // Parse macro names from printer.objects.list.
                         Self::parse_macros(&result, capabilities).await;
+                        let sensors = filament_sensors(&result);
+                        status.write().await.sensors.clear();
+                        if !sensors.is_empty() {
+                            ws_send_rpc(
+                                &mut ws_tx,
+                                sensor_subscribe_id,
+                                "printer.objects.subscribe",
+                                Some(json!({ "objects": subscription_objects_with(&sensors) })),
+                            )
+                            .await?;
+                        }
                     } else if id == moonraker_config_id {
                         let url = spoolman_server_of(&result);
                         let mut caps = capabilities.write().await;
@@ -1167,6 +1237,34 @@ mod tests {
         assert_eq!(GCODE_SCRIPT_TIMEOUT, Duration::from_secs(600));
         assert_eq!(req.url().path(), "/printer/gcode/script");
         assert_eq!(req.url().query(), Some("script=G28"));
+    }
+
+    #[test]
+    fn filament_runout_only_while_paused_with_an_enabled_empty_sensor() {
+        let list = json!({"objects": ["toolhead", "filament_motion_sensor runout_sensor",
+                                      "filament_switch_sensor door", "gcode_macro PAUSE"]});
+        let sensors = filament_sensors(&list);
+        assert_eq!(sensors.len(), 2);
+        let subscribed = subscription_objects_with(&sensors);
+        assert!(subscribed.get("print_stats").is_some());
+        assert!(subscribed.get("filament_switch_sensor door").is_some());
+
+        let mut s = CachedStatus::default();
+        s.merge_update(&json!({
+            "print_stats": {"state": "printing"},
+            "filament_motion_sensor runout_sensor": {"filament_detected": false, "enabled": true},
+        }));
+        assert_eq!(s.to_printer_status().filament_runout, None, "printing");
+        s.merge_update(&json!({"print_stats": {"state": "paused"}}));
+        assert_eq!(
+            s.to_printer_status().filament_runout.as_deref(),
+            Some("runout_sensor")
+        );
+        s.merge_update(&json!({"filament_motion_sensor runout_sensor": {"enabled": false}}));
+        assert_eq!(s.to_printer_status().filament_runout, None, "disabled");
+        s.merge_update(&json!({"filament_motion_sensor runout_sensor":
+            {"enabled": true, "filament_detected": true}}));
+        assert_eq!(s.to_printer_status().filament_runout, None, "filament back");
     }
 
     /// Fake Moonraker: the first subscribe fails (Klippy not up yet), then Klippy

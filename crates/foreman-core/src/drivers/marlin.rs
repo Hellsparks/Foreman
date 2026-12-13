@@ -361,6 +361,7 @@ impl MarlinState {
             tool_estimates_mm: Vec::new(),
             print_end_guessed: self.end_guessed,
             waiting_at_printer: self.online && self.waiting,
+            filament_runout: None,
             tool_used_mm: if stream {
                 self.tool_used_mm.clone()
             } else {
