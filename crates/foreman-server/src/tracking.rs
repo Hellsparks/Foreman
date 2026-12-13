@@ -100,7 +100,10 @@ impl Tracking {
         let listener = tokio::net::TcpListener::bind(addr)
             .await
             .map_err(|e| AppError::Internal(format!("could not bind {addr}: {e}")))?;
-        let router = spoolman_rs::api::router(&sm.config.base_path).with_state(sm.clone());
+        let router = spoolman_rs::security::protect(
+            spoolman_rs::api::router(&sm.config.base_path).with_state(sm.clone()),
+            spoolman_rs::security::SecurityPolicy::from_env(),
+        );
         let token = match self.shutdown.get() {
             Some(s) => s.child_token(),
             None => CancellationToken::new(),

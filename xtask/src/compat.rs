@@ -368,6 +368,11 @@ fn run_engine(engine: &str, workspace: &Path, pytest_bin: &Path, tests_int: &Pat
             .env("SPOOLMAN_DB_TYPE", spoolman_db_type)
             .env("SPOOLMAN_DIR_DATA", &data_dir)
             .env("SPOOLMAN_AUTOMATIC_BACKUP", "FALSE")
+            // As upstream's docker-compose-*.yml: the security tests need one allowed
+            // public name, and no CORS origin.
+            .env("SPOOLMAN_ALLOWED_HOSTS", "spoolman.example.com")
+            .env_remove("SPOOLMAN_CORS_ORIGIN")
+            .env_remove("SPOOLMAN_DEBUG_MODE")
             // Forward RUST_LOG if set, otherwise silence the server.
             .env(
                 "RUST_LOG",

@@ -8,7 +8,7 @@ use crate::{
         extra_field,
         query::{dtp, parse_sort, tp, Pagination, WhereBuilder},
         tag,
-        vendor::{normalise_dt, utc_now_str},
+        vendor::{normalise_dt, stored_utc, utc_now_str},
         Engine,
     },
     error::{Result, SpoolmanError},
@@ -487,7 +487,11 @@ pub async fn create(
     engine: &Engine,
     req: &CreateSpoolRequest,
 ) -> Result<SpoolResponse> {
+    // Before the insert: a refused request must not leave a row behind.
+    extra_field::validate_keys(pool, "spool", &req.extra, true).await?;
     let now = utc_now_str();
+    let first_used = req.first_used.as_deref().map(stored_utc);
+    let last_used = req.last_used.as_deref().map(stored_utc);
 
     // Derive initial_weight and used_weight from request following upstream logic:
     // 1. If initial_weight is not given, try to use filament.weight.
@@ -533,8 +537,8 @@ pub async fn create(
     macro_rules! bind_all {
         ($q:expr) => {
             $q.bind(&now)
-                .bind(&req.first_used)
-                .bind(&req.last_used)
+                .bind(&first_used)
+                .bind(&last_used)
                 .bind(req.filament_id)
                 .bind(used_weight)
                 .bind(&req.location)
@@ -568,7 +572,6 @@ pub async fn create(
     };
 
     if !req.extra.is_empty() {
-        extra_field::validate_keys(pool, "spool", &req.extra, true).await?;
         extra_field::set_values(pool, "spool_field", "spool_id", id, &req.extra).await?;
     }
 
@@ -582,6 +585,8 @@ pub async fn update(pool: &AnyPool, id: i64, req: &UpdateSpoolRequest) -> Result
         F64(Option<f64>),
     }
 
+    let first_used_set = format!("first_used = {}", dtp());
+    let last_used_set = format!("last_used = {}", dtp());
     let mut sets: Vec<&str> = Vec::new();
     let mut binds: Vec<Bind> = Vec::new();
 
@@ -608,6 +613,15 @@ pub async fn update(pool: &AnyPool, id: i64, req: &UpdateSpoolRequest) -> Result
                 binds.push(Bind::F64($field));
             }
         };
+    }
+
+    if let Some(at) = &req.first_used {
+        sets.push(&first_used_set);
+        binds.push(Bind::Str(Some(stored_utc(at))));
+    }
+    if let Some(at) = &req.last_used {
+        sets.push(&last_used_set);
+        binds.push(Bind::Str(Some(stored_utc(at))));
     }
 
     // Handle remaining_weight → used_weight derivation following upstream logic.
@@ -650,6 +664,9 @@ pub async fn update(pool: &AnyPool, id: i64, req: &UpdateSpoolRequest) -> Result
     if sets.is_empty() && req.extra.is_none() {
         return find_by_id(pool, id).await;
     }
+    if let Some(extra) = &req.extra {
+        extra_field::validate_keys(pool, "spool", extra, false).await?;
+    }
 
     if !sets.is_empty() {
         let sql = tp(&format!(
@@ -673,7 +690,6 @@ pub async fn update(pool: &AnyPool, id: i64, req: &UpdateSpoolRequest) -> Result
     }
 
     if let Some(extra) = &req.extra {
-        extra_field::validate_keys(pool, "spool", extra, false).await?;
         extra_field::set_values(pool, "spool_field", "spool_id", id, extra).await?;
     }
 

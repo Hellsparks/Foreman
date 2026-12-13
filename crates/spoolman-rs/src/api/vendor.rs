@@ -24,6 +24,7 @@ use crate::{
 #[derive(Debug, Deserialize, Default)]
 pub struct VendorQuery {
     pub name: Option<String>,
+    pub external_id: Option<String>,
     pub sort: Option<String>,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
@@ -57,6 +58,7 @@ async fn list_inner(
     let extra_filters = crate::api::parse_extra_params(&uri);
     let filter = db::VendorFilter {
         name: q.name,
+        external_id: q.external_id,
         sort: q.sort,
         limit: q.limit,
         offset: q.offset,

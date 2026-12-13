@@ -12,7 +12,7 @@ use axum::{
     routing::get,
     Router,
 };
-use spoolman_rs::{api, config::SpoolmanConfig, db::Db, state::AppState};
+use spoolman_rs::{api, config::SpoolmanConfig, db::Db, security, state::AppState};
 use tracing_subscriber::{fmt, EnvFilter};
 
 #[tokio::main]
@@ -51,6 +51,7 @@ async fn main() {
     let app = Router::new()
         .route("/", get(root_handler))
         .merge(api::router(&cfg.base_path).with_state(state));
+    let app = security::protect(app, security::SecurityPolicy::from_env());
 
     tracing::info!(%addr, "listening");
 

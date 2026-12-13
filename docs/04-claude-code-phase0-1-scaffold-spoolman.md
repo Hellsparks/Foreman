@@ -139,6 +139,11 @@ Clients that must keep working: Moonraker `[spoolman]` (uses Spoolman's websocke
 ## Corrections log
 (Claude Code: record any place where this brief disagreed with upstream source, and what you did.)
 
+### Spoolman API now guards origins and hosts, as upstream does — 2026-12-13
+- Port 7912 refuses writes and websockets from a browser page on another origin (403), unless listed in `SPOOLMAN_CORS_ORIGIN` (`*` turns the check off). Clients that send no `Origin` (Moonraker, OctoPrint, Home Assistant, curl) are unaffected. `SPOOLMAN_ALLOWED_HOSTS` opts in to the host check.
+- `POST /api/v1/backup` writes `spoolman.db` + `.1`…`.5` (upstream's names), skipping when unchanged or rotated under 5 minutes ago; before, it copied the live file (without the WAL) to a new timestamped name each call.
+- Still differing from upstream, none covered by its suite: no scheduled daily backup (`SPOOLMAN_AUTOMATIC_BACKUP` is read but unused), no `/setting` websockets, `PATCH` with an explicit `null` does not clear a built-in field, and `/external/*` is a stub (empty lists; search takes `q`, upstream takes `query` + `offset` and returns `x-total-count`).
+
 ### Prusa dialogs, printer-reported filament, bed target — 2026-12-06 (second MK4-emu run)
 
 This follows up the two open FAILs in the entry below, on the owner's list.

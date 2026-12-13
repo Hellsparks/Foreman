@@ -264,6 +264,15 @@ impl WhereBuilder {
     pub fn add_datetime_range_opt(&mut self, column: &str, raw: Option<&str>) {
         let Some(raw) = raw else { return };
 
+        // SQLite stores datetimes as text, and a database can hold several spellings of
+        // them ("2023-01-01 10:00:00" from Python Spoolman, "…T10:00:00+00:00" from us),
+        // so compare instants there, not strings. Other engines have real timestamps.
+        let instant = |expr: &str| match GLOBAL_ENGINE.get() {
+            None | Some(Engine::Sqlite) => format!("julianday({expr})"),
+            Some(_) => expr.to_owned(),
+        };
+        let col = instant(column);
+
         let mut parts: Vec<String> = Vec::new();
         for segment in raw.split(',') {
             if segment.is_empty() {
@@ -277,14 +286,14 @@ impl WhereBuilder {
                 let end = segment[pipe_pos + 1..].trim();
                 let mut bounds = Vec::new();
                 if !start.is_empty() {
-                    let n = self.next_placeholder();
+                    let n = instant(&self.next_placeholder());
                     self.binds.push(normalise_dt_bound(start));
-                    bounds.push(format!("{column} >= {n}"));
+                    bounds.push(format!("{col} >= {n}"));
                 }
                 if !end.is_empty() {
-                    let n = self.next_placeholder();
+                    let n = instant(&self.next_placeholder());
                     self.binds.push(normalise_dt_bound(end));
-                    bounds.push(format!("{column} <= {n}"));
+                    bounds.push(format!("{col} <= {n}"));
                 }
                 if !bounds.is_empty() {
                     parts.push(format!("({})", bounds.join(" AND ")));
@@ -293,9 +302,9 @@ impl WhereBuilder {
                 // Exact match (no pipe) — convert to UTC.
                 let ts = segment.trim();
                 if !ts.is_empty() {
-                    let n = self.next_placeholder();
+                    let n = instant(&self.next_placeholder());
                     self.binds.push(normalise_dt_bound(ts));
-                    parts.push(format!("{column} = {n}"));
+                    parts.push(format!("{col} = {n}"));
                 }
             }
         }

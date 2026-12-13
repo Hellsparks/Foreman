@@ -1,3 +1,4 @@
+pub mod backup;
 pub mod extra_field;
 pub mod filament;
 pub mod import;
@@ -401,5 +402,49 @@ mod tests {
             matches!(err, SpoolmanError::UnknownRevision(ref r) if r == "deadbeefcafe"),
             "expected UnknownRevision, got: {err}"
         );
+    }
+
+    // -----------------------------------------------------------------------
+    // 4. Spool writes
+    // -----------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn refused_extra_field_saves_nothing_and_used_dates_are_patchable() {
+        let dir = TempDir::new().unwrap();
+        let db = Db::connect(&config_for_dir(dir.path())).await.unwrap();
+
+        let filament = serde_json::from_value(serde_json::json!({
+            "density": 1.24, "diameter": 1.75, "weight": 1000.0
+        }))
+        .unwrap();
+        let filament = filament::create(&db.pool, &db.engine, &filament)
+            .await
+            .unwrap();
+        let request = |extra: serde_json::Value| {
+            serde_json::from_value(serde_json::json!({
+                "filament_id": filament.id, "extra": extra
+            }))
+            .unwrap()
+        };
+
+        let bad = request(serde_json::json!({ "nope": 42 }));
+        assert!(spool::create(&db.pool, &db.engine, &bad).await.is_err());
+        let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM spool")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+        assert_eq!(rows, 0, "a refused spool was saved");
+
+        let made = spool::create(&db.pool, &db.engine, &request(serde_json::json!({})))
+            .await
+            .unwrap();
+        let patch = serde_json::from_value(serde_json::json!({
+            "first_used": "2023-01-01T12:00:00+02:00",
+            "last_used": "2023-01-02T10:00:00Z"
+        }))
+        .unwrap();
+        let patched = spool::update(&db.pool, made.id, &patch).await.unwrap();
+        assert_eq!(patched.first_used.as_deref(), Some("2023-01-01T10:00:00Z"));
+        assert_eq!(patched.last_used.as_deref(), Some("2023-01-02T10:00:00Z"));
     }
 }
