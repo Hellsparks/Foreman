@@ -8,6 +8,7 @@
 import { useEffect, useState } from "react";
 import { filamentApi, materialFull, type ExternalGroup, type ExternalHit } from "../api/filaments";
 import { ColourSwatch } from "./SpoolSwatch";
+import { ExternalLink } from "../ui";
 
 /** Wait this long after the last keystroke before searching. */
 const PAUSE_MS = 150;
@@ -15,13 +16,17 @@ const MIN_QUERY = 2;
 
 interface Found {
   query: string;
-  source: string;
+  sources: string[];
   total: number;
   items: ExternalGroup[];
 }
 
 const grams = (g: number) => (g >= 1000 ? `${g / 1000} kg` : `${g} g`);
 const distinct = (values: string[]) => [...new Set(values)];
+
+const OFD = "Open Filament Database";
+/** Short enough for a result row. */
+const shortName = (source: string) => (source === OFD ? "OFD" : source);
 
 /** Material, diameters and spool sizes of everything in the row. */
 export function groupDetail(g: ExternalGroup): string {
@@ -43,9 +48,10 @@ const FIELDS: ((h: ExternalHit) => string)[] = [
   (h) => (h.extruder_temp != null ? `nozzle ${h.extruder_temp} °C` : "no nozzle temperature"),
   (h) => (h.bed_temp != null ? `bed ${h.bed_temp} °C` : "no bed temperature"),
   (h) => `${h.density} g/cm³`,
+  (h) => shortName(h.source),
 ];
 
-/** One label per variant: the net weight, and every field that differs within the row. */
+/** One label per variant (the source too, when a row has both): the net weight, and every field that differs within the row. */
 export function variantLabels(variants: ExternalHit[]): string[] {
   const used = FIELDS.filter((f, i) => i === 2 || distinct(variants.map(f)).length > 1);
   return variants.map((h) => used.map((f) => f(h)).join(" · "));
@@ -100,10 +106,14 @@ export default function CatalogueHits({ query, onPick }: { query: string; onPick
   return (
     <div className="cat-hits">
       <span className="fil-eyebrow" aria-live="polite">
-        {found.total === 0 ? `Nothing in ${found.source} matches “${found.query}”` : `${found.source} · ${found.total} match${found.total === 1 ? "" : "es"}`}
+        {found.sources.length === 0
+          ? "The catalogues are switched off (Settings → Filament)"
+          : found.total === 0
+            ? `Nothing in ${found.sources.join(" or ")} matches “${found.query}”`
+            : `${found.sources.map(shortName).join(" + ")} · ${found.total} match${found.total === 1 ? "" : "es"}`}
       </span>
       {found.items.length > 0 && (
-        <ul className="ns-list cat-list" aria-label={`${found.source} results`}>
+        <ul className="ns-list cat-list" aria-label="Catalogue results">
           {found.items.map((g) => {
             const [first] = g.variants;
             const several = g.variants.length > 1;
@@ -123,6 +133,7 @@ export default function CatalogueHits({ query, onPick }: { query: string; onPick
                       {first.vendor} {g.name}
                     </b>
                     <span className="fil-sub">{groupDetail(g)}</span>
+                    <span className="cat-src">{g.sources.map(shortName).join(" + ")}</span>
                   </span>
                   <span className="cat-marks">
                     {g.variants.some((h) => h.filament_id != null) && <span className="cat-owned">owned</span>}
@@ -154,6 +165,12 @@ export default function CatalogueHits({ query, onPick }: { query: string; onPick
         <button type="button" className="fil-btn fil-btn--small cat-more" disabled={busy} onClick={() => void more()}>
           {busy ? "Loading…" : "Show more"}
         </button>
+      )}
+      {found.sources.includes(OFD) && (
+        // The credit the database asks for.
+        <span className="fil-sub">
+          Includes filament data from <ExternalLink href="https://openfilamentdatabase.org">{OFD}</ExternalLink>
+        </span>
       )}
     </div>
   );

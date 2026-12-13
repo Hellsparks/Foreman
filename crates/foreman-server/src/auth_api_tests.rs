@@ -98,6 +98,7 @@ pub(crate) async fn app(dir: &tempfile::TempDir, with_admin: bool) -> (Router, A
         drivers_enabled: false,
         bambu: Arc::new(crate::api::bambu_accounts::BambuSignins::new().expect("bambu")),
         native_ui: Arc::default(),
+        ofd: Arc::new(crate::ofd::Ofd::new(dir.path(), String::new())),
         push,
     };
     (

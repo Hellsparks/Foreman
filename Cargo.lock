@@ -2340,6 +2340,7 @@ dependencies = [
  "chrono",
  "config",
  "dirs 5.0.1",
+ "flate2",
  "foreman-core",
  "foreman-swatch",
  "futures-util",

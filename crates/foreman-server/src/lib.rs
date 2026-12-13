@@ -41,6 +41,7 @@ mod mcp;
 mod mcp_tests;
 mod native_ui;
 mod net;
+mod ofd;
 mod printer_dialogs;
 mod projects;
 #[cfg(test)]
@@ -410,6 +411,7 @@ pub async fn serve_with(
         drivers_enabled: cfg.drivers_enabled,
         bambu: Arc::new(api::bambu_accounts::BambuSignins::new()?),
         native_ui: Arc::default(),
+        ofd: Arc::new(ofd::Ofd::from_env(&cfg.data_dir)),
         push,
     };
     // Foreman's side of printer dialogs (a Prusa "wrong filament" check) in their
@@ -454,6 +456,9 @@ pub async fn serve_with(
     let stop = tokio_util::sync::CancellationToken::new();
     tracking.set_shutdown(stop.clone());
     spawn_spoolman(&cfg, &spoolman).await;
+    if cfg.spoolman_enabled {
+        app_state.ofd.start_sync(app_state.foreman_db.clone());
+    }
     // The usage ledger: settle what a restart interrupted, listen to the Spoolman API.
     usage_engine::start(
         app_state.foreman_db.pool.clone(),
@@ -989,6 +994,10 @@ fn api_routes() -> Router<AppState> {
         // Filaments + vendors (4.2)
         .route("/api/filament/catalogue", get(api::filaments::catalogue))
         .route("/api/filament/external", get(api::filaments::external))
+        .route(
+            "/api/settings/catalogue",
+            get(api::filaments::catalogue_sources).put(api::filaments::set_catalogue_sources),
+        )
         .route(
             "/api/vendors",
             get(api::filaments::list_vendors).post(api::filaments::create_vendor),

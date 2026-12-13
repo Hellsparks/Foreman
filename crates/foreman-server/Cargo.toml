@@ -14,6 +14,8 @@ path = "src/main.rs"
 [dependencies]
 foreman-core = { path = "../foreman-core" }
 spoolman-rs = { path = "../spoolman-rs" }
+# The bundled Open Filament Database snapshot.
+flate2 = "1"
 foreman-swatch = { path = "../foreman-swatch" }
 
 # Async runtime

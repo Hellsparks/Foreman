@@ -418,14 +418,14 @@ function StartFrom({ from, onPick }: { from: ExternalHit | null; onPick: (h: Ext
       open={open}
       done={!!from}
       ok
-      summary={from ? `SpoolmanDB · ${from.vendor} ${from.name}` : "SpoolmanDB, or fill it in yourself"}
+      summary={from ? `${from.source} · ${from.vendor} ${from.name}` : "From a catalogue, or fill it in yourself"}
       onToggle={() => setOpen(!open)}
     >
       <input
         type="search"
         className="fil-input"
-        aria-label="Search the SpoolmanDB catalogue"
-        placeholder="Search SpoolmanDB, e.g. prusament petg"
+        aria-label="Search the filament catalogues"
+        placeholder="Search the catalogues, e.g. prusament petg"
         value={q}
         onChange={(e) => setQ(e.target.value)}
       />
