@@ -430,6 +430,8 @@ pub async fn create(
         req.multi_color_hexes.as_deref(),
         req.multi_color_direction.as_deref(),
     )?;
+    // Before the insert: a refused request must not leave a row behind.
+    extra_field::validate_keys(pool, "filament", &req.extra, true).await?;
     let now = utc_now_str();
     let dt = dtp();
 
@@ -484,7 +486,6 @@ pub async fn create(
     };
 
     if !req.extra.is_empty() {
-        extra_field::validate_keys(pool, "filament", &req.extra, true).await?;
         extra_field::set_values(pool, "filament_field", "filament_id", id, &req.extra).await?;
     }
 
@@ -550,6 +551,9 @@ pub async fn update(
     if sets.is_empty() && req.extra.is_none() {
         return find_by_id(pool, id).await;
     }
+    if let Some(extra) = &req.extra {
+        extra_field::validate_keys(pool, "filament", extra, false).await?;
+    }
 
     if !sets.is_empty() {
         let sql = tp(&format!(
@@ -573,7 +577,6 @@ pub async fn update(
     }
 
     if let Some(extra) = &req.extra {
-        extra_field::validate_keys(pool, "filament", extra, false).await?;
         extra_field::set_values(pool, "filament_field", "filament_id", id, extra).await?;
     }
 

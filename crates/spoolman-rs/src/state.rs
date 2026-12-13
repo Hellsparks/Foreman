@@ -6,7 +6,7 @@ use tokio::sync::broadcast;
 
 use crate::{
     config::SpoolmanConfig,
-    db::Db,
+    db::{backup::Rotation, Db},
     ws::{BroadcastEvent, ScanBroadcastEvent, ScanRelay},
 };
 
@@ -68,6 +68,8 @@ pub struct AppState {
     pub scan_tx: broadcast::Sender<ScanBroadcastEvent>,
     /// In-memory reader registry for the scan relay.
     pub scan_relay: ScanRelay,
+    /// Rate limit for `POST /backup`.
+    pub backups: Rotation,
 }
 
 impl AppState {
@@ -81,6 +83,7 @@ impl AppState {
             event_tx,
             scan_tx,
             scan_relay: ScanRelay::default(),
+            backups: Rotation::default(),
         }
     }
 }

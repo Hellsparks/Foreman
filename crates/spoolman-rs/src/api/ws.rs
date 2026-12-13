@@ -37,6 +37,9 @@ impl<S: Send + Sync> FromRequestParts<S> for OptWs {
 // Entity events
 // ---------------------------------------------------------------------------
 
+/// Upstream answers any text from a client with its health, which clients use as a keepalive.
+const HEALTHY: &str = r#"{"status":"healthy"}"#;
+
 /// Forward entity events to a connected WebSocket client.
 ///
 /// - `resource = ""` → all events (root subscription).
@@ -56,11 +59,16 @@ pub async fn handle_entity_ws(
         tokio::select! {
             msg = receiver.next() => {
                 match msg {
-                    Some(Ok(Message::Close(_))) | None => break,
+                    Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
                     Some(Ok(Message::Ping(data))) => {
                         if sender.send(Message::Pong(data)).await.is_err() {
                             break;
                         }
+                    }
+                    Some(Ok(Message::Text(_)))
+                        if sender.send(Message::Text(HEALTHY.into())).await.is_err() =>
+                    {
+                        break;
                     }
                     _ => {}
                 }

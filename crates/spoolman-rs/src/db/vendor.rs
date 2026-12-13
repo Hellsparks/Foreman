@@ -64,6 +64,7 @@ impl VendorRow {
 #[derive(Debug, Default)]
 pub struct VendorFilter {
     pub name: Option<String>,
+    pub external_id: Option<String>,
     pub sort: Option<String>,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
@@ -82,6 +83,7 @@ pub async fn find(
 ) -> Result<(Vec<VendorResponse>, i64)> {
     let mut wb = WhereBuilder::new();
     wb.add_str_opt("v.name", filter.name.as_deref(), engine);
+    wb.add_str_opt("v.external_id", filter.external_id.as_deref(), engine);
 
     let base_where = wb.sql();
 
@@ -214,6 +216,8 @@ pub async fn create(
     engine: &Engine,
     req: &CreateVendorRequest,
 ) -> Result<VendorResponse> {
+    // Before the insert: a refused request must not leave a row behind.
+    extra_field::validate_keys(pool, "vendor", &req.extra, true).await?;
     let now = utc_now_str();
 
     let dt = dtp();
@@ -251,9 +255,7 @@ pub async fn create(
         id
     };
 
-    // Validate and store extra fields if any.
     if !req.extra.is_empty() {
-        extra_field::validate_keys(pool, "vendor", &req.extra, true).await?;
         extra_field::set_values(pool, "vendor_field", "vendor_id", id, &req.extra).await?;
     }
 
@@ -293,6 +295,9 @@ pub async fn update(pool: &AnyPool, id: i64, req: &UpdateVendorRequest) -> Resul
         // Nothing to update — return current state.
         return find_by_id(pool, id).await;
     }
+    if let Some(extra) = &req.extra {
+        extra_field::validate_keys(pool, "vendor", extra, false).await?;
+    }
 
     if !sets.is_empty() {
         let set_sql = sets.join(", ");
@@ -314,7 +319,6 @@ pub async fn update(pool: &AnyPool, id: i64, req: &UpdateVendorRequest) -> Resul
 
     // Replace extra fields if provided.
     if let Some(extra) = &req.extra {
-        extra_field::validate_keys(pool, "vendor", extra, false).await?;
         extra_field::set_values(pool, "vendor_field", "vendor_id", id, extra).await?;
     }
 
@@ -415,6 +419,18 @@ pub fn normalise_dt(s: &str) -> String {
     }
     // Already has T but not RFC 3339 parseable — return as-is.
     s.to_owned()
+}
+
+/// A client's datetime in the form [`utc_now_str`] stores, so that stored values compare
+/// as text. Anything that is not RFC 3339 is kept as sent.
+pub fn stored_utc(s: &str) -> String {
+    match chrono::DateTime::parse_from_rfc3339(s) {
+        Ok(dt) => dt
+            .with_timezone(&chrono::Utc)
+            .format("%Y-%m-%dT%H:%M:%S%.6f+00:00")
+            .to_string(),
+        Err(_) => s.to_owned(),
+    }
 }
 
 /// Current UTC time as ISO 8601 string with explicit UTC offset.
