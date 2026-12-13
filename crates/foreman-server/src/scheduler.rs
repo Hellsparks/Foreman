@@ -174,6 +174,10 @@ pub trait SchedEnv: Send + Sync + 'static {
     }
     /// Record on a Spoolman filament that its swatch has been printed.
     async fn mark_swatch_printed(&self, filament_id: i64) -> Result<(), AppError>;
+    /// Filaments whose swatches are labelled objects in a Library print file.
+    async fn swatches_in_file(&self, _file_id: i64) -> Vec<i64> {
+        Vec::new()
+    }
     /// Clear Moonraker's active spool (its `[spoolman]` link) on a printer, so it
     /// stops counting extrusion against one spool. A Moonraker server call, not a
     /// printer command.
@@ -233,6 +237,23 @@ impl SchedEnv for LiveEnv {
         crate::filaments::set_swatch(sm, filament_id, true, Some(chrono::Utc::now()))
             .await
             .map(|_| ())
+    }
+
+    async fn swatches_in_file(&self, file_id: i64) -> Vec<i64> {
+        let read = async {
+            let path = self.library.file_path(file_id).await?;
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            let format = foreman_core::library::format_of(name);
+            tokio::task::spawn_blocking(move || {
+                foreman_core::library::swatches::swatches_in(&path, format)
+            })
+            .await
+            .map_err(|e| AppError::Internal(format!("swatch scan: {e}")))?
+        };
+        read.await.unwrap_or_else(|e| {
+            warn!(file_id, "could not look for swatches in the file: {e}");
+            Vec::new()
+        })
     }
 
     async fn snapshots(&self) -> Vec<PrinterSnapshot> {
