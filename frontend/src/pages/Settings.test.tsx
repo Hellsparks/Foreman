@@ -68,6 +68,7 @@ describe("Settings sections", () => {
       "Integrations",
       "Security & access",
       "Remote access",
+      "Notifications",
       "Backup",
       "Setup",
       "About",

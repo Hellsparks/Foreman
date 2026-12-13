@@ -11,6 +11,7 @@ pub mod printer_path;
 pub mod printer_spool;
 pub mod printer_ssh;
 pub mod project;
+pub mod push;
 pub mod queue;
 pub mod setting;
 pub mod shell_macro;

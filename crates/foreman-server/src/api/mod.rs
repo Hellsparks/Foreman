@@ -17,6 +17,7 @@ pub mod printer_paths;
 pub mod printers;
 pub mod projects;
 pub mod prusa_connect;
+pub mod push;
 pub mod queue;
 pub mod remote_access;
 pub mod search;

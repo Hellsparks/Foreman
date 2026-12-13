@@ -1,0 +1,41 @@
+/* Settings → Notifications. Tokens only. */
+.push {
+  max-width: 720px;
+  min-width: 0;
+  gap: var(--fw-space-4);
+}
+.push p { margin: 0; }
+.push__heading {
+  font: 500 18px/1.3 var(--fw-sans);
+  letter-spacing: -0.02em;
+  margin: 0;
+}
+.push__hint { color: var(--fw-muted); font: var(--fw-type-ui) var(--fw-sans); }
+.push__error { color: var(--fw-danger); overflow-wrap: anywhere; }
+.push__box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--fw-space-3);
+  padding: var(--fw-space-4);
+  border: var(--fw-border-width) solid var(--fw-border);
+  background: var(--fw-raised);
+  min-width: 0;
+}
+.push__head,
+.push__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--fw-space-3);
+}
+.push__events {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.push__events legend { color: var(--fw-muted); padding: 0; }
