@@ -8,7 +8,8 @@
 //!   out the grams used, and deduct them from Spoolman when Foreman is the reporter.
 //!
 //! A job whose file is a swatch (see [`crate::exports::swatch_filament_of`]) carries
-//! that filament's id and marks it as printed when it ends `complete`.
+//! that filament's id. When a job ends `complete`, that filament and every swatch
+//! labelled on the plate are marked as printed.
 //!
 //! Deduction runs at most once per job: [`repo::job::claim_deduction`] is a
 //! conditional `none → pending` update, the job row survives restarts, and a
@@ -17,6 +18,8 @@
 //!
 //! Reporter: `usage_reporter = auto` means Moonraker when its `[spoolman]` link is
 //! connected (it reports usage itself), else Foreman. Set per printer.
+
+use std::collections::BTreeSet;
 
 use chrono::Utc;
 use foreman_core::{
@@ -636,15 +639,22 @@ pub async fn job_ended(
         frac,
         "job ended"
     );
-    // A swatch that printed through marks its filament. Before the deduction, so
-    // clients reloading on the spool event already see it.
-    if let (JobEnd::Complete, Some(filament)) = (end, job.swatch_filament_id) {
-        match env.mark_swatch_printed(filament).await {
-            Ok(()) => info!(job = job.id, filament, "swatch printed"),
-            Err(e) => warn!(
-                job = job.id,
-                filament, "could not mark the swatch printed: {e}"
-            ),
+    // Swatches that printed through mark their filaments: the one the file is named
+    // after and every one labelled on the plate. Before the deduction, so clients
+    // reloading on the spool event already see it.
+    if end == JobEnd::Complete {
+        let mut swatches: BTreeSet<i64> = job.swatch_filament_id.into_iter().collect();
+        if let Some(id) = job.file_id {
+            swatches.extend(env.swatches_in_file(id).await);
+        }
+        for filament in swatches {
+            match env.mark_swatch_printed(filament).await {
+                Ok(()) => info!(job = job.id, filament, "swatch printed"),
+                Err(e) => warn!(
+                    job = job.id,
+                    filament, "could not mark the swatch printed: {e}"
+                ),
+            }
         }
     }
     // What Foreman deducts is settled from the ledger: exactly once per job and tool.

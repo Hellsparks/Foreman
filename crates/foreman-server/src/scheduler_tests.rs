@@ -38,6 +38,8 @@ struct Mock {
     deductions: Vec<(i64, f64)>,
     /// Filaments marked as having a printed swatch, one entry per call.
     swatches: Vec<i64>,
+    /// Swatches labelled inside each Library file.
+    in_file: HashMap<i64, Vec<i64>>,
     /// Printers whose Moonraker active spool was released.
     released: Vec<i64>,
     /// Active spools given back to Moonraker.
@@ -151,6 +153,13 @@ impl SchedEnv for MockEnv {
     async fn mark_swatch_printed(&self, filament_id: i64) -> Result<(), AppError> {
         self.lock().swatches.push(filament_id);
         Ok(())
+    }
+    async fn swatches_in_file(&self, file_id: i64) -> Vec<i64> {
+        self.lock()
+            .in_file
+            .get(&file_id)
+            .cloned()
+            .unwrap_or_default()
     }
     async fn release_active_spool(&self, printer_id: i64) -> Result<(), AppError> {
         let mut m = self.lock();
@@ -950,6 +959,31 @@ mod jobs {
             let j = print_named(&r, SWATCH_GCODE, end).await;
             assert_eq!(j.swatch_filament_id, Some(12), "{end:?}");
             assert!(r.env.lock().swatches.is_empty(), "{end:?}");
+        }
+    }
+
+    /// Print Library file 10, holding swatches of 12, 7 and 3, and end it.
+    async fn print_plate(end: PrintEnd) -> Vec<i64> {
+        let r = rig(None).await;
+        r.env.lock().in_file.insert(10, vec![3, 7, 12]);
+        r.start_one().await;
+        r.push(1, st(PrinterState::Printing, None)).await;
+        assert!(r.env.lock().swatches.is_empty(), "not while printing");
+        r.push(1, st(PrinterState::Idle, Some(end))).await;
+        r.push(1, st(PrinterState::Idle, Some(end))).await;
+        let marked = r.env.lock().swatches.clone();
+        marked
+    }
+
+    #[tokio::test]
+    async fn finished_plate_marks_every_swatch_on_it_once() {
+        assert_eq!(print_plate(PrintEnd::Complete).await, [3, 7, 12]);
+    }
+
+    #[tokio::test]
+    async fn cancelled_or_failed_plate_marks_none() {
+        for end in [PrintEnd::Cancelled, PrintEnd::Error] {
+            assert!(print_plate(end).await.is_empty(), "{end:?}");
         }
     }
 

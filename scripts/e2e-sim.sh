@@ -415,6 +415,23 @@ sm() {  # sm PATH JSON: POST to this server's built-in Spoolman
 }
 fil="$(sm /api/v1/filament '{"name":"E2E PLA","material":"PLA","density":1.24,"diameter":1.75,"weight":1000}' | jq -r '.id // empty')"
 spool="$(sm /api/v1/spool "{\"filament_id\":${fil:-0},\"remaining_weight\":1000}" | jq -r '.id // empty')"
+# Sim's file also carries the object labels of a plate of two swatches, under a name that
+# says nothing about swatches: finishing it marks both filaments, cancelling it neither.
+swatches=()
+if [[ "$PRINTER" == sim ]]; then
+  for c in A B; do
+    swatches+=("$(sm /api/v1/filament "{\"name\":\"E2E swatch $c\",\"material\":\"PLA\",\"density\":1.24,\"diameter\":1.75}" | jq -r '.id // empty')")
+  done
+  { cat "$GCODE"; printf '; printing object swatch-fil%s-e2e.stl id:0 copy 0\n' "${swatches[@]}"; } >"$RUN/$GNAME.gcode"
+  GCODE="$RUN/$GNAME.gcode"
+fi
+# swatch_flags: the two filaments' swatch extra field, e.g. "true true".
+swatch_flags() {
+  local i
+  for i in "${swatches[@]}"; do
+    curl -s -m 5 "http://127.0.0.1:$SM_PORT/api/v1/filament/$i" | jq -r '.extra.swatch // "unset"'
+  done | paste -sd' '
+}
 file_id="$(curl -s -m 30 -H "Authorization: Bearer $token" -F "file=@$GCODE" "$BASE/api/library/upload?path=" | jq -r '.entries[0].id // empty')"
 if [[ -n "$pid" && -n "$spool" && -n "$file_id" ]]; then pass fixtures "printer $pid, spool $spool, file $file_id"
 else fail fixtures "printer '$pid' spool '$spool' file '$file_id'"; exit 1; fi
@@ -567,6 +584,14 @@ q2="$(queue_item "$our_item" | jq -r '.status')"
 if [[ "$plate" == false && "$q2" == waiting ]]; then pass plate-gate-holds "plate_clear false, item $our_item waiting"
 else fail plate-gate-holds "plate_clear $plate, item $our_item $q2"; fi
 
+if [[ "$PRINTER" == sim ]]; then
+  flags="$(swatch_flags)"
+  [[ "$flags" == "true true" ]] && pass swatch-plate-marked "filaments ${swatches[*]}: $flags" \
+    || fail swatch-plate-marked "filaments ${swatches[*]}: $flags, want true true"
+  # Unmarked by hand, so the cancelled job below has something it must leave alone.
+  for i in "${swatches[@]}"; do api PUT "/api/filaments/$i/swatch" '{"printed":false}' >/dev/null; done
+fi
+
 # --- Plate cleared -> next queued job starts -----------------------------------------
 api POST "/api/printers/$pid/plate-cleared" >/dev/null
 [[ "$(code)" == 2* ]] && pass plate-cleared "HTTP $(code)" || fail plate-cleared "HTTP $(code): $(cat "$RUN/body")"
@@ -616,6 +641,12 @@ else fail cancel "${stuck:-printer: $(status | jq -c '{state, print_end}')}, job
 
 jobs="$(api GET "/api/jobs?printer_id=$pid&outcome=all&limit=20" | jq -c '[.jobs[] | .end] | sort')"
 [[ "$jobs" == '["cancelled","complete"]' ]] && pass job-history "$jobs" || fail job-history "$jobs"
+
+if [[ "$PRINTER" == sim ]]; then
+  flags="$(swatch_flags)"
+  [[ "$flags" == "false false" ]] && pass swatch-cancel-unmarked "$flags" \
+    || fail swatch-cancel-unmarked "$flags, want false false"
+fi
 
 if [[ -n "$CONNECT_INI" ]]; then
   if (( dialogs_answered )); then

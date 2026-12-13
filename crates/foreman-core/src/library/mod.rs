@@ -6,6 +6,7 @@ pub mod parse;
 pub mod slots;
 pub mod stl;
 pub mod store;
+pub mod swatches;
 
 pub use parse::{format_of, parse_path, Parsed};
 pub use store::LibraryStore;

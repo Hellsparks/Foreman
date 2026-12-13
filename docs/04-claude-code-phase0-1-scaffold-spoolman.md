@@ -477,6 +477,8 @@ After that, `cargo` and `rustc` resolve to the working toolchain.
 
 **`swatch` already meant "printed".** The Foreman default extra field `swatch` (boolean, "Has printed swatch", also used by the old app) is reused as the flag; no `swatch_printed` field was added. The date is a new datetime field `swatch_printed_at`.
 
+**Several swatches on a plate (2026-12-13).** A sliced file is named after one object only, so when a job ends `complete` the Library file's object labels are read too (`EXCLUDE_OBJECT_DEFINE`, `; printing object`, `M486 A`, `;MESH:`, `slice_info.config` objects) and every `swatch-fil<id>` on the plate is marked. Not covered: a slicer with object labels off, a print started on the printer itself (no Library file) and a 3MF with several sliced plates still go by the file name; an object skipped during the print is still marked.
+
 **Migration renumbered on rebase (2026-12-02).** The swatch column was `0018_swatch_job` on its branch; main already had 0018–0020, so it is `0021_swatch_job`. A database that ran the branch's 0018 already has the column: the runner skips the "duplicate column" error and `user_version` moves to the new `SCHEMA_VERSION`.
 
 ### Native printer UI window — 2026-12-05

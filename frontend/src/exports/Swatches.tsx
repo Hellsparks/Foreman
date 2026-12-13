@@ -149,7 +149,7 @@ export default function Swatches({
           </div>
           {pick !== null && (
             <span className="tl-muted tl-small">
-              Keep <span className="tl-mono">swatch-fil{pick}</span> in the file name when you slice: a finished print then marks this filament.
+              Keep <span className="tl-mono">swatch-fil{pick}</span> in the file name when you slice: a finished print then marks this filament. For several on one plate, turn on “Label objects” in the slicer.
             </span>
           )}
         </section>
