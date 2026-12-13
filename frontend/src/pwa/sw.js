@@ -65,6 +65,8 @@ self.addEventListener("push", (event) => {
     self.registration.showNotification(n.title || "Foreman", {
       body: n.body || "",
       tag: n.tag,
+      // Replacing one with the same tag (a second test) is silent without this.
+      renotify: Boolean(n.tag),
       icon: "/icons/icon-192.png",
       data: { url: n.navigate },
     }),
