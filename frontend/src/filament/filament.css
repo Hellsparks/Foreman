@@ -412,6 +412,7 @@
 .cat-owned { flex: none; font: 11px var(--fw-mono); color: var(--fw-muted); }
 .cat-marks { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: var(--fw-space-1); }
 .cat-count { flex: none; font: 11px var(--fw-mono); color: var(--fw-info); white-space: nowrap; }
+.cat-src { font: 11px var(--fw-mono); color: var(--fw-muted); }
 .cat-variants { margin: 0; padding: 0 0 0 var(--fw-space-6); list-style: none; }
 .cat-variants > li { display: flex; flex-direction: column; border-top: var(--fw-border-width) solid var(--fw-border); }
 .cat-variant { border-bottom: 0; font-size: 13px; }

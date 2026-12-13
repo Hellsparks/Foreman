@@ -16,4 +16,8 @@ name: string,
 /**
  * Never empty; untagged first, then by diameter and net weight.
  */
-variants: Array<ExternalHit>, };
+variants: Array<ExternalHit>, 
+/**
+ * The catalogues that list this filament.
+ */
+sources: Array<string>, };

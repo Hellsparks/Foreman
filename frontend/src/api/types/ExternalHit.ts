@@ -25,4 +25,8 @@ spool_type: string | null,
 /**
  * A filament in the inventory that is this entry.
  */
-filament_id: number | null, };
+filament_id: number | null, 
+/**
+ * The catalogue it is from.
+ */
+source: string, };

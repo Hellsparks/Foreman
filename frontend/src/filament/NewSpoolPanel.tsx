@@ -1,7 +1,7 @@
 /**
  * New spool flow (task 4.2). Reference: docs/ui-ref/Filament.dc.html lines 443–554.
  *
- * One search box: your own filaments first, then SpoolmanDB ("start from
+ * One search box: your own filaments first, then the public catalogues ("start from
  * catalogue"); create one inline when neither has it. Then the spool fields and
  * how many.
  */
@@ -311,9 +311,9 @@ export default function NewSpoolPanel({
             )}
           </div>
         )}
-        {/* Not yet one of yours: the same words search SpoolmanDB. */}
+        {/* Not yet one of yours: the same words search the catalogues. */}
         {comboOpen && <CatalogueHits query={fq} onPick={pickHit} />}
-        {comboOpen && fq.trim() === "" && <span className="fil-sub">Type a vendor or material to search SpoolmanDB too.</span>}
+        {comboOpen && fq.trim() === "" && <span className="fil-sub">Type a vendor or material to search the public catalogues too.</span>}
       </div>
 
       {creating && (

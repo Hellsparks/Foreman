@@ -45,4 +45,14 @@ Foreman is GPL-3.0-or-later. It bundles the following third-party works.
 - **Licence:** MIT —
   [`crates/spoolman-rs/data/spoolmandb/LICENSE`](crates/spoolman-rs/data/spoolmandb/LICENSE).
 
+## Open Filament Database (filament catalogue snapshot)
+
+- **What:** `json/all.json` converted to Foreman's catalogue entries (gzipped), compiled into
+  the server binary as the offline copy. A newer copy is downloaded at run time.
+- **Author:** SimplyPrint ApS and the Open Filament Database contributors.
+- **Source:** https://openfilamentdatabase.org
+  (https://github.com/OpenFilamentCollective/open-filament-database), version 2026.12.11.
+- **Licence:** MIT —
+  [`crates/foreman-server/data/ofd/LICENSE`](crates/foreman-server/data/ofd/LICENSE).
+
 Rust and npm dependencies carry their own licences in their packages.

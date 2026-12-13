@@ -3,9 +3,9 @@ import type { ExternalGroup } from "./ExternalGroup";
 
 export type ExternalResults = { 
 /**
- * What the catalogue is called ("SpoolmanDB").
+ * The catalogues searched (those switched on).
  */
-source: string, 
+sources: Array<string>, 
 /**
  * Filaments that match in all, not only those in `items`.
  */

@@ -6,6 +6,7 @@ import type { CreatedSpools } from "./types/CreatedSpools";
 import type { CreateSpools } from "./types/CreateSpools";
 import type { ExternalGroup } from "./types/ExternalGroup";
 import type { ExternalHit } from "./types/ExternalHit";
+import type { CatalogueSources } from "./types/CatalogueSources";
 import type { ExternalResults } from "./types/ExternalResults";
 import type { FilamentForm } from "./types/FilamentForm";
 import type { FilamentRow } from "./types/FilamentRow";
@@ -18,6 +19,7 @@ import type { VendorForm } from "./types/VendorForm";
 import type { VendorRow } from "./types/VendorRow";
 
 export type {
+  CatalogueSources,
   CloneSpool,
   ColourKind,
   CreatedSpools,
@@ -36,7 +38,10 @@ export type {
 
 export const filamentApi = {
   catalogue: () => request<MaterialCatalogue>("GET", "/api/filament/catalogue"),
-  /** Search SpoolmanDB. */
+  /** Which catalogues are searched. */
+  sources: () => request<CatalogueSources>("GET", "/api/settings/catalogue"),
+  setSources: (s: CatalogueSources) => request<CatalogueSources>("PUT", "/api/settings/catalogue", s),
+  /** Search the catalogues that are switched on. */
   external: (q: string, offset = 0) =>
     request<ExternalResults>("GET", `/api/filament/external?${new URLSearchParams({ q, offset: String(offset) })}`),
   vendors: () => request<VendorRow[]>("GET", "/api/vendors"),

@@ -28,6 +28,7 @@ use crate::{
         self, CloneSpool, CreateSpools, CreatedSpools, FilamentForm, FilamentRow, SwatchMark,
         VendorForm, VendorRow,
     },
+    ofd::{self, CatalogueSources},
     state::AppState,
 };
 
@@ -47,7 +48,24 @@ pub async fn external(
     State(state): State<AppState>,
     Query(query): Query<ExternalQuery>,
 ) -> Result<Json<ExternalResults>, ApiErr> {
-    external_catalogue::search(sm(&state)?, &query.q, query.offset)
+    let enabled = ofd::load_sources(&state.foreman_db).await;
+    external_catalogue::search(sm(&state)?, &state.ofd, enabled, &query.q, query.offset)
+        .await
+        .map(Json)
+        .map_err(err)
+}
+
+/// `GET /api/settings/catalogue`: which catalogues "Start from catalogue" searches.
+pub async fn catalogue_sources(State(state): State<AppState>) -> Json<CatalogueSources> {
+    Json(ofd::load_sources(&state.foreman_db).await)
+}
+
+/// `PUT /api/settings/catalogue`.
+pub async fn set_catalogue_sources(
+    State(state): State<AppState>,
+    Json(sources): Json<CatalogueSources>,
+) -> Result<Json<CatalogueSources>, ApiErr> {
+    ofd::save_sources(&state.foreman_db, sources)
         .await
         .map(Json)
         .map_err(err)

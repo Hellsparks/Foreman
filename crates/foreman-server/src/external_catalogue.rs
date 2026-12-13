@@ -2,18 +2,19 @@
 //! what Foreman's filament form holds — base material plus modifiers, colour kind, sizes —
 //! and marked with the filament already in the inventory, if any.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use foreman_core::{error::AppError, materials};
 use serde::Serialize;
 use spoolman_rs::{
-    catalogue::{ExternalFilament, ExternalMaterial},
+    catalogue::{ExternalFilament, ExternalMaterial, Loaded},
     models::FilamentResponse,
 };
 use ts_rs::TS;
 
 use crate::{
     filaments::{self, ColourKind},
+    ofd::{self, CatalogueSources, Ofd},
     spools::Spoolman,
 };
 
@@ -48,6 +49,8 @@ pub struct ExternalHit {
     /// A filament in the inventory that is this entry.
     #[ts(type = "number | null")]
     pub filament_id: Option<i64>,
+    /// The catalogue it is from.
+    pub source: String,
 }
 
 /// One filament and the ways it is sold (spool size, diameter, tag): one result row.
@@ -60,13 +63,15 @@ pub struct ExternalGroup {
     pub name: String,
     /// Never empty; untagged first, then by diameter and net weight.
     pub variants: Vec<ExternalHit>,
+    /// The catalogues that list this filament.
+    pub sources: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
 #[ts(export)]
 pub struct ExternalResults {
-    /// What the catalogue is called ("SpoolmanDB").
-    pub source: String,
+    /// The catalogues searched (those switched on).
+    pub sources: Vec<String>,
     /// Filaments that match in all, not only those in `items`.
     pub total: u32,
     pub items: Vec<ExternalGroup>,
@@ -119,15 +124,120 @@ fn group<'a>(found: &[&'a ExternalFilament]) -> Vec<Vec<&'a ExternalFilament>> {
         }
     }
     for g in &mut groups {
-        g.sort_by(|a, b| {
-            split_tag(&a.name)
-                .1
-                .cmp(&split_tag(&b.name).1)
-                .then(a.diameter.total_cmp(&b.diameter))
-                .then(a.weight.total_cmp(&b.weight))
-        });
+        sort_variants(g);
     }
     groups
+}
+
+fn sort_variants(g: &mut [&ExternalFilament]) {
+    g.sort_by(|a, b| {
+        split_tag(&a.name)
+            .1
+            .cmp(&split_tag(&b.name).1)
+            .then(a.diameter.total_cmp(&b.diameter))
+            .then(a.weight.total_cmp(&b.weight))
+    });
+}
+
+/// What two catalogues agree on: vendor, base material, and the words of the colour and
+/// line names (with the finish words a source keeps elsewhere). Their hex values differ
+/// too much to compare.
+fn name_key(f: &ExternalFilament) -> String {
+    let alnum = |s: &str| {
+        s.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect::<String>()
+    };
+    // Fillers, silk and matte make a different product. Glitter, marble, glow and
+    // translucency are flagged by one source and not the other (a colour that has them
+    // says so in its name), so those flags are not compared.
+    let (base, mut modifiers) = base_material(&f.material);
+    modifiers.extend(f.finish.iter().filter(|x| *x != "glossy").cloned());
+    let name = split_tag(&f.name)
+        .0
+        .to_lowercase()
+        .replace("carbon fiber", "cf")
+        .replace("carbon fibre", "cf")
+        .replace("glass fiber", "gf")
+        .replace("glass fibre", "gf")
+        .replace(['™', '®'], " ");
+    let vendor = alnum(&f.manufacturer);
+    let skip = [alnum(&base), "filament".to_owned()];
+    let words = |s: &str| {
+        s.split(|c: char| !c.is_alphanumeric() && c != '+')
+            .filter(|w| !w.is_empty())
+            .map(str::to_lowercase)
+            .collect::<Vec<_>>()
+    };
+    let mut tokens: Vec<String> = words(&name)
+        .into_iter()
+        .chain(modifiers.iter().flat_map(|m| words(m)))
+        .filter(|w| !skip.contains(&alnum(w)) && alnum(w) != vendor)
+        .map(|w| match w.as_str() {
+            "transparent" => "translucent".to_owned(),
+            "sparkle" => "glitter".to_owned(),
+            "grey" => "gray".to_owned(),
+            _ => w,
+        })
+        .collect();
+    tokens.sort();
+    tokens.dedup();
+    format!(
+        "{vendor}\u{1f}{}\u{1f}{}",
+        base.to_lowercase(),
+        tokens.join(" ")
+    )
+}
+
+/// A result row before it is turned into what the UI gets.
+struct Row<'a> {
+    variants: Vec<&'a ExternalFilament>,
+    /// Also listed in the Open Filament Database (its duplicate sizes are not repeated).
+    in_ofd: bool,
+}
+
+/// SpoolmanDB's rows, with the Open Filament Database's entries joined onto the filament
+/// they match (only sizes SpoolmanDB lacks are added), then what only it has.
+fn merge<'a>(spoolmandb: &[&'a ExternalFilament], ofd: &[&'a ExternalFilament]) -> Vec<Row<'a>> {
+    let mut rows: Vec<Row> = group(spoolmandb)
+        .into_iter()
+        .map(|variants| Row {
+            variants,
+            in_ofd: false,
+        })
+        .collect();
+    let mut known: HashMap<String, usize> = HashMap::new();
+    for (i, row) in rows.iter().enumerate() {
+        if let Some(first) = row.variants.first() {
+            known.entry(name_key(first)).or_insert(i);
+        }
+    }
+    let mut only = Vec::new();
+    for f in ofd {
+        let Some(row) = known.get(&name_key(f)).and_then(|i| rows.get_mut(*i)) else {
+            only.push(*f);
+            continue;
+        };
+        row.in_ofd = true;
+        let refill = |f: &ExternalFilament| f.spool_type.as_deref() == Some("refill");
+        let listed = row.variants.iter().any(|v| {
+            (v.diameter - f.diameter).abs() < 0.01
+                && (v.weight - f.weight).abs() < 0.5
+                && refill(v) == refill(f)
+        });
+        if !listed {
+            row.variants.push(f);
+        }
+    }
+    for row in &mut rows {
+        sort_variants(&mut row.variants);
+    }
+    rows.extend(group(&only).into_iter().map(|variants| Row {
+        variants,
+        in_ofd: true,
+    }));
+    rows
 }
 
 /// Split the catalogue's material ("PETG-CF", "ABS+MATTE") into base and modifiers.
@@ -234,6 +344,7 @@ fn hit(f: &ExternalFilament, defaults: &HashMap<String, ExternalMaterial>) -> Ex
         tag: split_tag(&f.name).1.map(str::to_owned),
         spool_type: f.spool_type.clone(),
         filament_id: None,
+        source: source_of(f).to_owned(),
     }
 }
 
@@ -257,39 +368,86 @@ fn owned(hit: &ExternalHit, inventory: &[FilamentResponse]) -> Option<i64> {
         .map(|f| f.id)
 }
 
+fn source_of(f: &ExternalFilament) -> &'static str {
+    if f.id.starts_with(ofd::ID_PREFIX) {
+        ofd::NAME
+    } else {
+        "SpoolmanDB"
+    }
+}
+
 pub async fn search(
     sm: &Spoolman,
+    ofd: &Arc<Ofd>,
+    enabled: CatalogueSources,
     query: &str,
     offset: usize,
 ) -> Result<ExternalResults, AppError> {
     let catalogue = sm.catalogue.clone();
-    let source = catalogue.name().to_owned();
+    let ofd = ofd.clone();
     let query = query.to_owned();
+    let mut sources = Vec::new();
+    if enabled.spoolmandb {
+        // `EXTERNAL_DB_NAME` renames it, as upstream's does.
+        sources.push(catalogue.name().to_owned());
+    }
+    if enabled.ofd {
+        sources.push(ofd::NAME.to_owned());
+    }
+    let first_source = catalogue.name().to_owned();
     let (total, mut items) = tokio::task::spawn_blocking(move || {
-        let loaded = catalogue.loaded();
-        let defaults: HashMap<String, ExternalMaterial> =
-            serde_json::from_slice::<Vec<ExternalMaterial>>(&loaded.materials_json)
-                .unwrap_or_default()
-                .into_iter()
-                .map(|m| (m.material.clone(), m))
-                .collect();
+        let spoolmandb = enabled.spoolmandb.then(|| catalogue.loaded());
+        let open = enabled.ofd.then(|| ofd.loaded()).flatten();
+        let defaults: HashMap<String, ExternalMaterial> = spoolmandb
+            .as_ref()
+            .and_then(|l| serde_json::from_slice::<Vec<ExternalMaterial>>(&l.materials_json).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|m| (m.material.clone(), m))
+            .collect();
         // All matches, then group: a page is a number of filaments, not of entries.
-        let (found, _) = loaded.search_with_sizes(&query, usize::MAX, 0);
-        let groups = group(&found);
-        let items: Vec<ExternalGroup> = groups
+        fn found<'a>(l: &'a Option<Arc<Loaded>>, query: &str) -> Vec<&'a ExternalFilament> {
+            l.as_ref()
+                .map(|l| l.search_with_sizes(query, usize::MAX, 0).0)
+                .unwrap_or_default()
+        }
+        let rows = merge(&found(&spoolmandb, &query), &found(&open, &query));
+        let items: Vec<ExternalGroup> = rows
             .iter()
             .skip(offset)
             .take(PAGE)
-            .filter_map(|g| {
-                let first = g.first()?;
+            .filter_map(|row| {
+                let first = row.variants.first()?;
+                let variants: Vec<ExternalHit> = row
+                    .variants
+                    .iter()
+                    .map(|f| {
+                        let mut h = hit(f, &defaults);
+                        if h.source != ofd::NAME {
+                            h.source.clone_from(&first_source);
+                        }
+                        h
+                    })
+                    .collect();
+                let mut listed: Vec<String> = Vec::new();
+                for v in &variants {
+                    if !listed.contains(&v.source) {
+                        listed.push(v.source.clone());
+                    }
+                }
+                if row.in_ofd && !listed.iter().any(|s| s == ofd::NAME) {
+                    listed.push(ofd::NAME.to_owned());
+                }
+                listed.sort_by_key(|s| s == ofd::NAME);
                 Some(ExternalGroup {
                     id: first.id.clone(),
                     name: split_tag(&first.name).0.to_owned(),
-                    variants: g.iter().map(|f| hit(f, &defaults)).collect(),
+                    variants,
+                    sources: listed,
                 })
             })
             .collect();
-        (groups.len(), items)
+        (rows.len(), items)
     })
     .await
     .map_err(|e| AppError::Internal(format!("catalogue search: {e}")))?;
@@ -301,7 +459,7 @@ pub async fn search(
         }
     }
     Ok(ExternalResults {
-        source,
+        sources,
         total: u32::try_from(total).unwrap_or(u32::MAX),
         items,
     })
@@ -368,6 +526,38 @@ mod tests {
             split_tag("Blue (PANTONE 286)"),
             ("Blue (PANTONE 286)", None)
         );
+    }
+
+    #[test]
+    fn the_two_catalogues_share_a_row_per_filament() {
+        let from = |id: &str, name: &str, weight: f64| {
+            let mut e = entry(name, weight, "000000");
+            e.id = id.into();
+            e
+        };
+        let spoolmandb = [from("a", "Jet Black", 1000.0)];
+        let mut matte = from("ofd:3", "Jet Black", 1000.0);
+        matte.finish = Some("matte".into());
+        let ofd = [
+            from("ofd:1", "Jet Black", 1000.0), // the same spool: not repeated
+            from("ofd:2", "Jet Black", 250.0),  // a size SpoolmanDB lacks
+            matte,                              // another filament
+        ];
+        let rows = merge(
+            &spoolmandb.iter().collect::<Vec<_>>(),
+            &ofd.iter().collect::<Vec<_>>(),
+        );
+        let got: Vec<(Vec<&str>, bool)> = rows
+            .iter()
+            .map(|r| (r.variants.iter().map(|f| f.id.as_str()).collect(), r.in_ofd))
+            .collect();
+        assert_eq!(got, [(vec!["ofd:2", "a"], true), (vec!["ofd:3"], true)]);
+        // Where one source says it in the material and the other in the name.
+        let mut silk = from("b", "Silk Grey", 1000.0);
+        silk.material = "PLA".into();
+        let mut silk_ofd = from("ofd:4", "Silk Gray", 1000.0);
+        silk_ofd.material = "PLA-SILK".into();
+        assert_eq!(name_key(&silk), name_key(&silk_ofd));
     }
 
     #[test]

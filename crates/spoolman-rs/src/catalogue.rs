@@ -82,7 +82,8 @@ pub struct Loaded {
 }
 
 impl Loaded {
-    fn parse(filaments: &[u8], materials: &[u8]) -> serde_json::Result<Self> {
+    /// Parse the two files (also how another source is made searchable).
+    pub fn parse(filaments: &[u8], materials: &[u8]) -> serde_json::Result<Self> {
         let filaments: Vec<ExternalFilament> = serde_json::from_slice(filaments)?;
         let materials: Vec<ExternalMaterial> = serde_json::from_slice(materials)?;
         Ok(Self {
