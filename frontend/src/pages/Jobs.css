@@ -61,28 +61,38 @@
 
 .jobs-err { margin: 0; color: var(--fw-danger); font-size: 13px; }
 
-.jobs-board { overflow-x: auto; }
+/* The queue board fills the window below the header. */
+.jobs-page:has(> .jobs-main) { min-height: 100%; }
+.jobs-main { flex: 1; }
 
+/* Printer lanes: as many as fit, then wrap; all the same height, sharing what's left. */
 .jobs-lanes {
-  display: flex;
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(232px, 100%), 1fr));
+  grid-auto-rows: 1fr;
   gap: var(--fw-space-3);
-  /* Lanes size to their content (doc 06 §9). */
-  align-items: flex-start;
 }
 
 .jobs-lane {
-  /* Lanes share the width (doc 06 §10); 272 px is the narrowest that fits a card.
-     The board scrolls sideways only when the minimums add up to more than it. */
-  flex: 1 1 272px;
-  min-width: 272px;
+  min-width: 0;
   background: var(--fw-surface);
   border: var(--fw-border-width) solid var(--fw-border);
   display: flex;
   flex-direction: column;
 }
-/* No cards: only the header and its two buttons, so it gets by with less. */
-.jobs-lane--empty { flex-basis: 176px; min-width: 176px; }
-.jobs-lane--fleet { border-color: var(--fw-accent); }
+
+/* The fleet queue: a full-width band above the printers, cards side by side. */
+.jobs-lane--fleet { background: var(--fw-info-bg); border-color: var(--fw-accent); border-left-width: var(--fw-space-1); }
+.jobs-lane--fleet .jobs-lane__head { flex-direction: row; flex-wrap: wrap; align-items: center; gap: var(--fw-space-3); }
+.jobs-lane--fleet .jobs-lane__title b { flex: none; }
+.jobs-lane--fleet .jobs-lane__body { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(232px, 100%), 1fr)); align-items: start; }
+.jobs-lane--fleet .jobs-lane__empty { grid-column: 1 / -1; }
+
+.jobs-ro summary { min-height: var(--fw-control-h); display: flex; align-items: center; gap: var(--fw-space-2); cursor: pointer; font-size: var(--fw-type-label); color: var(--fw-muted); }
+.jobs-ro summary::before { content: "▸"; }
+.jobs-ro[open] summary::before { content: "▾"; }
+.jobs-ro summary:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: -2px; }
 
 /* Phone: one lane at a time; this row picks which. */
 .jobs-switch { display: flex; gap: var(--fw-space-2); overflow-x: auto; scrollbar-width: none; flex: none; }
@@ -103,10 +113,6 @@
 .jobs-switch__btn[aria-pressed="true"] { border-color: var(--fw-accent-hover); background: var(--fw-accent-hover); color: var(--fw-on-accent); }
 .jobs-switch__btn:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: -3px; }
 .jobs-switch__n { font: 12px var(--fw-mono); }
-@media (max-width: 759px) {
-  /* The one lane fills the screen. */
-  .jobs-lane, .jobs-lane--empty { flex-basis: 100%; min-width: 0; }
-}
 .jobs-lane--drop { outline: 2px dashed var(--fw-focus); outline-offset: -2px; }
 
 .jobs-lane__head {
@@ -118,17 +124,18 @@
 }
 
 .jobs-lane__title { display: flex; align-items: center; gap: var(--fw-space-2); }
-.jobs-lane__title b { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.jobs-lane__title b { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+/* One size for everything under a name: count, status, buttons, empty text. */
 .jobs-lane__count {
-  font: 12px var(--fw-mono);
+  flex: none;
+  font: var(--fw-type-label) var(--fw-mono);
   color: var(--fw-muted);
 }
 
 .jobs-lane__state { align-self: flex-start; }
-.jobs-lane__state .ui-status-chip { font-size: 11px; padding: 2px 6px; }
 
-.jobs-lane__now { font-size: 12px; color: var(--fw-muted); overflow-wrap: anywhere; }
+.jobs-lane__now { font-size: var(--fw-type-label); color: var(--fw-muted); overflow-wrap: anywhere; }
 
 .jobs-lane__actions {
   display: flex;
@@ -144,7 +151,7 @@
   border-radius: var(--fw-radius-control);
   background: transparent;
   color: var(--fw-text);
-  font: 12px var(--fw-mono);
+  font: var(--fw-type-label) var(--fw-mono);
   cursor: pointer;
 }
 .jobs-btn:hover:not(:disabled) { background: var(--fw-button-hover); }
@@ -165,7 +172,7 @@
   gap: var(--fw-space-2);
 }
 
-.jobs-lane__empty { padding: var(--fw-space-2) var(--fw-space-1); }
+.jobs-lane__empty { padding: var(--fw-space-2) var(--fw-space-1); font-size: var(--fw-type-label); }
 
 .jobs-drop-line { height: 2px; background: var(--fw-focus); margin: -1px 0 var(--fw-space-2); }
 
@@ -180,7 +187,10 @@
 }
 .jobs-card--dragging { opacity: 0.5; }
 
-.jobs-card__top { display: flex; align-items: flex-start; gap: 6px; }
+/* The name gets the card's full width, under the picture and the ⋯ button. */
+.jobs-card__top { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; }
+.jobs-card__thumb + .jobs-card__file { order: 1; flex-basis: 100%; }
+.jobs-card__thumb { margin-right: auto; }
 
 .jobs-card__grip { color: var(--fw-muted); cursor: grab; line-height: 20px; user-select: none; }
 .jobs-card__grip--off { cursor: default; opacity: 0.3; }
@@ -197,7 +207,6 @@
 .jobs-card__thumb--blank { opacity: 0.6; }
 
 .jobs-card__file {
-  flex: 1;
   min-width: 0;
   font: 700 var(--fw-type-ui) / 1.35 var(--fw-sans);
   overflow-wrap: anywhere;

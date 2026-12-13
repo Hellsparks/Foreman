@@ -73,6 +73,12 @@ describe("notification settings", () => {
     expect(support()).toBe("ios-install");
     expect(deviceLabel()).toBe("iPhone · Safari");
   });
+
+  it("tells an iPad that says it is a Mac from a real Mac", () => {
+    const ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Version/18.4 Safari/605.1.15";
+    expect(deviceLabel(ua, 5)).toBe("iPad · Safari");
+    expect(deviceLabel(ua, 0)).toBe("Mac · Safari");
+  });
 });
 
 describe("service worker push", () => {
