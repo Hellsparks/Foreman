@@ -33,11 +33,11 @@ export function initInstallCapture(): void {
   });
 }
 
-const standalone = () =>
+export const standalone = () =>
   window.matchMedia?.("(display-mode: standalone)").matches === true ||
   (navigator as Navigator & { standalone?: boolean }).standalone === true;
 
-const isIos = () =>
+export const isIos = () =>
   /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 
 export function installOffer(): InstallOffer {

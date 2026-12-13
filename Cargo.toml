@@ -61,6 +61,10 @@ hex = "0.4"
 suppaftp = { version = "6", features = ["native-tls", "deprecated"] }
 native-tls = "0.2"
 reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
+# Web Push: RFC 8291 encryption (builds the request; reqwest sends it). Its `vapid`
+# feature pulls in all of jwt-simple, so push.rs signs that one ES256 token with p256.
+web-push-native = { version = "0.6", default-features = false }
+p256 = { version = "0.14", features = ["ecdsa"] }
 
 # SSH / SFTP (task 2.5)
 russh = "0.65"

@@ -49,4 +49,6 @@ pub struct AppState {
     pub bambu: Arc<crate::api::bambu_accounts::BambuSignins>,
     /// Which Klipper printers have a Mainsail/Fluidd web UI, and where.
     pub native_ui: Arc<crate::native_ui::NativeUiCache>,
+    /// Web Push keys and sender.
+    pub(crate) push: Arc<crate::push::Push>,
 }

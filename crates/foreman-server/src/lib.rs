@@ -46,6 +46,7 @@ mod projects;
 mod projects_tests;
 #[cfg(test)]
 mod prusa_connect_tests;
+mod push;
 mod remote_access;
 mod scheduler;
 #[cfg(test)]
@@ -292,6 +293,14 @@ pub async fn serve_with(
         &cfg.data_dir.join("secret.key"),
     )?);
 
+    // Phone notifications: listening before the drivers raise their first item.
+    let push = Arc::new(push::Push::new(
+        foreman_db.pool.clone(),
+        Arc::clone(&secrets),
+        std::env::var("FOREMAN_PUSH_TEST_ORIGIN").ok(),
+    ));
+    push::start(Arc::clone(&push), &tx);
+
     // Driver manager: load printers from DB and spawn drivers.
     let driver_manager = DriverManager::new(Arc::clone(&tx), foreman_db.pool.clone());
     if cfg.drivers_enabled {
@@ -400,6 +409,7 @@ pub async fn serve_with(
         drivers_enabled: cfg.drivers_enabled,
         bambu: Arc::new(api::bambu_accounts::BambuSignins::new()?),
         native_ui: Arc::default(),
+        push,
     };
     // Foreman's side of printer dialogs (a Prusa "wrong filament" check) in their
     // Attention items.
@@ -920,6 +930,14 @@ fn api_routes() -> Router<AppState> {
         .route("/api/search", get(api::search::search))
         .route("/api/remote-access", get(api::remote_access::get))
         .route("/api/remote-access/check", post(api::remote_access::check))
+        // Phone notifications (Web Push)
+        .route("/api/push", get(api::push::overview))
+        .route("/api/push/subscriptions", post(api::push::subscribe))
+        .route(
+            "/api/push/subscriptions/{id}",
+            patch(api::push::set_events).delete(api::push::remove),
+        )
+        .route("/api/push/subscriptions/{id}/test", post(api::push::test))
         // Library
         .route("/api/library", get(api::library::list))
         .route("/api/library/trash", get(api::library::list_trash))

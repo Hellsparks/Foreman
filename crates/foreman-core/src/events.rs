@@ -172,6 +172,11 @@ pub struct PrinterStatus {
     /// paused during a print (idle without one), so job tracking is unchanged.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waiting_at_printer: bool,
+    /// The print is paused and this filament sensor sees no filament (Klipper
+    /// `filament_switch_sensor` / `filament_motion_sensor`): runout or jam.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub filament_runout: Option<String>,
     /// Filament pushed per tool by the current/last print, mm, counted exactly by
     /// Foreman from the G-code it streamed and the printer acknowledged (Marlin
     /// stream mode, `filament.usage = foreman_stream`). Empty otherwise.

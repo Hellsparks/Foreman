@@ -97,7 +97,7 @@ if [[ "$PRINTER" == ender3-sim && "$ENDER" == ":" ]]; then
 fi
 
 fails=0; server_pid=""; token=""; pid=""; our_file=""; our_item=""; ours_active=0; spool_loaded=0
-plugin_before=""
+plugin_before=""; push_pid=""
 pass() { printf 'PASS  %-22s %s\n' "$1" "${2:-}"; }
 fail() { printf 'FAIL  %-22s %s\n' "$1" "${2:-}"; fails=$((fails + 1)); }
 skip() { printf 'SKIP  %-22s %s\n' "$1" "${2:-}"; }
@@ -268,6 +268,7 @@ finish() {
     now="$(bash "$HERE/octoprint-sim-plugin.sh" state)"
     [[ "$now" == "$plugin_before" ]] && pass plugin-restored "$now" || fail plugin-restored "was '$plugin_before', now '$now'"
   fi
+  [[ -n "$push_pid" ]] && kill "$push_pid" 2>/dev/null
   if [[ -n "$server_pid" ]]; then
     kill "$server_pid" 2>/dev/null
     for _ in $(seq 1 20); do kill -0 "$server_pid" 2>/dev/null || break; sleep 0.5; done
@@ -344,6 +345,14 @@ if [[ -n "$CONNECT_INI" || "$PRINTER" == ender3-sim ]] && pgrep -f "^$BIN\$" >/d
   echo "dev server stopped for this run (started again at the end)"
 fi
 curl -s -m 1 "$BASE/api/health" >/dev/null && { fail server-up "port $PORT already in use"; exit 1; }
+# A stand-in push service + phone for the notification steps (Sim only).
+PUSH_ORIGIN=""
+if [[ "$PRINTER" == sim ]]; then
+  PUSH_ORIGIN="http://127.0.0.1:$((PORT + 5))"
+  node "$HERE/sim/push-mock.mjs" "$((PORT + 5))" "$RUN" >"$RUN/push-mock.log" 2>&1 &
+  push_pid=$!
+fi
+FOREMAN_PUSH_TEST_ORIGIN="$PUSH_ORIGIN" \
 FOREMAN__DATA_DIR="$RUN/data" FOREMAN__PORT="$PORT" FOREMAN__HOST="$LISTEN" \
   FOREMAN_CONFIG_FILE="$RUN/config.toml" SPOOLMAN_DIR_DATA="$RUN/spoolman" \
   SPOOLMAN_HOST="$SM_HOST" SPOOLMAN_PORT="$SM_PORT" \
@@ -391,6 +400,16 @@ else
   [[ -n "$pid" ]] && pass add-octoprint "$checks" || fail add-octoprint "HTTP $(code): $(redact <"$RUN/body" | head -c 300)"
 fi
 api PUT "/api/printers/$pid" '{"auto_start_from_queue":true,"plate_clear":true}' >/dev/null
+
+# --- Phone notifications: subscribe the stand-in phone, send a test -------------------
+# pushed TITLE-REGEX: how many received messages have such a title.
+pushed() { jq -s --arg re "$1" '[.[] | select(.ok and (.title | test($re)))] | length' "$RUN/push.jsonl" 2>/dev/null || echo 0; }
+if [[ -n "$push_pid" ]]; then
+  device="$(api POST /api/push/subscriptions "$(cat "$RUN/push-device.json")" | jq -r '.id // empty')"
+  api POST "/api/push/subscriptions/${device:-0}/test" >/dev/null
+  if [[ -n "$device" && "$(code)" == 204 && "$(pushed 'test notification')" == 1 ]]; then pass push-test "device $device got the test, signature ok"
+  else fail push-test "device '$device', HTTP $(code): $(head -c 200 "$RUN/body"); $(cat "$RUN/push.jsonl" 2>/dev/null)"; fi
+fi
 sm() {  # sm PATH JSON: POST to this server's built-in Spoolman
   curl -s -m 10 -H 'Content-Type: application/json' --data "$2" "http://127.0.0.1:$SM_PORT$1" | tee -a "$RUN/api.log"
 }
@@ -538,6 +557,11 @@ if wait_for $((600 * SLOW)) ended && [[ "$(status | jq -r '.print_end')" == comp
 else fail finished "${stuck:-$(status | jq -c '{state, print_end, progress, print_message}')}"; exit 1; fi
 
 sleep 5
+if [[ -n "$push_pid" ]]; then
+  [[ "$(pushed '^Sim: print finished')" == 1 ]] \
+    && pass push-print-done "$(jq -r 'select(.ok) | .title' "$RUN/push.jsonl" | tail -n 1)" \
+    || fail push-print-done "want one print-done push: $(cat "$RUN/push.jsonl" 2>/dev/null)"
+fi
 plate="$(api GET /api/printers | jq -r --argjson p "$pid" '.[] | select(.id == $p) | .plate_clear')"
 q2="$(queue_item "$our_item" | jq -r '.status')"
 if [[ "$plate" == false && "$q2" == waiting ]]; then pass plate-gate-holds "plate_clear false, item $our_item waiting"
@@ -562,6 +586,23 @@ fi
 sleep 5
 if ! ours_printing || [[ "$(queue_item "$our_item" | jq -r '.status')" != printing ]]; then
   fail cancel "$PRINTER is not printing our job ($(host_state)); not touching it"; exit 1
+fi
+# Pause our own job: Sim's filament sensor sees no filament, so this is a runout.
+if [[ -n "$push_pid" ]]; then
+  sensor="$(curl -s -m 5 -G "$SIM/printer/objects/query" --data-urlencode 'filament_motion_sensor runout_sensor' |
+    jq -r '.result.status["filament_motion_sensor runout_sensor"] | "\(.enabled) \(.filament_detected)"')"
+  if [[ "$sensor" != "true false" ]]; then
+    skip push-runout "Sim's runout_sensor is '$sensor' (enabled detected), want 'true false'"
+  else
+    api POST "/api/printers/$pid/commands/pause" '{}' >/dev/null
+    runout_pushed() { [[ "$(pushed '^Sim: filament runout')" == 1 ]]; }
+    if wait_for 30 runout_pushed; then pass push-runout "paused -> pushed 'Sim: filament runout'"
+    else fail push-runout "HTTP $(code), status $(status | jq -c '{state, filament_runout}'); $(cat "$RUN/push.jsonl")"; fi
+    api POST "/api/printers/$pid/commands/resume" '{}' >/dev/null
+    runout_cleared() { printing && [[ "$(api GET /api/attention | jq '[.[] | select(.kind == "runout")] | length')" == 0 ]]; }
+    wait_for 30 runout_cleared && pass runout-cleared "resumed, attention item gone" \
+      || fail runout-cleared "$(status | jq -c '{state, filament_runout}')"
+  fi
 fi
 t="$(api POST "/api/printers/$pid/confirm-cancel" | jq -r '.confirm_token // empty')"
 api POST "/api/printers/$pid/commands/cancel" "{\"confirm_token\":\"$t\"}" >/dev/null

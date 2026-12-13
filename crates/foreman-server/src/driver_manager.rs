@@ -112,6 +112,8 @@ const OWN_ADDRESS_PATH_ID: i64 = 0;
 const CLOUD_PATH_ID: i64 = -1;
 /// Attention kind: the printer waits for an answer on its own screen.
 pub const WAITING_ATTENTION: &str = "waiting";
+/// A print paused because a filament sensor sees no filament.
+pub const RUNOUT_ATTENTION: &str = "runout";
 
 /// Attention kind for a Bambu's active HMS messages.
 pub const HMS_ATTENTION: &str = "hms";
@@ -266,6 +268,14 @@ impl DriverManager {
                                         info!(printer_id, att_id, "error attention cleared");
                                     }
                                 }
+                            }
+
+                            // ── Filament runout (paused, a sensor sees none) ──────
+                            // Kept while it is offline (not known to have moved on).
+                            if let Some(sensor) = status.filament_runout.as_deref() {
+                                mgr2.raise_runout(printer_id, sensor).await;
+                            } else if status.state != PrinterState::Offline {
+                                mgr2.clear_attention(printer_id, RUNOUT_ATTENTION).await;
                             }
 
                             // ── Waiting for an answer on the printer's screen ─────
@@ -543,6 +553,47 @@ impl DriverManager {
             .await
             .ok()
             .map(|p| p.name)
+    }
+
+    /// "<printer>: filament runout", once while the print stays paused without filament.
+    async fn raise_runout(&self, printer_id: i64, sensor: &str) {
+        let key = (printer_id, RUNOUT_ATTENTION.to_owned());
+        if self.open_attention.read().await.contains_key(&key) {
+            return;
+        }
+        let name = self
+            .printer_name(printer_id)
+            .await
+            .unwrap_or_else(|| format!("Printer {printer_id}"));
+        let title = format!("{name}: filament runout");
+        let body = format!("Print paused. Sensor {sensor} sees no filament (runout or jam).");
+        match foreman_core::repo::attention::raise(
+            &self.pool,
+            Some(printer_id),
+            RUNOUT_ATTENTION,
+            &title,
+            Some(&body),
+        )
+        .await
+        {
+            Ok(raised) => {
+                let item = raised.item;
+                let att_id = item.id;
+                self.open_attention.write().await.insert(key, att_id);
+                let _ = self.bus_tx.send(ServerEvent::attention_raised(
+                    raised.created,
+                    AttentionItemEvent {
+                        id: att_id,
+                        printer_id: Some(printer_id),
+                        kind: RUNOUT_ATTENTION.to_owned(),
+                        title: item.title,
+                        body: item.body,
+                    },
+                ));
+                info!(printer_id, att_id, "filament runout attention raised");
+            }
+            Err(e) => warn!(printer_id, "raise runout attention: {e}"),
+        }
     }
 
     /// "<printer> is waiting for an answer on its screen", with the printer's
@@ -1217,7 +1268,7 @@ impl DriverManager {
             .insert(printer.id, Instant::now());
         // Adopt open offline/error items from before a restart, so the
         // "printer is back" path clears them instead of leaving them behind.
-        for kind in ["offline", "error"] {
+        for kind in ["offline", "error", RUNOUT_ATTENTION] {
             if let Ok(Some(a)) = foreman_core::repo::attention::get_active_by_printer_kind(
                 &self.pool, printer.id, kind,
             )

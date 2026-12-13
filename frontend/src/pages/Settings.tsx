@@ -11,6 +11,7 @@ import BackupSettings from "../backup/BackupSettings";
 import FilamentSettings from "../filament/FilamentSettings";
 import RerunSetup from "../setup/RerunSetup";
 import RemoteAccess from "../remote/RemoteAccess";
+import NotificationSettings from "../push/NotificationSettings";
 import BambuCloudSettings from "../integrations/BambuCloudSettings";
 import { AboutSettings, AppSettings } from "../desktop/AboutSettings";
 import AppearanceSection from "../settings/AppearanceSection";
@@ -51,6 +52,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   // Sign-in, API keys and MCP (SecuritySettings includes McpSettings).
   { id: "security", label: "Security & access", render: () => <SecuritySettings /> },
   { id: "remote", label: "Remote access", render: () => <RemoteAccess /> },
+  { id: "notifications", label: "Notifications", render: () => <NotificationSettings /> },
   { id: "backup", label: "Backup", render: () => <BackupSettings /> },
   { id: "setup", label: "Setup", render: () => <RerunSetup /> },
   {

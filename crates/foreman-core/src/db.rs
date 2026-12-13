@@ -287,6 +287,10 @@ pub const MIGRATIONS: &[Migration] = &[
         id: "0028_usage_ledger",
         sql: include_str!("../migrations/0028_usage_ledger.sql"),
     },
+    Migration {
+        id: "0029_push_subscription",
+        sql: include_str!("../migrations/0029_push_subscription.sql"),
+    },
 ];
 
 /// Schema level of this build: the legacy level plus one per [`MIGRATIONS`] entry.
@@ -506,6 +510,11 @@ pub(crate) async fn reset_to_pre_tracking(pool: &SqlitePool, version: u32) {
         .execute(pool)
         .await
         .expect("undo 0027 index");
+    // 0029_push_subscription
+    sqlx::query("DROP TABLE IF EXISTS push_subscription")
+        .execute(pool)
+        .await
+        .expect("undo 0029 table");
     // 0028_usage_ledger
     sqlx::query("DROP TABLE IF EXISTS usage_ledger")
         .execute(pool)

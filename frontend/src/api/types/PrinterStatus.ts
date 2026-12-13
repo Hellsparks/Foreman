@@ -95,6 +95,11 @@ print_end_guessed: boolean,
  */
 waiting_at_printer: boolean, 
 /**
+ * The print is paused and this filament sensor sees no filament (Klipper
+ * `filament_switch_sensor` / `filament_motion_sensor`): runout or jam.
+ */
+filament_runout?: string, 
+/**
  * Filament pushed per tool by the current/last print, mm, counted exactly by
  * Foreman from the G-code it streamed and the printer acknowledged (Marlin
  * stream mode, `filament.usage = foreman_stream`). Empty otherwise.

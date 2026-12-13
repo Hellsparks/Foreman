@@ -53,6 +53,37 @@ async function page(request) {
   }
 }
 
+/** Web Push: the server sends Declarative Web Push JSON; a push must always show something. */
+self.addEventListener("push", (event) => {
+  let n = {};
+  try {
+    n = event.data.json().notification ?? {};
+  } catch {
+    /* no readable payload: still show the notification below */
+  }
+  event.waitUntil(
+    self.registration.showNotification(n.title || "Foreman", {
+      body: n.body || "",
+      tag: n.tag,
+      icon: "/icons/icon-192.png",
+      data: { url: n.navigate },
+    }),
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const asked = new URL(event.notification.data?.url || "/attention", self.location.origin);
+  const url = asked.origin === self.location.origin ? asked.href : `${self.location.origin}/attention`;
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async ([open]) => {
+      if (!open) return self.clients.openWindow(url);
+      await open.focus();
+      return open.navigate(url).catch(() => self.clients.openWindow(url));
+    }),
+  );
+});
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;

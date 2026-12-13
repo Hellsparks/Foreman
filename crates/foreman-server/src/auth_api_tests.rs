@@ -66,6 +66,11 @@ pub(crate) async fn app(dir: &tempfile::TempDir, with_admin: bool) -> (Router, A
             sent_slots: Default::default(),
         }),
     );
+    let push = Arc::new(crate::push::Push::new(
+        db.pool.clone(),
+        Arc::new(SecretBox::from_key([2; 32])),
+        None,
+    ));
     let state = AppState {
         tracking,
         scheduler,
@@ -93,6 +98,7 @@ pub(crate) async fn app(dir: &tempfile::TempDir, with_admin: bool) -> (Router, A
         drivers_enabled: false,
         bambu: Arc::new(crate::api::bambu_accounts::BambuSignins::new().expect("bambu")),
         native_ui: Arc::default(),
+        push,
     };
     (
         build_router(state.clone(), std::path::PathBuf::from("frontend/dist")),
