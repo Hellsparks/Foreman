@@ -12,7 +12,7 @@ use axum::{
 use foreman_core::{
     domain::{LibraryEntry, LibraryFileDetails},
     error::AppError,
-    library::{model as scene, parse},
+    library::{gcode, model as scene, parse},
     repo,
 };
 use serde::Deserialize;
@@ -235,6 +235,42 @@ pub async fn model(State(state): State<AppState>, Path(id): Path<i64>) -> ApiRes
         .await
         .map_err(|e| AppError::Internal(format!("3d view: {e}")))??;
     Ok(([(header::CONTENT_TYPE, "application/octet-stream")], blob).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct PlateQuery {
+    plate: Option<u32>,
+}
+
+/// `GET /api/library/files/{id}/gcode?plate=N`: the plain G-code for the G-code view.
+/// For a sliced 3MF, `x-plates` lists its plates and `x-plate` names the one sent.
+pub async fn gcode(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Query(q): Query<PlateQuery>,
+) -> ApiResult<Response> {
+    let path = state.library.file_path(id).await?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    let format = parse::format_of(name);
+    let read = tokio::task::spawn_blocking(move || gcode::load(&path, format, q.plate))
+        .await
+        .map_err(|e| AppError::Internal(format!("g-code view: {e}")))??;
+    let plates: Vec<String> = read.plates.iter().map(u32::to_string).collect();
+    Ok((
+        [
+            (header::CONTENT_TYPE.as_str(), "text/plain".to_owned()),
+            ("x-plates", plates.join(",")),
+            (
+                "x-plate",
+                read.plate.map(|p| p.to_string()).unwrap_or_default(),
+            ),
+        ],
+        read.text,
+    )
+        .into_response())
 }
 
 /// `GET /api/library/files/{id}/download` (URL-token aware for `<a href>`).

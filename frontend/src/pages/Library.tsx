@@ -24,6 +24,7 @@ import { Checkbox, EdgePanel, HeaderActions, HeaderSearch, OverflowMenu } from "
 import { OVERLAY_INSPECTOR_QUERY, usePhone } from "../hooks/useMediaQuery";
 import { useSend } from "../send/SendProvider";
 import ModelViewer from "../viewer/lazy";
+import { LazyLibraryGcode } from "../viewer/gcode/lazy";
 import "./Library.css";
 
 /** What a printer's browsable storage is called. */
@@ -249,6 +250,8 @@ export default function Library() {
   const { openSend } = useSend();
   /** The file open in the 3D view. */
   const [model3d, setModel3d] = useState<{ id: number; name: string } | null>(null);
+  /** The file open in the G-code view. */
+  const [gcodeView, setGcodeView] = useState<{ id: number; name: string } | null>(null);
   const [undoIds, setUndoIds] = useState<number[]>([]);
   const [bulkArm, setBulkArm] = useState(false);
   const [delArm, setDelArm] = useState(false);
@@ -1312,6 +1315,16 @@ export default function Library() {
                         3D view
                       </button>
                     )}
+                    {!sel.isDir && sel.libId != null && (sel.kind === "GCODE" || sel.kind === "BGCODE" || /\.gcode\.3mf$/i.test(sel.name)) && (
+                      <button
+                        type="button"
+                        className="fb-button"
+                        aria-haspopup="dialog"
+                        onClick={() => setGcodeView({ id: sel.libId as number, name: sel.name })}
+                      >
+                        G-code view
+                      </button>
+                    )}
                     {!sel.isDir && sel.kind === "STL" && (
                       <button type="button" className="fb-button" disabled title="STL files must be sliced first">
                         Slice first to print
@@ -1445,6 +1458,7 @@ export default function Library() {
       </div>
       {/* Outside .fw-browser: keys pressed in the view must not reach the file list. */}
       {model3d && <ModelViewer fileId={model3d.id} name={model3d.name} onClose={() => setModel3d(null)} />}
+      {gcodeView && <LazyLibraryGcode fileId={gcodeView.id} name={gcodeView.name} onClose={() => setGcodeView(null)} />}
     </div>
   );
 }

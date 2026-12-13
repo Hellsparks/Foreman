@@ -31,8 +31,8 @@ use crate::driver::{PrinterCapabilities, PrinterCommand, PrinterDriver, PrinterF
 use crate::drivers::moonraker_files::MoonrakerFiles;
 use crate::error::AppError;
 use crate::events::{
-    ConnectionEvent, ConnectionEventKind, PrintEnd, PrinterState, PrinterStatus, ServerEvent,
-    TempReading,
+    ConnectionEvent, ConnectionEventKind, GcodeProgress, PrintEnd, PrinterState, PrinterStatus,
+    ServerEvent, TempReading,
 };
 use crate::storage::PrinterStorage;
 
@@ -73,7 +73,12 @@ const SUBSCRIBED_OBJECTS: &[(&str, Option<&[&str]>)] = &[
     ("print_stats", None),
     ("extruder", Some(&["temperature", "target"])),
     ("heater_bed", Some(&["temperature", "target"])),
-    ("virtual_sdcard", Some(&["progress", "file_path"])),
+    (
+        "virtual_sdcard",
+        Some(&["progress", "file_path", "file_position"]),
+    ),
+    ("motion_report", Some(&["live_position"])),
+    ("gcode_move", Some(&["homing_origin"])),
     ("display_status", Some(&["message", "progress"])),
     ("toolhead", Some(&["position", "homed_axes"])),
     ("webhooks", Some(&["state", "state_message"])),
@@ -182,9 +187,39 @@ struct CachedStatus {
     filament_used_mm: Option<f64>,
     /// Filament sensors by object name: (filament detected, enabled).
     sensors: std::collections::BTreeMap<String, (Option<bool>, Option<bool>)>,
+    /// `print_stats.filename` only: `filename` may hold the absolute path.
+    print_file: Option<String>,
+    file_position: Option<u64>,
+    live_position: Option<[f64; 3]>,
+    gcode_offset: [f64; 3],
+}
+
+/// The first three numbers of a Klipper coordinate list.
+fn xyz(v: &Value) -> Option<[f64; 3]> {
+    let a = v.as_array()?;
+    Some([
+        a.first()?.as_f64()?,
+        a.get(1)?.as_f64()?,
+        a.get(2)?.as_f64()?,
+    ])
 }
 
 impl CachedStatus {
+    /// Where the running print is in its file.
+    fn gcode_progress(&self) -> Option<Box<GcodeProgress>> {
+        if !matches!(self.state, PrinterState::Printing | PrinterState::Paused) {
+            return None;
+        }
+        let o = self.gcode_offset;
+        Some(Box::new(GcodeProgress {
+            file: self.print_file.clone()?,
+            position: self.file_position?,
+            xyz: self
+                .live_position
+                .map(|p| (p[0] - o[0], p[1] - o[1], p[2] - o[2])),
+        }))
+    }
+
     /// Name of an enabled sensor that sees no filament, while the print is paused.
     fn filament_runout(&self) -> Option<String> {
         if self.state != PrinterState::Paused {
@@ -232,6 +267,7 @@ impl CachedStatus {
             streamed_by_foreman: false,
             dialog: None,
             printer_material: None,
+            gcode: self.gcode_progress(),
         }
     }
 
@@ -267,6 +303,19 @@ impl CachedStatus {
                                 Some(f.to_owned())
                             };
                         }
+                        if let Some(p) = val.get("file_position").and_then(Value::as_u64) {
+                            self.file_position = Some(p);
+                        }
+                    }
+                    "motion_report" => {
+                        if let Some(p) = val.get("live_position").and_then(xyz) {
+                            self.live_position = Some(p);
+                        }
+                    }
+                    "gcode_move" => {
+                        if let Some(o) = val.get("homing_origin").and_then(xyz) {
+                            self.gcode_offset = o;
+                        }
                     }
                     "print_stats" => {
                         if let Some(s) = val.get("state").and_then(|v| v.as_str()) {
@@ -300,6 +349,7 @@ impl CachedStatus {
                             self.print_duration = d;
                         }
                         if let Some(f) = val.get("filename").and_then(|v| v.as_str()) {
+                            self.print_file = (!f.is_empty()).then(|| f.to_owned());
                             self.filename = if f.is_empty() {
                                 None
                             } else {
@@ -1196,6 +1246,24 @@ mod tests {
             jog_gcode(None, Some(-1.0), Some(0.1), Some(3000.0)),
             "G91\nG1 Y-1.000 Z0.100 F3000\nG90"
         );
+    }
+
+    #[test]
+    fn the_gcode_position_follows_a_running_print_only() {
+        let mut c = CachedStatus::default();
+        c.merge_update(&json!({
+            "print_stats": {"state": "printing", "filename": "parts/a.gcode"},
+            "virtual_sdcard": {"file_path": "/home/pi/gcodes/parts/a.gcode", "file_position": 4096},
+            "motion_report": {"live_position": [10.0, 20.0, 1.2, 5.0]},
+            "gcode_move": {"homing_origin": [0.0, 0.0, 0.2, 0.0]},
+        }));
+        let g = c.to_printer_status().gcode;
+        assert!(
+            matches!(&g, Some(g) if g.file == "parts/a.gcode" && g.position == 4096
+            && matches!(g.xyz, Some((x, y, z)) if x == 10.0 && y == 20.0 && (z - 1.0).abs() < 1e-9))
+        );
+        c.merge_update(&json!({"print_stats": {"state": "complete"}}));
+        assert!(c.to_printer_status().gcode.is_none());
     }
 
     #[test]

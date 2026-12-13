@@ -348,6 +348,22 @@ export async function getBytes(path: string, signal?: AbortSignal): Promise<Arra
   return res.arrayBuffer();
 }
 
+/** G-code as bytes; a Library 3MF also names its plates (`x-plates`). */
+export async function getGcode(path: string, signal?: AbortSignal): Promise<{ bytes: ArrayBuffer; plates: number[] }> {
+  const res = await apiFetch(path, { method: "GET", signal });
+  if (!res.ok) throw new ApiError(res.status, await errorText(res, `GET ${path} → ${res.status}`));
+  const plates = (res.headers.get("x-plates") ?? "").split(",").filter(Boolean).map(Number);
+  return { bytes: await res.arrayBuffer(), plates };
+}
+
+/**
+ * One character per byte, so an index into the text is a byte position in the file
+ * (what Klipper's `file_position` counts). Only comments can hold non-ASCII.
+ */
+export function latin1(bytes: ArrayBuffer): string {
+  return new TextDecoder("latin1").decode(bytes);
+}
+
 /** Hands a blob to the browser as a download. */
 export function saveBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -520,6 +536,8 @@ export const api = {
   readFile: (id: number, path: string) =>
     req<TextFile>("GET", `/api/printers/${id}/files/read?${q(path)}`),
   downloadPath: (id: number, path: string) => `/api/printers/${id}/files/download?${q(path)}`,
+  /** A file in a Klipper printer's gcodes root (Moonraker, not SSH). */
+  storageDownloadPath: (id: number, path: string) => `/api/printers/${id}/storage/download?${q(path)}`,
   /** Inline image path for previews (raster formats only). */
   previewPath: (id: number, path: string) =>
     `/api/printers/${id}/files/download?${q(path)}&inline=true`,

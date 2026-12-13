@@ -1,0 +1,240 @@
+.gv {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.gv__stage {
+  position: relative;
+  flex: 1;
+  min-height: 240px;
+  background: var(--fw-surface);
+}
+
+/* Absolute, so the canvas never sizes its own container. */
+.gv__canvas {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.gv__canvas canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  outline: none;
+}
+
+.gv__note {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: var(--fw-space-6);
+  text-align: center;
+  color: var(--fw-muted);
+  background: var(--fw-surface);
+}
+
+.gv__controls {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fw-space-2);
+  padding: var(--fw-space-2) var(--fw-space-4);
+  border-top: var(--fw-border-width) solid var(--fw-border);
+}
+
+.gv__layer {
+  display: flex;
+  align-items: center;
+  gap: var(--fw-space-3);
+  font: var(--fw-type-label) var(--fw-mono);
+  color: var(--fw-muted);
+}
+
+.gv__layer span {
+  min-width: 17ch;
+}
+
+.gv__layer input {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--fw-control-h-sm);
+  accent-color: var(--fw-accent);
+}
+
+.gv__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--fw-space-2);
+}
+
+.gv__group {
+  display: flex;
+  gap: var(--fw-space-1);
+}
+
+.gv__buttons button[aria-pressed="true"] {
+  border-color: var(--fw-accent);
+  box-shadow: inset 0 -3px 0 var(--fw-accent);
+}
+
+.gv__now {
+  margin-left: auto;
+  font: var(--fw-type-label) var(--fw-mono);
+  color: var(--fw-muted);
+}
+
+.gv--phone .gv__controls {
+  padding: var(--fw-space-2);
+}
+
+.gv--phone .gv__buttons button {
+  min-width: 0;
+  min-height: 44px;
+}
+
+.gv--phone .gv__layer input {
+  min-height: 44px;
+}
+
+.gv__file {
+  margin: 0;
+  padding: var(--fw-space-2) var(--fw-space-4);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: var(--fw-type-label) var(--fw-mono);
+  color: var(--fw-muted);
+}
+
+.gv__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--fw-space-3);
+  padding: var(--fw-space-6) 0;
+  color: var(--fw-muted);
+}
+
+.gv__empty button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+/* Navigation cube, over the stage's top right corner. */
+.gv__cube {
+  position: absolute;
+  top: var(--fw-space-2);
+  right: var(--fw-space-2);
+  width: 112px;
+  height: 112px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.gv--phone .gv__cube {
+  width: 88px;
+  height: 88px;
+}
+
+.gv__facet {
+  cursor: pointer;
+  outline: none;
+  pointer-events: auto;
+}
+
+.gv__facet polygon {
+  fill: var(--fw-raised);
+  stroke: var(--fw-muted);
+  stroke-width: 3;
+  stroke-linejoin: round;
+}
+
+.gv__facet--edge polygon,
+.gv__facet--corner polygon {
+  fill: var(--fw-surface);
+}
+
+.gv__facet text {
+  fill: var(--fw-text);
+  font: 700 30px var(--fw-mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
+.gv__facet:hover polygon,
+.gv__facet:focus-visible polygon,
+.gv__facet:active polygon {
+  fill: var(--fw-accent);
+  stroke: var(--fw-accent);
+}
+
+.gv__facet:hover text,
+.gv__facet:focus-visible text,
+.gv__facet:active text {
+  fill: var(--fw-on-accent);
+}
+
+/* The stage stays dark in a light theme, and so does the cube. */
+[data-fw-mode="light"] .gv__facet:not(:hover, :focus-visible, :active) polygon {
+  fill: var(--fw-text);
+}
+
+[data-fw-mode="light"] .gv__facet--edge:not(:hover, :active) polygon,
+[data-fw-mode="light"] .gv__facet--corner:not(:hover, :active) polygon {
+  fill: color-mix(in srgb, var(--fw-text) 80%, var(--fw-surface));
+}
+
+[data-fw-mode="light"] .gv__facet:not(:hover, :focus-visible, :active) text {
+  fill: var(--fw-surface);
+}
+
+.gv__clock {
+  white-space: nowrap;
+}
+
+.gv__transport {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--fw-space-2);
+  font: var(--fw-type-label) var(--fw-mono);
+  color: var(--fw-muted);
+}
+
+.gv__transport input[type="range"] {
+  flex: 1;
+  min-width: 120px;
+  min-height: var(--fw-control-h-sm);
+  accent-color: var(--fw-accent);
+}
+
+.gv__transport select {
+  min-height: var(--fw-control-h-sm);
+  padding: 0 var(--fw-space-2);
+  font: var(--fw-type-label) var(--fw-mono);
+  color: var(--fw-text);
+  background: var(--fw-raised);
+  border: var(--fw-border-width) solid var(--fw-border);
+  border-radius: var(--fw-radius);
+}
+
+.gv--phone .gv__transport button,
+.gv--phone .gv__transport select,
+.gv--phone .gv__transport input[type="range"] {
+  min-height: 44px;
+  min-width: 0;
+}
+
+.gv--phone .gv__transport input[type="range"] {
+  order: 1;
+  flex-basis: 100%;
+}

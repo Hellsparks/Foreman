@@ -370,6 +370,7 @@ impl MarlinState {
             streamed_by_foreman: self.online && self.streaming(),
             dialog: None,
             printer_material: None,
+            gcode: None,
         }
     }
 }

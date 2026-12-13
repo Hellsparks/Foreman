@@ -944,6 +944,7 @@ fn api_routes() -> Router<AppState> {
         .route("/api/library/files/{id}", get(api::library::details))
         .route("/api/library/files/{id}/thumb", get(api::library::thumb))
         .route("/api/library/files/{id}/model", get(api::library::model))
+        .route("/api/library/files/{id}/gcode", get(api::library::gcode))
         .route(
             "/api/library/files/{id}/download",
             get(api::library::download),

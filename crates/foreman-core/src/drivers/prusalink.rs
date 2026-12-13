@@ -451,6 +451,7 @@ impl PrusaState {
             streamed_by_foreman: false,
             dialog: None,
             printer_material: self.material.clone(),
+            gcode: None,
         }
     }
 
