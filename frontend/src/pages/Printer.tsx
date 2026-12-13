@@ -18,6 +18,7 @@ import { CloudHistoryPanel } from "../integrations/CloudHistory";
 import type { SshSettingsHandle } from "./PrinterFiles";
 import { useSignedUrl } from "../hooks/useSignedUrl";
 import ConnectSlicer from "../slicer/ConnectSlicer";
+import { LazyPrinterGcodeTab } from "../viewer/gcode/lazy";
 import { usePhone } from "../hooks/useMediaQuery";
 import "./Printer.css";
 import { liveSections, noCameraText } from "./liveSections";
@@ -34,7 +35,7 @@ const STEPS = [0.1, 1, 10, 25, 50, 100];
 const BABY_STEPS = [-0.05, -0.01, 0.01, 0.05];
 const EXT_LENGTHS = [10, 25, 50, 100];
 const EXT_SPEEDS = [2, 5, 10];
-const TABS = ["Live", "Queue", "Spools", "Service", "History", "Files", "Terminal", "Config"] as const;
+const TABS = ["Live", "G-code", "Queue", "Spools", "Service", "History", "Files", "Terminal", "Config"] as const;
 /** Tabs that exist only while spools are tracked (doc 07 §A). */
 const SPOOL_TABS: readonly string[] = ["Spools"];
 const DEFAULT_PRESETS = [
@@ -338,6 +339,7 @@ export default function Printer() {
         <EdgePanel side="left" label="Printer sections" storageKey="printer.sections">
         <div className="printer-tabs" role="tablist" aria-label="Printer sections" ref={tabsRef}>
           {TABS.filter((t) => (t !== "Terminal" || printer.capabilities.terminal) && (t !== "Files" || printer.capabilities.files))
+            .filter((t) => t !== "G-code" || printer.firmware === "moonraker")
             .filter((t) => filament.spools || !SPOOL_TABS.includes(t))
             .map((t) => (
             <button
@@ -885,6 +887,11 @@ export default function Printer() {
       ) : activeTab === "History" ? (
         <PrinterHistoryTab printerId={printerId} cloudLinked={printer?.bambu_account_id != null} />
       ) : null}
+
+      {/* Unmounted when left: a drawn print holds a lot of memory. */}
+      {activeTab === "G-code" && (
+        <LazyPrinterGcodeTab key={printerId} printerId={printerId} status={liveStatus} bedSize={caps?.bed_size ?? null} />
+      )}
 
       {/* Files and Terminal stay mounted once opened so SFTP state and the SSH shell survive tab switches. */}
       {visited.has("Files") && (

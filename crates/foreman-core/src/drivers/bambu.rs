@@ -307,6 +307,7 @@ impl CachedStatus {
             streamed_by_foreman: false,
             dialog: None,
             printer_material: None,
+            gcode: None,
         }
     }
 

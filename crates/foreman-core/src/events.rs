@@ -114,6 +114,20 @@ pub struct HmsCode {
     pub code: u32,
 }
 
+/// Where a running Klipper print is in its G-code, for the live G-code view.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct GcodeProgress {
+    /// The file, relative to the printer's gcodes root (`print_stats.filename`).
+    pub file: String,
+    /// Bytes of the file read so far (`virtual_sdcard.file_position`).
+    #[ts(type = "number")]
+    pub position: u64,
+    /// Toolhead position in the file's own coordinates, mm (live position less the
+    /// G-code offset).
+    pub xyz: Option<(f64, f64, f64)>,
+}
+
 /// A printer status snapshot with temps, progress, and job info.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -197,6 +211,10 @@ pub struct PrinterStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub printer_material: Option<String>,
+    /// Set while a Klipper print is running or paused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub gcode: Option<Box<GcodeProgress>>,
 }
 
 /// A dialog shown on the printer's own screen, answerable from Foreman.
