@@ -4,6 +4,9 @@ import type { CloneSpool } from "./types/CloneSpool";
 import type { ColourKind } from "./types/ColourKind";
 import type { CreatedSpools } from "./types/CreatedSpools";
 import type { CreateSpools } from "./types/CreateSpools";
+import type { ExternalGroup } from "./types/ExternalGroup";
+import type { ExternalHit } from "./types/ExternalHit";
+import type { ExternalResults } from "./types/ExternalResults";
 import type { FilamentForm } from "./types/FilamentForm";
 import type { FilamentRow } from "./types/FilamentRow";
 import type { MaterialCatalogue } from "./types/MaterialCatalogue";
@@ -18,6 +21,9 @@ export type {
   CloneSpool,
   ColourKind,
   CreatedSpools,
+  ExternalGroup,
+  ExternalHit,
+  ExternalResults,
   CreateSpools,
   FilamentForm,
   FilamentRow,
@@ -30,6 +36,9 @@ export type {
 
 export const filamentApi = {
   catalogue: () => request<MaterialCatalogue>("GET", "/api/filament/catalogue"),
+  /** Search SpoolmanDB. */
+  external: (q: string, offset = 0) =>
+    request<ExternalResults>("GET", `/api/filament/external?${new URLSearchParams({ q, offset: String(offset) })}`),
   vendors: () => request<VendorRow[]>("GET", "/api/vendors"),
   createVendor: (v: VendorForm) => request<VendorRow>("POST", "/api/vendors", v),
   updateVendor: (id: number, v: VendorForm) => request<VendorRow>("PATCH", `/api/vendors/${id}`, v),
@@ -149,6 +158,31 @@ export interface FilamentDraft {
   price: string;
   url: string;
   comment: string;
+  /** The catalogue entry the form started from, and what only it knows. */
+  external?: { id: string; weight: number; spoolWeight: number | null };
+}
+
+/** A catalogue pick → every section of the form filled. */
+export function draftFromHit(hit: ExternalHit, cat: MaterialCatalogue | null): FilamentDraft {
+  const mat = cat?.materials.find((m) => m.name === hit.material);
+  const reasons = abrasiveReasons(cat);
+  const temp = (own: number | null, fallback: number | undefined) => String(own ?? fallback ?? "");
+  return {
+    ...emptyDraft(mat),
+    vendor: hit.vendor,
+    name: hit.name,
+    material: hit.material,
+    mods: hit.modifiers,
+    abrasive: hit.modifiers.some((m) => reasons.has(m)),
+    kind: hit.colour_kind,
+    // Without a colour in the catalogue the form keeps its placeholder.
+    colours: fitColours(hit.colour_kind, hit.colours.length ? hit.colours.map((c) => `#${c.toLowerCase()}`) : ["#3a6ea5"]),
+    diameter: String(hit.diameter),
+    density: String(hit.density),
+    nozzle: temp(hit.extruder_temp, mat?.nozzle_temp),
+    bed: temp(hit.bed_temp, mat?.bed_temp),
+    external: { id: hit.id, weight: hit.weight, spoolWeight: hit.spool_weight },
+  };
 }
 
 export function emptyDraft(mat?: MaterialInfo): FilamentDraft {
@@ -226,6 +260,9 @@ export function draftToForm(d: FilamentDraft, vendors: VendorRow[]): FilamentFor
     url: str(d.url),
     article_number: str(d.article),
     comment: str(d.comment),
+    external_id: d.external?.id ?? null,
+    weight: d.external?.weight ?? null,
+    spool_weight: d.external?.spoolWeight ?? null,
   };
 }
 

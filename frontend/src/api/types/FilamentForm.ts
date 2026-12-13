@@ -33,4 +33,16 @@ hue_td: number | null, extruder_temp: number | null, bed_temp: number | null,
 /**
  * Defaults from the material when missing.
  */
-density: number | null, diameter: number | null, price: number | null, url: string | null, article_number: string | null, comment: string | null, };
+density: number | null, diameter: number | null, price: number | null, url: string | null, article_number: string | null, comment: string | null, 
+/**
+ * The catalogue entry this came from (SpoolmanDB id). Left alone when missing.
+ */
+external_id: string | null, 
+/**
+ * Net weight of a spool, g. Left alone when missing.
+ */
+weight: number | null, 
+/**
+ * Weight of the empty spool, g. Left alone when missing.
+ */
+spool_weight: number | null, };

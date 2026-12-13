@@ -24,6 +24,7 @@ mod driver_manager;
 mod exports;
 #[cfg(test)]
 mod exports_tests;
+mod external_catalogue;
 mod filaments;
 #[cfg(test)]
 mod filaments_tests;
@@ -817,7 +818,9 @@ async fn spawn_spoolman(cfg: &config::ServerConfig, shared: &std::sync::OnceLock
                     warn!("could not create Foreman default extra fields: {e}");
                 }
                 // The job engine deducts filament through the same DB + events.
-                let _ = shared.set(SpoolmanState::new(db, spoolman_cfg));
+                let state = SpoolmanState::new(db, spoolman_cfg);
+                state.catalogue.start_sync();
+                let _ = shared.set(state);
             }
             Err(e) => warn!("spoolman-rs database connect failed: {e}"),
         },
@@ -985,6 +988,7 @@ fn api_routes() -> Router<AppState> {
         .route("/api/spools/{id}/clone", post(api::filaments::clone_spool))
         // Filaments + vendors (4.2)
         .route("/api/filament/catalogue", get(api::filaments::catalogue))
+        .route("/api/filament/external", get(api::filaments::external))
         .route(
             "/api/vendors",
             get(api::filaments::list_vendors).post(api::filaments::create_vendor),

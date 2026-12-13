@@ -1,21 +1,23 @@
 /**
  * New spool flow (task 4.2). Reference: docs/ui-ref/Filament.dc.html lines 443–554.
  *
- * Search existing filaments first; create one inline only when nothing matches.
- * Then the spool fields and how many. The SpoolmanDB catalogue step is skipped
- * until the external catalogue exists (spoolman-rs C.3 is a stub).
+ * One search box: your own filaments first, then SpoolmanDB ("start from
+ * catalogue"); create one inline when neither has it. Then the spool fields and
+ * how many.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { amsApi, confirmWriteOf, type AmsQuestion } from "../api/ams";
 import { bambuSpool, sameFilament } from "./amsSpool";
 import ConfirmWrite from "./ConfirmWrite";
 import {
+  draftFromHit,
   draftToForm,
   emptyDraft,
   filamentApi,
   materialFull,
   parseNumber,
   type CreatedSpools,
+  type ExternalHit,
   type FilamentDraft,
   type FilamentRow,
   type MaterialCatalogue,
@@ -23,6 +25,7 @@ import {
 } from "../api/filaments";
 import { draftReady, FilamentSections } from "./FilamentForm";
 import { ColourSwatch } from "./SpoolSwatch";
+import CatalogueHits from "./CatalogueHits";
 
 const MAX_QTY = 50;
 
@@ -61,6 +64,7 @@ export default function NewSpoolPanel({
   const [comboOpen, setComboOpen] = useState(!preset);
   const [picked, setPicked] = useState<FilamentRow | null>(preset ?? null);
   const [creating, setCreating] = useState(false);
+  const [from, setFrom] = useState<string | null>(null); // catalogue entry the new filament came from
   const [draft, setDraft] = useState<FilamentDraft>(() => emptyDraft(catalogue?.materials[0]));
   const [weight, setWeight] = useState(String(preset?.weight ?? 1000));
   const [empty, setEmpty] = useState<string | null>(null); // null = follow the default
@@ -132,7 +136,26 @@ export default function NewSpoolPanel({
     setPrice(null);
     if (f.weight != null) setWeight(String(f.weight));
   };
+  // A catalogue entry: the filament you already have, else a new one filled from it.
+  const pickHit = (h: ExternalHit) => {
+    const owned = filaments.find((f) => f.id === h.filament_id);
+    if (owned) {
+      pick(owned);
+      return;
+    }
+    const next = draftFromHit(h, catalogue);
+    setCreating(true);
+    setPicked(null);
+    setComboOpen(false);
+    setFq(h.name);
+    setDraft(next);
+    setFrom(h.id);
+    setWeight(String(h.weight));
+    setEmpty(h.spool_weight != null ? String(h.spool_weight) : null);
+    setPrice(null);
+  };
   const startCreate = () => {
+    setFrom(null);
     setCreating(true);
     setPicked(null);
     setComboOpen(false);
@@ -288,13 +311,24 @@ export default function NewSpoolPanel({
             )}
           </div>
         )}
-        <span className="fil-sub">Start from the SpoolmanDB catalogue isn't available yet.</span>
+        {/* Not yet one of yours: the same words search SpoolmanDB. */}
+        {comboOpen && <CatalogueHits query={fq} onPick={pickHit} />}
+        {comboOpen && fq.trim() === "" && <span className="fil-sub">Type a vendor or material to search SpoolmanDB too.</span>}
       </div>
 
       {creating && (
         <div className="ns-new">
           <div className="fil-eyebrow">New filament · saved with the spool</div>
-          <FilamentSections draft={draft} setDraft={setDraft} catalogue={catalogue} vendors={vendors} filaments={filaments} onOpenDuplicate={pick} />
+          <FilamentSections
+            key={from ?? "manual"}
+            folded={from != null}
+            draft={draft}
+            setDraft={setDraft}
+            catalogue={catalogue}
+            vendors={vendors}
+            filaments={filaments}
+            onOpenDuplicate={pick}
+          />
         </div>
       )}
 

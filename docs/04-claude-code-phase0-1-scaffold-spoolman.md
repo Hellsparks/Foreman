@@ -142,7 +142,8 @@ Clients that must keep working: Moonraker `[spoolman]` (uses Spoolman's websocke
 ### Spoolman API now guards origins and hosts, as upstream does — 2026-12-13
 - Port 7912 refuses writes and websockets from a browser page on another origin (403), unless listed in `SPOOLMAN_CORS_ORIGIN` (`*` turns the check off). Clients that send no `Origin` (Moonraker, OctoPrint, Home Assistant, curl) are unaffected. `SPOOLMAN_ALLOWED_HOSTS` opts in to the host check.
 - `POST /api/v1/backup` writes `spoolman.db` + `.1`…`.5` (upstream's names), skipping when unchanged or rotated under 5 minutes ago; before, it copied the live file (without the WAL) to a new timestamped name each call.
-- Still differing from upstream, none covered by its suite: no scheduled daily backup (`SPOOLMAN_AUTOMATIC_BACKUP` is read but unused), no `/setting` websockets, `PATCH` with an explicit `null` does not clear a built-in field, and `/external/*` is a stub (empty lists; search takes `q`, upstream takes `query` + `offset` and returns `x-total-count`).
+- Still differing from upstream, none covered by its suite: no scheduled daily backup (`SPOOLMAN_AUTOMATIC_BACKUP` is read but unused), no `/setting` websockets, `PATCH` with an explicit `null` does not clear a built-in field.
+- **SpoolmanDB snapshot bundled (2026-12-13, owner's catalogue request).** `/external/*` follows upstream `externaldb.py` (same URL, `EXTERNAL_DB_*` variables, hourly sync, cache in `<data_dir>/cache`, `query`/`limit`/`offset`, `x-total-count`). Deviation: upstream returns nothing until its first download succeeds; Foreman also ships a gzipped snapshot (`crates/spoolman-rs/data/spoolmandb/`, MIT, ~180 KB) and serves it until a newer download exists, so the catalogue works offline. With another `EXTERNAL_DB_URL`, or an empty one, the snapshot is not used and it behaves as upstream.
 
 ### Prusa dialogs, printer-reported filament, bed target — 2026-12-06 (second MK4-emu run)
 

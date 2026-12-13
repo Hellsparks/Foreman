@@ -48,6 +48,7 @@ async fn main() {
         .expect("invalid listen address");
 
     let state = AppState::new(db, cfg.clone());
+    state.catalogue.start_sync();
     let app = Router::new()
         .route("/", get(root_handler))
         .merge(api::router(&cfg.base_path).with_state(state));

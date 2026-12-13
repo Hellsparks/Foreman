@@ -6967,6 +6967,7 @@ dependencies = [
  "chrono",
  "ciborium",
  "dirs 5.0.1",
+ "flate2",
  "foreman-core",
  "futures-util",
  "hex",

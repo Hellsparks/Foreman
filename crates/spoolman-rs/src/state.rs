@@ -5,6 +5,7 @@ use std::sync::Arc;
 use tokio::sync::broadcast;
 
 use crate::{
+    catalogue::Catalogue,
     config::SpoolmanConfig,
     db::{backup::Rotation, Db},
     ws::{BroadcastEvent, ScanBroadcastEvent, ScanRelay},
@@ -70,6 +71,8 @@ pub struct AppState {
     pub scan_relay: ScanRelay,
     /// Rate limit for `POST /backup`.
     pub backups: Rotation,
+    /// The external filament catalogue (SpoolmanDB).
+    pub catalogue: Arc<Catalogue>,
 }
 
 impl AppState {
@@ -78,6 +81,7 @@ impl AppState {
         let (scan_tx, _) = broadcast::channel(128);
         AppState {
             db: Arc::new(db),
+            catalogue: Arc::new(Catalogue::from_env(&config.data_dir)),
             config: Arc::new(config),
             usage_hook: UsageHookSlot::default(),
             event_tx,
