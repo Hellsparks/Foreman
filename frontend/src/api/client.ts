@@ -341,6 +341,13 @@ async function getBlob(path: string): Promise<{ blob: Blob; filename: string | n
   return { blob: await res.blob(), filename: m ? m[1] : null };
 }
 
+/** GET a binary body; the server's `{error}` text on failure. */
+export async function getBytes(path: string, signal?: AbortSignal): Promise<ArrayBuffer> {
+  const res = await apiFetch(path, { method: "GET", signal });
+  if (!res.ok) throw new ApiError(res.status, await errorText(res, `GET ${path} → ${res.status}`));
+  return res.arrayBuffer();
+}
+
 /** Hands a blob to the browser as a download. */
 export function saveBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);

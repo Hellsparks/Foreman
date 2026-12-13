@@ -1,0 +1,1150 @@
+//! Meshes for the Library's 3D view: STL and 3MF (core spec, the production extension
+//! Bambu / Orca projects use, their plates and filament colours, PrusaSlicer volumes).
+//!
+//! [`load`] returns one compact binary blob, so the browser never unzips or parses XML:
+//!
+//! ```text
+//! "FVM1" · u32 LE header length · JSON header ([`Scene`]) · f32/u32 LE buffers
+//! ```
+//!
+//! Offsets in the header count from the first byte after the header.
+
+use std::{
+    collections::{BTreeMap, HashMap},
+    fs::File,
+    io::{BufReader, Read, Seek},
+    path::Path,
+};
+
+use quick_xml::events::{BytesStart, Event};
+use serde::Serialize;
+
+use crate::error::AppError;
+
+/// Largest model file opened for viewing.
+const MAX_FILE: u64 = 512 << 20;
+/// Largest total of decompressed XML read from one 3MF.
+const MAX_XML: u64 = 768 << 20;
+/// More triangles than this are refused.
+const MAX_TRIANGLES: usize = 8_000_000;
+/// More than this are simplified before they are sent.
+pub const VIEW_TRIANGLES: usize = 1_000_000;
+
+fn invalid(msg: impl Into<String>) -> AppError {
+    AppError::InvalidInput(msg.into())
+}
+
+// ── output ─────────────────────────────────────────────────────────────────
+
+#[derive(Debug, Default, Serialize)]
+pub struct Scene {
+    /// Triangles in the buffers (after simplification).
+    pub triangles: usize,
+    pub simplified: bool,
+    pub plates: Vec<ScenePlate>,
+    pub meshes: Vec<SceneMesh>,
+    /// Empty for a sliced file with no model inside (G-code only).
+    pub parts: Vec<ScenePart>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ScenePlate {
+    /// 1-based; 0 = objects standing outside every plate.
+    pub index: u32,
+    pub name: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SceneMesh {
+    pub vertices: usize,
+    pub positions_at: usize,
+    pub groups: Vec<SceneGroup>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SceneGroup {
+    pub indices_at: usize,
+    pub count: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ScenePart {
+    pub mesh: usize,
+    pub plate: u32,
+    pub name: String,
+    /// 3MF order: `m00 m01 m02 m10 … m32` (row vectors).
+    pub matrix: [f32; 12],
+    /// One per mesh group; `None` = the file names no colour.
+    pub colours: Vec<Option<String>>,
+}
+
+// ── meshes ─────────────────────────────────────────────────────────────────
+
+/// What colours a triangle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Key {
+    /// Nothing of its own: the part's filament, else the object's colour.
+    Part,
+    /// A filament (1-based): painted, or a PrusaSlicer volume.
+    Filament(u32),
+    /// A 3MF `basematerials` / `colorgroup` entry.
+    Property(u32, u32),
+}
+
+#[derive(Debug, Default)]
+struct Mesh {
+    vertices: Vec<[f32; 3]>,
+    triangles: Vec<[u32; 3]>,
+    keys: Vec<Key>,
+}
+
+/// Vertex clustering: snap vertices to a grid and drop the triangles that collapse.
+fn cluster(mesh: &Mesh, cells: f32) -> Mesh {
+    let mut lo = [f32::MAX; 3];
+    let mut hi = [f32::MIN; 3];
+    for v in &mesh.vertices {
+        for a in 0..3 {
+            lo[a] = lo[a].min(v[a]);
+            hi[a] = hi[a].max(v[a]);
+        }
+    }
+    let size = (0..3).map(|a| hi[a] - lo[a]).fold(0.0_f32, f32::max);
+    let step = (size / cells).max(f32::EPSILON);
+    let mut seen: HashMap<[i32; 3], u32> = HashMap::new();
+    let mut out = Mesh::default();
+    let remap: Vec<u32> = mesh
+        .vertices
+        .iter()
+        .map(|v| {
+            let cell = [0, 1, 2].map(|a| ((v[a] - lo[a]) / step).round() as i32);
+            *seen.entry(cell).or_insert_with(|| {
+                out.vertices.push(*v);
+                (out.vertices.len() - 1) as u32
+            })
+        })
+        .collect();
+    for (t, key) in mesh.triangles.iter().zip(&mesh.keys) {
+        let [a, b, c] = t.map(|i| remap[i as usize]);
+        if a != b && b != c && a != c {
+            out.triangles.push([a, b, c]);
+            out.keys.push(*key);
+        }
+    }
+    out
+}
+
+/// Bring the meshes under `budget` triangles together. True when any was changed.
+fn simplify(meshes: &mut [Mesh], budget: usize) -> bool {
+    let total: usize = meshes.iter().map(|m| m.triangles.len()).sum();
+    if total <= budget {
+        return false;
+    }
+    let ratio = budget as f64 / total as f64;
+    for mesh in meshes.iter_mut() {
+        let target = (mesh.triangles.len() as f64 * ratio) as usize;
+        if mesh.triangles.len() <= 500 {
+            continue;
+        }
+        let mut cells = 640.0;
+        let mut out = cluster(mesh, cells);
+        while out.triangles.len() > target && cells > 16.0 {
+            cells *= 0.7;
+            out = cluster(mesh, cells);
+        }
+        *mesh = out;
+    }
+    true
+}
+
+fn encode(
+    mut meshes: Vec<Mesh>,
+    mut parts: Vec<ScenePart>,
+    plates: Vec<ScenePlate>,
+    part_keys: Vec<PartColour>,
+    palette: &Palette,
+    budget: usize,
+) -> Result<Vec<u8>, AppError> {
+    let simplified = simplify(&mut meshes, budget);
+    let mut buffers: Vec<u8> = Vec::new();
+    let mut scene = Scene {
+        simplified,
+        plates,
+        ..Default::default()
+    };
+    let mut group_keys: Vec<Vec<Key>> = Vec::new();
+    for mesh in &meshes {
+        let positions_at = buffers.len();
+        for v in &mesh.vertices {
+            for c in v {
+                buffers.extend_from_slice(&c.to_le_bytes());
+            }
+        }
+        let mut by_key: BTreeMap<Key, Vec<u32>> = BTreeMap::new();
+        for (t, key) in mesh.triangles.iter().zip(&mesh.keys) {
+            by_key.entry(*key).or_default().extend_from_slice(t);
+        }
+        let mut groups = Vec::new();
+        for indices in by_key.values() {
+            groups.push(SceneGroup {
+                indices_at: buffers.len(),
+                count: indices.len(),
+            });
+            for i in indices {
+                buffers.extend_from_slice(&i.to_le_bytes());
+            }
+        }
+        group_keys.push(by_key.keys().copied().collect());
+        scene.triangles += mesh.triangles.len();
+        scene.meshes.push(SceneMesh {
+            vertices: mesh.vertices.len(),
+            positions_at,
+            groups,
+        });
+    }
+    for (part, colour) in parts.iter_mut().zip(&part_keys) {
+        part.colours = group_keys[part.mesh]
+            .iter()
+            .map(|k| palette.colour(*k, colour))
+            .collect();
+    }
+    scene.parts = parts;
+
+    let mut header =
+        serde_json::to_vec(&scene).map_err(|e| AppError::Internal(format!("scene: {e}")))?;
+    // Pad so the buffers start on a 4-byte boundary.
+    while (8 + header.len()) % 4 != 0 {
+        header.push(b' ');
+    }
+    let mut out = Vec::with_capacity(8 + header.len() + buffers.len());
+    out.extend_from_slice(b"FVM1");
+    out.extend_from_slice(&(header.len() as u32).to_le_bytes());
+    out.extend_from_slice(&header);
+    out.extend_from_slice(&buffers);
+    Ok(out)
+}
+
+/// The colours a file names.
+#[derive(Debug, Default)]
+struct Palette {
+    filaments: Vec<String>,
+    groups: HashMap<u32, Vec<String>>,
+}
+
+/// What one part falls back to for triangles with no colour of their own.
+#[derive(Debug, Default, Clone, Copy)]
+struct PartColour {
+    filament: Option<u32>,
+    property: Option<(u32, u32)>,
+}
+
+impl Palette {
+    fn filament(&self, n: u32) -> Option<String> {
+        self.filaments.get((n as usize).checked_sub(1)?).cloned()
+    }
+
+    fn property(&self, (pid, index): (u32, u32)) -> Option<String> {
+        self.groups.get(&pid)?.get(index as usize).cloned()
+    }
+
+    fn colour(&self, key: Key, part: &PartColour) -> Option<String> {
+        match key {
+            Key::Filament(n) => self.filament(n),
+            Key::Property(pid, i) => self.property((pid, i)),
+            Key::Part => part
+                .filament
+                .and_then(|n| self.filament(n))
+                .or_else(|| part.property.and_then(|p| self.property(p))),
+        }
+    }
+}
+
+/// `#RGB…` → `#rrggbb`; anything else is no colour.
+fn hex_colour(s: &str) -> Option<String> {
+    let h = s.trim().strip_prefix('#')?;
+    let rgb = h.get(..6)?;
+    rgb.chars()
+        .all(|c| c.is_ascii_hexdigit())
+        .then(|| format!("#{}", rgb.to_ascii_lowercase()))
+}
+
+// ── loading ────────────────────────────────────────────────────────────────
+
+/// Read `path` (an STL or a 3MF, by `format`) into the viewer blob.
+pub fn load(path: &Path, format: &str) -> Result<Vec<u8>, AppError> {
+    load_with_budget(path, format, VIEW_TRIANGLES)
+}
+
+fn load_with_budget(path: &Path, format: &str, budget: usize) -> Result<Vec<u8>, AppError> {
+    let size = std::fs::metadata(path)
+        .map_err(|e| AppError::NotFound(format!("file: {e}")))?
+        .len();
+    if size > MAX_FILE {
+        return Err(invalid("This file is too large to show in 3D"));
+    }
+    match format {
+        "stl" => load_stl(path, budget),
+        "3mf" => load_3mf(path, budget),
+        _ => Err(invalid("Only STL and 3MF files have a 3D view")),
+    }
+}
+
+fn load_stl(path: &Path, budget: usize) -> Result<Vec<u8>, AppError> {
+    let file = File::open(path).map_err(|e| AppError::NotFound(format!("file: {e}")))?;
+    let stl = stl_io::read_stl(&mut BufReader::new(file))
+        .map_err(|e| invalid(format!("Not a readable STL: {e}")))?;
+    if stl.faces.is_empty() {
+        return Err(invalid("This STL has no triangles"));
+    }
+    if stl.faces.len() > MAX_TRIANGLES {
+        return Err(invalid("This model has too many triangles to show in 3D"));
+    }
+    let mesh = Mesh {
+        vertices: stl.vertices.iter().map(|v| v.0).collect(),
+        triangles: stl
+            .faces
+            .iter()
+            .map(|f| f.vertices.map(|i| i as u32))
+            .collect(),
+        keys: vec![Key::Part; stl.faces.len()],
+    };
+    let part = ScenePart {
+        mesh: 0,
+        plate: 1,
+        name: String::new(),
+        matrix: IDENTITY,
+        colours: Vec::new(),
+    };
+    encode(
+        vec![mesh],
+        vec![part],
+        vec![ScenePlate {
+            index: 1,
+            name: String::new(),
+        }],
+        vec![PartColour::default()],
+        &Palette::default(),
+        budget,
+    )
+}
+
+// ── 3MF ────────────────────────────────────────────────────────────────────
+
+const IDENTITY: [f32; 12] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
+const ROOT_MODEL: &str = "3D/3dmodel.model";
+
+/// Row-vector product: `a` applied first, then `b`.
+fn compose(a: &[f32; 12], b: &[f32; 12]) -> [f32; 12] {
+    let mut out = [0.0; 12];
+    for row in 0..4 {
+        for col in 0..3 {
+            let mut v = (0..3).map(|k| a[row * 3 + k] * b[k * 3 + col]).sum::<f32>();
+            if row == 3 {
+                v += b[9 + col];
+            }
+            out[row * 3 + col] = v;
+        }
+    }
+    out
+}
+
+fn transform(s: &str) -> [f32; 12] {
+    let v: Vec<f32> = s
+        .split_whitespace()
+        .filter_map(|x| x.parse().ok())
+        .collect();
+    <[f32; 12]>::try_from(v.as_slice()).unwrap_or(IDENTITY)
+}
+
+/// The filament most of a painted triangle shows (0 = not painted). The string is the
+/// Bambu / Prusa split tree, one hex digit per node, read from its end.
+fn paint_filament(code: &str) -> u32 {
+    fn node(digits: &mut impl Iterator<Item = u32>, weight: f64, sums: &mut [f64; 19], depth: u8) {
+        let Some(d) = digits.next() else { return };
+        let split = d & 3;
+        if split == 0 {
+            let mut state = d >> 2;
+            if state == 3 {
+                state = 3 + digits.next().unwrap_or(0);
+            }
+            sums[state as usize] += weight;
+        } else if depth < 24 {
+            let children = split + 1;
+            for _ in 0..children {
+                node(digits, weight / f64::from(children), sums, depth + 1);
+            }
+        }
+    }
+    let mut sums = [0.0; 19];
+    let mut digits = code.chars().rev().filter_map(|c| c.to_digit(16));
+    node(&mut digits, 1.0, &mut sums, 0);
+    let mut best = 0;
+    for (i, v) in sums.iter().enumerate() {
+        if *v > sums[best] {
+            best = i;
+        }
+    }
+    best as u32
+}
+
+struct Component {
+    path: Option<String>,
+    object: u32,
+    transform: [f32; 12],
+}
+
+#[derive(Default)]
+struct Object {
+    mesh: Mesh,
+    components: Vec<Component>,
+    property: Option<(u32, u32)>,
+    name: String,
+}
+
+#[derive(Default)]
+struct Model {
+    /// Millimetres per model unit.
+    scale: f32,
+    objects: HashMap<u32, Object>,
+    items: Vec<Component>,
+    groups: HashMap<u32, Vec<String>>,
+}
+
+/// Attribute `name`, any namespace prefix.
+fn attr(e: &BytesStart<'_>, name: &str) -> Option<String> {
+    e.attributes()
+        .flatten()
+        .find_map(|a| (a.key.local_name().as_ref() == name).then(|| a.value.to_string()))
+}
+
+fn num<T: std::str::FromStr>(e: &BytesStart<'_>, name: &str) -> Option<T> {
+    attr(e, name)?.trim().parse().ok()
+}
+
+fn parse_model(xml: &str, triangles: &mut usize) -> Result<Model, AppError> {
+    let mut reader = quick_xml::Reader::from_str(xml);
+    let mut model = Model {
+        scale: 1.0,
+        ..Default::default()
+    };
+    let mut object: Option<(u32, Object)> = None;
+    let mut group: Option<u32> = None;
+    loop {
+        let event = reader
+            .read_event()
+            .map_err(|e| invalid(format!("3mf: {e}")))?;
+        match event {
+            Event::Start(e) | Event::Empty(e) => match e.local_name().as_ref() {
+                "model" => {
+                    model.scale = match attr(&e, "unit").as_deref() {
+                        Some("micron") => 0.001,
+                        Some("centimeter") => 10.0,
+                        Some("inch") => 25.4,
+                        Some("foot") => 304.8,
+                        Some("meter") => 1000.0,
+                        _ => 1.0,
+                    };
+                }
+                "object" => {
+                    if let Some(id) = num(&e, "id") {
+                        let o = Object {
+                            property: num(&e, "pid").map(|p| (p, num(&e, "pindex").unwrap_or(0))),
+                            name: attr(&e, "name").unwrap_or_default(),
+                            ..Default::default()
+                        };
+                        object = Some((id, o));
+                    }
+                }
+                "vertex" => {
+                    if let Some((_, o)) = object.as_mut() {
+                        let mut v = [0.0_f32; 3];
+                        for a in e.attributes().flatten() {
+                            let axis = match a.key.as_ref() {
+                                "x" => 0,
+                                "y" => 1,
+                                "z" => 2,
+                                _ => continue,
+                            };
+                            v[axis] = a.value.trim().parse().unwrap_or(0.0);
+                        }
+                        o.mesh.vertices.push(v);
+                    }
+                }
+                "triangle" => {
+                    if let Some((_, o)) = object.as_mut() {
+                        let mut t = [u32::MAX; 3];
+                        let (mut pid, mut p1, mut paint) = (None, None, 0);
+                        for a in e.attributes().flatten() {
+                            match a.key.local_name().as_ref() {
+                                "v1" => t[0] = a.value.parse().unwrap_or(u32::MAX),
+                                "v2" => t[1] = a.value.parse().unwrap_or(u32::MAX),
+                                "v3" => t[2] = a.value.parse().unwrap_or(u32::MAX),
+                                "pid" => pid = a.value.parse::<u32>().ok(),
+                                "p1" => p1 = a.value.parse::<u32>().ok(),
+                                "paint_color" | "mmu_segmentation" => {
+                                    paint = paint_filament(&a.value)
+                                }
+                                _ => {}
+                            }
+                        }
+                        if t.iter().any(|i| *i as usize >= o.mesh.vertices.len()) {
+                            return Err(invalid("3mf: a triangle points at a missing vertex"));
+                        }
+                        let key = match (paint, pid.or(o.property.map(|p| p.0)), p1) {
+                            (n, _, _) if n > 0 => Key::Filament(n),
+                            (_, Some(pid), Some(i)) => Key::Property(pid, i),
+                            _ => Key::Part,
+                        };
+                        o.mesh.triangles.push(t);
+                        o.mesh.keys.push(key);
+                        *triangles += 1;
+                        if *triangles > MAX_TRIANGLES {
+                            return Err(invalid("This model has too many triangles to show in 3D"));
+                        }
+                    }
+                }
+                "component" => {
+                    if let (Some((_, o)), Some(id)) = (object.as_mut(), num(&e, "objectid")) {
+                        o.components.push(Component {
+                            path: attr(&e, "path"),
+                            object: id,
+                            transform: attr(&e, "transform").map_or(IDENTITY, |s| transform(&s)),
+                        });
+                    }
+                }
+                "item" => {
+                    if let Some(id) = num(&e, "objectid") {
+                        model.items.push(Component {
+                            path: attr(&e, "path"),
+                            object: id,
+                            transform: attr(&e, "transform").map_or(IDENTITY, |s| transform(&s)),
+                        });
+                    }
+                }
+                "basematerials" | "colorgroup" => group = num(&e, "id"),
+                "base" | "color" => {
+                    if let Some(id) = group {
+                        let c = attr(&e, "displaycolor")
+                            .or_else(|| attr(&e, "color"))
+                            .and_then(|s| hex_colour(&s));
+                        model
+                            .groups
+                            .entry(id)
+                            .or_default()
+                            .push(c.unwrap_or_default());
+                    }
+                }
+                _ => {}
+            },
+            Event::End(e) => match e.local_name().as_ref() {
+                "object" => {
+                    if let Some((id, o)) = object.take() {
+                        model.objects.insert(id, o);
+                    }
+                }
+                "basematerials" | "colorgroup" => group = None,
+                _ => {}
+            },
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    Ok(model)
+}
+
+/// Per-object settings from `model_settings.config` (Bambu / Orca) or
+/// `Slic3r_PE_model.config` (PrusaSlicer).
+#[derive(Default)]
+struct ObjectConfig {
+    name: String,
+    filament: Option<u32>,
+    /// Bambu part id (= component object id) → (filament, printable geometry).
+    parts: HashMap<u32, (Option<u32>, bool)>,
+    /// PrusaSlicer volumes: first and last triangle, filament, printable geometry.
+    volumes: Vec<(usize, usize, Option<u32>, bool)>,
+}
+
+#[derive(Default)]
+struct PlateConfig {
+    index: u32,
+    name: String,
+    /// (object id, instance number).
+    instances: Vec<(u32, u32)>,
+}
+
+#[derive(Default)]
+struct Config {
+    objects: HashMap<u32, ObjectConfig>,
+    plates: Vec<PlateConfig>,
+}
+
+fn parse_config(xml: &str, config: &mut Config) {
+    let mut reader = quick_xml::Reader::from_str(xml);
+    let mut object: Option<u32> = None;
+    let mut part: Option<u32> = None;
+    let mut volume = false;
+    let mut plate: Option<PlateConfig> = None;
+    let mut instance: Option<(u32, u32)> = None;
+    // A broken settings file only costs names, plates and colours.
+    while let Ok(event) = reader.read_event() {
+        match event {
+            Event::Start(e) | Event::Empty(e) => match e.local_name().as_ref() {
+                "object" => object = num(&e, "id"),
+                "part" => {
+                    part = num(&e, "id");
+                    let solid = attr(&e, "subtype").is_none_or(|s| s == "normal_part");
+                    if let (Some(o), Some(p)) = (object, part) {
+                        config
+                            .objects
+                            .entry(o)
+                            .or_default()
+                            .parts
+                            .insert(p, (None, solid));
+                    }
+                }
+                "volume" => {
+                    if let (Some(o), Some(first), Some(last)) =
+                        (object, num(&e, "firstid"), num(&e, "lastid"))
+                    {
+                        volume = true;
+                        config
+                            .objects
+                            .entry(o)
+                            .or_default()
+                            .volumes
+                            .push((first, last, None, true));
+                    }
+                }
+                "plate" => plate = Some(PlateConfig::default()),
+                "model_instance" => instance = Some((0, 0)),
+                "metadata" => {
+                    let (Some(key), value) =
+                        (attr(&e, "key"), attr(&e, "value").unwrap_or_default())
+                    else {
+                        continue;
+                    };
+                    let number = value.parse::<u32>().ok();
+                    if let Some(i) = instance.as_mut() {
+                        match key.as_str() {
+                            "object_id" => i.0 = number.unwrap_or(0),
+                            "instance_id" => i.1 = number.unwrap_or(0),
+                            _ => {}
+                        }
+                    } else if let Some(p) = plate.as_mut() {
+                        match key.as_str() {
+                            "plater_id" => p.index = number.unwrap_or(0),
+                            "plater_name" => p.name = value,
+                            _ => {}
+                        }
+                    } else if let Some(o) = object {
+                        let o = config.objects.entry(o).or_default();
+                        let filament = number.filter(|n| *n > 0);
+                        if volume {
+                            if let Some(v) = o.volumes.last_mut() {
+                                match key.as_str() {
+                                    "extruder" => v.2 = filament,
+                                    "volume_type" => v.3 = value == "ModelPart",
+                                    _ => {}
+                                }
+                            }
+                        } else if let Some(p) = part {
+                            if key == "extruder" {
+                                if let Some(p) = o.parts.get_mut(&p) {
+                                    p.0 = filament;
+                                }
+                            }
+                        } else if key == "extruder" {
+                            o.filament = filament;
+                        } else if key == "name" {
+                            o.name = value;
+                        }
+                    }
+                }
+                _ => {}
+            },
+            Event::End(e) => match e.local_name().as_ref() {
+                "object" => object = None,
+                "part" => part = None,
+                "volume" => volume = false,
+                "plate" => config.plates.extend(plate.take()),
+                "model_instance" => {
+                    if let (Some(p), Some(i)) = (plate.as_mut(), instance.take()) {
+                        p.instances.push(i);
+                    }
+                }
+                _ => {}
+            },
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+}
+
+/// Filament colours, first filament first.
+fn filament_colours<R: Read + Seek>(pkg: &mut Package<R>) -> Vec<String> {
+    let list = |v: &[serde_json::Value]| -> Vec<String> {
+        v.iter()
+            .map(|c| c.as_str().and_then(hex_colour).unwrap_or_default())
+            .collect()
+    };
+    if let Ok(Some(json)) = pkg.text("Metadata/project_settings.config") {
+        if let Some(v) = serde_json::from_str::<serde_json::Value>(&json)
+            .ok()
+            .and_then(|v| v.get("filament_colour")?.as_array().map(|a| list(a)))
+        {
+            return v;
+        }
+    }
+    if let Ok(Some(ini)) = pkg.text("Metadata/Slic3r_PE.config") {
+        for key in ["; extruder_colour = ", "; filament_colour = "] {
+            let found: Option<Vec<String>> = ini.lines().find_map(|l| {
+                let v = l.strip_prefix(key)?;
+                Some(
+                    v.split(';')
+                        .map(|c| hex_colour(c).unwrap_or_default())
+                        .collect(),
+                )
+            });
+            if let Some(v) = found.filter(|v| v.iter().any(|c| !c.is_empty())) {
+                return v;
+            }
+        }
+    }
+    Vec::new()
+}
+
+struct Package<R: Read + Seek> {
+    zip: zip::ZipArchive<R>,
+    budget: u64,
+}
+
+impl<R: Read + Seek> Package<R> {
+    /// An entry as text, within the XML budget. `None`: no such entry.
+    fn text(&mut self, name: &str) -> Result<Option<String>, AppError> {
+        let entry = match self.zip.by_name(name) {
+            Ok(e) => e,
+            Err(zip::result::ZipError::FileNotFound) => return Ok(None),
+            Err(e) => return Err(invalid(format!("3mf: {e}"))),
+        };
+        let mut out = String::new();
+        entry
+            .take(self.budget + 1)
+            .read_to_string(&mut out)
+            .map_err(|e| invalid(format!("3mf: {name}: {e}")))?;
+        self.budget = self
+            .budget
+            .checked_sub(out.len() as u64)
+            .ok_or_else(|| invalid("This file is too large to show in 3D"))?;
+        Ok(Some(out))
+    }
+}
+
+/// Walks the build items down to meshes.
+struct Builder<R: Read + Seek> {
+    pkg: Package<R>,
+    models: HashMap<String, Model>,
+    triangles: usize,
+    meshes: Vec<Mesh>,
+    mesh_ids: HashMap<(String, u32, Option<usize>), usize>,
+    parts: Vec<ScenePart>,
+    colours: Vec<PartColour>,
+}
+
+/// What stays the same while one build item is walked.
+struct Item<'a> {
+    plate: u32,
+    config: Option<&'a ObjectConfig>,
+}
+
+impl<R: Read + Seek> Builder<R> {
+    fn model(&mut self, path: &str) -> Result<(), AppError> {
+        if !self.models.contains_key(path) {
+            let xml = self
+                .pkg
+                .text(path)?
+                .ok_or_else(|| invalid(format!("3mf: {path} is missing")))?;
+            let model = parse_model(&xml, &mut self.triangles)?;
+            self.models.insert(path.to_owned(), model);
+        }
+        Ok(())
+    }
+
+    fn mesh(&mut self, path: &str, id: u32, volume: Option<usize>, mesh: Mesh) -> usize {
+        let meshes = &mut self.meshes;
+        *self
+            .mesh_ids
+            .entry((path.to_owned(), id, volume))
+            .or_insert_with(|| {
+                meshes.push(mesh);
+                meshes.len() - 1
+            })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn walk(
+        &mut self,
+        item: &Item<'_>,
+        path: &str,
+        id: u32,
+        matrix: [f32; 12],
+        part_id: Option<u32>,
+        inherited: Option<(u32, u32)>,
+        depth: u8,
+    ) -> Result<(), AppError> {
+        if depth > 8 || self.parts.len() > 4096 {
+            return Err(invalid("3mf: objects are nested too deeply"));
+        }
+        self.model(path)?;
+        let Some(object) = self.models.get(path).and_then(|m| m.objects.get(&id)) else {
+            return Ok(());
+        };
+        let property = object.property.or(inherited);
+        let name = item
+            .config
+            .map(|c| c.name.clone())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| object.name.clone());
+
+        let children: Vec<(String, u32, [f32; 12])> = object
+            .components
+            .iter()
+            .map(|c| {
+                let p = c
+                    .path
+                    .as_deref()
+                    .map_or(path, |p| p.trim_start_matches('/'));
+                (p.to_owned(), c.object, compose(&c.transform, &matrix))
+            })
+            .collect();
+
+        if !object.mesh.triangles.is_empty() {
+            let part = part_id.and_then(|p| item.config?.parts.get(&p).copied());
+            let filament = part
+                .and_then(|p| p.0)
+                .or_else(|| item.config.and_then(|c| c.filament));
+            // Modifiers, blockers and cut-outs are not printed.
+            if part.is_none_or(|p| p.1) {
+                let volumes = item.config.map(|c| c.volumes.clone()).unwrap_or_default();
+                let mut slices: Vec<(Option<usize>, Mesh, Option<u32>)> = Vec::new();
+                let whole = &object.mesh;
+                if volumes.is_empty() {
+                    let mesh = Mesh {
+                        vertices: whole.vertices.clone(),
+                        triangles: whole.triangles.clone(),
+                        keys: whole.keys.clone(),
+                    };
+                    slices.push((None, mesh, filament));
+                } else {
+                    for (n, (first, last, own, solid)) in volumes.iter().enumerate() {
+                        let end = (last + 1).min(whole.triangles.len());
+                        if !solid || *first >= end {
+                            continue;
+                        }
+                        let mesh = Mesh {
+                            vertices: whole.vertices.clone(),
+                            triangles: whole.triangles[*first..end].to_vec(),
+                            keys: whole.keys[*first..end].to_vec(),
+                        };
+                        slices.push((Some(n), mesh, own.or(filament)));
+                    }
+                }
+                for (volume, mesh, filament) in slices {
+                    let mesh = self.mesh(path, id, volume, mesh);
+                    self.parts.push(ScenePart {
+                        mesh,
+                        plate: item.plate,
+                        name: name.clone(),
+                        matrix,
+                        colours: Vec::new(),
+                    });
+                    self.colours.push(PartColour {
+                        // Core 3MF files have no filaments: their own colour shows.
+                        filament: filament.or((property.is_none()).then_some(1)),
+                        property,
+                    });
+                }
+            }
+        }
+        for (child_path, child, child_matrix) in children {
+            // The part id is the component's object id, one level below the item.
+            let part = part_id.or(Some(child));
+            self.walk(
+                item,
+                &child_path,
+                child,
+                child_matrix,
+                part,
+                property,
+                depth + 1,
+            )?;
+        }
+        Ok(())
+    }
+}
+
+fn load_3mf(path: &Path, budget: usize) -> Result<Vec<u8>, AppError> {
+    let file = File::open(path).map_err(|e| AppError::NotFound(format!("file: {e}")))?;
+    let zip = zip::ZipArchive::new(BufReader::new(file))
+        .map_err(|e| invalid(format!("Not a readable 3MF: {e}")))?;
+    let mut pkg = Package {
+        zip,
+        budget: MAX_XML,
+    };
+
+    let mut config = Config::default();
+    for name in [
+        "Metadata/model_settings.config",
+        "Metadata/Slic3r_PE_model.config",
+    ] {
+        if let Some(xml) = pkg.text(name)? {
+            parse_config(&xml, &mut config);
+        }
+    }
+    let filaments = filament_colours(&mut pkg);
+
+    let mut builder = Builder {
+        pkg,
+        models: HashMap::new(),
+        triangles: 0,
+        meshes: Vec::new(),
+        mesh_ids: HashMap::new(),
+        parts: Vec::new(),
+        colours: Vec::new(),
+    };
+    builder.model(ROOT_MODEL)?;
+    let (scale, items, groups) = match builder.models.get(ROOT_MODEL) {
+        Some(m) => (
+            m.scale,
+            m.items
+                .iter()
+                .map(|i| {
+                    let p = i
+                        .path
+                        .as_deref()
+                        .map_or(ROOT_MODEL, |p| p.trim_start_matches('/'));
+                    (p.to_owned(), i.object, i.transform)
+                })
+                .collect::<Vec<_>>(),
+            m.groups.clone(),
+        ),
+        None => (1.0, Vec::new(), HashMap::new()),
+    };
+    let palette = Palette { filaments, groups };
+
+    let unit = [
+        scale, 0.0, 0.0, 0.0, scale, 0.0, 0.0, 0.0, scale, 0.0, 0.0, 0.0,
+    ];
+    let mut seen: HashMap<u32, u32> = HashMap::new();
+    for (model_path, id, matrix) in items {
+        let count = seen.entry(id).or_insert(0);
+        let instance = *count;
+        *count += 1;
+        let plate = if config.plates.is_empty() {
+            1
+        } else {
+            config
+                .plates
+                .iter()
+                .find(|p| p.instances.contains(&(id, instance)))
+                .map_or(0, |p| p.index)
+        };
+        let item = Item {
+            plate,
+            config: config.objects.get(&id),
+        };
+        builder.walk(
+            &item,
+            &model_path,
+            id,
+            compose(&matrix, &unit),
+            None,
+            None,
+            0,
+        )?;
+    }
+
+    let mut plates: Vec<ScenePlate> = config
+        .plates
+        .iter()
+        .map(|p| ScenePlate {
+            index: p.index,
+            name: p.name.clone(),
+        })
+        .collect();
+    plates.sort_by_key(|p| p.index);
+    if plates.is_empty() {
+        plates.push(ScenePlate {
+            index: 1,
+            name: String::new(),
+        });
+    } else if builder.parts.iter().any(|p| p.plate == 0) {
+        plates.push(ScenePlate {
+            index: 0,
+            name: String::new(),
+        });
+    }
+
+    encode(
+        builder.meshes,
+        builder.parts,
+        plates,
+        builder.colours,
+        &palette,
+        budget,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    use serde_json::Value;
+
+    use super::*;
+
+    fn header(blob: &[u8]) -> Value {
+        assert_eq!(&blob[..4], b"FVM1");
+        let len = u32::from_le_bytes(blob[4..8].try_into().unwrap()) as usize;
+        assert_eq!((8 + len) % 4, 0);
+        serde_json::from_slice(&blob[8..8 + len]).unwrap()
+    }
+
+    fn zip_of(dir: &Path, entries: &[(&str, &str)]) -> std::path::PathBuf {
+        let path = dir.join("t.3mf");
+        let mut zip = zip::ZipWriter::new(File::create(&path).unwrap());
+        for (name, body) in entries {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(body.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+        path
+    }
+
+    /// One tetrahedron, its last face painted with filament 3.
+    const TETRA: &str = r#"<model unit="millimeter"><resources><object id="1"><mesh>
+        <vertices><vertex x="0" y="0" z="0"/><vertex x="10" y="0" z="0"/>
+          <vertex x="0" y="10" z="0"/><vertex x="0" y="0" z="10"/></vertices>
+        <triangles><triangle v1="0" v2="2" v3="1"/><triangle v1="0" v2="1" v3="3"/>
+          <triangle v1="0" v2="3" v3="2"/><triangle v1="1" v2="2" v3="3" paint_color="0C"/></triangles>
+        </mesh></object></resources></model>"#;
+
+    #[test]
+    fn bambu_project_has_plates_and_filament_colours() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = r#"<model unit="millimeter" xmlns:p="x"><resources>
+            <object id="2"><components><component p:path="/3D/Objects/a.model" objectid="1"
+              transform="1 0 0 0 1 0 0 0 1 5 0 0"/></components></object></resources>
+            <build><item objectid="2" transform="1 0 0 0 1 0 0 0 1 100 0 0"/>
+              <item objectid="2" transform="1 0 0 0 1 0 0 0 1 400 0 0"/></build></model>"#;
+        let settings = r#"<config><object id="2"><metadata key="name" value="Knob"/>
+              <metadata key="extruder" value="2"/></object>
+            <plate><metadata key="plater_id" value="1"/><model_instance>
+              <metadata key="object_id" value="2"/><metadata key="instance_id" value="0"/></model_instance></plate>
+            <plate><metadata key="plater_id" value="2"/><metadata key="plater_name" value="Lid"/><model_instance>
+              <metadata key="object_id" value="2"/><metadata key="instance_id" value="1"/></model_instance></plate>
+            </config>"#;
+        let path = zip_of(
+            dir.path(),
+            &[
+                (ROOT_MODEL, root),
+                ("3D/Objects/a.model", TETRA),
+                ("Metadata/model_settings.config", settings),
+                (
+                    "Metadata/project_settings.config",
+                    r##"{"filament_colour":["#FF0000","#00FF00","#0000FFAA"]}"##,
+                ),
+            ],
+        );
+        let h = header(&load(&path, "3mf").unwrap());
+        assert_eq!(h["plates"].as_array().unwrap().len(), 2);
+        assert_eq!(h["plates"][1]["name"], "Lid");
+        assert_eq!(h["meshes"].as_array().unwrap().len(), 1, "instances share");
+        assert_eq!(h["triangles"], 4);
+        let parts = h["parts"].as_array().unwrap();
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0]["plate"], 1);
+        assert_eq!(parts[1]["plate"], 2);
+        assert_eq!(parts[0]["name"], "Knob");
+        assert_eq!(parts[0]["matrix"][9], 105.0);
+        // Groups: the unpainted faces take the object's filament, the painted one its own.
+        assert_eq!(
+            parts[0]["colours"],
+            serde_json::json!(["#00ff00", "#0000ff"])
+        );
+    }
+
+    #[test]
+    fn core_3mf_colours_and_units() {
+        let dir = tempfile::tempdir().unwrap();
+        let model = TETRA
+            .replace("millimeter", "inch")
+            .replace(" paint_color=\"0C\"", "")
+            .replace(r#"<object id="1">"#, r##"<basematerials id="5"><base name="a" displaycolor="#123456"/></basematerials><object id="1" pid="5" pindex="0">"##)
+            .replace("</resources>", r#"</resources><build><item objectid="1"/></build>"#);
+        let path = zip_of(dir.path(), &[(ROOT_MODEL, &model)]);
+        let h = header(&load(&path, "3mf").unwrap());
+        assert_eq!(h["parts"][0]["colours"], serde_json::json!(["#123456"]));
+        assert_eq!(h["parts"][0]["matrix"][0].as_f64(), Some(25.4));
+    }
+
+    #[test]
+    fn a_sliced_file_without_a_model_has_no_parts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = zip_of(
+            dir.path(),
+            &[(ROOT_MODEL, "<model><resources/><build/></model>")],
+        );
+        let h = header(&load(&path, "3mf").unwrap());
+        assert_eq!(h["parts"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn paint_codes() {
+        assert_eq!(paint_filament("4"), 1);
+        assert_eq!(paint_filament("8"), 2);
+        assert_eq!(paint_filament("0C"), 3);
+        assert_eq!(paint_filament("1C"), 4);
+        // Split in two: both halves filament 2.
+        assert_eq!(paint_filament("881"), 2);
+    }
+
+    #[test]
+    fn a_big_stl_is_simplified() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("grid.stl");
+        let n = 60;
+        let mut stl = String::from("solid g\n");
+        for x in 0..n {
+            for y in 0..n {
+                for t in [[(0, 0), (1, 0), (1, 1)], [(0, 0), (1, 1), (0, 1)]] {
+                    stl.push_str("facet normal 0 0 1\nouter loop\n");
+                    for (dx, dy) in t {
+                        stl.push_str(&format!("vertex {} {} 0\n", x + dx, y + dy));
+                    }
+                    stl.push_str("endloop\nendfacet\n");
+                }
+            }
+        }
+        stl.push_str("endsolid g\n");
+        std::fs::write(&path, stl).unwrap();
+
+        let full = header(&load(&path, "stl").unwrap());
+        assert_eq!(full["triangles"], 7200);
+        assert_eq!(full["simplified"], false);
+        let small = header(&load_with_budget(&path, "stl", 2000).unwrap());
+        assert_eq!(small["simplified"], true);
+        assert!(small["triangles"].as_u64().unwrap() <= 2000);
+        assert!(small["triangles"].as_u64().unwrap() > 0);
+    }
+
+    #[test]
+    fn other_formats_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.gcode");
+        std::fs::write(&path, "G28\n").unwrap();
+        assert!(matches!(
+            load(&path, "gcode"),
+            Err(AppError::InvalidInput(_))
+        ));
+    }
+}

@@ -1,0 +1,117 @@
+.mv-scrim {
+  position: fixed;
+  top: 64px;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 40;
+  display: flex;
+  padding: var(--fw-space-6);
+  background: var(--fw-scrim);
+}
+
+.mv {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--fw-raised);
+  color: var(--fw-text);
+  border: var(--fw-border-width) solid var(--fw-border);
+  box-shadow: var(--fw-shadow-overlay);
+}
+
+.mv__head,
+.mv__plates,
+.mv__foot {
+  display: flex;
+  align-items: center;
+  gap: var(--fw-space-2);
+  padding: var(--fw-space-2) var(--fw-space-4);
+}
+
+.mv__head {
+  border-bottom: var(--fw-border-width) solid var(--fw-border);
+}
+
+.mv__title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: 700 var(--fw-type-body) / var(--fw-line-heading) var(--fw-sans);
+}
+
+.mv__plates {
+  flex-shrink: 0;
+  overflow-x: auto;
+  border-bottom: var(--fw-border-width) solid var(--fw-border);
+}
+
+.mv__plates button {
+  flex-shrink: 0;
+}
+
+.mv__plates button[aria-pressed="true"] {
+  border-color: var(--fw-accent);
+  box-shadow: inset 0 -3px 0 var(--fw-accent);
+}
+
+.mv__stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: var(--fw-surface);
+}
+
+/* Absolute, so the canvas never sizes its own container. */
+.mv__canvas {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.mv__canvas canvas {
+  display: block;
+}
+
+.mv__note {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: var(--fw-space-6);
+  text-align: center;
+  color: var(--fw-muted);
+}
+
+.mv__foot {
+  justify-content: space-between;
+  border-top: var(--fw-border-width) solid var(--fw-border);
+  color: var(--fw-muted);
+  font: var(--fw-type-label) var(--fw-mono);
+}
+
+.mv-scrim--phone {
+  top: 0;
+  padding: 0;
+  z-index: 60;
+}
+
+.mv-scrim--phone .mv {
+  border: 0;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.mv-scrim--phone .mv__head button,
+.mv-scrim--phone .mv__plates button {
+  min-width: 0;
+  min-height: 44px;
+}
