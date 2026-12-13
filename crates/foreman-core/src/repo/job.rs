@@ -10,7 +10,8 @@ use sqlx::{FromRow, QueryBuilder, Sqlite, SqlitePool};
 
 use crate::{
     domain::{
-        Job, JobEnd, JobOutcome, JobStats, JobTool, OutcomeConfirmed, PrinterStats, UsageStat,
+        FailCategory, FailDayStat, FailReasonStat, FailUsageStat, Job, JobEnd, JobOutcome,
+        JobStats, JobTool, OutcomeConfirmed, PrinterStats, UsageStat,
     },
     error::AppError,
 };
@@ -41,6 +42,7 @@ struct JobRow {
     usage_source: Option<String>,
     progress_confirmed: Option<f64>,
     outcome_confirmed: Option<String>,
+    fail_category: Option<String>,
 }
 
 impl JobRow {
@@ -58,6 +60,7 @@ impl JobRow {
             end: JobEnd::parse(&self.end_state),
             outcome: self.outcome.as_deref().and_then(JobOutcome::parse),
             fail_reason: self.fail_reason,
+            fail_category: self.fail_category.as_deref().and_then(FailCategory::parse),
             error: self.error,
             usage_reporter: self.usage_reporter,
             grams_planned: self.grams_planned,
@@ -80,7 +83,7 @@ impl JobRow {
 const COLS: &str = "id, printer_id, printer_name, file_id, file_name, queue_item_id, started_at, \
      ended_at, duration_secs, end_state, outcome, fail_reason, error, usage_reporter, \
      grams_planned, grams_used, grams_deducted, material, tools_json, thumb_url, \
-     swatch_filament_id, usage_source, progress_confirmed, outcome_confirmed";
+     swatch_filament_id, usage_source, progress_confirmed, outcome_confirmed, fail_category";
 
 fn db(e: sqlx::Error) -> AppError {
     AppError::Database(e.to_string())
@@ -395,20 +398,28 @@ pub async fn set_outcome(
     id: i64,
     outcome: JobOutcome,
     fail_reason: Option<&str>,
+    fail_category: Option<FailCategory>,
 ) -> Result<Job, AppError> {
-    let reason = if outcome == JobOutcome::Failed {
-        fail_reason.map(str::trim).filter(|r| !r.is_empty())
-    } else {
-        None
-    };
-    let n = sqlx::query("UPDATE job SET outcome = ?, fail_reason = ? WHERE id = ?")
-        .bind(outcome.as_str())
-        .bind(reason)
-        .bind(id)
-        .execute(pool)
-        .await
-        .map_err(db)?
-        .rows_affected();
+    let mut reason = None;
+    let mut category = None;
+    if outcome == JobOutcome::Failed {
+        reason = fail_reason.map(str::trim).filter(|r| !r.is_empty());
+        category = fail_category.or_else(|| reason.and_then(FailCategory::classify));
+        // A picked category replaces an old button's text; a real note stays.
+        if fail_category.is_some() {
+            reason = reason.filter(|r| !FailCategory::is_bare_name(r));
+        }
+    }
+    let n =
+        sqlx::query("UPDATE job SET outcome = ?, fail_reason = ?, fail_category = ? WHERE id = ?")
+            .bind(outcome.as_str())
+            .bind(reason)
+            .bind(category.map(FailCategory::as_str))
+            .bind(id)
+            .execute(pool)
+            .await
+            .map_err(db)?
+            .rows_affected();
     if n == 0 {
         return Err(AppError::NotFound(format!("job {id}")));
     }
@@ -574,8 +585,36 @@ fn rate(failed: i64, jobs: i64, cancelled: i64, running: i64) -> Option<f64> {
     (base > 0).then(|| failed as f64 / base as f64)
 }
 
-/// Stats for jobs started in `[from, to]` (RFC 3339).
-pub async fn stats(pool: &SqlitePool, from: &str, to: &str) -> Result<JobStats, AppError> {
+#[derive(FromRow)]
+struct FailReasonAgg {
+    printer_id: Option<i64>,
+    category: Option<String>,
+    count: i64,
+}
+
+#[derive(FromRow)]
+struct FailDayAgg {
+    printer_id: Option<i64>,
+    date: String,
+    failed: i64,
+    jobs: i64,
+}
+
+#[derive(FromRow)]
+struct FailUsageAgg {
+    key: String,
+    spool_id: Option<i64>,
+    failed: i64,
+    jobs: i64,
+}
+
+/// Stats for jobs started in `[from, to]` (RFC 3339), of one printer or of all.
+pub async fn stats(
+    pool: &SqlitePool,
+    from: &str,
+    to: &str,
+    printer_id: Option<i64>,
+) -> Result<JobStats, AppError> {
     let period_secs = chrono::DateTime::parse_from_rfc3339(to)
         .ok()
         .zip(chrono::DateTime::parse_from_rfc3339(from).ok())
@@ -589,11 +628,12 @@ pub async fn stats(pool: &SqlitePool, from: &str, to: &str) -> Result<JobStats, 
            SUM(CASE WHEN outcome = 'failed' THEN 1 ELSE 0 END) AS failed, \
            SUM(CASE WHEN outcome = 'cancelled' THEN 1 ELSE 0 END) AS cancelled, \
            SUM(CASE WHEN end_state = 'running' THEN 1 ELSE 0 END) AS running \
-         FROM job WHERE started_at >= ? AND started_at <= ? \
+         FROM job WHERE started_at >= ? AND started_at <= ? AND (?3 IS NULL OR printer_id = ?3) \
          GROUP BY printer_id ORDER BY secs DESC, name",
     )
     .bind(from)
     .bind(to)
+    .bind(printer_id)
     .fetch_all(pool)
     .await
     .map_err(db)?;
@@ -604,6 +644,7 @@ pub async fn stats(pool: &SqlitePool, from: &str, to: &str) -> Result<JobStats, 
                COUNT(DISTINCT CASE WHEN COALESCE(json_extract(t.value, '$.grams_used'), 0) > 0 THEN job.id END) AS jobs \
              FROM job, json_each(job.tools_json) t \
              WHERE job.started_at >= ? AND job.started_at <= ? AND job.end_state != 'running' \
+               AND (?3 IS NULL OR job.printer_id = ?3) \
              GROUP BY 1, 2 HAVING grams > 0 ORDER BY grams DESC"
         )
     };
@@ -612,6 +653,7 @@ pub async fn stats(pool: &SqlitePool, from: &str, to: &str) -> Result<JobStats, 
     )))
     .bind(from)
     .bind(to)
+    .bind(printer_id)
     .fetch_all(pool)
     .await
     .map_err(db)?;
@@ -621,9 +663,83 @@ pub async fn stats(pool: &SqlitePool, from: &str, to: &str) -> Result<JobStats, 
     )))
     .bind(from)
     .bind(to)
+    .bind(printer_id)
     .fetch_all(pool)
     .await
     .map_err(db)?;
+
+    let fail_reasons: Vec<FailReasonAgg> = sqlx::query_as(
+        "SELECT printer_id, fail_category AS category, COUNT(*) AS count FROM job \
+         WHERE started_at >= ? AND started_at <= ? AND (?3 IS NULL OR printer_id = ?3) \
+           AND outcome = 'failed' AND end_state != 'running' \
+         GROUP BY printer_id, fail_category ORDER BY count DESC, category",
+    )
+    .bind(from)
+    .bind(to)
+    .bind(printer_id)
+    .fetch_all(pool)
+    .await
+    .map_err(db)?;
+    // What the failure rate counts, everywhere: ended and not cancelled.
+    const RATED: &str = "job.end_state != 'running' AND COALESCE(job.outcome, '') != 'cancelled'";
+    let fail_days: Vec<FailDayAgg> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT printer_id, substr(started_at, 1, 10) AS date, \
+           SUM(CASE WHEN outcome = 'failed' THEN 1 ELSE 0 END) AS failed, COUNT(*) AS jobs \
+         FROM job WHERE started_at >= ? AND started_at <= ? AND (?3 IS NULL OR printer_id = ?3) \
+           AND {RATED} \
+         GROUP BY printer_id, date ORDER BY date"
+    )))
+    .bind(from)
+    .bind(to)
+    .bind(printer_id)
+    .fetch_all(pool)
+    .await
+    .map_err(db)?;
+    // A job counts once per material / spool, however many of its tools used it.
+    let fail_usage_sql = |group: &str, only: &str| {
+        format!(
+            "SELECT key, spool_id, SUM(failed) AS failed, COUNT(*) AS jobs FROM ( \
+               SELECT DISTINCT job.id, {group}, (COALESCE(job.outcome, '') = 'failed') AS failed \
+               FROM job, json_each(job.tools_json) t \
+               WHERE job.started_at >= ? AND job.started_at <= ? \
+                 AND (?3 IS NULL OR job.printer_id = ?3) AND {RATED} {only} \
+             ) GROUP BY key, spool_id HAVING SUM(failed) > 0 \
+             ORDER BY failed DESC, jobs, key, spool_id"
+        )
+    };
+    let mut fails_by = Vec::new();
+    for (group, only) in [
+        (
+            "COALESCE(upper(json_extract(t.value, '$.material')), 'Unknown') AS key, NULL AS spool_id",
+            "",
+        ),
+        (
+            "COALESCE(upper(json_extract(t.value, '$.material')), 'Unknown') AS key, \
+             json_extract(t.value, '$.spool_id') AS spool_id",
+            "AND json_extract(t.value, '$.spool_id') IS NOT NULL",
+        ),
+    ] {
+        let rows: Vec<FailUsageAgg> =
+            sqlx::query_as(sqlx::AssertSqlSafe(fail_usage_sql(group, only)))
+                .bind(from)
+                .bind(to)
+                .bind(printer_id)
+                .fetch_all(pool)
+                .await
+                .map_err(db)?;
+        fails_by.push(
+            rows.into_iter()
+                .map(|u| FailUsageStat {
+                    key: u.key,
+                    spool_id: u.spool_id,
+                    failed: u.failed,
+                    jobs: u.jobs,
+                })
+                .collect::<Vec<_>>(),
+        );
+    }
+    let fails_by_spool = fails_by.pop().unwrap_or_default();
+    let fails_by_material = fails_by.pop().unwrap_or_default();
 
     let mut out = JobStats {
         from: from.to_owned(),
@@ -639,6 +755,25 @@ pub async fn stats(pool: &SqlitePool, from: &str, to: &str) -> Result<JobStats, 
         printers: Vec::with_capacity(per.len()),
         by_material: Vec::new(),
         by_spool: Vec::new(),
+        fail_reasons: fail_reasons
+            .into_iter()
+            .map(|r| FailReasonStat {
+                printer_id: r.printer_id,
+                category: r.category.as_deref().and_then(FailCategory::parse),
+                count: r.count,
+            })
+            .collect(),
+        fail_days: fail_days
+            .into_iter()
+            .map(|d| FailDayStat {
+                printer_id: d.printer_id,
+                date: d.date,
+                failed: d.failed,
+                jobs: d.jobs,
+            })
+            .collect(),
+        fails_by_material,
+        fails_by_spool,
     };
     let mut running = 0;
     for p in per {
@@ -1002,19 +1137,114 @@ mod tests {
         let (db, _t) = setup().await;
         let p = &db.pool;
         let [_, hinge, benchy, ..] = seed(p).await;
-        let j = set_outcome(p, benchy, JobOutcome::Failed, Some(" spaghetti "))
+        let j = set_outcome(p, benchy, JobOutcome::Failed, Some(" spaghetti "), None)
             .await
             .expect("rate");
         assert_eq!(j.outcome, Some(JobOutcome::Failed));
         assert_eq!(j.fail_reason.as_deref(), Some("spaghetti"));
-        // Good clears the reason.
-        let j = set_outcome(p, benchy, JobOutcome::Good, Some("x"))
+        assert_eq!(j.fail_category, Some(FailCategory::Spaghetti));
+        // A picked category drops an old button's text and keeps a real note.
+        let picked = Some(FailCategory::Adhesion);
+        let j = set_outcome(p, benchy, JobOutcome::Failed, Some("spaghetti"), picked)
             .await
             .expect("rate");
-        assert_eq!(j.fail_reason, None);
+        assert_eq!((j.fail_reason, j.fail_category), (None, picked));
+        let j = set_outcome(p, benchy, JobOutcome::Failed, Some("fan died"), picked)
+            .await
+            .expect("rate");
+        assert_eq!(j.fail_reason.as_deref(), Some("fan died"));
+        // Good clears both.
+        let j = set_outcome(p, benchy, JobOutcome::Good, Some("x"), picked)
+            .await
+            .expect("rate");
+        assert_eq!((j.fail_reason, j.fail_category), (None, None));
         delete(p, hinge).await.expect("delete");
         assert!(matches!(get(p, hinge).await, Err(AppError::NotFound(_))));
         assert!(matches!(delete(p, hinge).await, Err(AppError::NotFound(_))));
+    }
+
+    #[tokio::test]
+    async fn migration_maps_old_reasons_like_classify() {
+        let (db, _t) = setup().await;
+        let p = &db.pool;
+        let [_, _, benchy, ..] = seed(p).await;
+        let sql = include_str!("../../migrations/0030_fail_category.sql");
+        let backfill = &sql[sql.find("UPDATE job").expect("backfill")..];
+        for reason in [
+            "adhesion",
+            "Spaghetti!",
+            "layer shift",
+            "clog",
+            "warping",
+            "other",
+            "filament runout",
+            "spool tangle",
+            "power cut",
+            "lost connection",
+            "I cancelled it",
+            "came off the bed",
+            "nozzle jam",
+            "bed mesh wrong",
+            "",
+        ] {
+            sqlx::query(
+                "UPDATE job SET outcome = 'failed', fail_reason = ?, fail_category = NULL \
+                 WHERE id = ?",
+            )
+            .bind(reason)
+            .bind(benchy)
+            .execute(p)
+            .await
+            .expect("set");
+            sqlx::query(sqlx::AssertSqlSafe(backfill.to_owned()))
+                .execute(p)
+                .await
+                .expect("backfill");
+            let got = get(p, benchy).await.expect("job").fail_category;
+            assert_eq!(got, FailCategory::classify(reason), "{reason:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn failure_statistics() {
+        let (db, _t) = setup().await;
+        let p = &db.pool;
+        let [_, hinge, benchy, ..] = seed(p).await;
+        set_outcome(p, hinge, JobOutcome::Failed, Some("clog"), None)
+            .await
+            .expect("rate");
+        set_outcome(p, benchy, JobOutcome::Failed, None, None)
+            .await
+            .expect("rate");
+        let (from, to) = ("2026-11-01T00:00:00+00:00", "2026-11-05T00:00:00+00:00");
+        let s = stats(p, from, to, None).await.expect("stats");
+        let mut reasons: Vec<_> = s
+            .fail_reasons
+            .iter()
+            .map(|r| (r.printer_id, r.category, r.count))
+            .collect();
+        reasons.sort_by_key(|r| r.0);
+        assert_eq!(
+            reasons,
+            [
+                (Some(1), Some(FailCategory::UnderExtrusion), 1),
+                (Some(2), None, 1)
+            ]
+        );
+        // Every ended, not-cancelled job is in the rate's base.
+        let total: (i64, i64) = s
+            .fail_days
+            .iter()
+            .fold((0, 0), |a, d| (a.0 + d.failed, a.1 + d.jobs));
+        assert_eq!(total, (2, 3));
+        assert_eq!(s.fails_by_material.iter().map(|u| u.failed).sum::<i64>(), 2);
+        assert!(s.fails_by_spool.iter().all(|u| u.spool_id.is_some()));
+
+        let one = stats(p, from, to, Some(2)).await.expect("one");
+        assert_eq!(one.printers.len(), 1);
+        assert_eq!((one.jobs, one.failed), (2, 1));
+        assert!(one.fail_reasons.iter().all(|r| r.printer_id == Some(2)));
+        assert!(one.fail_days.iter().all(|d| d.printer_id == Some(2)));
     }
 
     #[tokio::test]
@@ -1023,9 +1253,14 @@ mod tests {
         let p = &db.pool;
         seed(p).await;
         // 2026-11-01 .. 2026-11-05 = 4 days = 96 h.
-        let s = stats(p, "2026-11-01T00:00:00+00:00", "2026-11-05T00:00:00+00:00")
-            .await
-            .expect("stats");
+        let s = stats(
+            p,
+            "2026-11-01T00:00:00+00:00",
+            "2026-11-05T00:00:00+00:00",
+            None,
+        )
+        .await
+        .expect("stats");
         assert_eq!(s.jobs, 4);
         assert_eq!((s.good, s.failed, s.cancelled, s.unrated), (1, 1, 1, 1));
         // 3600 + 1800 + 7200 + 600 s = 13200 s = 3.67 h.
@@ -1088,9 +1323,14 @@ mod tests {
             Some(JobOutcome::Cancelled),
         )
         .await;
-        let s2 = stats(p, "2026-11-01T00:00:00+00:00", "2026-11-05T00:00:00+00:00")
-            .await
-            .expect("stats");
+        let s2 = stats(
+            p,
+            "2026-11-01T00:00:00+00:00",
+            "2026-11-05T00:00:00+00:00",
+            None,
+        )
+        .await
+        .expect("stats");
         let s7 = s2
             .by_spool
             .iter()
@@ -1099,9 +1339,14 @@ mod tests {
         assert_eq!((s7.grams, s7.jobs), (50.0, 2));
 
         // Empty period.
-        let e = stats(p, "2025-01-01T00:00:00+00:00", "2025-01-02T00:00:00+00:00")
-            .await
-            .expect("empty");
+        let e = stats(
+            p,
+            "2025-01-01T00:00:00+00:00",
+            "2025-01-02T00:00:00+00:00",
+            None,
+        )
+        .await
+        .expect("empty");
         assert_eq!((e.jobs, e.hours, e.grams), (0, 0.0, 0.0));
         assert!(e.grams.is_sign_positive(), "no -0.0 in the JSON");
         assert_eq!(e.success_rate, None);

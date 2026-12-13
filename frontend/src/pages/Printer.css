@@ -20,6 +20,8 @@
   flex-direction: column;
 }
 
+.printer-histview { padding-bottom: var(--fw-space-3); }
+
 /* Tabs left, actions right, one row under the shell top bar. */
 .printer-header {
   flex: none;

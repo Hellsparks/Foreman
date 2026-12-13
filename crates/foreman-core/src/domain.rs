@@ -1051,6 +1051,116 @@ impl JobOutcome {
     }
 }
 
+/// What kind of failure a failed job was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum FailCategory {
+    Adhesion,
+    Warping,
+    Spaghetti,
+    LayerShift,
+    /// Clog or under-extrusion.
+    UnderExtrusion,
+    /// Filament runout or tangle.
+    Filament,
+    /// Power or connection loss.
+    PowerConnection,
+    UserCancel,
+    Other,
+}
+
+impl FailCategory {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Adhesion => "adhesion",
+            Self::Warping => "warping",
+            Self::Spaghetti => "spaghetti",
+            Self::LayerShift => "layer_shift",
+            Self::UnderExtrusion => "under_extrusion",
+            Self::Filament => "filament",
+            Self::PowerConnection => "power_connection",
+            Self::UserCancel => "user_cancel",
+            Self::Other => "other",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        [
+            Self::Adhesion,
+            Self::Warping,
+            Self::Spaghetti,
+            Self::LayerShift,
+            Self::UnderExtrusion,
+            Self::Filament,
+            Self::PowerConnection,
+            Self::UserCancel,
+            Self::Other,
+        ]
+        .into_iter()
+        .find(|c| c.as_str() == s)
+    }
+
+    /// The category a free-text reason names; `None` for an empty one. Migration
+    /// 0030 maps old reasons the same way, in the same order.
+    pub fn classify(reason: &str) -> Option<Self> {
+        let r = reason.trim().to_ascii_lowercase();
+        if r.is_empty() {
+            return None;
+        }
+        const WORDS: &[(FailCategory, &[&str])] = &[
+            (FailCategory::Spaghetti, &["spaghetti"]),
+            (
+                FailCategory::LayerShift,
+                &["layer shift", "layershift", "shifted"],
+            ),
+            (
+                FailCategory::UnderExtrusion,
+                &["clog", "under-extru", "underextru", "under extru", "jam"],
+            ),
+            (
+                FailCategory::Filament,
+                &["runout", "run out", "ran out", "tangle"],
+            ),
+            (
+                FailCategory::PowerConnection,
+                &["power", "connection", "disconnect", "offline", "network"],
+            ),
+            (FailCategory::UserCancel, &["cancel", "abort"]),
+            (FailCategory::Warping, &["warp", "curl"]),
+            (
+                FailCategory::Adhesion,
+                &["adhesion", "detach", "came off", "first layer"],
+            ),
+        ];
+        Some(
+            WORDS
+                .iter()
+                .find(|(_, words)| words.iter().any(|w| r.contains(w)))
+                .map_or(Self::Other, |(c, _)| *c),
+        )
+    }
+
+    /// The text is only a category's name (an old reason button, or the key), so it
+    /// says nothing the category doesn't.
+    pub fn is_bare_name(reason: &str) -> bool {
+        const NAMES: &[&str] = &[
+            "adhesion",
+            "warping",
+            "spaghetti",
+            "layer shift",
+            "layer_shift",
+            "clog",
+            "under_extrusion",
+            "filament",
+            "power_connection",
+            "user_cancel",
+            "other",
+        ];
+        NAMES.contains(&reason.trim().to_ascii_lowercase().as_str())
+    }
+}
+
 /// Filament for one tool of a job: planned (from the file) and deducted.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -1101,8 +1211,10 @@ pub struct Job {
     pub duration_secs: Option<i64>,
     pub end: JobEnd,
     pub outcome: Option<JobOutcome>,
-    /// adhesion | spaghetti | layer shift | clog | warping | other.
+    /// Free-text note on a failed job.
     pub fail_reason: Option<String>,
+    /// The kind of failure; None when not given (or not a failure).
+    pub fail_category: Option<FailCategory>,
     pub error: Option<String>,
     /// Who reported filament use for this job: `moonraker` or `foreman`.
     pub usage_reporter: String,
@@ -1169,6 +1281,9 @@ pub struct JobOutcomeUpdate {
     pub outcome: JobOutcome,
     #[serde(default)]
     pub fail_reason: Option<String>,
+    /// Left out: taken from `fail_reason` when that names one.
+    #[serde(default)]
+    pub fail_category: Option<FailCategory>,
 }
 
 /// `GET /api/jobs` result.
@@ -1237,4 +1352,51 @@ pub struct JobStats {
     pub printers: Vec<PrinterStats>,
     pub by_material: Vec<UsageStat>,
     pub by_spool: Vec<UsageStat>,
+    /// Failed jobs per printer and category, most first.
+    pub fail_reasons: Vec<FailReasonStat>,
+    /// Per printer and day (UTC), for the failure rate over time.
+    pub fail_days: Vec<FailDayStat>,
+    pub fails_by_material: Vec<FailUsageStat>,
+    pub fails_by_spool: Vec<FailUsageStat>,
+}
+
+/// Failed jobs of one category on one printer.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct FailReasonStat {
+    #[ts(type = "number | null")]
+    pub printer_id: Option<i64>,
+    /// None: the job was marked failed without one.
+    pub category: Option<FailCategory>,
+    #[ts(type = "number")]
+    pub count: i64,
+}
+
+/// One printer's jobs started on one day.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct FailDayStat {
+    #[ts(type = "number | null")]
+    pub printer_id: Option<i64>,
+    /// `YYYY-MM-DD`, UTC.
+    pub date: String,
+    #[ts(type = "number")]
+    pub failed: i64,
+    /// Jobs the rate counts: not cancelled, not still running.
+    #[ts(type = "number")]
+    pub jobs: i64,
+}
+
+/// Failures of the jobs that used a material, or a spool.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct FailUsageStat {
+    pub key: String,
+    #[ts(type = "number | null")]
+    pub spool_id: Option<i64>,
+    #[ts(type = "number")]
+    pub failed: i64,
+    /// As [`FailDayStat::jobs`].
+    #[ts(type = "number")]
+    pub jobs: i64,
 }

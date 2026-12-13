@@ -646,6 +646,14 @@ if [[ "$PRINTER" == sim ]]; then
   flags="$(swatch_flags)"
   [[ "$flags" == "false false" ]] && pass swatch-cancel-unmarked "$flags" \
     || fail swatch-cancel-unmarked "$flags, want false false"
+  # Our cancelled job rated as a failure (the paused runout): history and stats take it.
+  api PATCH "/api/jobs/$(our_job | jq -r '.id')" '{"outcome":"failed","fail_category":"filament"}' >/dev/null
+  [[ "$(code)" == 2* ]] && jq -e '.outcome == "failed" and .fail_category == "filament"' "$RUN/body" >/dev/null \
+    && pass fail-rated "failed · filament" || fail fail-rated "HTTP $(code): $(head -c 200 "$RUN/body")"
+  stats="$(api GET "/api/jobs/stats?printer_id=$pid" | jq -c '{failed, fail_reasons, fail_days, fails_by_material}')"
+  jq -e '.failed == 1 and .fail_reasons[0].category == "filament" and .fail_reasons[0].count == 1
+      and ([.fail_days[].jobs] | add) == 2 and .fails_by_material[0].failed == 1' <<<"$stats" >/dev/null \
+    && pass fail-stats "$stats" || fail fail-stats "$stats"
 fi
 
 if [[ -n "$CONNECT_INI" ]]; then

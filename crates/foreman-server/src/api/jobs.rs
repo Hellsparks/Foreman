@@ -2,9 +2,9 @@
 //!
 //! - `GET    /api/jobs`        — history; `printer_id, from, to, material, spool_id,
 //!   outcome (good|failed|cancelled|unrated|running), q, limit, offset`
-//! - `GET    /api/jobs/stats`  — `from, to` (default: last 7 days)
+//! - `GET    /api/jobs/stats`  — `from, to` (default: last 7 days), `printer_id`
 //! - `GET    /api/jobs/{id}`
-//! - `PATCH  /api/jobs/{id}`   — `{outcome, fail_reason?}` rate a job
+//! - `PATCH  /api/jobs/{id}`   — `{outcome, fail_reason?, fail_category?}` rate a job
 //! - `DELETE /api/jobs/{id}`
 //!
 //! Changes broadcast a `job` event (`{kind, job_id}`); clients refetch.
@@ -109,7 +109,7 @@ pub async fn get(State(state): State<AppState>, Path(id): Path<i64>) -> Result<J
         .map_err(err)
 }
 
-/// `PATCH /api/jobs/{id}` `{outcome, fail_reason?}`
+/// `PATCH /api/jobs/{id}` `{outcome, fail_reason?, fail_category?}`
 pub async fn rate(
     State(state): State<AppState>,
     Path(id): Path<i64>,
@@ -120,10 +120,12 @@ pub async fn rate(
         id,
         body.outcome,
         body.fail_reason.as_deref(),
+        body.fail_category,
     )
     .await
     .map_err(err)?;
-    tracing::info!(job = id, outcome = body.outcome.as_str(), reason = ?job.fail_reason, "job rated");
+    tracing::info!(job = id, outcome = body.outcome.as_str(), category = ?job.fail_category,
+        reason = ?job.fail_reason, "job rated");
     let _ = state.bus_tx.send(ServerEvent::Job {
         printer_id: job.printer_id,
         payload: json!({ "kind": "updated", "job_id": id }),
@@ -206,6 +208,7 @@ pub async fn delete(
 pub struct StatsQuery {
     from: Option<String>,
     to: Option<String>,
+    printer_id: Option<i64>,
 }
 
 /// `GET /api/jobs/stats`
@@ -224,7 +227,7 @@ pub async fn stats(
     if from > to {
         return Err(bad("from is after to"));
     }
-    repo::job::stats(&state.foreman_db.pool, &from, &to)
+    repo::job::stats(&state.foreman_db.pool, &from, &to, q.printer_id)
         .await
         .map(Json)
         .map_err(err)
