@@ -66,20 +66,26 @@ const plateButtons = (name: string) =>
   [...host.querySelectorAll(`section[aria-label="${name} queue"] button`)].filter((b) => b.textContent === "Plate cleared");
 
 describe("QueueBoard", () => {
-  it("desktop shows every lane; a watch-only lane never offers Plate cleared", async () => {
+  it("desktop shows every lane; a watch-only one is folded away with no actions", async () => {
     await render(false);
     expect(lanes()).toEqual(["Fleet queue queue", "Alpha queue", "Cloudy queue"]);
     expect(host.querySelector(".jobs-switch")).toBeNull();
     expect(plateButtons("Alpha")).toHaveLength(1);
-    expect(plateButtons("Cloudy")).toHaveLength(0);
+    const folded = host.querySelector<HTMLDetailsElement>(".jobs-ro")!;
+    expect(folded.open).toBe(false);
+    expect(folded.querySelector("summary")?.textContent).toBe("Read-only printers (1)");
+    expect(folded.querySelectorAll("section.jobs-lane")).toHaveLength(1);
+    expect(folded.querySelectorAll("button")).toHaveLength(0);
+    // Nothing to start anywhere, so no dead "Start next now" buttons.
+    expect(host.textContent).not.toContain("Start next now");
   });
 
   it("phone shows one lane, opening on the one that needs a plate clear", async () => {
     await render(true);
-    expect(lanes()).toEqual(["Alpha queue"]);
+    expect(lanes()).toEqual(["Alpha queue", "Cloudy queue"]); // the second one is folded
     const switches = [...host.querySelectorAll<HTMLButtonElement>(".jobs-switch__btn")];
-    expect(switches.map((b) => b.getAttribute("aria-pressed"))).toEqual(["false", "true", "false"]);
-    await act(async () => switches[2].click());
-    expect(lanes()).toEqual(["Cloudy queue"]);
+    expect(switches.map((b) => b.getAttribute("aria-pressed"))).toEqual(["false", "true"]);
+    await act(async () => switches[0].click());
+    expect(lanes()).toEqual(["Fleet queue queue", "Cloudy queue"]);
   });
 });

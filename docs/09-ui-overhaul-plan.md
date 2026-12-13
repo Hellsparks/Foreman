@@ -165,7 +165,9 @@ Service, Projects/Templates, Tools, Filament polish (e.g. per-row "Make swatch" 
 
 Owner feedback waiting for a UI session. No mock needed first (owner, 2026-12-12).
 
-- [ ] **Jobs → Queue board "looks horrible"** (desktop, 2026-12-12, after phase F). Seen in the
+- [x] (`claude/project-thread-52tfzd`: fleet queue as a band on top, printer lanes in a grid
+  that wraps, equal heights, read-only printers folded, no dead buttons or instructions.)
+  **Jobs → Queue board "looks horrible"** (desktop, 2026-12-12, after phase F). Seen in the
   screenshot: lanes cut off at the bottom and right with the scrollbar running across the
   cards; long printer names wrap (`Klepp_P1S_1`); six near-identical "Nothing queued" lanes
   while most of the page is blank; uneven lane heights; greyed-out "Start next now" buttons;

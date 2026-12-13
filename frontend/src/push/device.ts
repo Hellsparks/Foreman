@@ -15,10 +15,11 @@ export function support(): Support {
   return Notification.permission === "denied" ? "denied" : "ready";
 }
 
-export function deviceLabel(ua = navigator.userAgent): string {
+export function deviceLabel(ua = navigator.userAgent, touchPoints = navigator.maxTouchPoints): string {
   const system = /iPhone/.test(ua)
     ? "iPhone"
-    : /iPad/.test(ua)
+    : // iPadOS says it is a Mac; Macs have no touch screen.
+      /iPad/.test(ua) || (/Macintosh/.test(ua) && touchPoints > 1)
       ? "iPad"
       : /Android/.test(ua)
         ? "Android"

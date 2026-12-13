@@ -52,7 +52,7 @@ function laneState(lane: QueueLane, st: PrinterStatus | undefined): { tone: Tone
   return {
     tone: "ok",
     word: "● IDLE",
-    now: lane.auto_start ? "Will take the next job" : "Auto-start off · use Start next now",
+    now: lane.auto_start ? "Will take the next job" : "Auto-start off",
   };
 }
 
@@ -131,17 +131,22 @@ export function QueueBoard({
   const switching = phone && printerId == null;
   const [picked, setPicked] = useState<string | null>(null);
   const needsPlate = (l: QueueLane) => l.printer_id != null && !l.plate_clear && !l.control_unsupported;
-  const startLane = lanes.find((l) => l.items.length > 0) ?? lanes.find(needsPlate) ?? lanes[0];
+  // Printers Foreman can only watch never take a job: on the board they sit folded away.
+  const readOnly = printerId == null ? lanes.filter((l) => l.printer_id != null && l.control_unsupported) : [];
+  const usable = lanes.filter((l) => !readOnly.includes(l));
+  const startLane = usable.find((l) => l.items.length > 0) ?? usable.find(needsPlate) ?? usable[0];
   const startKey = startLane ? laneKey(startLane) : null;
   useEffect(() => {
     if (startKey != null) setPicked((p) => p ?? startKey);
   }, [startKey]);
-  const current = lanes.some((l) => laneKey(l) === picked) ? picked : startKey;
+  const current = usable.some((l) => laneKey(l) === picked) ? picked : startKey;
   const shown = switching
-    ? lanes.filter((l) => laneKey(l) === current)
+    ? usable.filter((l) => laneKey(l) === current)
     : printerId == null
-      ? lanes
+      ? usable
       : lanes.filter((l) => l.printer_id === printerId);
+  const fleet = printerId == null ? shown.filter((l) => l.printer_id == null) : [];
+  const printers = shown.filter((l) => !fleet.includes(l));
 
   const laneName = (k: LaneKey) => lanes.find((l) => l.printer_id === k)?.name ?? "queue";
   const waitingIndex = (c: QueueCard) => {
@@ -239,20 +244,193 @@ export function QueueBoard({
     void doMove(c, lane.printer_id, index);
   };
 
+  const renderLane = (lane: QueueLane) => {
+    const key = laneKey(lane);
+    const st = lane.printer_id != null ? (statuses[lane.printer_id] ?? lane.status ?? undefined) : undefined;
+    const ls = laneState(lane, st);
+    const waiting = lane.items.filter((x) => x.item.status === "waiting");
+    const active = lane.items.some((x) => x.item.status === "sending" || x.item.status === "printing");
+    const canStart =
+      lane.printer_id != null && !lane.control_unsupported && !active && (waiting.length > 0 || (lanes[0]?.items.some((x) => x.item.status === "waiting") ?? false));
+    const canClear = lane.printer_id != null && needsPlate(lane) && st?.state !== "printing" && st?.state !== "paused";
+    const isDrop = drag != null && dropAt?.lane === key;
+    // The fleet band lays its cards out side by side, so a drop goes left or right of one.
+    const sideways = lane.printer_id == null && !phone;
+    return (
+      <section
+        key={key}
+        aria-label={`${lane.name} queue`}
+        className={`jobs-lane${lane.printer_id == null ? " jobs-lane--fleet" : ""}${isDrop ? " jobs-lane--drop" : ""}`}
+        onDragOver={(e) => {
+          // A watch-only printer never takes a queued job: no drop target.
+          if (drag == null || lane.control_unsupported) return;
+          e.preventDefault();
+          if (dropAt?.lane !== key) setDropAt({ lane: key, index: waiting.length });
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          onDrop(lane);
+        }}
+      >
+        <div className="jobs-lane__head">
+          <div className="jobs-lane__title">
+            <b title={lane.name}>{lane.name}</b>
+            <span className="jobs-lane__count">{waiting.length} queued</span>
+          </div>
+          <span className="jobs-lane__state">
+            <StatusChip tone={ls.tone} symbol="" word={ls.word} />
+          </span>
+          <span className="jobs-lane__now" title={ls.now}>
+            {ls.now}
+          </span>
+          {(canClear || canStart) && (
+            <div className="jobs-lane__actions">
+              {canClear && (
+                <button type="button" className="jobs-btn jobs-btn--primary" disabled={busy != null} onClick={() => void plateCleared(lane)}>
+                  Plate cleared
+                </button>
+              )}
+              {canStart && (
+                <button
+                  type="button"
+                  className="jobs-btn"
+                  disabled={busy != null}
+                  title="Start this printer's next job now"
+                  onClick={() => void startNext(lane)}
+                >
+                  {busy === `start-${lane.printer_id}` ? "Starting…" : "Start next now"}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+        <div className="jobs-lane__body">
+          {lane.items.length === 0 && (
+            <EmptyState
+              className="jobs-lane__empty"
+              action={printerId != null && !lane.control_unsupported ? { label: "Send a file…", onClick: () => openSend() } : null}
+            >
+              {lane.printer_id == null ? "Nothing waiting. Jobs here go to any compatible printer." : "Nothing queued here."}
+            </EmptyState>
+          )}
+          {lane.items.map((c) => {
+            const movable = c.item.status === "waiting" || c.item.status === "failed";
+            const wi = waiting.findIndex((x) => x.item.id === c.item.id);
+            const showLine = isDrop && c.item.status === "waiting" && dropAt?.index === wi;
+            const meta = [c.material, fmtTime(c.print_time_secs), c.grams != null ? `${Math.round(c.grams)} g` : null]
+              .filter(Boolean)
+              .join(" · ");
+            return (
+              <div key={c.item.id}>
+                {showLine && <div className="jobs-drop-line" aria-hidden="true" />}
+                <article
+                  className={`jobs-card${drag === c.item.id ? " jobs-card--dragging" : ""}`}
+                  draggable={movable}
+                  onDragStart={(e) => {
+                    try {
+                      e.dataTransfer.setData("text/plain", String(c.item.id));
+                      e.dataTransfer.effectAllowed = "move";
+                    } catch {
+                      /* some browsers refuse custom data */
+                    }
+                    setDrag(c.item.id);
+                    setMenu(null);
+                  }}
+                  onDragEnd={() => {
+                    setDrag(null);
+                    setDropAt(null);
+                  }}
+                  onDragOver={(e) => {
+                    if (drag == null || lane.control_unsupported) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (c.item.status !== "waiting") {
+                      if (dropAt?.lane !== key || dropAt.index !== 0) setDropAt({ lane: key, index: 0 });
+                      return;
+                    }
+                    const r = e.currentTarget.getBoundingClientRect();
+                    const before = sideways ? e.clientX < r.left + r.width / 2 : e.clientY < r.top + r.height / 2;
+                    const index = before ? wi : wi + 1;
+                    if (dropAt?.lane !== key || dropAt.index !== index) setDropAt({ lane: key, index });
+                  }}
+                >
+                  <div className="jobs-card__top">
+                    <span aria-hidden="true" className={`jobs-card__grip${movable ? "" : " jobs-card__grip--off"}`}>
+                      ⋮⋮
+                    </span>
+                    <Thumb path={c.thumb_url} colour={c.colour} />
+                    <span className="jobs-card__file">{c.item.file_name}</span>
+                    {c.item.status !== "printing" && (
+                      <Menu
+                        label={`Actions for ${c.item.file_name}`}
+                        open={menu === c.item.id}
+                        onOpenChange={(o) => setMenu(o ? c.item.id : null)}
+                        items={[
+                          ...(movable
+                            ? [
+                                {
+                                  label: c.item.status === "failed" ? "Retry (move to top)" : "Move to top",
+                                  onSelect: () => void doMove(c, c.item.printer_id, 0),
+                                },
+                                { label: "Move to", heading: true },
+                                ...lanes
+                                  .filter((l) => l.printer_id !== c.item.printer_id && !l.control_unsupported)
+                                  .map((l) => ({
+                                    key: laneKey(l),
+                                    label: l.name,
+                                    sub: true,
+                                    onSelect: () =>
+                                      void doMove(c, l.printer_id, l.items.filter((x) => x.item.status === "waiting").length),
+                                  })),
+                              ]
+                            : []),
+                          {
+                            label: c.item.status === "sending" ? "Cancel upload" : "Remove from queue",
+                            danger: true,
+                            onSelect: () => void doRemove(c),
+                          },
+                        ]}
+                        trigger={(t) => (
+                          <button {...t} type="button" className="jobs-card__more" aria-label={`Actions for ${c.item.file_name}`}>
+                            ⋯
+                          </button>
+                        )}
+                      />
+                    )}
+                  </div>
+                  {meta && (
+                    <div className="jobs-card__meta">
+                      <span aria-hidden="true" className="jobs-card__swatch" style={c.colour ? { background: c.colour } : undefined} />
+                      {meta}
+                    </div>
+                  )}
+                  {c.item.source !== "manual" && <span className="jobs-card__source">from {c.item.source}</span>}
+                  <span className="jobs-card__tag">
+                    <StatusChip tone={c.tone as Tone} symbol="" word={c.tag} />
+                  </span>
+                </article>
+              </div>
+            );
+          })}
+          {isDrop && dropAt?.index === waiting.length && waiting.length > 0 && <div className="jobs-drop-line" aria-hidden="true" />}
+        </div>
+      </section>
+    );
+  };
+
   return (
     <main className="jobs-main">
-      {/* One printer's empty lane needs no instructions about cards. */}
-      {(printerId == null || shown.some((l) => l.items.length > 0)) && (
+      {/* The printer page's one lane keeps a line on what the cards do; the board needs none. */}
+      {printerId != null && shown.some((l) => l.items.length > 0) && (
         <p className="jobs-hint">
-          {printerId == null
-            ? "Drag cards between lanes, or use ⋯ on a card. The fleet lane feeds any compatible printer, preferring one that already has the right filament loaded. A printer starts the next job only after its plate is cleared."
-            : "Drag to reorder, or use ⋯ on a card to move it to another printer or remove it. The next job starts only after the plate is cleared."}
+          Drag to reorder, or use ⋯ on a card to move it to another printer or remove it. The next job starts only after the plate is
+          cleared.
         </p>
       )}
       {loadErr && <p className="jobs-err">{loadErr}</p>}
-      {switching && lanes.length > 0 && (
+      {switching && usable.length > 0 && (
         <div role="group" aria-label="Choose lane" className="jobs-switch">
-          {lanes.map((l) => {
+          {usable.map((l) => {
             const key = laneKey(l);
             const n = l.items.filter((x) => x.item.status === "waiting").length;
             const plate = needsPlate(l) && !["printing", "paused"].includes(statuses[l.printer_id!]?.state ?? l.status?.state ?? "");
@@ -266,192 +444,15 @@ export function QueueBoard({
           })}
         </div>
       )}
-      <div className="jobs-board">
-        <div className="jobs-lanes">
-          {shown.map((lane) => {
-            const key = laneKey(lane);
-            const st = lane.printer_id != null ? (statuses[lane.printer_id] ?? lane.status ?? undefined) : undefined;
-            const ls = laneState(lane, st);
-            const waiting = lane.items.filter((x) => x.item.status === "waiting");
-            const active = lane.items.some((x) => x.item.status === "sending" || x.item.status === "printing");
-            const canStart =
-              lane.printer_id != null && !lane.control_unsupported && !active && (waiting.length > 0 || (lanes[0]?.items.some((x) => x.item.status === "waiting") ?? false));
-            const isDrop = drag != null && dropAt?.lane === key;
-            return (
-              <section
-                key={key}
-                aria-label={`${lane.name} queue`}
-                className={`jobs-lane${lane.printer_id == null ? " jobs-lane--fleet" : ""}${lane.items.length === 0 ? " jobs-lane--empty" : ""}${isDrop ? " jobs-lane--drop" : ""}`}
-                onDragOver={(e) => {
-                  // A watch-only printer never takes a queued job: no drop target.
-                  if (drag == null || lane.control_unsupported) return;
-                  e.preventDefault();
-                  if (dropAt?.lane !== key) setDropAt({ lane: key, index: waiting.length });
-                }}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  onDrop(lane);
-                }}
-              >
-                <div className="jobs-lane__head">
-                  <div className="jobs-lane__title">
-                    <b>{lane.name}</b>
-                    <span className="jobs-lane__count">{waiting.length} queued</span>
-                  </div>
-                  <span className="jobs-lane__state">
-                    <StatusChip tone={ls.tone} symbol="" word={ls.word} />
-                  </span>
-                  <span className="jobs-lane__now">{ls.now}</span>
-                  {lane.printer_id != null && (
-                    <div className="jobs-lane__actions">
-                      {!lane.plate_clear && !lane.control_unsupported && st?.state !== "printing" && st?.state !== "paused" && (
-                        <button
-                          type="button"
-                          className="jobs-btn jobs-btn--primary"
-                          disabled={busy != null}
-                          onClick={() => void plateCleared(lane)}
-                        >
-                          Plate cleared
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="jobs-btn"
-                        disabled={!canStart || busy != null}
-                        title={lane.control_unsupported ?? (canStart ? "Start this printer's next job now" : "Nothing to start, or a job is running")}
-                        onClick={() => void startNext(lane)}
-                      >
-                        {busy === `start-${lane.printer_id}` ? "Starting…" : "Start next now"}
-                      </button>
-                    </div>
-                  )}
-                </div>
-                <div className="jobs-lane__body">
-                  {lane.items.length === 0 && (
-                    <EmptyState
-                      className="jobs-lane__empty"
-                      action={printerId != null && !lane.control_unsupported ? { label: "Send a file…", onClick: () => openSend() } : null}
-                    >
-                      {lane.printer_id == null ? "Nothing waiting." : "Nothing queued here."}
-                    </EmptyState>
-                  )}
-                  {lane.items.map((c) => {
-                    const movable = c.item.status === "waiting" || c.item.status === "failed";
-                    const wi = waiting.findIndex((x) => x.item.id === c.item.id);
-                    const showLine = isDrop && c.item.status === "waiting" && dropAt?.index === wi;
-                    const meta = [
-                      c.material,
-                      fmtTime(c.print_time_secs),
-                      c.grams != null ? `${Math.round(c.grams)} g` : null,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ");
-                    return (
-                      <div key={c.item.id}>
-                        {showLine && <div className="jobs-drop-line" aria-hidden="true" />}
-                        <article
-                          className={`jobs-card${drag === c.item.id ? " jobs-card--dragging" : ""}`}
-                          draggable={movable}
-                          onDragStart={(e) => {
-                            try {
-                              e.dataTransfer.setData("text/plain", String(c.item.id));
-                              e.dataTransfer.effectAllowed = "move";
-                            } catch {
-                              /* some browsers refuse custom data */
-                            }
-                            setDrag(c.item.id);
-                            setMenu(null);
-                          }}
-                          onDragEnd={() => {
-                            setDrag(null);
-                            setDropAt(null);
-                          }}
-                          onDragOver={(e) => {
-                            if (drag == null || lane.control_unsupported) return;
-                            e.preventDefault();
-                            e.stopPropagation();
-                            if (c.item.status !== "waiting") {
-                              if (dropAt?.lane !== key || dropAt.index !== 0) setDropAt({ lane: key, index: 0 });
-                              return;
-                            }
-                            const r = e.currentTarget.getBoundingClientRect();
-                            const index = e.clientY < r.top + r.height / 2 ? wi : wi + 1;
-                            if (dropAt?.lane !== key || dropAt.index !== index) setDropAt({ lane: key, index });
-                          }}
-                        >
-                          <div className="jobs-card__top">
-                            <span aria-hidden="true" className={`jobs-card__grip${movable ? "" : " jobs-card__grip--off"}`}>
-                              ⋮⋮
-                            </span>
-                            <Thumb path={c.thumb_url} colour={c.colour} />
-                            <span className="jobs-card__file">{c.item.file_name}</span>
-                            {c.item.status !== "printing" && (
-                              <Menu
-                                label={`Actions for ${c.item.file_name}`}
-                                open={menu === c.item.id}
-                                onOpenChange={(o) => setMenu(o ? c.item.id : null)}
-                                items={[
-                                  ...(movable
-                                    ? [
-                                        {
-                                          label: c.item.status === "failed" ? "Retry (move to top)" : "Move to top",
-                                          onSelect: () => void doMove(c, c.item.printer_id, 0),
-                                        },
-                                        { label: "Move to", heading: true },
-                                        ...lanes
-                                          .filter((l) => l.printer_id !== c.item.printer_id && !l.control_unsupported)
-                                          .map((l) => ({
-                                            key: laneKey(l),
-                                            label: l.name,
-                                            sub: true,
-                                            onSelect: () =>
-                                              void doMove(c, l.printer_id, l.items.filter((x) => x.item.status === "waiting").length),
-                                          })),
-                                      ]
-                                    : []),
-                                  {
-                                    label: c.item.status === "sending" ? "Cancel upload" : "Remove from queue",
-                                    danger: true,
-                                    onSelect: () => void doRemove(c),
-                                  },
-                                ]}
-                                trigger={(t) => (
-                                  <button {...t} type="button" className="jobs-card__more" aria-label={`Actions for ${c.item.file_name}`}>
-                                    ⋯
-                                  </button>
-                                )}
-                              />
-                            )}
-                          </div>
-                          {meta && (
-                            <div className="jobs-card__meta">
-                              <span
-                                aria-hidden="true"
-                                className="jobs-card__swatch"
-                                style={c.colour ? { background: c.colour } : undefined}
-                              />
-                              {meta}
-                            </div>
-                          )}
-                          {c.item.source !== "manual" && (
-                            <span className="jobs-card__source">from {c.item.source}</span>
-                          )}
-                          <span className="jobs-card__tag">
-                            <StatusChip tone={c.tone as Tone} symbol="" word={c.tag} />
-                          </span>
-                        </article>
-                      </div>
-                    );
-                  })}
-                  {isDrop && dropAt?.index === waiting.length && waiting.length > 0 && (
-                    <div className="jobs-drop-line" aria-hidden="true" />
-                  )}
-                </div>
-              </section>
-            );
-          })}
-        </div>
-      </div>
+      {fleet.map(renderLane)}
+      {printers.length > 0 && <div className="jobs-lanes">{printers.map(renderLane)}</div>}
+      {readOnly.length > 0 && (
+        // A card left on one (a printer that lost control) must not stay hidden.
+        <details className="jobs-ro" open={readOnly.some((l) => l.items.length > 0) || undefined}>
+          <summary>Read-only printers ({readOnly.length})</summary>
+          <div className="jobs-lanes">{readOnly.map(renderLane)}</div>
+        </details>
+      )}
     </main>
   );
 }
