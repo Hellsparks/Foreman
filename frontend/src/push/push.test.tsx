@@ -109,6 +109,14 @@ describe("service worker push", () => {
     ]);
   });
 
+  it("alerts again when a notification replaces one with the same tag", async () => {
+    const w = worker();
+    await w.fire("push", { data: { json: () => ({ notification: { title: "t", tag: "foreman-test" } }) } });
+    await w.fire("push", { data: null });
+    // Without a tag, asking to renotify makes showNotification throw.
+    expect(w.shown.map(([, o]) => (o as { renotify?: boolean }).renotify)).toEqual([true, false]);
+  });
+
   it("opens only its own pages from a notification", async () => {
     const w = worker();
     const click = (url: string) => w.fire("notificationclick", { notification: { close: () => {}, data: { url } } });
