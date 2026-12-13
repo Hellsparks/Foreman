@@ -15,6 +15,14 @@ colours: Array<string>, diameter: number,
  */
 weight: number, spool_weight: number | null, density: number, extruder_temp: number | null, bed_temp: number | null, 
 /**
+ * The tag built into the spool ("NFC", "RFID"), when the entry is that variant.
+ */
+tag: string | null, 
+/**
+ * "plastic", "cardboard" or "metal".
+ */
+spool_type: string | null, 
+/**
  * A filament in the inventory that is this entry.
  */
 filament_id: number | null, };

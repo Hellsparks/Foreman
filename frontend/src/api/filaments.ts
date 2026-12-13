@@ -4,6 +4,7 @@ import type { CloneSpool } from "./types/CloneSpool";
 import type { ColourKind } from "./types/ColourKind";
 import type { CreatedSpools } from "./types/CreatedSpools";
 import type { CreateSpools } from "./types/CreateSpools";
+import type { ExternalGroup } from "./types/ExternalGroup";
 import type { ExternalHit } from "./types/ExternalHit";
 import type { ExternalResults } from "./types/ExternalResults";
 import type { FilamentForm } from "./types/FilamentForm";
@@ -20,6 +21,7 @@ export type {
   CloneSpool,
   ColourKind,
   CreatedSpools,
+  ExternalGroup,
   ExternalHit,
   ExternalResults,
   CreateSpools,

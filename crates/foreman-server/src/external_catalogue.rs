@@ -41,9 +41,25 @@ pub struct ExternalHit {
     pub extruder_temp: Option<i64>,
     #[ts(type = "number | null")]
     pub bed_temp: Option<i64>,
+    /// The tag built into the spool ("NFC", "RFID"), when the entry is that variant.
+    pub tag: Option<String>,
+    /// "plastic", "cardboard" or "metal".
+    pub spool_type: Option<String>,
     /// A filament in the inventory that is this entry.
     #[ts(type = "number | null")]
     pub filament_id: Option<i64>,
+}
+
+/// One filament and the ways it is sold (spool size, diameter, tag): one result row.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct ExternalGroup {
+    /// The first variant's id.
+    pub id: String,
+    /// The name without "(NFC)".
+    pub name: String,
+    /// Never empty; untagged first, then by diameter and net weight.
+    pub variants: Vec<ExternalHit>,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -51,9 +67,67 @@ pub struct ExternalHit {
 pub struct ExternalResults {
     /// What the catalogue is called ("SpoolmanDB").
     pub source: String,
-    /// Matches in all, not only in `items`.
+    /// Filaments that match in all, not only those in `items`.
     pub total: u32,
-    pub items: Vec<ExternalHit>,
+    pub items: Vec<ExternalGroup>,
+}
+
+/// "Jet Black (NFC)" → ("Jet Black", Some("NFC")).
+fn split_tag(name: &str) -> (&str, Option<&'static str>) {
+    let name = name.trim();
+    for (suffix, tag) in [("(nfc)", "NFC"), ("(rfid)", "RFID")] {
+        let Some(at) = name.len().checked_sub(suffix.len()) else {
+            continue;
+        };
+        if name
+            .get(at..)
+            .is_some_and(|end| end.eq_ignore_ascii_case(suffix))
+        {
+            return (name[..at].trim_end(), Some(tag));
+        }
+    }
+    (name, None)
+}
+
+/// What makes two entries the same filament: everything but the spool it comes on.
+fn same_filament(f: &ExternalFilament) -> String {
+    let colours = f.color_hexes.as_deref().unwrap_or_default().join(",");
+    format!(
+        "{}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{colours}\u{1f}{:?}\u{1f}{:?}\u{1f}{:?}\u{1f}{}{}",
+        f.manufacturer,
+        split_tag(&f.name).0,
+        f.material,
+        f.color_hex.as_deref().unwrap_or_default(),
+        f.multi_color_direction,
+        f.finish,
+        f.pattern,
+        f.translucent,
+        f.glow,
+    )
+    .to_lowercase()
+}
+
+/// Entries grouped by filament, in the order each filament first appears.
+fn group<'a>(found: &[&'a ExternalFilament]) -> Vec<Vec<&'a ExternalFilament>> {
+    let mut at: HashMap<String, usize> = HashMap::new();
+    let mut groups: Vec<Vec<&ExternalFilament>> = Vec::new();
+    for f in found {
+        let i = *at.entry(same_filament(f)).or_insert(groups.len());
+        match groups.get_mut(i) {
+            Some(g) => g.push(f),
+            None => groups.push(vec![f]),
+        }
+    }
+    for g in &mut groups {
+        g.sort_by(|a, b| {
+            split_tag(&a.name)
+                .1
+                .cmp(&split_tag(&b.name).1)
+                .then(a.diameter.total_cmp(&b.diameter))
+                .then(a.weight.total_cmp(&b.weight))
+        });
+    }
+    groups
 }
 
 /// Split the catalogue's material ("PETG-CF", "ABS+MATTE") into base and modifiers.
@@ -157,6 +231,8 @@ fn hit(f: &ExternalFilament, defaults: &HashMap<String, ExternalMaterial>) -> Ex
         density: f.density,
         extruder_temp: f.extruder_temp.or(default.and_then(|d| d.extruder_temp)),
         bed_temp: f.bed_temp.or(default.and_then(|d| d.bed_temp)),
+        tag: split_tag(&f.name).1.map(str::to_owned),
+        spool_type: f.spool_type.clone(),
         filament_id: None,
     }
 }
@@ -197,17 +273,31 @@ pub async fn search(
                 .into_iter()
                 .map(|m| (m.material.clone(), m))
                 .collect();
-        let (found, total) = loaded.search_with_sizes(&query, PAGE, offset);
-        let items: Vec<ExternalHit> = found.into_iter().map(|f| hit(f, &defaults)).collect();
-        (total, items)
+        // All matches, then group: a page is a number of filaments, not of entries.
+        let (found, _) = loaded.search_with_sizes(&query, usize::MAX, 0);
+        let groups = group(&found);
+        let items: Vec<ExternalGroup> = groups
+            .iter()
+            .skip(offset)
+            .take(PAGE)
+            .filter_map(|g| {
+                let first = g.first()?;
+                Some(ExternalGroup {
+                    id: first.id.clone(),
+                    name: split_tag(&first.name).0.to_owned(),
+                    variants: g.iter().map(|f| hit(f, &defaults)).collect(),
+                })
+            })
+            .collect();
+        (groups.len(), items)
     })
     .await
     .map_err(|e| AppError::Internal(format!("catalogue search: {e}")))?;
 
     if !items.is_empty() {
         let inventory = filaments::all_filaments(sm).await?;
-        for item in &mut items {
-            item.filament_id = owned(item, &inventory);
+        for variant in items.iter_mut().flat_map(|g| &mut g.variants) {
+            variant.filament_id = owned(variant, &inventory);
         }
     }
     Ok(ExternalResults {
@@ -220,6 +310,65 @@ pub async fn search(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn entry(name: &str, weight: f64, colour: &str) -> ExternalFilament {
+        ExternalFilament {
+            id: format!("{name}-{weight}-{colour}"),
+            manufacturer: "Prusament".into(),
+            name: name.into(),
+            material: "PLA".into(),
+            density: 1.24,
+            weight,
+            spool_weight: None,
+            spool_type: None,
+            diameter: 1.75,
+            color_hex: Some(colour.into()),
+            color_hexes: None,
+            extruder_temp: None,
+            bed_temp: None,
+            finish: None,
+            multi_color_direction: None,
+            pattern: None,
+            translucent: false,
+            glow: false,
+        }
+    }
+
+    #[test]
+    fn spool_variants_are_one_filament() {
+        let all = [
+            entry("Jet Black (NFC)", 2000.0, "24292A"),
+            entry("Galaxy Black", 1000.0, "3D3E3D"),
+            entry("Jet Black", 2000.0, "24292A"),
+            entry("Jet Black (NFC)", 1000.0, "24292A"),
+            entry("Jet Black", 1000.0, "24292A"),
+            entry("Jet Black", 1000.0, "000000"),
+        ];
+        let found: Vec<&ExternalFilament> = all.iter().collect();
+        let groups: Vec<Vec<(&str, f64)>> = group(&found)
+            .iter()
+            .map(|g| g.iter().map(|f| (f.name.as_str(), f.weight)).collect())
+            .collect();
+        assert_eq!(
+            groups,
+            [
+                vec![
+                    ("Jet Black", 1000.0),
+                    ("Jet Black", 2000.0),
+                    ("Jet Black (NFC)", 1000.0),
+                    ("Jet Black (NFC)", 2000.0),
+                ],
+                vec![("Galaxy Black", 1000.0)],
+                // Another colour is another filament.
+                vec![("Jet Black", 1000.0)],
+            ]
+        );
+        assert_eq!(split_tag("Blue (RFID)"), ("Blue", Some("RFID")));
+        assert_eq!(
+            split_tag("Blue (PANTONE 286)"),
+            ("Blue (PANTONE 286)", None)
+        );
+    }
 
     #[test]
     fn materials_split_into_base_and_modifiers() {

@@ -17,8 +17,11 @@ vi.mock("../api/filaments", async (original) => ({
 const hit: ExternalHit = {
   id: "prusament_petg_jetblack_1000_175_n", vendor: "Prusament", name: "PETG Jet Black", material: "PETG",
   modifiers: ["CF"], colour_kind: "single", colours: ["24292A"], diameter: 1.75, weight: 1000, spool_weight: 186,
-  density: 1.27, extruder_temp: 250, bed_temp: null, filament_id: 7,
+  density: 1.27, extruder_temp: 250, bed_temp: null, tag: null, spool_type: "plastic", filament_id: 7,
 };
+const single = { id: hit.id, name: hit.name, variants: [hit] };
+const nfc: ExternalHit = { ...hit, id: "nfc", name: "PETG Jet Black (NFC)", tag: "NFC", weight: 2000, spool_weight: 370, filament_id: null };
+const several = { id: hit.id, name: hit.name, variants: [hit, nfc] };
 const catalogue: MaterialCatalogue = {
   materials: [{ name: "PETG", nozzle_temp: 240, bed_temp: 80, density: 1.27, hint: "" }],
   modifier_groups: [{ label: "Fill", items: [{ name: "CF", abrasive: true, why: "carbon fibre" }] }],
@@ -49,7 +52,7 @@ describe("CatalogueHits", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     api.external.mockReset();
-    api.external.mockResolvedValue({ source: "SpoolmanDB", total: 2, items: [hit] });
+    api.external.mockResolvedValue({ source: "SpoolmanDB", total: 2, items: [single] });
     host = document.createElement("div");
     document.body.appendChild(host);
     root = createRoot(host);
@@ -75,10 +78,30 @@ describe("CatalogueHits", () => {
 
   it("loads the next page on request", async () => {
     await show("prusament");
-    api.external.mockResolvedValue({ source: "SpoolmanDB", total: 2, items: [{ ...hit, id: "second" }] });
+    api.external.mockResolvedValue({ source: "SpoolmanDB", total: 2, items: [{ ...single, id: "second" }] });
     await act(async () => (host.querySelector(".cat-more") as HTMLButtonElement).click());
     expect(api.external).toHaveBeenLastCalledWith("prusament", 1);
     expect(host.querySelectorAll(".cat-opt")).toHaveLength(2);
     expect(host.querySelector(".cat-more")).toBeNull();
+  });
+
+  it("shows one row for several variants and picks the one chosen", async () => {
+    picked.mockReset();
+    api.external.mockResolvedValue({ source: "SpoolmanDB", total: 1, items: [several] });
+    await show("prusament");
+    const row = host.querySelector(".cat-opt") as HTMLButtonElement;
+    expect(row.textContent).toContain("2 variants");
+    expect(row.textContent).toContain("1 kg / 2 kg");
+    expect(row.textContent).toContain("owned");
+    expect(row.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => row.click());
+    expect(picked).not.toHaveBeenCalled();
+    const options = [...host.querySelectorAll<HTMLButtonElement>(".cat-variant")];
+    expect(options.map((o) => o.textContent)).toEqual([
+      "No tag · 1 kg · empty spool 186 gowned",
+      "NFC · 2 kg · empty spool 370 g",
+    ]);
+    await act(async () => options[1].click());
+    expect(picked).toHaveBeenCalledWith(nfc);
   });
 });

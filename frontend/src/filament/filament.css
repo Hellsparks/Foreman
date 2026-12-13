@@ -410,6 +410,11 @@
 .cat-opt { border-bottom: 0; min-height: 52px; }
 .cat-opt .ns-opt__name { display: flex; flex-direction: column; overflow-wrap: anywhere; }
 .cat-owned { flex: none; font: 11px var(--fw-mono); color: var(--fw-muted); }
+.cat-marks { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: var(--fw-space-1); }
+.cat-count { flex: none; font: 11px var(--fw-mono); color: var(--fw-info); white-space: nowrap; }
+.cat-variants { margin: 0; padding: 0 0 0 var(--fw-space-6); list-style: none; }
+.cat-variants > li { display: flex; flex-direction: column; border-top: var(--fw-border-width) solid var(--fw-border); }
+.cat-variant { border-bottom: 0; font-size: 13px; }
 .cat-more { align-self: flex-start; }
 .ns-new { display: flex; flex-direction: column; gap: var(--fw-space-2); padding-left: var(--fw-space-3); border-left: 3px solid var(--fw-info); }
 .ns-spool { gap: var(--fw-space-3); }
