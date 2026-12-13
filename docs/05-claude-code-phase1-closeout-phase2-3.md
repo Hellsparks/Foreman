@@ -43,7 +43,7 @@ Open: 0.5 Tauri, 0.6 CI, 1.5 compatibility gate (upstream suite, migration test,
 - [ ] Load test: 50 WebSocket clients + REST churn; record memory and p95 latency vs upstream in `docs/bench.md`.
 
 ### C.3 externaldb
-- [ ] SpoolmanDB (external filament/material DB) download + local cache + refresh, matching upstream `externaldb` endpoints. Needed by the filament form's "Start from catalogue".
+- [x] SpoolmanDB (external filament/material DB) download + local cache + refresh, matching upstream `externaldb` endpoints. Needed by the filament form's "Start from catalogue". Done 2026-12-13: `spoolman-rs/src/catalogue.rs`; a snapshot is bundled for offline use (doc 04, Corrections log).
 
 ### C.4 Tauri shell (was 0.5) — can run in parallel with Phase 2
 - [ ] Mode A (embed server) and Mode B (connect to URL) as in doc 04. Note WebKitGTK + Wayland + NVIDIA workarounds in README.
@@ -253,7 +253,7 @@ Added 2026-12-06: v1 in doc 02, but no task existed; the top-bar field was the s
 ---
 
 ### Backlog (Phase 4)
-- [ ] **SpoolmanDB external catalogue (C.3) is still a stub** (`spoolman-rs/src/api/external.rs` returns `[]`). Session 27 skipped "Start from catalogue" in the filament form and the catalogue search in New spool; both say so in the UI. Build the SpoolmanDB fetch + cache, then add the "Start from · optional" section (reference `Filament.dc.html` lines 268–285) and the catalogue step of New spool (lines 451–466).
+- [x] **SpoolmanDB external catalogue (C.3).** Fetch + cache, the "Start from · optional" section in the filament form (reference `Filament.dc.html` lines 268–285), and catalogue results under your own filaments in New spool (one search box instead of the reference's separate step, lines 451–466).
 
 - [ ] **Manual filament swap prompts for colour-change files (W9, from session 30).** Files with slot kind `change` (M600 / `;COLOR_CHANGE`) are flagged and Send / queue / print-remaining ask for `accept_manual_swaps`, but nothing yet tells the operator *when* to swap: detect the printer pausing at M600 (Klipper `print_stats.state = paused` right after a `COLOR_CHANGE` marker; Bambu HMS filament-change), raise an Attention item "Load <colour N> (<spool>) on <printer>" with the project slot's spool, and resume after confirmation. Deduction per colour already works from the file's slots.
 
@@ -314,7 +314,7 @@ Bambu Cloud is Phase 2C (D11). Sessions 26–30 can be pulled forward by the own
 - **Sweep (headless Chromium, real DB, every page and tab, 1600 and 390):** header → first content is 16 px (desktop work padding) / 5–6 px (phone) everywhere, and every section tab row → content ≤ 16 px except: Filament section tabs → content 24 px (desktop, its own spacing); `/start` 37 px at desktop (page heading margin); printer Files/Terminal 20 px desktop / 22 px phone (`.pf` top padding). None is the flex-grow bug; left as they were.
 - **Tabs wired:** Queue = the Jobs queue board extracted to `pages/QueueBoard.tsx` (`useQueueBoard` + `QueueBoard`, optional `printerId` shows only that lane; Jobs uses the same component). Service = `useService` hook extracted from the Service page (data, Done/Snooze with undo, inspector) + `PrinterServiceTab` (that printer's tasks, overdue first). History = `JobsHistory` with `fixedPrinterId` (printer filter and column hidden; the cell stays in the DOM so the phone grid positions hold). Spools was already wired (4.1). Phone: Queue/History tabs bleed edge to edge like Jobs.
 - **Checked in the UI:** two items queued on HellV0's lane (auto-start off there): lane shows only HellV0, Move to top reorders, Remove empties it, Start next now enabled (not pressed). Service Done → toast → Undo (no log left). History: 3 jobs, no printer filter.
-- **Placeholders still in the app:** Bambu LAN driver `send_command` / `start_print` return NotImplemented ("deferred to a future session"), so Pause/Resume/Cancel/Send to the A1 fail; no Bambu helper crate exists yet (2C). SpoolmanDB external catalogue (C.3) returns `[]`; the filament form says "isn't available yet" and New spool skips the catalogue step. Attention has no cleared-items history endpoint. `device` event is a stub. Not done from earlier sessions: CSV and Spoolman-JSON export cards, swatch "Send to printer…", "+ Photo" on Mark done, webcam/uploads over the active connection path, live MJPEG proxy. `Shell.css` TODO on undecorated window resize under KDE Wayland.
+- **Placeholders still in the app:** Bambu LAN driver `send_command` / `start_print` return NotImplemented ("deferred to a future session"), so Pause/Resume/Cancel/Send to the A1 fail; no Bambu helper crate exists yet (2C). Attention has no cleared-items history endpoint. `device` event is a stub. Not done from earlier sessions: CSV and Spoolman-JSON export cards, swatch "Send to printer…", "+ Photo" on Mark done, webcam/uploads over the active connection path, live MJPEG proxy. `Shell.css` TODO on undecorated window resize under KDE Wayland.
 
 ### Session 40 — 2026-11-12 (8.2 release pipeline)
 

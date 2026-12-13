@@ -34,4 +34,15 @@ Foreman is GPL-3.0-or-later. It bundles the following third-party works.
 - **Provenance and checksums:**
   [`crates/foreman-core/assets/prusa-error-codes/NOTICE.md`](crates/foreman-core/assets/prusa-error-codes/NOTICE.md).
 
+## SpoolmanDB (filament catalogue snapshot)
+
+- **What:** `filaments.json` (gzipped) and `materials.json`, compiled into the server
+  binary as the offline copy behind "Start from catalogue" and `/api/v1/external/*`.
+  A newer copy is downloaded at run time.
+- **Author:** Donkie and contributors.
+- **Source:** https://github.com/Donkie/SpoolmanDB, as published at
+  https://donkie.github.io/SpoolmanDB/ on 2026-12-13.
+- **Licence:** MIT —
+  [`crates/spoolman-rs/data/spoolmandb/LICENSE`](crates/spoolman-rs/data/spoolmandb/LICENSE).
+
 Rust and npm dependencies carry their own licences in their packages.

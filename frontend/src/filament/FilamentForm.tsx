@@ -12,6 +12,7 @@ import {
   COLOUR_RANGE,
   colourHelp,
   draftFrom as draftFromRow,
+  draftFromHit,
   draftToForm,
   emptyDraft,
   filamentApi,
@@ -20,12 +21,14 @@ import {
   normHex,
   swatchLabel,
   toggleModifier,
+  type ExternalHit,
   type FilamentDraft,
   type FilamentRow,
   type MaterialCatalogue,
   type VendorRow,
 } from "../api/filaments";
 import { ColourSwatch } from "./SpoolSwatch";
+import CatalogueHits from "./CatalogueHits";
 import { Checkbox, ExternalLink, safeHref } from "../ui";
 
 type SecId = "fil" | "col" | "prt" | "ext";
@@ -44,7 +47,8 @@ function Section({
   onToggle,
   children,
 }: {
-  n: number;
+  /** Step number, or a sign for a step outside the count. */
+  n: number | string;
   title: string;
   open: boolean;
   done: boolean;
@@ -402,6 +406,41 @@ export function draftReady(d: FilamentDraft): boolean {
   );
 }
 
+// ── Start from the catalogue (new filaments only) ─────────────────────────
+
+function StartFrom({ from, onPick }: { from: ExternalHit | null; onPick: (h: ExternalHit) => void }) {
+  const [open, setOpen] = useState(true);
+  const [q, setQ] = useState("");
+  return (
+    <Section
+      n="⌕"
+      title="Start from · optional"
+      open={open}
+      done={!!from}
+      ok
+      summary={from ? `SpoolmanDB · ${from.vendor} ${from.name}` : "SpoolmanDB, or fill it in yourself"}
+      onToggle={() => setOpen(!open)}
+    >
+      <input
+        type="search"
+        className="fil-input"
+        aria-label="Search the SpoolmanDB catalogue"
+        placeholder="Search SpoolmanDB, e.g. prusament petg"
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+      />
+      <CatalogueHits
+        query={q}
+        onPick={(h) => {
+          setOpen(false);
+          onPick(h);
+        }}
+      />
+      <span className="fil-sub">Picking one fills every section and folds them up. Skip it to fill it in yourself.</span>
+    </Section>
+  );
+}
+
 // ── The filament panel (inspector) ────────────────────────────────────────
 
 export default function FilamentPanel({
@@ -434,6 +473,10 @@ export default function FilamentPanel({
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The catalogue entry picked; `picks` refolds the sections on every pick.
+  const [from, setFrom] = useState<ExternalHit | null>(null);
+  const [picks, setPicks] = useState(0);
+  const owned = filaments.find((f) => f.id === from?.filament_id);
   const isNew = !filament;
   const vExact = vendors.some((v) => v.name.toLowerCase() === draft.vendor.trim().toLowerCase());
   const ready = draftReady(draft);
@@ -483,12 +526,26 @@ export default function FilamentPanel({
         </button>
       </div>
       {isNew && (
-        <p className="fil-note fil-note--info">
-          Start from the SpoolmanDB catalogue isn't available yet; fill it in by hand.
-        </p>
+        <StartFrom
+          from={from}
+          onPick={(h) => {
+            setFrom(h);
+            setPicks(picks + 1);
+            setDraft(draftFromHit(h, catalogue));
+          }}
+        />
+      )}
+      {owned && (
+        <div className="fil-note fil-note--info">
+          You already have “{[owned.vendor, owned.name].filter(Boolean).join(" ")}”.{" "}
+          <button type="button" className="fil-btn fil-btn--small" onClick={() => onOpenDuplicate(owned)}>
+            Open it
+          </button>{" "}
+          instead?
+        </div>
       )}
       <FilamentSections
-        key={filament?.id ?? "new"}
+        key={filament?.id ?? `new-${picks}`}
         draft={draft}
         setDraft={setDraft}
         catalogue={catalogue}
@@ -496,7 +553,7 @@ export default function FilamentPanel({
         filaments={filaments}
         editId={filament?.id ?? null}
         onOpenDuplicate={onOpenDuplicate}
-        folded={!isNew}
+        folded={!isNew || picks > 0}
       />
       {filament && (
         <Checkbox className="fil-sw__toggle" checked={filament.swatch_printed} disabled={busy} onChange={(v) => void markSwatch(v)}>

@@ -3,6 +3,7 @@
 //! Target compatibility: Spoolman v0.27.1 (`Donkie/Spoolman` tag v0.27.1).
 
 pub mod api;
+pub mod catalogue;
 pub mod config;
 pub mod db;
 pub mod error;

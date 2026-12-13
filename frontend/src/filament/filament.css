@@ -401,6 +401,16 @@
 .ns-opt__name { flex: 1; min-width: 0; }
 .ns-opt--create { color: var(--fw-info); font-weight: bold; }
 .ns-empty { padding: var(--fw-space-2) var(--fw-space-3); }
+
+/* ── SpoolmanDB results ─────────────────────────────────────────────────── */
+.cat-hits { display: flex; flex-direction: column; gap: var(--fw-space-2); }
+.cat-list { margin: 0; padding: 0; list-style: none; max-height: 45vh; overflow-y: auto; }
+.cat-list > li { display: flex; flex-direction: column; border-bottom: var(--fw-border-width) solid var(--fw-border); }
+.cat-list > li:last-child { border-bottom: 0; }
+.cat-opt { border-bottom: 0; min-height: 52px; }
+.cat-opt .ns-opt__name { display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.cat-owned { flex: none; font: 11px var(--fw-mono); color: var(--fw-muted); }
+.cat-more { align-self: flex-start; }
 .ns-new { display: flex; flex-direction: column; gap: var(--fw-space-2); padding-left: var(--fw-space-3); border-left: 3px solid var(--fw-info); }
 .ns-spool { gap: var(--fw-space-3); }
 .ns-qty { display: flex; align-items: center; justify-content: space-between; gap: var(--fw-space-3); }

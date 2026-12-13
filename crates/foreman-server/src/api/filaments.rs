@@ -1,6 +1,8 @@
 //! Vendors, filaments, new spools (task 4.2).
 //!
 //! - `GET  /api/filament/catalogue`  — base materials (+ defaults) and modifier groups
+//! - `GET  /api/filament/external?q=&offset=` — SpoolmanDB search (vendor, name, material,
+//!   `1.75`, `1kg`)
 //! - `GET  /api/vendors` · `POST /api/vendors` · `PATCH /api/vendors/{id}`
 //! - `GET  /api/filaments` · `POST /api/filaments` · `GET|PATCH /api/filaments/{id}`
 //! - `PUT  /api/filaments/{id}/swatch` — `{printed}`: mark / unmark its swatch by hand
@@ -9,7 +11,7 @@
 //! - `GET  /api/spools/locations`    — locations in use
 
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     Json,
 };
@@ -17,9 +19,11 @@ use foreman_core::{
     filament::SpoolFacts,
     materials::{self, MaterialCatalogue},
 };
+use serde::Deserialize;
 
 use super::spools::{err, sm, ApiErr};
 use crate::{
+    external_catalogue::{self, ExternalResults},
     filaments::{
         self, CloneSpool, CreateSpools, CreatedSpools, FilamentForm, FilamentRow, SwatchMark,
         VendorForm, VendorRow,
@@ -29,6 +33,24 @@ use crate::{
 
 pub async fn catalogue() -> Json<MaterialCatalogue> {
     Json(materials::catalogue())
+}
+
+#[derive(Deserialize)]
+pub struct ExternalQuery {
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    offset: usize,
+}
+
+pub async fn external(
+    State(state): State<AppState>,
+    Query(query): Query<ExternalQuery>,
+) -> Result<Json<ExternalResults>, ApiErr> {
+    external_catalogue::search(sm(&state)?, &query.q, query.offset)
+        .await
+        .map(Json)
+        .map_err(err)
 }
 
 pub async fn list_vendors(State(state): State<AppState>) -> Result<Json<Vec<VendorRow>>, ApiErr> {

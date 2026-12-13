@@ -252,7 +252,7 @@ pub enum ColourKind {
 }
 
 impl ColourKind {
-    fn range(self) -> (usize, usize) {
+    pub(crate) fn range(self) -> (usize, usize) {
         match self {
             Self::Single => (1, 1),
             Self::Coaxial => (2, 3),
@@ -353,6 +353,15 @@ pub struct FilamentForm {
     pub article_number: Option<String>,
     #[serde(default)]
     pub comment: Option<String>,
+    /// The catalogue entry this came from (SpoolmanDB id). Left alone when missing.
+    #[serde(default)]
+    pub external_id: Option<String>,
+    /// Net weight of a spool, g. Left alone when missing.
+    #[serde(default)]
+    pub weight: Option<f64>,
+    /// Weight of the empty spool, g. Left alone when missing.
+    #[serde(default)]
+    pub spool_weight: Option<f64>,
 }
 
 /// `#rrggbb` → `RRGGBB`, or an error naming the bad value.
@@ -625,6 +634,9 @@ pub async fn create_filament(sm: &Spoolman, form: &FilamentForm) -> Result<Filam
         "color_hex": color_hex,
         "multi_color_hexes": multi,
         "multi_color_direction": dir,
+        "external_id": trimmed(&form.external_id),
+        "weight": form.weight.filter(|w| *w > 0.0),
+        "spool_weight": form.spool_weight.filter(|w| *w >= 0.0),
         "extra": filament_extra(&c, form, false),
     }))
     .map_err(|e| bad(e.to_string()))?;
@@ -657,6 +669,9 @@ pub async fn update_filament(
         "comment": comment,
         "settings_extruder_temp": form.extruder_temp,
         "settings_bed_temp": form.bed_temp,
+        "external_id": trimmed(&form.external_id),
+        "weight": form.weight.filter(|w| *w > 0.0),
+        "spool_weight": form.spool_weight.filter(|w| *w >= 0.0),
         "extra": filament_extra(&c, form, true),
     }))
     .map_err(|e| bad(e.to_string()))?;

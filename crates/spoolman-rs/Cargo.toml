@@ -52,6 +52,10 @@ futures-util = "0.3"
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
+# External filament catalogue: fetched from SpoolmanDB, bundled gzipped.
+reqwest = { workspace = true }
+flate2 = "1"
+
 # OS paths (for default data dir matching upstream platformdirs)
 dirs = { workspace = true }
 
