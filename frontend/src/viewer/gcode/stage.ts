@@ -1,5 +1,6 @@
 /** The Babylon.js stage behind the G-code view: `@sindarius/gcodeviewer`, themed from Fieldwork. */
 import GCodeViewer from "@sindarius/gcodeviewer";
+import { angles, type Vec } from "./cube";
 import type { Bed } from "./meta";
 
 /** The library's colour modes. */
@@ -13,6 +14,8 @@ export interface Options {
   travels: boolean;
   phone: boolean;
   onProgress: (fraction: number) => void;
+  /** The camera turned. */
+  onView: (alpha: number, beta: number) => void;
 }
 
 export interface Follow {
@@ -28,6 +31,8 @@ export interface GcodeStage {
   /** Show the print as far as `at` has got; null shows the whole file. */
   follow(at: Follow | null): void;
   resetView(): void;
+  /** Turn the camera to look from `normal`. */
+  look(normal: Vec): void;
   dispose(): void;
 }
 
@@ -62,9 +67,14 @@ export async function createGcodeStage(host: HTMLElement, text: string, options:
   host.appendChild(canvas);
   const viewer = new GCodeViewer(canvas);
   await viewer.init();
+  // Foreman draws its own view cube (NavCube): drop the library's.
+  viewer.scene.afterRender = undefined;
+  viewer.engine.scenes.slice(1).forEach((s) => s.dispose());
+  const camera = viewer.orbitCamera;
+  camera.onViewMatrixChangedObservable.add(() => options.onView(camera.alpha, camera.beta));
   const processor = viewer.gcodeProcessor;
 
-  // The view cube's labels are white, so the stage is the theme's darker end in both modes.
+  // The stage is the theme's darker end in both modes, as a slicer's preview.
   const ends = [token(host, "--fw-surface"), token(host, "--fw-text")].sort((a, b) => brightness(a) - brightness(b));
   viewer.setBackgroundColor(ends[0]);
   viewer.bed.setBedColor(token(host, "--fw-muted"));
@@ -99,11 +109,13 @@ export async function createGcodeStage(host: HTMLElement, text: string, options:
   let travels = options.travels;
   let top: number | null = null;
 
+  let drawn = 0;
   const draw = (jump: boolean) => {
-    // A little behind the file position: Klipper reads ahead of the nozzle.
-    const at = following ? Math.max(0, following.position - 350) : viewer.fileSize;
+    const at = following ? following.position : viewer.fileSize;
     processor.updateFilePosition(at);
-    if (jump) processor.forceRedraw();
+    // The library only takes segments away again when told to redraw.
+    if (jump || at < drawn) processor.forceRedraw();
+    drawn = at;
     viewer.setCursorVisiblity(!!following?.xyz);
     if (following?.xyz) {
       const [x, y, z] = following.xyz;
@@ -152,7 +164,16 @@ export async function createGcodeStage(host: HTMLElement, text: string, options:
       following = at;
       draw(jump);
     },
-    resetView: () => viewer.resetCamera(),
+    resetView() {
+      viewer.resetCamera();
+      viewer.forceRender();
+    },
+    look(normal) {
+      const { alpha, beta } = angles(normal);
+      camera.alpha = alpha;
+      camera.beta = beta;
+      viewer.forceRender();
+    },
     dispose() {
       resize.disconnect();
       dispose();

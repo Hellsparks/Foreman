@@ -7,7 +7,19 @@ declare module "@sindarius/gcodeviewer" {
   export default class GCodeViewer {
     constructor(canvas: HTMLCanvasElement);
     fileSize: number;
-    engine: { resize(): void; stopRenderLoop(): void; dispose(): void };
+    engine: {
+      resize(): void;
+      stopRenderLoop(): void;
+      dispose(): void;
+      /** The drawing's scene, and the library's own view cube's. */
+      scenes: { onPointerDown?: unknown; dispose(): void }[];
+    };
+    scene: { afterRender?: unknown };
+    orbitCamera: {
+      alpha: number;
+      beta: number;
+      onViewMatrixChangedObservable: { add(callback: () => void): void };
+    };
     bed: {
       buildVolume: { x: Extent; y: Extent; z: Extent };
       setBedColor(color: string): void;

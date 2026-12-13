@@ -1,10 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { usePhone } from "../../hooks/useMediaQuery";
-import { bedFrom, filamentColours, layerAt, readLayers, type Bed } from "./meta";
+import NavCube from "./NavCube";
+import { bedFrom, endOfLayer, filamentColours, layerAt, readLayers, type Bed } from "./meta";
+import { clock, duration, readPath, sample, timeAt } from "./playback";
 import { createGcodeStage, type ColourMode, type Follow, type GcodeStage } from "./stage";
 import "./GcodeView.css";
 
 const COLOUR_KEY = "foreman.gcode.colour";
+const SPEEDS = [1, 2, 5, 10, 50, 100, 500];
+const TICK_MS = 100;
 const COLOURS: [ColourMode, string][] = [
   ["feature", "Feature"],
   ["filament", "Filament"],
@@ -35,6 +39,13 @@ export default function GcodeView({ text, error: loadError, bed, live }: Props) 
   const [colour, setColour] = useState<ColourMode>(() => (localStorage.getItem(COLOUR_KEY) as ColourMode) || "feature");
   const read = useMemo(() => readLayers(text ?? ""), [text]);
   const layers = read.heights;
+  const path = useMemo(() => readPath(text ?? ""), [text]);
+  const total = duration(path);
+  // Seconds into the played-back print; null shows the whole file.
+  const [time, setTime] = useState<number | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [speed, setSpeed] = useState(10);
+  const [view, setView] = useState({ alpha: -Math.PI / 2, beta: Math.PI / 4 });
 
   // What a new stage starts with; later changes go to the stage itself.
   const start = useRef({ colour, travels, bed });
@@ -47,6 +58,8 @@ export default function GcodeView({ text, error: loadError, bed, live }: Props) 
     setProgress(0);
     setError("");
     setLayer(null);
+    setTime(null);
+    setPlaying(false);
     createGcodeStage(host.current, text, {
       bed: bedFrom(text) ?? start.current.bed ?? { x: [0, 250], y: [0, 250] },
       filament: filamentColours(text),
@@ -54,6 +67,8 @@ export default function GcodeView({ text, error: loadError, bed, live }: Props) 
       travels: start.current.travels,
       phone: window.matchMedia("(max-width: 759px)").matches,
       onProgress: (f) => !gone && setProgress(Math.round(f * 100)),
+      onView: (alpha, beta) =>
+        !gone && setView((v) => (Math.abs(v.alpha - alpha) + Math.abs(v.beta - beta) < 0.002 ? v : { alpha, beta })),
     })
       .then((s) => {
         if (gone) return s.dispose();
@@ -71,7 +86,23 @@ export default function GcodeView({ text, error: loadError, bed, live }: Props) 
     };
   }, [text]);
 
-  const following = follow && !!live;
+  useEffect(() => {
+    if (!playing) return;
+    let last = performance.now();
+    const timer = window.setInterval(() => {
+      const now = performance.now();
+      const passed = ((now - last) / 1000) * speed;
+      last = now;
+      setTime((t) => Math.min(total, (t ?? 0) + passed));
+    }, TICK_MS);
+    return () => window.clearInterval(timer);
+  }, [playing, speed, total]);
+  useEffect(() => {
+    if (playing && time !== null && time >= total) setPlaying(false);
+  }, [playing, time, total]);
+
+  const played = useMemo(() => (time === null ? null : sample(path, time)), [path, time]);
+  const following = follow && !!live && time === null;
   const position = live?.position;
   const x = live?.xyz?.[0];
   const y = live?.xyz?.[1];
@@ -79,13 +110,32 @@ export default function GcodeView({ text, error: loadError, bed, live }: Props) 
   useEffect(() => {
     if (!ready) return;
     const xyz: Follow["xyz"] = x === undefined || y === undefined || z === undefined ? null : [x, y, z];
-    stage.current?.follow(following && position !== undefined ? { position, xyz } : null);
-  }, [ready, following, position, x, y, z]);
+    // Klipper reads a little ahead of the nozzle.
+    const at = following && position !== undefined ? { position: Math.max(0, position - 350), xyz } : played;
+    stage.current?.follow(at);
+  }, [ready, following, played, position, x, y, z]);
+
+  /** Play back from `t` seconds in; the whole file is drawn again from there. */
+  const seek = (t: number) => {
+    setFollow(false);
+    setLayer(null);
+    setTime(t);
+  };
+  const play = () => {
+    if (playing) return setPlaying(false);
+    seek(time === null || time >= total ? 0 : time);
+    setPlaying(true);
+  };
+  const stop = () => {
+    setPlaying(false);
+    setTime(null);
+  };
 
   const pickLayer = (n: number) => {
+    // While playing back, the slider moves through the print instead of cutting it.
+    if (time !== null) return seek(timeAt(path, endOfLayer(read, n, text?.length ?? 0)));
     const next = n >= layers.length ? null : n;
     setLayer(next);
-    stage.current?.setTop(next === null ? null : layers[next - 1]);
   };
 
   const pickColour = (mode: ColourMode) => {
@@ -100,11 +150,19 @@ export default function GcodeView({ text, error: loadError, bed, live }: Props) 
 
   const problem = loadError || error;
   const printing = live ? layerAt(read, live.position) : 0;
+  const shown = played ? Math.max(1, layerAt(read, played.position)) : (layer ?? layers.length);
+  // Cut the view above the layer: the one picked, or the one being played back.
+  const top = played ? layers[shown - 1] : layer === null ? undefined : layers[layer - 1];
+  useEffect(() => {
+    if (ready) stage.current?.setTop(top ?? null);
+  }, [ready, top]);
+
 
   return (
     <div className={`gv${phone ? " gv--phone" : ""}`}>
       <div className="gv__stage">
         <div ref={host} className="gv__canvas" />
+        {ready && !problem && <NavCube alpha={view.alpha} beta={view.beta} onLook={(n) => stage.current?.look(n)} />}
         {problem ? (
           <p className="gv__note" role="alert">
             {problem}
@@ -118,21 +176,53 @@ export default function GcodeView({ text, error: loadError, bed, live }: Props) 
       <div className="gv__controls">
         <label className="gv__layer">
           <span>
-            Layer {layer ?? layers.length} / {layers.length}
+            Layer {shown} / {layers.length}
           </span>
           <input
             type="range"
             min={1}
             max={Math.max(1, layers.length)}
-            value={layer ?? Math.max(1, layers.length)}
+            value={Math.max(1, shown)}
             disabled={!ready || layers.length < 2}
             onChange={(e) => pickLayer(Number(e.target.value))}
             aria-label="Top layer shown"
           />
         </label>
+        <div className="gv__transport" role="group" aria-label="Playback">
+          <button type="button" className="ui-btn ui-btn--small" disabled={!ready || !total} onClick={play}>
+            {playing ? "Pause" : "Play"}
+          </button>
+          <button type="button" className="ui-btn ui-btn--small" disabled={!ready || time === null} onClick={stop}>
+            Stop
+          </button>
+          <input
+            type="range"
+            min={0}
+            max={total || 1}
+            step="any"
+            value={time ?? total}
+            disabled={!ready || !total}
+            onChange={(e) => seek(Number(e.target.value))}
+            aria-label="Playback position"
+          />
+          <span className="gv__clock">
+            {clock(time ?? total)} / {clock(total)}
+          </span>
+          <select value={speed} onChange={(e) => setSpeed(Number(e.target.value))} aria-label="Playback speed">
+            {SPEEDS.map((s) => (
+              <option key={s} value={s}>
+                {s}×
+              </option>
+            ))}
+          </select>
+        </div>
         <div className="gv__buttons">
           {live && (
-            <button type="button" className="ui-btn ui-btn--small" aria-pressed={follow} onClick={() => setFollow((v) => !v)}>
+            <button type="button" className="ui-btn ui-btn--small" aria-pressed={following} onClick={() => {
+                stop();
+                setFollow(!following);
+              }}
+            >
               Follow print
             </button>
           )}

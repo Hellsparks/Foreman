@@ -85,3 +85,10 @@ export function layerAt({ heights, marks }: Layers, position: number): number {
   }
   return low === 0 ? 0 : heights.indexOf(marks[low - 1].z) + 1;
 }
+
+/** The byte position where layer `n` (1-based) is done; `size` if it is the last. */
+export function endOfLayer({ heights, marks }: Layers, n: number, size: number): number {
+  const first = marks.findIndex((m) => m.z === heights[n - 1]);
+  if (first < 0) return size;
+  return marks.slice(first + 1).find((m) => m.z !== heights[n - 1])?.at ?? size;
+}

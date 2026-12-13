@@ -127,3 +127,114 @@
   max-width: 100%;
   overflow-wrap: anywhere;
 }
+
+/* Navigation cube, over the stage's top right corner. */
+.gv__cube {
+  position: absolute;
+  top: var(--fw-space-2);
+  right: var(--fw-space-2);
+  width: 112px;
+  height: 112px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.gv--phone .gv__cube {
+  width: 88px;
+  height: 88px;
+}
+
+.gv__facet {
+  cursor: pointer;
+  outline: none;
+  pointer-events: auto;
+}
+
+.gv__facet polygon {
+  fill: var(--fw-raised);
+  stroke: var(--fw-muted);
+  stroke-width: 3;
+  stroke-linejoin: round;
+}
+
+.gv__facet--edge polygon,
+.gv__facet--corner polygon {
+  fill: var(--fw-surface);
+}
+
+.gv__facet text {
+  fill: var(--fw-text);
+  font: 700 30px var(--fw-mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
+.gv__facet:hover polygon,
+.gv__facet:focus-visible polygon,
+.gv__facet:active polygon {
+  fill: var(--fw-accent);
+  stroke: var(--fw-accent);
+}
+
+.gv__facet:hover text,
+.gv__facet:focus-visible text,
+.gv__facet:active text {
+  fill: var(--fw-on-accent);
+}
+
+/* The stage stays dark in a light theme, and so does the cube. */
+[data-fw-mode="light"] .gv__facet:not(:hover, :focus-visible, :active) polygon {
+  fill: var(--fw-text);
+}
+
+[data-fw-mode="light"] .gv__facet--edge:not(:hover, :active) polygon,
+[data-fw-mode="light"] .gv__facet--corner:not(:hover, :active) polygon {
+  fill: color-mix(in srgb, var(--fw-text) 80%, var(--fw-surface));
+}
+
+[data-fw-mode="light"] .gv__facet:not(:hover, :focus-visible, :active) text {
+  fill: var(--fw-surface);
+}
+
+.gv__clock {
+  white-space: nowrap;
+}
+
+.gv__transport {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--fw-space-2);
+  font: var(--fw-type-label) var(--fw-mono);
+  color: var(--fw-muted);
+}
+
+.gv__transport input[type="range"] {
+  flex: 1;
+  min-width: 120px;
+  min-height: var(--fw-control-h-sm);
+  accent-color: var(--fw-accent);
+}
+
+.gv__transport select {
+  min-height: var(--fw-control-h-sm);
+  padding: 0 var(--fw-space-2);
+  font: var(--fw-type-label) var(--fw-mono);
+  color: var(--fw-text);
+  background: var(--fw-raised);
+  border: var(--fw-border-width) solid var(--fw-border);
+  border-radius: var(--fw-radius);
+}
+
+.gv--phone .gv__transport button,
+.gv--phone .gv__transport select,
+.gv--phone .gv__transport input[type="range"] {
+  min-height: 44px;
+  min-width: 0;
+}
+
+.gv--phone .gv__transport input[type="range"] {
+  order: 1;
+  flex-basis: 100%;
+}
