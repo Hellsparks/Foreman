@@ -2,20 +2,21 @@ import { useEffect, useRef, useState } from "react";
 import { getBytes } from "../api/client";
 import { usePhone } from "../hooks/useMediaQuery";
 import { OverlayPortal } from "../ui";
+import NavCube from "./gcode/NavCube";
 import { firstPlate, parseScene, plateLabel, type Scene } from "./scene";
 import { createStage, type Stage } from "./stage";
 import "./ModelViewer.css";
 
-interface Props {
-  fileId: number;
-  name: string;
-  onClose: () => void;
-}
+/** A Library file to fetch, or a model already in hand (the swatch preview). */
+export type ViewerProps = { name: string; onClose: () => void } & ({ fileId: number; scene?: undefined } | { scene: Scene; fileId?: undefined });
 
-/** Full-window 3D view of a Library STL / 3MF. Loaded on demand (it carries three.js). */
-export default function ModelViewer({ fileId, name, onClose }: Props) {
+/** Full-window 3D view. Loaded on demand (it carries three.js). */
+export default function ModelViewer({ fileId, scene: given, name, onClose }: ViewerProps) {
   const phone = usePhone();
-  const [model, setModel] = useState<Scene | null>(null);
+  const [model, setModel] = useState<Scene | null>(given ?? null);
+  // A model in hand is flat: seen from above, with the navigation cube.
+  const flat = fileId === undefined;
+  const [view, setView] = useState({ alpha: -Math.PI / 2, beta: 0.01 });
   const [error, setError] = useState("");
   const [plate, setPlate] = useState(1);
   const host = useRef<HTMLDivElement>(null);
@@ -23,6 +24,7 @@ export default function ModelViewer({ fileId, name, onClose }: Props) {
   const close = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
+    if (fileId === undefined) return;
     const abort = new AbortController();
     getBytes(`/api/library/files/${fileId}/model`, abort.signal)
       .then((data) => {
@@ -39,7 +41,7 @@ export default function ModelViewer({ fileId, name, onClose }: Props) {
   useEffect(() => {
     if (!model?.parts.length || !host.current) return;
     try {
-      stage.current = createStage(host.current, model);
+      stage.current = createStage(host.current, model, flat ? { top: true, onView: (alpha, beta) => setView({ alpha, beta }) } : {});
     } catch {
       setError("This browser can't draw 3D (WebGL is off).");
     }
@@ -47,7 +49,7 @@ export default function ModelViewer({ fileId, name, onClose }: Props) {
       stage.current?.dispose();
       stage.current = null;
     };
-  }, [model]);
+  }, [model, flat]);
 
   useEffect(() => {
     stage.current?.showPlate(plate);
@@ -97,6 +99,7 @@ export default function ModelViewer({ fileId, name, onClose }: Props) {
           )}
           <div className="mv__stage">
             <div ref={host} className="mv__canvas" />
+            {flat && !error && <NavCube alpha={view.alpha} beta={view.beta} onLook={(n) => stage.current?.look(n)} />}
             {error ? (
               <p className="mv__note" role="alert">
                 {error}

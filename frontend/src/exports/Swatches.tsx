@@ -1,12 +1,13 @@
 /**
  * Tools → Swatches (task 5.5, D8). Pick a filament (or type), check the fit,
  * preview, download one STL — or tick several filaments for a zip.
- * The STL is built on the server (crates/foreman-swatch); the preview is to scale.
+ * The STL is built on the server (crates/foreman-swatch); the preview shows that mesh in 3D.
  */
 import { useEffect, useMemo, useState } from "react";
 import Checkbox from "../ui/Checkbox";
 import { exportsApi, type ExportRow, type SwatchFit } from "../api/exports";
-import { BANDS, label, luminance, matches, pctX, pctY, plural, TEXT_X } from "./exportLogic";
+import { label, matches, plural } from "./exportLogic";
+import SwatchPreview from "./SwatchPreview";
 
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -51,7 +52,6 @@ export default function Swatches({
   }, [l1, l2, onError]);
 
   const hex = row?.colours[0] ?? null;
-  const dark = hex ? luminance(hex) < 0.5 : false;
   const shrunk = [fit?.line1, fit?.line2].filter((f) => f?.shrunk);
   const fitNote = fit?.error
     ? { tone: "warn", text: `⚠ ${fit.error}` }
@@ -94,20 +94,6 @@ export default function Swatches({
       else n.add(id);
       return n;
     });
-
-  const line = (f: SwatchFit["line1"], y: number, text: string) =>
-    text.trim() && (
-      <div
-        className="sw-line"
-        style={{
-          left: `${pctX(TEXT_X)}%`,
-          top: `${100 - pctY(y)}%`,
-          fontSize: `calc(${(f?.font_size ?? 6.4) / 75} * 100cqw)`,
-        }}
-      >
-        {text.trim()}
-      </div>
-    );
 
   return (
     <div className={`sw-page${fromSelection ? " sw-page--batch" : ""}`}>
@@ -154,18 +140,7 @@ export default function Swatches({
           )}
         </section>
         <section aria-label="Preview" className="tl-sec sw-preview">
-          <div
-            role="img"
-            aria-label={`Swatch preview: ${l1} / ${l2}`}
-            className={`sw-plate ${dark ? "sw-plate--dark" : "sw-plate--light"}`}
-            style={hex ? ({ "--sw-colour": `#${hex}` } as React.CSSProperties) : undefined}
-          >
-            <span className="sw-hole" style={{ left: `${pctX(5)}%`, top: `${100 - pctY(35)}%` }} />
-            {line(fit?.line1 ?? null, BANDS.upper, l1)}
-            <div className="sw-groove" style={{ top: `${100 - pctY(29)}%` }} />
-            {line(fit?.line2 ?? null, BANDS.lower, l2)}
-          </div>
-          <span className="tl-mono tl-small tl-fg--muted">75 × 40 × 3 mm · text debossed 0.6 mm · Liberation Sans</span>
+          <SwatchPreview line1={l1} line2={l2} hex={hex} blocked={!!fit?.error} />
         </section>
       </div>
 

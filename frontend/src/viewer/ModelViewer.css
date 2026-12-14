@@ -98,6 +98,11 @@
   font: var(--fw-type-label) var(--fw-mono);
 }
 
+.mv-scrim--phone .gv__cube {
+  width: 88px;
+  height: 88px;
+}
+
 .mv-scrim--phone {
   top: 0;
   padding: 0;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ExportRow } from "../api/types/ExportRow";
-import { exportSummary, luminance, matches, pctX, pctY, plural } from "./exportLogic";
+import { exportSummary, matches, plural } from "./exportLogic";
 
 function row(id: number, over: Partial<ExportRow> = {}): ExportRow {
   return {
@@ -32,15 +32,6 @@ function row(id: number, over: Partial<ExportRow> = {}): ExportRow {
 }
 
 describe("exportLogic", () => {
-  it("places text in plate percentages", () => {
-    expect(pctX(8.5)).toBeCloseTo(11.33, 2);
-    expect(100 - pctY(34)).toBeCloseTo(15, 5);
-  });
-  it("tells dark from light filaments", () => {
-    expect(luminance("000000")).toBe(0);
-    expect(luminance("FFFFFF")).toBe(1);
-    expect(luminance("nope")).toBe(0.5);
-  });
   it("searches vendor, name, material and id", () => {
     expect(matches(row(11), "frem")).toBe(true);
     expect(matches(row(11), "#11")).toBe(true);

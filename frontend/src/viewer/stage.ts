@@ -20,12 +20,26 @@ import {
   WebGLRenderer,
 } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { angles, type Vec } from "./gcode/cube";
 import { matrixArgs, type Scene } from "./scene";
 
 export interface Stage {
   showPlate(plate: number): void;
+  /** Draws another model in the same place, the camera untouched. */
+  setModel(model: Scene, plate: number): void;
   resetView(): void;
+  /** Turns to a navigation cube facet. */
+  look(normal: Vec): void;
   dispose(): void;
+}
+
+export interface StageOptions {
+  /** Start (and reset to) straight above, fitted to the model's outline. */
+  top?: boolean;
+  /** false leaves the mouse wheel to the page. */
+  zoom?: boolean;
+  /** The camera's angles, as the navigation cube reads them. */
+  onView?: (alpha: number, beta: number) => void;
 }
 
 /** A Fieldwork token as the `rgb(…)` the page resolves it to. */
@@ -46,7 +60,8 @@ function visible(c: Color): Color {
 }
 
 /** Throws when the browser has no WebGL. */
-export function createStage(host: HTMLElement, model: Scene): Stage {
+export function createStage(host: HTMLElement, initial: Scene, options: StageOptions = {}): Stage {
+  let model = initial;
   const renderer = new WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   host.appendChild(renderer.domElement);
@@ -61,20 +76,32 @@ export function createStage(host: HTMLElement, model: Scene): Stage {
 
   const render = () => renderer.render(scene, camera);
   const controls = new OrbitControls(camera, renderer.domElement);
-  controls.addEventListener("change", render);
+  controls.enableZoom = options.zoom ?? true;
+  // The cube's world is Y-up: its y is our z.
+  const report = () => {
+    if (!options.onView) return;
+    const d = camera.position.clone().sub(controls.target).normalize();
+    options.onView(Math.atan2(d.y, d.x), Math.acos(Math.min(1, Math.max(-1, d.z))));
+  };
+  controls.addEventListener("change", () => {
+    render();
+    report();
+  });
 
   const plain = token(host, "--fw-muted");
   const line = token(host, "--fw-border");
 
-  const geometries = model.meshes.map((m) => {
-    const position = new BufferAttribute(m.positions, 3);
-    return m.groups.map((index) => {
-      const g = new BufferGeometry();
-      g.setAttribute("position", position);
-      g.setIndex(new BufferAttribute(index, 1));
-      return g;
+  const build = () =>
+    model.meshes.map((m) => {
+      const position = new BufferAttribute(m.positions, 3);
+      return m.groups.map((index) => {
+        const g = new BufferGeometry();
+        g.setAttribute("position", position);
+        g.setIndex(new BufferAttribute(index, 1));
+        return g;
+      });
     });
-  });
+  let geometries = build();
   const materials = new Map<string, MeshStandardMaterial>();
   const material = (colour: string | null) => {
     const key = colour ?? "";
@@ -96,23 +123,38 @@ export function createStage(host: HTMLElement, model: Scene): Stage {
   let grid: GridHelper | null = null;
   const bounds = new Box3();
 
-  const resetView = () => {
-    const ball = bounds.getBoundingSphere(new Sphere());
-    const radius = Math.max(ball.radius, 1);
-    const half = (camera.fov * Math.PI) / 360;
-    // A tall, narrow stage (phone) is limited by its width.
-    const fit = Math.min(half, Math.atan(Math.tan(half) * camera.aspect));
-    const distance = (radius / Math.sin(fit)) * 1.05;
-    controls.target.copy(ball.center);
-    camera.position.copy(new Vector3(-0.45, -1, 0.75).normalize().multiplyScalar(distance).add(ball.center));
+  /** Where the camera sits, from the target, to look along a cube normal. */
+  const direction = (normal: Vec) => {
+    const { alpha, beta } = angles(normal);
+    return new Vector3(Math.cos(alpha) * Math.sin(beta), Math.sin(alpha) * Math.sin(beta), Math.cos(beta));
+  };
+
+  const place = (from: Vector3, distance: number) => {
+    camera.position.copy(from).multiplyScalar(distance).add(controls.target);
     camera.near = distance / 100;
     camera.far = distance * 100;
     camera.updateProjectionMatrix();
     controls.update();
     render();
+    report();
   };
 
-  const showPlate = (plate: number) => {
+  const resetView = () => {
+    const ball = bounds.getBoundingSphere(new Sphere());
+    const half = (camera.fov * Math.PI) / 360;
+    controls.target.copy(ball.center);
+    if (options.top) {
+      const size = bounds.getSize(new Vector3());
+      const flat = Math.max(size.y / 2, size.x / 2 / camera.aspect, 1) / Math.tan(half);
+      place(direction([0, 1, 0]), flat * 1.12 + size.z / 2);
+      return;
+    }
+    // A tall, narrow stage (phone) is limited by its width.
+    const fit = Math.min(half, Math.atan(Math.tan(half) * camera.aspect));
+    place(new Vector3(-0.45, -1, 0.75).normalize(), (Math.max(ball.radius, 1) / Math.sin(fit)) * 1.05);
+  };
+
+  const showPlate = (plate: number, reframe = true) => {
     if (shown) scene.remove(shown);
     if (grid) {
       scene.remove(grid);
@@ -145,7 +187,8 @@ export function createStage(host: HTMLElement, model: Scene): Stage {
     const centre = bounds.getCenter(new Vector3());
     grid.position.set(centre.x, centre.y, bounds.min.z - 0.05);
     scene.add(grid);
-    resetView();
+    if (reframe) resetView();
+    else render();
   };
 
   const resize = () => {
@@ -161,8 +204,19 @@ export function createStage(host: HTMLElement, model: Scene): Stage {
   resize();
 
   return {
-    showPlate,
+    showPlate: (plate) => showPlate(plate),
+    setModel(next, plate) {
+      geometries.flat().forEach((g) => g.dispose());
+      materials.forEach((m) => m.dispose());
+      materials.clear();
+      model = next;
+      geometries = build();
+      showPlate(plate, false);
+    },
     resetView,
+    look(normal) {
+      place(direction(normal), camera.position.distanceTo(controls.target));
+    },
     dispose() {
       observer?.disconnect();
       controls.dispose();
