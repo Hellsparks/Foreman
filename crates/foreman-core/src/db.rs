@@ -295,6 +295,10 @@ pub const MIGRATIONS: &[Migration] = &[
         id: "0030_fail_category",
         sql: include_str!("../migrations/0030_fail_category.sql"),
     },
+    Migration {
+        id: "0031_printer_slicer_key",
+        sql: include_str!("../migrations/0031_printer_slicer_key.sql"),
+    },
 ];
 
 /// Schema level of this build: the legacy level plus one per [`MIGRATIONS`] entry.
@@ -542,6 +546,8 @@ pub(crate) async fn reset_to_pre_tracking(pool: &SqlitePool, version: u32) {
         ("file_meta", "bed_type"),
         // 0030_fail_category
         ("job", "fail_category"),
+        // 0031_printer_slicer_key
+        ("api_key", "printer_id"),
     ];
     for (table, column) in UNDO_COLUMNS {
         let present: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(

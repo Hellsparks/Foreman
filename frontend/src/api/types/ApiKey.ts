@@ -7,4 +7,8 @@ export type ApiKey = { id: number, name: string,
 /**
  * First characters of the key, for recognising it.
  */
-prefix: string, created_at: string, last_used_at: string | null, };
+prefix: string, created_at: string, last_used_at: string | null, 
+/**
+ * Set for a printer's slicer key: it only uploads, to that printer.
+ */
+printer_id: number | null, };

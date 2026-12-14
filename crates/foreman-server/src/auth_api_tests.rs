@@ -727,7 +727,7 @@ async fn octoprint_upload_with_api_key_lands_in_slicer_inbox() {
         .await
         .expect("board");
     assert!(board.is_empty(), "nothing queued while the gate is off");
-    // Turned on, the slicer's "upload and print" joins the fleet queue.
+    // Turned on, a shared key still only fills the Library: it names no printer.
     foreman_core::repo::setting::set(
         &state.foreman_db.pool,
         crate::api::library::SETTING_ALLOW_SLICER_PRINT,
@@ -740,9 +740,7 @@ async fn octoprint_upload_with_api_key_lands_in_slicer_inbox() {
     let board = foreman_core::repo::queue::list_board(&state.foreman_db.pool)
         .await
         .expect("board");
-    assert_eq!(board.len(), 1);
-    assert_eq!(board[0].printer_id, None);
-    assert_eq!(board[0].source, foreman_core::domain::QueueSource::Slicer);
+    assert!(board.is_empty(), "a Library-only key queues nothing");
 
     // Without a key the upload is refused.
     let (ct, body) = multipart(&[], ("x.gcode", b"G28\n"));
@@ -932,7 +930,7 @@ async fn printer_slicer_url_records_the_last_upload() {
 
     let (s, _, v) = call(&app, "GET", "/api/slicers", &auth, None).await;
     assert_eq!(s, StatusCode::OK, "{v}");
-    assert_eq!(v["printers"][0]["path"], "/slicer/3");
+    assert_eq!(v["printers"][0]["key"], Value::Null);
     assert_eq!(v["printers"][0]["last_upload"], Value::Null);
     assert!(!v.to_string().contains(&key));
 
@@ -986,6 +984,110 @@ async fn printer_slicer_url_records_the_last_upload() {
         .await
         .expect("q");
     assert_eq!(left.as_deref(), Some(""));
+}
+
+#[tokio::test]
+async fn printer_key_picks_the_printer_on_the_one_url() {
+    let dir = tempfile::TempDir::new().expect("dir");
+    let (app, state) = app(&dir, true).await;
+    let bearer = format!("Bearer {}", bearer_login(&app).await);
+    let auth = [("authorization", bearer.as_str())];
+    for (id, name) in [(3, "Sim"), (4, "Other")] {
+        sqlx::query(
+            "INSERT INTO printer (id, name, firmware, tags, created_at, updated_at) \
+             VALUES (?, ?, 'moonraker', '[]', 'x', 'x')",
+        )
+        .bind(id)
+        .bind(name)
+        .execute(&state.foreman_db.pool)
+        .await
+        .expect("printer");
+    }
+    foreman_core::repo::setting::set(
+        &state.foreman_db.pool,
+        crate::api::library::SETTING_ALLOW_SLICER_PRINT,
+        "true",
+    )
+    .await
+    .expect("setting");
+
+    let (s, _, k) = call(&app, "POST", "/api/slicers/3/key", &auth, None).await;
+    assert_eq!(s, StatusCode::CREATED, "{k}");
+    assert_eq!(k["key"]["printer_id"], 3);
+    let old = k["secret"].as_str().expect("secret").to_owned();
+    let (s, _, k) = call(&app, "POST", "/api/slicers/3/key", &auth, None).await;
+    assert_eq!(s, StatusCode::CREATED, "{k}");
+    let key = k["secret"].as_str().expect("secret").to_owned();
+    let (s, _, _) = call(&app, "POST", "/api/slicers/99/key", &auth, None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _, v) = call(&app, "GET", "/api/slicers", &auth, None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["printers"][0]["key"]["prefix"], k["key"]["prefix"]);
+    assert_eq!(v["printers"][1]["key"], Value::Null);
+    assert!(!v.to_string().contains(&key));
+
+    // Regenerating ended the old key.
+    let version = |key: String| {
+        let app = &app;
+        async move {
+            call(app, "GET", "/api/version", &[("x-api-key", &key)], None)
+                .await
+                .0
+        }
+    };
+    assert_eq!(version(old).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(version(key.clone()).await, StatusCode::OK);
+
+    // It is an upload key only: not the API, not minting keys, not MCP.
+    let with_key = [("x-api-key", key.as_str())];
+    for (method, path) in [
+        ("GET", "/api/printers"),
+        ("DELETE", "/api/printers/3"),
+        ("GET", "/api/slicers"),
+        ("POST", "/api/slicers/4/key"),
+    ] {
+        let (s, _, v) = call(&app, method, path, &with_key, None).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{method} {path}: {v}");
+    }
+    let (s, _, _) = call(
+        &app,
+        "POST",
+        "/mcp",
+        &with_key,
+        Some(json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+
+    let upload = |url: &str| {
+        let (ct, body) = multipart(&[("print", "true")], ("benchy.gcode", b"G28\n"));
+        Request::builder()
+            .method("POST")
+            .uri(url)
+            .header("x-api-key", &key)
+            .header(header::CONTENT_TYPE, ct)
+            .body(Body::from(body))
+            .expect("request")
+    };
+    // Another printer's old URL refuses it rather than printing somewhere unexpected.
+    let (s, _, _) = raw(&app, upload("/slicer/4/api/files/local")).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, _, body) = raw(&app, upload("/api/files/local")).await;
+    assert_eq!(s, StatusCode::CREATED, "{}", String::from_utf8_lossy(&body));
+    let board = foreman_core::repo::queue::list_board(&state.foreman_db.pool)
+        .await
+        .expect("board");
+    assert_eq!(board.len(), 1);
+    assert_eq!(board[0].printer_id, Some(3));
+    assert_eq!(board[0].source, foreman_core::domain::QueueSource::Slicer);
+    let (_, _, v) = call(&app, "GET", "/api/slicers", &auth, None).await;
+    assert_eq!(v["printers"][0]["last_upload"]["file"], "benchy.gcode");
+    assert_eq!(v["printers"][0]["last_upload"]["queued"], true);
+
+    // The key goes with its printer: the id can be reused.
+    let (s, _, _) = call(&app, "DELETE", "/api/printers/3", &auth, None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert_eq!(version(key).await, StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]
