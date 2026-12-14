@@ -44,6 +44,8 @@ pub struct Run {
     pub st_version: Option<String>,
     pub has_graph: bool,
     pub has_raw: bool,
+    /// Curves were computed; kept even after the raw data is pruned.
+    pub has_curves: bool,
     pub tags: Vec<String>,
     pub note: Option<String>,
     pub note_by: Option<String>,
@@ -66,6 +68,7 @@ struct Row {
     metrics_json: Option<String>,
     png_path: Option<String>,
     raw_path: Option<String>,
+    has_curves: bool,
     st_version: Option<String>,
     note: Option<String>,
     note_by: Option<String>,
@@ -75,7 +78,7 @@ struct Row {
 
 const COLS: &str = "id, printer_id, kind, stem, ran_at, imported_at, source, params_json, \
      console_json, metrics_json, png_path, raw_path, st_version, note, note_by, note_at, \
-     is_baseline";
+     is_baseline, curves_json IS NOT NULL AS has_curves";
 
 fn db(e: sqlx::Error) -> AppError {
     AppError::Database(e.to_string())
@@ -108,6 +111,7 @@ impl Row {
             st_version: self.st_version,
             has_graph: self.png_path.is_some(),
             has_raw: self.raw_path.is_some(),
+            has_curves: self.has_curves,
             tags,
             note: self.note,
             note_by: self.note_by,

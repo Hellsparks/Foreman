@@ -15,4 +15,8 @@ stem: string, ran_at: string, imported_at: string,
 /**
  * `watched` (copied as it appeared) or `imported` (already on the printer).
  */
-source: string, params: ShakeTuneParams, console: ShakeTuneConsole, metrics: ShakeTuneMetrics, st_version: string | null, has_graph: boolean, has_raw: boolean, tags: Array<string>, note: string | null, note_by: string | null, note_at: string | null, is_baseline: boolean, };
+source: string, params: ShakeTuneParams, console: ShakeTuneConsole, metrics: ShakeTuneMetrics, st_version: string | null, has_graph: boolean, has_raw: boolean, 
+/**
+ * Curves were computed; kept even after the raw data is pruned.
+ */
+has_curves: boolean, tags: Array<string>, note: string | null, note_by: string | null, note_at: string | null, is_baseline: boolean, };

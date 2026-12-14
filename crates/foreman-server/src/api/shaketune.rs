@@ -6,6 +6,8 @@
 //! - `PATCH /api/shaketune/runs/{id}` — `{note?, tags?, baseline?}`
 //! - `POST /api/shaketune/runs/{id}/recompute`
 //! - `POST /api/printers/{id}/shaketune/scan` — copy new results now
+//! - `GET  /api/shaketune/compare?ids=1,2` — curves of 2 to 8 runs of one test
+//! - `GET  /api/shaketune/trends?printer=` — its runs and services over time
 
 use axum::{
     extract::{Path, Query, State},
@@ -56,6 +58,39 @@ pub struct RunDetail {
     pub curves: Option<Curves>,
     /// Services marked done since the run before it of the same kind.
     pub maintenance_since_previous: Vec<String>,
+}
+
+#[derive(Serialize, TS)]
+#[ts(export, rename = "ShakeTuneCompared")]
+pub struct Compared {
+    pub run: Run,
+    pub curves: Curves,
+}
+
+#[derive(Serialize, TS)]
+#[ts(export, rename = "ShakeTuneService")]
+pub struct Service {
+    pub done_at: String,
+    pub task_name: String,
+}
+
+#[derive(Serialize, TS)]
+#[ts(export, rename = "ShakeTuneTrends")]
+pub struct Trends {
+    /// Oldest first.
+    pub runs: Vec<Run>,
+    pub services: Vec<Service>,
+}
+
+#[derive(Deserialize)]
+pub struct CompareQuery {
+    /// Comma-separated run ids.
+    pub ids: String,
+}
+
+#[derive(Deserialize)]
+pub struct TrendsQuery {
+    pub printer: i64,
 }
 
 #[derive(Deserialize)]
@@ -223,6 +258,56 @@ pub async fn recompute(
 ) -> ApiResult<Json<RunDetail>> {
     svc::recompute(&state, id).await?;
     Ok(Json(detail(&state, id).await?))
+}
+
+/// The most runs one chart can still tell apart.
+const MAX_COMPARED: usize = 8;
+
+pub async fn compare(
+    State(state): State<AppState>,
+    Query(q): Query<CompareQuery>,
+) -> ApiResult<Json<Vec<Compared>>> {
+    let invalid = |m: &str| AppError::InvalidInput(m.to_owned());
+    let ids: Vec<i64> = q
+        .ids
+        .split(',')
+        .map(|s| s.trim().parse())
+        .collect::<Result<_, _>>()
+        .map_err(|_| invalid("ids must be numbers"))?;
+    if ids.len() < 2 || ids.len() > MAX_COMPARED {
+        return Err(invalid("pick 2 to 8 runs").into());
+    }
+    let pool = &state.foreman_db.pool;
+    let mut out: Vec<Compared> = Vec::with_capacity(ids.len());
+    for id in ids {
+        let run = repo::shaketune::get(pool, id).await?;
+        if out.first().is_some_and(|c| c.run.kind != run.kind) {
+            return Err(invalid("only runs of the same test can be compared").into());
+        }
+        let curves = repo::shaketune::curves(pool, id)
+            .await?
+            .ok_or_else(|| invalid("a picked run has no curves"))?;
+        out.push(Compared { run, curves });
+    }
+    Ok(Json(out))
+}
+
+pub async fn trends(
+    State(state): State<AppState>,
+    Query(q): Query<TrendsQuery>,
+) -> ApiResult<Json<Trends>> {
+    let pool = &state.foreman_db.pool;
+    let mut runs = repo::shaketune::list(pool, Some(q.printer), None).await?;
+    runs.reverse();
+    let services = repo::maintenance::history(pool, None, Some(q.printer))
+        .await?
+        .into_iter()
+        .map(|log| Service {
+            done_at: log.done_at,
+            task_name: log.task_name,
+        })
+        .collect();
+    Ok(Json(Trends { runs, services }))
 }
 
 pub async fn scan(

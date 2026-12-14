@@ -1167,6 +1167,8 @@ fn api_routes() -> Router<AppState> {
         .route("/api/shaketune/overview", get(api::shaketune::overview))
         .route("/api/shaketune/settings", put(api::shaketune::settings))
         .route("/api/shaketune/runs", get(api::shaketune::runs))
+        .route("/api/shaketune/compare", get(api::shaketune::compare))
+        .route("/api/shaketune/trends", get(api::shaketune::trends))
         .route(
             "/api/shaketune/runs/{id}",
             get(api::shaketune::run).patch(api::shaketune::update),

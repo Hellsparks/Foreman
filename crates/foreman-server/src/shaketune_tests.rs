@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use axum::{
-    extract::{Path, Query},
+    extract::{Path, Query, State},
     http::StatusCode,
     routing::get,
     Json, Router,
@@ -200,7 +200,35 @@ async fn copies_each_result_once_and_keeps_the_newest_raw_files() {
         .await
         .expect("prune");
     let kept = repo::shaketune::get(&pool, newest.id).await.expect("run");
-    assert!(!kept.has_raw && kept.has_graph);
+    assert!(!kept.has_raw && kept.has_graph && kept.has_curves);
+    assert!(!runs[1].has_curves);
+
+    // Comparing needs curves and one kind; trends come oldest first.
+    let compare = |ids: String| {
+        crate::api::shaketune::compare(
+            State(state.clone()),
+            Query(crate::api::shaketune::CompareQuery { ids }),
+        )
+    };
+    assert!(compare(newest.id.to_string()).await.is_err());
+    assert!(compare(format!("{},{}", newest.id, runs[1].id))
+        .await
+        .is_err());
+    let twice = compare(format!("{0},{0}", newest.id))
+        .await
+        .map_err(|_| "compare")
+        .expect("compare");
+    assert_eq!(twice.0.len(), 2);
+    let trends = crate::api::shaketune::trends(
+        State(state.clone()),
+        Query(crate::api::shaketune::TrendsQuery {
+            printer: printer.id,
+        }),
+    )
+    .await
+    .map_err(|_| "trends")
+    .expect("trends");
+    assert!(trends.0.runs[0].ran_at < trends.0.runs[1].ran_at);
     assert!(repo::shaketune::curves(&pool, newest.id)
         .await
         .expect("curves")
