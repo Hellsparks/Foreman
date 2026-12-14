@@ -323,7 +323,7 @@ pub async fn logout(
 pub async fn me(Extension(ctx): Extension<AuthCtx>) -> Json<serde_json::Value> {
     match ctx.kind {
         AuthKind::Session { .. } => Json(json!({ "username": ctx.username, "kind": "session" })),
-        AuthKind::ApiKey { id } => {
+        AuthKind::ApiKey { id, .. } => {
             Json(json!({ "username": ctx.username, "kind": "api_key", "api_key_id": id }))
         }
     }

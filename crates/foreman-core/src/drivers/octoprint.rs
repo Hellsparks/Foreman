@@ -375,6 +375,7 @@ impl OctoState {
             dialog: None,
             printer_material: None,
             gcode: None,
+            motion: None,
         }
     }
 

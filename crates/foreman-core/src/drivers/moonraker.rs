@@ -33,8 +33,8 @@ use crate::driver::{
 use crate::drivers::moonraker_files::MoonrakerFiles;
 use crate::error::AppError;
 use crate::events::{
-    ConnectionEvent, ConnectionEventKind, GcodeProgress, PrintEnd, PrinterState, PrinterStatus,
-    ServerEvent, TempReading,
+    ConnectionEvent, ConnectionEventKind, GcodeProgress, Motion, PrintEnd, PrinterState,
+    PrinterStatus, ServerEvent, TempReading,
 };
 use crate::storage::PrinterStorage;
 
@@ -80,7 +80,10 @@ const SUBSCRIBED_OBJECTS: &[(&str, Option<&[&str]>)] = &[
         Some(&["progress", "file_path", "file_position"]),
     ),
     ("motion_report", Some(&["live_position"])),
-    ("gcode_move", Some(&["homing_origin"])),
+    (
+        "gcode_move",
+        Some(&["homing_origin", "gcode_position", "absolute_coordinates"]),
+    ),
     ("display_status", Some(&["message", "progress"])),
     ("toolhead", Some(&["position", "homed_axes"])),
     ("webhooks", Some(&["state", "state_message"])),
@@ -209,6 +212,10 @@ struct CachedStatus {
     file_position: Option<u64>,
     live_position: Option<[f64; 3]>,
     gcode_offset: [f64; 3],
+    gcode_position: Option<[f64; 3]>,
+    absolute_coordinates: Option<bool>,
+    /// `toolhead.homed_axes`, e.g. `"xy"`; `""` = none.
+    homed_axes: Option<String>,
 }
 
 /// The first three numbers of a Klipper coordinate list.
@@ -234,6 +241,25 @@ impl CachedStatus {
             xyz: self
                 .live_position
                 .map(|p| (p[0] - o[0], p[1] - o[1], p[2] - o[2])),
+        }))
+    }
+
+    fn motion(&self) -> Option<Box<Motion>> {
+        if self.state == PrinterState::Offline
+            || (self.gcode_position.is_none() && self.homed_axes.is_none())
+        {
+            return None;
+        }
+        Some(Box::new(Motion {
+            position: match self.gcode_position {
+                Some([x, y, z]) => [Some(x), Some(y), Some(z)],
+                None => [None; 3],
+            },
+            absolute: self.absolute_coordinates,
+            homed: self
+                .homed_axes
+                .as_ref()
+                .map(|h| ['x', 'y', 'z'].map(|a| h.contains(a))),
         }))
     }
 
@@ -285,6 +311,7 @@ impl CachedStatus {
             dialog: None,
             printer_material: None,
             gcode: self.gcode_progress(),
+            motion: self.motion(),
         }
     }
 
@@ -332,6 +359,17 @@ impl CachedStatus {
                     "gcode_move" => {
                         if let Some(o) = val.get("homing_origin").and_then(xyz) {
                             self.gcode_offset = o;
+                        }
+                        if let Some(p) = val.get("gcode_position").and_then(xyz) {
+                            self.gcode_position = Some(p);
+                        }
+                        if let Some(a) = val.get("absolute_coordinates").and_then(Value::as_bool) {
+                            self.absolute_coordinates = Some(a);
+                        }
+                    }
+                    "toolhead" => {
+                        if let Some(h) = val.get("homed_axes").and_then(Value::as_str) {
+                            self.homed_axes = Some(h.to_owned());
                         }
                     }
                     "print_stats" => {
@@ -756,6 +794,9 @@ impl MoonrakerDriver {
                             } else if method == "notify_klippy_disconnected" {
                                 let mut s = status.write().await;
                                 s.state = PrinterState::Error;
+                                // A restarted Klipper has nothing homed until it says so.
+                                s.homed_axes = None;
+                                s.gcode_position = None;
                                 drop(s);
                                 let ps = status.read().await.to_printer_status();
                                 let _ = bus_tx.send(ServerEvent::PrinterStatus {
@@ -1306,6 +1347,31 @@ mod tests {
             jog_gcode(None, Some(-1.0), Some(0.1), Some(3000.0)),
             "G91\nG1 Y-1.000 Z0.100 F3000\nG90"
         );
+    }
+
+    #[test]
+    fn motion_is_the_gcode_position_and_the_homed_axes() {
+        let mut s = CachedStatus::default();
+        s.merge_update(&json!({"print_stats": {"state": "standby"}}));
+        assert_eq!(s.to_printer_status().motion, None, "nothing reported yet");
+
+        s.merge_update(&json!({
+            "gcode_move": {"gcode_position": [1.0, 2.0, 3.0, 0.0], "absolute_coordinates": true},
+            "toolhead": {"homed_axes": "xy"},
+        }));
+        let m = s.to_printer_status().motion.expect("motion");
+        assert_eq!(m.position, [Some(1.0), Some(2.0), Some(3.0)]);
+        assert_eq!(m.absolute, Some(true));
+        assert_eq!(m.homed, Some([true, true, false]));
+
+        // Updates carry only what changed; motors off empties `homed_axes`.
+        s.merge_update(&json!({"toolhead": {"homed_axes": ""}}));
+        let m = s.to_printer_status().motion.expect("motion");
+        assert_eq!(m.homed, Some([false; 3]));
+        assert_eq!(m.position, [Some(1.0), Some(2.0), Some(3.0)]);
+
+        s.state = PrinterState::Offline;
+        assert_eq!(s.to_printer_status().motion, None);
     }
 
     #[test]

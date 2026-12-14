@@ -579,6 +579,9 @@ pub struct ApiKey {
     pub prefix: String,
     pub created_at: String,
     pub last_used_at: Option<String>,
+    /// Set for a printer's slicer key: it only uploads, to that printer.
+    #[ts(type = "number | null")]
+    pub printer_id: Option<i64>,
 }
 
 // ---------------------------------------------------------------------------

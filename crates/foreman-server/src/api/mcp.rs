@@ -76,7 +76,8 @@ pub async fn get(State(state): State<AppState>, Extension(ctx): Extension<AuthCt
         Err(e) => return fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     };
     let mut entries = Vec::with_capacity(keys.len());
-    for k in keys {
+    // A printer's slicer key is refused by MCP, so it has no access to set.
+    for k in keys.into_iter().filter(|k| k.printer_id.is_none()) {
         match key_entry(&state, k).await {
             Ok(e) => entries.push(e),
             Err(e) => return fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
@@ -114,7 +115,9 @@ pub async fn put_key(
     }
     let pool = &state.foreman_db.pool;
     let key = match auth::list_api_keys(pool).await {
-        Ok(keys) => keys.into_iter().find(|k| k.id == id),
+        Ok(keys) => keys
+            .into_iter()
+            .find(|k| k.id == id && k.printer_id.is_none()),
         Err(e) => return fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     };
     let Some(key) = key else {

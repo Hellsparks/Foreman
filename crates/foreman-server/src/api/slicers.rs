@@ -1,20 +1,30 @@
-//! "Connect your slicer": each printer's own OctoPrint base URL
-//! (`/slicer/{id}`) and the last upload a slicer sent to it.
+//! "Connect your slicer": one OctoPrint URL (the server's own address) for every
+//! printer, each printer's slicer key, and the last upload sent to it.
 
-use axum::{extract::State, Json};
-use foreman_core::{error::AppError, repo};
+use axum::{
+    extract::{Path, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    Extension, Json,
+};
+use foreman_core::{auth, domain::ApiKey, error::AppError, repo};
 use serde::{Deserialize, Serialize};
-use tracing::warn;
+use serde_json::json;
+use tracing::{info, warn};
 use ts_rs::TS;
 
 use crate::{
-    api::library::{allow_slicer_print, ApiError},
+    api::{
+        auth::forbid_api_key,
+        library::{allow_slicer_print, ApiError},
+    },
+    auth::AuthCtx,
     state::AppState,
 };
 
 const LAST_UPLOAD_PREFIX: &str = "slicer.last_upload.";
 
-/// The last file a slicer uploaded to one printer's URL.
+/// The last file a slicer uploaded to one printer.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct SlicerUpload {
@@ -33,8 +43,8 @@ pub struct SlicerPrinter {
     #[ts(type = "number")]
     pub id: i64,
     pub name: String,
-    /// Added to a server address to make this printer's slicer URL.
-    pub path: String,
+    /// The printer's slicer key (never the secret), if one was made.
+    pub key: Option<ApiKey>,
     pub last_upload: Option<SlicerUpload>,
 }
 
@@ -73,13 +83,14 @@ pub(crate) async fn forget(state: &AppState, printer_id: i64) {
 pub async fn overview(State(state): State<AppState>) -> Result<Json<SlicerOverview>, ApiError> {
     let pool = &state.foreman_db.pool;
     let mut printers = Vec::new();
+    let keys = auth::list_api_keys(pool).await?;
     for p in repo::printer::list(pool).await? {
         let last_upload = repo::setting::get(pool, &key(p.id))
             .await?
             .and_then(|v| serde_json::from_str(&v).ok());
         printers.push(SlicerPrinter {
             id: p.id,
-            path: format!("/slicer/{}", p.id),
+            key: keys.iter().find(|k| k.printer_id == Some(p.id)).cloned(),
             name: p.name,
             last_upload,
         });
@@ -89,4 +100,25 @@ pub async fn overview(State(state): State<AppState>) -> Result<Json<SlicerOvervi
         allow_slicer_print: allow_slicer_print(&state).await,
         printers,
     }))
+}
+
+/// `POST /api/slicers/{id}/key` — make (or replace) a printer's slicer key. The
+/// secret is only in this response; Foreman keeps a hash.
+pub async fn make_key(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Extension(ctx): Extension<AuthCtx>,
+) -> Result<Response, ApiError> {
+    if let Some(r) = forbid_api_key(&ctx) {
+        return Ok(r);
+    }
+    let pool = &state.foreman_db.pool;
+    let printer = repo::printer::get(pool, id).await?;
+    let (key, secret) = auth::create_printer_key(pool, id, &printer.name).await?;
+    info!(printer_id = id, "slicer key created");
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "key": key, "secret": secret })),
+    )
+        .into_response())
 }

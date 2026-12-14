@@ -79,8 +79,9 @@ export function SlicerPanel({ ov, onChange }: { ov: SetupOverview; onChange: () 
   return (
     <div className="su-panel">
       <p className="su-muted su-more">
-        In OrcaSlicer or PrusaSlicer: printer settings → Physical printer → host type <b>OctoPrint</b>. Use this URL and an API
-        key; uploads land in Library → Slicer inbox.
+        In OrcaSlicer or PrusaSlicer: printer settings → Physical printer → host type <b>OctoPrint</b>. This URL serves every
+        printer; the API key picks one. Copy a printer's key on its Config tab under "Connect your slicer". The key made here
+        names no printer: its uploads only land in Library → Slicer inbox.
       </p>
       <div className="su-kv">
         <span>URL</span>

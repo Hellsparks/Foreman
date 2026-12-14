@@ -24,16 +24,25 @@ const { BASE, TOKEN, PRINTER, OUT } = process.env;
   const browser = await loadPlaywright().chromium.launch();
   let failed = false;
   for (const [size, viewport] of [["desktop", { width: 1400, height: 1000 }], ["phone", { width: 390, height: 844 }]]) {
-    const c = await browser.newContext({ viewport });
+    const c = await browser.newContext({ viewport, hasTouch: size === "phone" });
     await c.addCookies([{ name: "foreman_session", value: TOKEN, domain: "127.0.0.1", path: "/" }]);
     const page = await c.newPage();
     for (const [name, url] of [["config", `/printer/${PRINTER}`], ["settings", "/settings/slicers"]]) {
       await page.goto(`${BASE}${url}`, { waitUntil: "domcontentloaded" });
       if (name === "config") {
-        // Phone: the tab row is inside the collapsed side panel.
-        if (size === "phone") await page.getByRole("button", { name: "Open Printer sections" }).click({ timeout: 15000 });
+        // Phone: the printer's tabs are in the sheet behind a long press on Fleet.
+        if (size === "phone") {
+          await page.waitForTimeout(2000);
+          const box = await page.locator('.phone-nav a[href="/fleet"]').boundingBox();
+          const touchPoints = [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }];
+          const cdp = await c.newCDPSession(page);
+          await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints });
+          await page.waitForTimeout(800);
+          await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        }
         await page
-          .getByRole("tab", { name: "Config" })
+          .locator(size === "phone" ? '.phone-sheet [role="tab"]' : '[role="tab"]', { hasText: "Config" })
+          .first()
           .click({ timeout: 15000 })
           .catch(async (e) => {
             await page.screenshot({ path: path.join(OUT, `no-config-tab-${size}.png`) });

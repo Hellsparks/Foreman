@@ -656,6 +656,35 @@ if [[ "$PRINTER" == sim ]]; then
     && pass fail-stats "$stats" || fail fail-stats "$stats"
 fi
 
+# --- A slicer's "Upload and print" on the one URL: the printer's key picks Sim --------
+if [[ "$PRINTER" == sim ]]; then
+  api PUT /api/settings/library '{"allow_slicer_print":true}' >/dev/null
+  api POST "/api/printers/$pid/plate-cleared" >/dev/null
+  # The key goes to curl through a pipe, not argv, and never into api.log.
+  skey="$(curl -s -m 10 -X POST -H "Authorization: Bearer $token" "$BASE/api/slicers/$pid/key" | jq -r '.secret // empty')"
+  slicer() { curl -s -m 30 -o "$RUN/body" -w '%{http_code}' -K <(printf 'header = "X-Api-Key: %s"\n' "$skey") "$@"; }
+  v="$(slicer "$BASE/api/version")"; p="$(slicer "$BASE/api/printers")"
+  if [[ -n "$skey" && "$v" == 200 && "$p" == 403 ]]; then pass slicer-key "Test button 200, rest of the API 403"
+  else fail slicer-key "version $v, printers $p"; fi
+  up="$(slicer -F "file=@$GCODE" -F print=true "$BASE/api/files/local")"
+  our_item="$(api GET /api/queue | jq -r --argjson p "$pid" '[.lanes[].items[].item | select(.source == "slicer" and .printer_id == $p) | .id][0] // empty')"
+  if [[ "$up" == 201 && -n "$our_item" ]]; then pass slicer-queues "upload $up, item $our_item for printer $pid"
+  else fail slicer-queues "upload $up, item '$our_item': $(head -c 200 "$RUN/body")"; exit 1; fi
+  if wait_start next_started; then
+    ours_active=1; our_file="$(status | jq -r '.filename')"
+    pass slicer-print-starts "$our_file"
+  else
+    [[ "$(queue_item "$our_item" | jq -r '.status')" == printing ]] && { ours_active=1; our_file="$(status | jq -r '.filename')"; }
+    fail slicer-print-starts "$stuck; item: $(queue_item "$our_item" | jq -c '{status, error}')"; exit 1
+  fi
+  sleep 5
+  if ! ours_printing; then fail slicer-cancel "not printing our job ($(host_state)); not touching it"; exit 1; fi
+  t="$(api POST "/api/printers/$pid/confirm-cancel" | jq -r '.confirm_token // empty')"
+  api POST "/api/printers/$pid/commands/cancel" "{\"confirm_token\":\"$t\"}" >/dev/null
+  if wait_for $((90 * SLOW)) cancelled; then ours_active=0; pass slicer-cancel "printer: $(host_state)"
+  else fail slicer-cancel "${stuck:-printer: $(status | jq -c '{state, print_end}')}"; fi
+fi
+
 if [[ -n "$CONNECT_INI" ]]; then
   if (( dialogs_answered )); then
     pass connect-dialogs "$dialogs_answered answered through Foreman: $(cut -c1-300 "$RUN/dialogs.log" | tr '\n' ' ')"

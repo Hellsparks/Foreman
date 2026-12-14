@@ -600,6 +600,9 @@ export const api = {
     req<{ key: ApiKey; secret: string }>("POST", "/api/auth/api-keys", { name }),
   revokeApiKey: (id: number) => req<void>("DELETE", `/api/auth/api-keys/${id}`),
   slicers: () => req<SlicerOverview>("GET", "/api/slicers"),
+  /** Make or replace a printer's slicer key. `secret` is only returned here, once. */
+  makePrinterKey: (printerId: number) =>
+    req<{ key: ApiKey; secret: string }>("POST", `/api/slicers/${printerId}/key`),
   getNetwork: () => req<NetworkSettings>("GET", "/api/settings/network"),
   setNetwork: (allow_lan: boolean) =>
     req<NetworkSettings>("PUT", "/api/settings/network", { allow_lan }),

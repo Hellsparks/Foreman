@@ -215,6 +215,22 @@ pub struct PrinterStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub gcode: Option<Box<GcodeProgress>>,
+    /// Toolhead position and homed axes, where the printer reports either.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub motion: Option<Box<Motion>>,
+}
+
+/// Where the toolhead is and which axes are homed, as far as the printer says.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Motion {
+    /// X, Y, Z in mm (Klipper: the G-code position). None per axis: not reported.
+    pub position: [Option<f64>; 3],
+    /// Klipper's G90 (true) / G91 (false) mode; None elsewhere.
+    pub absolute: Option<bool>,
+    /// X, Y, Z homed. None: the printer doesn't say.
+    pub homed: Option<[bool; 3]>,
 }
 
 /// A dialog shown on the printer's own screen, answerable from Foreman.
@@ -349,6 +365,9 @@ pub struct TransferInfo {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(tag = "type", rename_all = "snake_case")]
+// `PrinterStatus` is by far the biggest and also by far the most sent: boxing it
+// would only add an allocation per event.
+#[allow(clippy::large_enum_variant)]
 pub enum ServerEvent {
     /// Sent every 10 s so clients can detect a dropped connection.
     Heartbeat {

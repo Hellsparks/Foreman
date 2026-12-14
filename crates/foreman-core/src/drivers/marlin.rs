@@ -371,6 +371,7 @@ impl MarlinState {
             dialog: None,
             printer_material: None,
             gcode: None,
+            motion: None,
         }
     }
 }

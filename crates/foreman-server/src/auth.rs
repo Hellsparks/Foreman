@@ -331,8 +331,30 @@ pub struct AuthCtx {
 
 #[derive(Clone, Debug)]
 pub enum AuthKind {
-    Session { token: String },
-    ApiKey { id: i64 },
+    Session {
+        token: String,
+    },
+    ApiKey {
+        id: i64,
+        /// A printer's slicer key: refused outside the slicer upload routes.
+        printer_id: Option<i64>,
+    },
+}
+
+impl AuthCtx {
+    /// The printer a slicer key belongs to.
+    pub fn slicer_printer(&self) -> Option<i64> {
+        match self.kind {
+            AuthKind::ApiKey { printer_id, .. } => printer_id,
+            AuthKind::Session { .. } => None,
+        }
+    }
+}
+
+/// The OctoPrint routes a slicer calls: at the server root, and one set per printer.
+fn is_slicer_route(path: &str) -> bool {
+    path.starts_with("/slicer/")
+        || matches!(path, "/api/version" | "/api/server" | "/api/files/local")
 }
 
 /// Peer IP from the connection (falls back to loopback when unavailable, e.g. in tests).
@@ -494,7 +516,10 @@ async fn authenticate(state: &AppState, headers: &HeaderMap) -> Result<AuthKind,
     let pool = &state.foreman_db.pool;
     if let Some(key) = headers.get("x-api-key").and_then(|v| v.to_str().ok()) {
         return match auth::check_api_key(pool, key.trim()).await {
-            Ok(Some(id)) => Ok(AuthKind::ApiKey { id }),
+            Ok(Some(k)) => Ok(AuthKind::ApiKey {
+                id: k.id,
+                printer_id: k.printer_id,
+            }),
             _ => Err("invalid API key"),
         };
     }
@@ -579,6 +604,19 @@ async fn gate(state: &AppState, mut req: Request, next: Next, path: &str) -> Res
         },
     };
     match ctx {
+        Ok(ctx) if ctx.slicer_printer().is_some() && !is_slicer_route(path) => {
+            let mut r = (
+                StatusCode::FORBIDDEN,
+                Json(json!({
+                    "error": "this key only works for slicer uploads",
+                    "code": "slicer_key"
+                })),
+            )
+                .into_response();
+            r.extensions_mut()
+                .insert(DenyReason("slicer key outside the slicer routes".into()));
+            r
+        }
         Ok(ctx) => {
             req.extensions_mut().insert(ctx);
             next.run(req).await
@@ -715,7 +753,10 @@ mod tests {
     fn ctx() -> AuthCtx {
         AuthCtx {
             username: "admin".into(),
-            kind: AuthKind::ApiKey { id: 1 },
+            kind: AuthKind::ApiKey {
+                id: 1,
+                printer_id: None,
+            },
         }
     }
 

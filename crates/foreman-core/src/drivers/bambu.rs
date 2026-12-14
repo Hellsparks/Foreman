@@ -37,8 +37,8 @@ use crate::driver::{
 use crate::drivers::bambu_control as ctl;
 use crate::error::AppError;
 use crate::events::{
-    AmsTray, ConnectionEvent, ConnectionEventKind, FanSpeeds, HmsCode, PrintEnd, PrinterState,
-    PrinterStatus, ServerEvent, TempReading, TrayIdentity,
+    AmsTray, ConnectionEvent, ConnectionEventKind, FanSpeeds, HmsCode, Motion, PrintEnd,
+    PrinterState, PrinterStatus, ServerEvent, TempReading, TrayIdentity,
 };
 
 // ---------------------------------------------------------------------------
@@ -246,6 +246,8 @@ pub(crate) struct CachedStatus {
     /// The light the printer reports (`lights_report`): `chamber_light` or `work_light`.
     light_node: Option<String>,
     hms_codes: Vec<HmsCode>,
+    /// X, Y, Z homed, from `home_flag`.
+    homed: Option<[bool; 3]>,
     print_end: Option<PrintEnd>,
     /// Last non-zero `print_error` code.
     print_error: Option<u64>,
@@ -308,6 +310,17 @@ impl CachedStatus {
             dialog: None,
             printer_material: None,
             gcode: None,
+            // Bambu reports what is homed, never where the head is.
+            motion: self
+                .homed
+                .filter(|_| self.state != PrinterState::Offline)
+                .map(|homed| {
+                    Box::new(Motion {
+                        position: [None; 3],
+                        absolute: None,
+                        homed: Some(homed),
+                    })
+                }),
         }
     }
 
@@ -363,6 +376,12 @@ impl CachedStatus {
 
         if let Some(code) = print.get("print_error").and_then(|v| v.as_u64()) {
             self.print_error = (code != 0).then_some(code);
+        }
+
+        // Bits 0–2 are X, Y, Z homed, as Bambu Studio reads them; 0 means the printer
+        // doesn't say (Studio's rule too).
+        if let Some(flag) = print.get("home_flag").and_then(Value::as_i64) {
+            self.homed = (flag != 0).then(|| [0, 1, 2].map(|bit| flag >> bit & 1 == 1));
         }
 
         // State.  "FAILED" is the stale gcode_state after a print failure;
@@ -1645,6 +1664,23 @@ mod end_state_tests {
 
     /// A delta without `gcode_state` (what a P1/A1 sends between full reports) says
     /// nothing about the state: the run loop publishes only once it is known.
+    #[test]
+    fn home_flag_says_which_axes_are_homed_and_zero_says_nothing() {
+        let mut c = CachedStatus::default();
+        c.merge_report(&json!({"gcode_state": "IDLE"}));
+        assert_eq!(c.to_printer_status().motion, None);
+        // The A1's own report: other flags set, no axis homed.
+        c.merge_report(&json!({"home_flag": 846022040}));
+        let m = c.to_printer_status().motion.expect("motion");
+        assert_eq!(m.homed, Some([false; 3]));
+        assert_eq!(m.position, [None; 3]);
+        c.merge_report(&json!({"home_flag": 0b011}));
+        let m = c.to_printer_status().motion.expect("motion");
+        assert_eq!(m.homed, Some([true, true, false]));
+        c.merge_report(&json!({"home_flag": 0}));
+        assert_eq!(c.to_printer_status().motion, None);
+    }
+
     #[test]
     fn a_delta_before_the_first_full_report_leaves_the_state_unknown() {
         let mut c = CachedStatus::default();

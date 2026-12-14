@@ -3,6 +3,7 @@ import type { AmsTray } from "./AmsTray";
 import type { FanSpeeds } from "./FanSpeeds";
 import type { GcodeProgress } from "./GcodeProgress";
 import type { HmsCode } from "./HmsCode";
+import type { Motion } from "./Motion";
 import type { PrintEnd } from "./PrintEnd";
 import type { PrinterDialog } from "./PrinterDialog";
 import type { PrinterState } from "./PrinterState";
@@ -125,4 +126,8 @@ printer_material?: string,
 /**
  * Set while a Klipper print is running or paused.
  */
-gcode?: GcodeProgress, };
+gcode?: GcodeProgress, 
+/**
+ * Toolhead position and homed axes, where the printer reports either.
+ */
+motion?: Motion, };

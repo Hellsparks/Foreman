@@ -471,18 +471,20 @@ pub async fn octoprint_server() -> Json<serde_json::Value> {
     Json(json!({ "version": OCTOPRINT_COMPAT, "safemode": null }))
 }
 
-/// `POST /api/files/local` — multipart `file` (+ `path`, `print`, `select`).
-/// Files land in the Library's "Slicer inbox"; `print=true` adds them to the fleet queue.
+/// `POST /api/files/local` — multipart `file` (+ `path`, `print`, `select`), the one
+/// URL for every printer. Files land in the Library's "Slicer inbox". A printer's key
+/// sends the upload to that printer; any other key only stores it.
 pub async fn octoprint_upload(
     State(state): State<AppState>,
     Extension(ctx): Extension<AuthCtx>,
     mp: Multipart,
 ) -> ApiResult<Response> {
-    slicer_upload(state, ctx, mp, None).await
+    let printer_id = ctx.slicer_printer();
+    slicer_upload(state, ctx, mp, printer_id).await
 }
 
-/// `POST /slicer/{id}/api/files/local` — the same upload through one printer's URL:
-/// `print=true` queues for that printer, and the upload shows on its Config tab.
+/// `POST /slicer/{id}/api/files/local` — the older URL of one printer, which slicer
+/// profiles made before the printer keys still use (with a shared key).
 pub async fn octoprint_printer_upload(
     State(state): State<AppState>,
     Path(id): Path<i64>,
@@ -490,6 +492,12 @@ pub async fn octoprint_printer_upload(
     mp: Multipart,
 ) -> ApiResult<Response> {
     repo::printer::get(&state.foreman_db.pool, id).await?;
+    if ctx.slicer_printer().is_some_and(|k| k != id) {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "This key belongs to another printer. Use the server address without /slicer/…".into(),
+        ));
+    }
     slicer_upload(state, ctx, mp, Some(id)).await
 }
 
@@ -526,15 +534,17 @@ async fn slicer_upload(
     let mut queued = false;
     let mut note = (asked_print && !print)
         .then(|| "\"Allow print from slicer\" is off, so the file was only stored.".to_owned());
-    if print {
-        // "Upload and print" from the slicer: the file joins the printer's lane (or the
-        // fleet queue); the scheduler starts it once a compatible printer is free with
-        // a clear plate.
+    if print && printer_id.is_none() {
+        info!("slicer asked to print with a Library-only key, so the file is only stored");
+    }
+    if let (true, Some(pid)) = (print, printer_id) {
+        // "Upload and print" from the slicer: the file joins the printer's lane; the
+        // scheduler starts it once the printer is free with a clear plate.
         for e in &entries {
             match crate::api::queue::enqueue(
                 &state,
                 e.id,
-                printer_id,
+                Some(pid),
                 foreman_core::domain::QueueSource::Slicer,
                 &ctx.username,
             )
@@ -542,7 +552,7 @@ async fn slicer_upload(
             {
                 Ok(p) => {
                     queued = true;
-                    info!(path = %e.path, position = p.position, ?printer_id, "slicer print: queued")
+                    info!(path = %e.path, position = p.position, printer_id = pid, "slicer print: queued")
                 }
                 Err(err) => {
                     warn!(path = %e.path, "slicer print: could not queue: {err}");

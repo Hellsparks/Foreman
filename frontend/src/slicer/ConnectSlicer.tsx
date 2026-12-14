@@ -1,7 +1,7 @@
 /**
- * "Connect your slicer": the URL and key to paste into a slicer, the steps, and
- * the last file it sent. Used on a printer's Config tab (one printer) and in
- * Settings → Slicers (all of them).
+ * "Connect your slicer": one URL for every printer, the printer's own key (it
+ * decides where the file goes), the steps, and the last file it got. Used on a
+ * printer's Config tab (one printer) and in Settings → Slicers (all of them).
  */
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -74,10 +74,73 @@ export function CopyField({ label, value }: { label: string; value: string }) {
 }
 
 /**
- * Foreman keeps only a hash of a key, so an old one can't be shown again: list
- * the slicer keys by prefix and offer a new one.
+ * One printer's key. Foreman keeps only a hash, so the secret shows once, right
+ * after it is made; replacing it stops the old one, so that takes a second click.
  */
-function SlicerKey() {
+function PrinterKey({ printer }: { printer: SlicerPrinter }) {
+  const [made, setMade] = useState<{ key: ApiKey; secret: string } | null>(null);
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  // Replaced somewhere else since: the secret on screen no longer works.
+  const fresh = made && (!printer.key || printer.key.id <= made.key.id) ? made : null;
+  const key = fresh?.key ?? printer.key;
+
+  const make = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      setMade(await api.makePrinterKey(printer.id));
+      setConfirm(false);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="slicer-key">
+      {fresh ? (
+        <>
+          <CopyField label={`API key for ${printer.name}`} value={fresh.secret} />
+          <p className="slicer-muted">Shown once. Paste it into your slicer now.</p>
+        </>
+      ) : (
+        key && (
+          <p className="slicer-muted">
+            {printer.name}'s key: <code>{key.prefix}…</code>,{" "}
+            {key.last_used_at ? `last used ${relTime(key.last_used_at)}` : "not used yet"}. Foreman can't show it again;
+            regenerate it if you don't have it.
+          </p>
+        )
+      )}
+      {confirm ? (
+        <>
+          <p className="slicer-muted">A slicer with the old key stops working until you paste the new one.</p>
+          <div className="slicer-key__actions">
+            <Button variant="danger" onClick={make} disabled={busy}>
+              Replace the old key
+            </Button>
+            <Button onClick={() => setConfirm(false)}>Cancel</Button>
+          </div>
+        </>
+      ) : (
+        <Button variant={key ? undefined : "primary"} onClick={key ? () => setConfirm(true) : make} disabled={busy}>
+          {key ? "Regenerate key" : `Generate key for ${printer.name}`}
+        </Button>
+      )}
+      {error && (
+        <p role="alert" className="slicer-error">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The shared keys name no printer: what they upload only lands in the Library. */
+function LibraryKey() {
   const [keys, setKeys] = useState<ApiKey[] | null>(null);
   const [secret, setSecret] = useState("");
   const [busy, setBusy] = useState(false);
@@ -86,7 +149,7 @@ function SlicerKey() {
   useEffect(() => {
     api
       .listApiKeys()
-      .then((all) => setKeys(all.filter((k) => k.name.startsWith("Slicer"))))
+      .then((all) => setKeys(all.filter((k) => k.printer_id === null && k.name.startsWith("Slicer"))))
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
   }, []);
 
@@ -108,19 +171,19 @@ function SlicerKey() {
     <div className="slicer-key">
       {secret ? (
         <>
-          <CopyField label="API key" value={secret} />
+          <CopyField label="Library-only key" value={secret} />
           <p className="slicer-muted">Shown once. Paste it into your slicer now.</p>
         </>
       ) : (
         <>
           {keys && keys.length > 0 && (
             <p className="slicer-muted">
-              Slicer key already made: {keys.map((k) => `${k.name} (${k.prefix}…)`).join(", ")}. Foreman can't show it
-              again. Make a new one if you don't have it; the old one keeps working.
+              Already made: {keys.map((k) => `${k.name} (${k.prefix}…)`).join(", ")}. Foreman can't show it again. Make
+              a new one if you don't have it; the old one keeps working.
             </p>
           )}
-          <Button variant="primary" onClick={make} disabled={busy || keys === null}>
-            {keys && keys.length > 0 ? "Make a new slicer key" : "Make a slicer key"}
+          <Button onClick={make} disabled={busy || keys === null}>
+            {keys && keys.length > 0 ? "Make a new Library-only key" : "Make a Library-only key"}
           </Button>
         </>
       )}
@@ -148,7 +211,7 @@ function Steps({ bambu, allowPrint }: { bambu: boolean | null; allowPrint: boole
           Open <b>Physical printer</b> (the connection button next to the printer).
         </li>
         <li>
-          Host type <b>Octo/Klipper</b> (OctoPrint). Paste the URL and the API key.
+          Host type <b>Octo/Klipper</b> (OctoPrint). Paste the URL, then the API key of the printer to send to.
         </li>
         <li>
           Press <b>Test</b>, then <b>OK</b>.
@@ -160,7 +223,7 @@ function Steps({ bambu, allowPrint }: { bambu: boolean | null; allowPrint: boole
         <dt>Upload and print</dt>
         <dd>
           {allowPrint ? (
-            "The file joins this printer's queue. It is checked against the printer before it starts."
+            "The file joins the queue of the key's printer. It is checked against the printer before it starts."
           ) : (
             <>
               Off now: the file is only stored. Turn on "Allow print from slicer" in{" "}
@@ -173,7 +236,7 @@ function Steps({ bambu, allowPrint }: { bambu: boolean | null; allowPrint: boole
   );
 }
 
-/** "Did it work?": the last file this printer's URL received. */
+/** "Did it work?": the last file this printer received from a slicer. */
 export function LastUpload({ printer, now }: { printer: SlicerPrinter; now?: number }) {
   const up = printer.last_upload;
   if (!up) {
@@ -195,12 +258,9 @@ export function LastUpload({ printer, now }: { printer: SlicerPrinter; now?: num
   );
 }
 
-function urlsFor(data: SlicerOverview, path: string): string[] {
-  return orderUrls(data.urls, window.location.origin).map((u) => `${u}${path}`);
-}
-
-function PrinterUrl({ data, printer }: { data: SlicerOverview; printer: SlicerPrinter }) {
-  const [main, ...others] = urlsFor(data, printer.path);
+/** The server's own address: the same for every printer. */
+function ServerUrl({ data }: { data: SlicerOverview }) {
+  const [main, ...others] = orderUrls(data.urls, window.location.origin);
   if (!main) return <p className="slicer-muted">No network address found for this server.</p>;
   return (
     <>
@@ -231,8 +291,9 @@ export default function ConnectSlicer({ printerId, bambu }: { printerId: number;
       )}
       {data && printer && (
         <>
-          <PrinterUrl data={data} printer={printer} />
-          <SlicerKey />
+          <p className="slicer-muted">One URL for every printer. The API key picks the printer.</p>
+          <ServerUrl data={data} />
+          <PrinterKey key={printer.id} printer={printer} />
           <Steps bambu={bambu} allowPrint={data.allow_slicer_print} />
           <h3 className="slicer-h3">Test connection</h3>
           <LastUpload printer={printer} />
@@ -242,7 +303,7 @@ export default function ConnectSlicer({ printerId, bambu }: { printerId: number;
   );
 }
 
-/** Settings → Slicers: one key and set of steps, then every printer's URL. */
+/** Settings → Slicers: the one URL and steps, then every printer's key. */
 export function SlicerSettings() {
   const { data, error } = useSlicers();
   return (
@@ -258,17 +319,26 @@ export function SlicerSettings() {
       {data && (
         <>
           <div className="slicer-box">
-            <SlicerKey />
+            <p className="slicer-muted">One URL for every printer. Pick a printer below and copy its key.</p>
+            <ServerUrl data={data} />
             <Steps bambu={null} allowPrint={data.allow_slicer_print} />
           </div>
           {data.printers.length === 0 && <p className="slicer-muted">Add a printer first.</p>}
           {data.printers.map((p) => (
             <div key={p.id} className="slicer-box" role="group" aria-label={p.name}>
               <h3 className="slicer-h3">{p.name}</h3>
-              <PrinterUrl data={data} printer={p} />
+              <PrinterKey printer={p} />
               <LastUpload printer={p} />
             </div>
           ))}
+          <div className="slicer-box" role="group" aria-label="Library only">
+            <h3 className="slicer-h3">Library only</h3>
+            <p className="slicer-muted">
+              A key that names no printer: files land in the Library's "Slicer inbox" and nothing is queued. Older
+              profiles with a /slicer/… URL and such a key still go to that URL's printer.
+            </p>
+            <LibraryKey />
+          </div>
         </>
       )}
     </section>
