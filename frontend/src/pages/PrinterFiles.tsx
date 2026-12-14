@@ -9,6 +9,8 @@ import { Checkbox, EdgePanel, EmptyState, FilterBar, Menu, ToastStack, useToasts
 import { usePhone } from "../hooks/useMediaQuery";
 import { useSignedUrl } from "../hooks/useSignedUrl";
 import "./PrinterFiles.css";
+import { CodeArea } from "./CodeArea";
+import { isConfigName } from "./klipperSyntax";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -749,7 +751,8 @@ function FileBrowser({
                   <div className="pf-empty">Loading…</div>
                 ) : (
                   <>
-                    <textarea
+                    <CodeArea
+                      highlight={isConfigName(sel.name)}
                       className="pfm-editor"
                       data-swipe-through
                       aria-label="File contents"
@@ -959,7 +962,8 @@ function FileBrowser({
                 ) : !file ? (
                   <div className="pf-empty">Loading…</div>
                 ) : (
-                  <textarea
+                  <CodeArea
+                    highlight={isConfigName(sel.name)}
                     className="pf-editor"
                     aria-label="File contents"
                     spellCheck={false}
