@@ -41,7 +41,9 @@ function useSideSwipe(active: boolean, onSwipe: () => void) {
       const el = e.target as Element;
       // A dialog inside the view handles itself.
       const inner = el.closest('[role="dialog"]');
-      const own = e.touches.length !== 1 || el.closest(OWN_DRAG) || (inner && inner !== box && box.contains(inner)) || scrollsSideways(el, box);
+      // `data-swipe-through`: a text box that wraps has no sideways drag of its own.
+      const drags = el.closest(OWN_DRAG) && !el.closest("[data-swipe-through]");
+      const own = e.touches.length !== 1 || drags || (inner && inner !== box && box.contains(inner)) || scrollsSideways(el, box);
       from = own ? null : { x: e.touches[0].clientX, y: e.touches[0].clientY };
     };
     // Keep a sideways swipe from the browser: as a fling it would swallow the

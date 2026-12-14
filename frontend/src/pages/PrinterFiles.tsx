@@ -5,7 +5,8 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { api, ApiError } from "../api/client";
 import type { FilesInfo, PrinterSsh, SftpEntry, ShellMacro, TextFile } from "../api/client";
-import { Checkbox, EmptyState, FilterBar, ToastStack, useToasts } from "../ui";
+import { Checkbox, EdgePanel, EmptyState, FilterBar, Menu, ToastStack, useToasts } from "../ui";
+import { usePhone } from "../hooks/useMediaQuery";
 import { useSignedUrl } from "../hooks/useSignedUrl";
 import "./PrinterFiles.css";
 
@@ -42,6 +43,57 @@ function fmtDate(secs: number | null): string {
     minute: "2-digit",
     hourCycle: "h23",
   });
+}
+
+type Sort = "name" | "new" | "size";
+const SORTS: ReadonlyArray<{ id: Sort; label: string }> = [
+  { id: "name", label: "Sort by name" },
+  { id: "new", label: "Newest first" },
+  { id: "size", label: "Largest first" },
+];
+
+/** Finger travel that reloads the list. */
+const PULL = 70;
+
+/** Phone: dragging the list down from the top of the page reloads it. */
+function usePullToRefresh(refresh: () => void) {
+  const run = useRef(refresh);
+  run.current = refresh;
+  const [box, setBox] = useState<HTMLDivElement | null>(null);
+  const [pulled, setPulled] = useState(0);
+  useEffect(() => {
+    if (!box) return;
+    let from: number | null = null;
+    let travel = 0;
+    const start = (e: TouchEvent) => {
+      const top = (document.getElementById("main-content")?.scrollTop ?? 0) <= 0;
+      // Not inside a menu or the file sheet.
+      const own = (e.target as Element).closest('[role="menu"], [role="dialog"]');
+      from = top && !own && e.touches.length === 1 ? e.touches[0].clientY : null;
+      travel = 0;
+    };
+    const move = (e: TouchEvent) => {
+      if (from === null) return;
+      travel = Math.max(0, e.touches[0].clientY - from);
+      setPulled(travel);
+    };
+    const end = () => {
+      if (from !== null && travel >= PULL) run.current();
+      from = null;
+      setPulled(0);
+    };
+    box.addEventListener("touchstart", start, { passive: true });
+    box.addEventListener("touchmove", move, { passive: true });
+    box.addEventListener("touchend", end);
+    box.addEventListener("touchcancel", end);
+    return () => {
+      box.removeEventListener("touchstart", start);
+      box.removeEventListener("touchmove", move);
+      box.removeEventListener("touchend", end);
+      box.removeEventListener("touchcancel", end);
+    };
+  }, [box]);
+  return { ref: setBox, pulled };
 }
 
 const SPLIT_KEY = "fw-files-split";
@@ -118,7 +170,7 @@ export function TerminalTab({ printerId, firmware }: { printerId: number; firmwa
   return (
     <div className="pf" role="tabpanel" aria-label="Terminal">
       <SshTerminal printerId={printerId} />
-      <span className="pf-hint">
+      <span className="pf-hint pf-hint--term">
         A real terminal (xterm.js, SSH from the Foreman server). It stays open while you switch tabs; commands you type
         and macros you run are recorded in the printer's audit log. Idle auto-close is set in Config → SSH.
       </span>
@@ -139,6 +191,7 @@ export function FilesTab({
   active: boolean;
 }) {
   const label = "Files";
+  const phone = usePhone();
   const [info, setInfo] = useState<FilesInfo | null>(null);
   const [closed, setClosed] = useState(false);
   const [connErr, setConnErr] = useState<{ msg: string; code: string | null } | null>(null);
@@ -191,15 +244,18 @@ export function FilesTab({
 
   return (
     <div className="pf" role="tabpanel" aria-label={label}>
-      <div className="pf-topbar">
-        <span className="pf-conn">{conn}</span>
-        {info && <span className="pf-proto">● SFTP over SSH</span>}
-        {info && (
-          <button type="button" className="pf-btn pf-btn--sm" onClick={() => void disconnect()}>
-            Close connection
-          </button>
-        )}
-      </div>
+      {/* Phone: the list's ⋯ holds "Close connection"; the line only shows while there is none. */}
+      {(!phone || !info) && (
+        <div className="pf-topbar">
+          <span className="pf-conn">{conn}</span>
+          {info && <span className="pf-proto">● SFTP over SSH</span>}
+          {info && (
+            <button type="button" className="pf-btn pf-btn--sm" onClick={() => void disconnect()}>
+              Close connection
+            </button>
+          )}
+        </div>
+      )}
 
       {closed && !connErr && (
         <div className="pf-note">
@@ -228,7 +284,16 @@ export function FilesTab({
         </div>
       )}
 
-      {info && <FileBrowser printerId={printerId} info={info} isPrinting={isPrinting} active={active} toast={addToast} />}
+      {info && (
+        <FileBrowser
+          printerId={printerId}
+          info={info}
+          isPrinting={isPrinting}
+          active={active}
+          toast={addToast}
+          onDisconnect={() => void disconnect()}
+        />
+      )}
 
       <ToastStack toasts={toasts} onDismiss={removeToast} />
     </div>
@@ -245,13 +310,19 @@ function FileBrowser({
   isPrinting,
   active,
   toast,
+  onDisconnect,
 }: {
   printerId: number;
   info: FilesInfo;
   isPrinting: boolean;
   active: boolean;
   toast: (text: string) => void;
+  onDisconnect: () => void;
 }) {
+  const phone = usePhone();
+  const [sort, setSort] = useState<Sort>("name");
+  // Unsaved text by path: closing a file (a swipe on phone) never loses it.
+  const drafts = useRef(new Map<string, string>());
   const roots = info.roots;
   const [path, setPath] = useState(roots.config);
   const [query, setQuery] = useState("");
@@ -288,6 +359,8 @@ function FileBrowser({
 
   useEffect(() => load(path), [load, path]);
 
+  const { ref: pullRef, pulled } = usePullToRefresh(() => load(path));
+
   const needle = query.trim().toLowerCase();
   const shown = needle ? entries.filter((e) => e.name.toLowerCase().includes(needle)) : entries;
 
@@ -310,7 +383,7 @@ function FileBrowser({
     setSel(e);
     setFile(null);
     setFileErr("");
-    setEdit(null);
+    setEdit(drafts.current.get(e.path) ?? null);
     setDelArm(false);
     setRestartArm(false);
     setRenaming(null);
@@ -348,6 +421,40 @@ function FileBrowser({
   const isKlipperCfg = !!sel && sel.path.startsWith(`${roots.config}/`) && sel.name.endsWith(".cfg");
   const isLog = !!sel && (sel.path === roots.logs || sel.path.startsWith(`${roots.logs}/`));
 
+  /** The edited text of the open file; `null` drops it. */
+  const type = (value: string | null) => {
+    setEdit(value);
+    if (!sel) return;
+    if (value === null || value === original) drafts.current.delete(sel.path);
+    else drafts.current.set(sel.path, value);
+  };
+
+  const closeFile = () => {
+    setSel(null);
+    setFile(null);
+    setEdit(null);
+    setDelArm(false);
+    setRestartArm(false);
+    setRenaming(null);
+  };
+
+  const remove = async () => {
+    if (!sel) return;
+    setBusy(true);
+    try {
+      await api.deleteFile(printerId, sel.path);
+      toast(`Deleted ${sel.name}`);
+      drafts.current.delete(sel.path);
+      closeFile();
+      load(path);
+    } catch (e) {
+      toast(`Delete failed: ${errText(e)}`);
+    } finally {
+      setBusy(false);
+      setDelArm(false);
+    }
+  };
+
   const save = async (restart: boolean) => {
     if (!sel) return;
     setBusy(true);
@@ -360,7 +467,7 @@ function FileBrowser({
         toast(`Saved ${sel.name}${r.backup ? " · backup .bak kept" : ""}`);
       }
       setFile({ ...(file as TextFile), content: text });
-      setEdit(null);
+      type(null);
       load(path);
     } catch (e) {
       toast(`${restart ? "Not restarted" : "Save failed"}: ${errText(e)}`);
@@ -376,19 +483,7 @@ function FileBrowser({
       setDelArm(true);
       return;
     }
-    setBusy(true);
-    try {
-      await api.deleteFile(printerId, sel.path);
-      toast(`Deleted ${sel.name}`);
-      setSel(null);
-      setFile(null);
-      load(path);
-    } catch (e) {
-      toast(`Delete failed: ${errText(e)}`);
-    } finally {
-      setBusy(false);
-      setDelArm(false);
-    }
+    await remove();
   };
 
   const doRename = async () => {
@@ -462,6 +557,250 @@ function FileBrowser({
     : restartArm
       ? "Click again to save + restart"
       : "Save + FIRMWARE_RESTART";
+
+  if (phone) {
+    const sorted = [...shown].sort((a, b) => {
+      if ((a.kind === "directory") !== (b.kind === "directory")) return a.kind === "directory" ? -1 : 1;
+      if (sort === "new") return (b.modified ?? 0) - (a.modified ?? 0);
+      if (sort === "size") return (b.size ?? 0) - (a.size ?? 0);
+      return a.name.localeCompare(b.name);
+    });
+    const download = () => {
+      if (!sel || !downloadHref) return;
+      const a = document.createElement("a");
+      a.href = downloadHref;
+      a.download = sel.name;
+      a.click();
+    };
+    return (
+      <div className="pfm" ref={pullRef}>
+        <div className="pfm-head">
+          <div className="pfm-row">
+            <span className="pfm-dot" role="img" aria-label={`Connected over SFTP as ${info.user}@${info.host}`} />
+            <Menu
+              label="Folders"
+              items={[
+                { heading: true, label: "Path", key: "h-path" },
+                ...crumbs.map((c) => ({ label: `${c.path === path ? "✓ " : ""}${c.label}`, sub: true, key: `p-${c.path}`, onSelect: () => go(c.path) })),
+                { heading: true, label: "Jump to", key: "h-jump" },
+                ...[{ label: "printer_data", path: parentOf(roots.config) }, ...places].map((q) => ({
+                  label: q.label,
+                  sub: true,
+                  key: `j-${q.label}`,
+                  onSelect: () => go(q.path),
+                })),
+              ]}
+              trigger={(t) => (
+                <button {...t} type="button" className="pfm-folder">
+                  <span>{crumbs[crumbs.length - 1].label}</span> <span aria-hidden="true">▾</span>
+                </button>
+              )}
+            />
+            <span className="pfm-gap" />
+            <span className="pfm-count">
+              {needle ? `${shown.length} of ${entries.length}` : `${entries.length} ${entries.length === 1 ? "item" : "items"}`}
+            </span>
+            <Menu
+              label="File list actions"
+              items={[
+                { heading: true, label: `${info.user}@${info.host}:${info.port}`, key: "h-conn" },
+                { label: "Refresh", onSelect: () => load(path) },
+                { label: "New folder", disabled: inLogs, onSelect: () => setNewFolder("") },
+                ...SORTS.map((s) => ({ label: `${sort === s.id ? "✓ " : ""}${s.label}`, onSelect: () => setSort(s.id), key: s.id })),
+                { label: "Close connection", onSelect: onDisconnect },
+              ]}
+              trigger={(t) => (
+                <button {...t} type="button" className="pfm-more" aria-label="File list actions">
+                  ⋯
+                </button>
+              )}
+            />
+          </div>
+          <div className="pfm-row">
+            <input
+              type="search"
+              className="pfm-search"
+              aria-label="Filter this folder"
+              placeholder="Filter this folder"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            <button type="button" className="pf-btn--primary" onClick={() => uploadRef.current?.click()} disabled={inLogs}>
+              Upload
+            </button>
+            <input ref={uploadRef} type="file" multiple hidden onChange={(e) => void doUpload(e.target.files)} />
+          </div>
+          {newFolder !== null && (
+            <form
+              className="pfm-row"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void doMkdir();
+              }}
+            >
+              <input
+                className="pfm-search"
+                autoFocus
+                aria-label="New folder name"
+                placeholder="Folder name"
+                value={newFolder}
+                onChange={(e) => setNewFolder(e.target.value)}
+              />
+              <button type="submit" className="pf-btn">
+                Create
+              </button>
+              <button type="button" className="pf-btn" onClick={() => setNewFolder(null)}>
+                Cancel
+              </button>
+            </form>
+          )}
+        </div>
+
+        <div role="list" className="pfm-list">
+          {pulled > 0 && <div className="pfm-pull">{pulled >= PULL ? "Release to refresh" : "Pull to refresh"}</div>}
+          {loading && <div className="pf-empty">Loading…</div>}
+          {!loading && path !== "/" && !needle && (
+            <button type="button" role="listitem" className="pfm-item" aria-label="Up one folder" onClick={() => go(parentOf(path))}>
+              <span className="pfm-item__icon" aria-hidden="true">
+                ↑
+              </span>
+              <span className="pfm-item__name">..</span>
+            </button>
+          )}
+          {!loading && listErr && <div className="pf-empty pf-err">{listErr}</div>}
+          {!loading && !listErr && entries.length === 0 && <EmptyState>Empty folder.</EmptyState>}
+          {!loading && entries.length > 0 && shown.length === 0 && (
+            <EmptyState action={{ label: "Clear filter", onClick: () => setQuery("") }}>Nothing here matches “{query.trim()}”.</EmptyState>
+          )}
+          {!loading &&
+            sorted.map((e) => (
+              <button key={e.path} type="button" role="listitem" className="pfm-item" onClick={() => open(e)}>
+                <span className="pfm-item__icon" aria-hidden="true">
+                  {e.kind === "directory" ? "▸" : "·"}
+                </span>
+                <span className="pfm-item__name">
+                  {e.name}
+                  {e.kind === "directory" ? "/" : ""}
+                </span>
+                <span className="pfm-item__meta">
+                  {[drafts.current.has(e.path) ? "unsaved" : "", e.kind === "directory" ? "" : fmtSize(e.size), fmtDate(e.modified)]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
+              </button>
+            ))}
+        </div>
+
+        <EdgePanel side="right" label="File" available={false} open={active && !!sel} onOpenChange={(o) => !o && closeFile()}>
+          {sel && (
+            <div className="pfm-file">
+              <div className="pfm-file__head">
+                <b className="pfm-file__name">{sel.name}</b>
+                {isText && file && (dirty || readOnly) && <span className={`pf-state${dirty ? " pf-state--dirty" : ""}`}>{stateLabel}</span>}
+                <Menu
+                  label="File actions"
+                  items={[
+                    { label: "Download", disabled: !downloadHref, onSelect: download },
+                    { label: "Rename", disabled: isLog || busy, onSelect: () => setRenaming(sel.name) },
+                    ...(isText ? [{ label: "Revert", disabled: !dirty || busy, onSelect: () => type(null) }] : []),
+                    {
+                      label: "Delete…",
+                      danger: true,
+                      disabled: isLog || busy,
+                      onSelect: () => {
+                        if (confirm(`Delete ${sel.name} from the printer?`)) void remove();
+                      },
+                    },
+                  ]}
+                  trigger={(t) => (
+                    <button {...t} type="button" className="pfm-more" aria-label="File actions">
+                      ⋯
+                    </button>
+                  )}
+                />
+                <button type="button" className="pfm-more" aria-label="Close file" onClick={closeFile}>
+                  ✕
+                </button>
+              </div>
+              {renaming !== null && (
+                <form
+                  className="pfm-row pfm-file__rename"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void doRename();
+                  }}
+                >
+                  <input className="pfm-search" autoFocus aria-label="New name" value={renaming} onChange={(e) => setRenaming(e.target.value)} />
+                  <button type="submit" className="pf-btn" disabled={busy}>
+                    Rename
+                  </button>
+                  <button type="button" className="pf-btn" onClick={() => setRenaming(null)}>
+                    Cancel
+                  </button>
+                </form>
+              )}
+              {isText ? (
+                fileErr ? (
+                  <div className="pf-empty pf-err">{fileErr}</div>
+                ) : !file ? (
+                  <div className="pf-empty">Loading…</div>
+                ) : (
+                  <>
+                    <textarea
+                      className="pfm-editor"
+                      data-swipe-through
+                      aria-label="File contents"
+                      spellCheck={false}
+                      autoCapitalize="off"
+                      autoCorrect="off"
+                      readOnly={readOnly}
+                      value={text}
+                      onChange={(e) => type(e.target.value)}
+                    />
+                    {!readOnly && !isLog && (
+                      <div className="pfm-file__foot">
+                        <span className="pfm-note">{isKlipperCfg ? "Keeps a .bak · Klipper reads it after a restart" : "Keeps a .bak"}</span>
+                        <div className="pfm-save">
+                          <button type="button" className="pf-btn--primary" onClick={() => void save(false)} disabled={!dirty || busy}>
+                            Save
+                          </button>
+                          {isKlipperCfg && (
+                            <Menu
+                              label="Other ways to save"
+                              items={[
+                                {
+                                  label: isPrinting ? "Restart refused while printing" : "Save + FIRMWARE_RESTART…",
+                                  disabled: isPrinting || busy,
+                                  onSelect: () => {
+                                    if (confirm(`Save ${sel.name} and send FIRMWARE_RESTART?`)) void save(true);
+                                  },
+                                },
+                              ]}
+                              trigger={(t) => (
+                                <button {...t} type="button" className="pf-btn--primary pfm-save__more" aria-label="Other ways to save">
+                                  ▾
+                                </button>
+                              )}
+                            />
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )
+              ) : IMAGE_RE.test(sel.name) ? (
+                <div className="pf-image">{previewSrc && <img src={previewSrc} alt={sel.name} />}</div>
+              ) : (
+                <div className="pf-empty">
+                  {/\.(gcode|3mf)$/i.test(sel.name) ? "Open it in Library to print or queue it." : "Binary file. Download to open it."}
+                </div>
+              )}
+            </div>
+          )}
+        </EdgePanel>
+      </div>
+    );
+  }
 
   return (
     <div className={`pf-split${sel ? "" : " pf-split--nosel"}`} ref={split.ref} style={{ "--pf-split": `${split.pct}%` } as CSSProperties}>
@@ -623,12 +962,12 @@ function FileBrowser({
                     spellCheck={false}
                     readOnly={readOnly}
                     value={text}
-                    onChange={(e) => setEdit(e.target.value)}
+                    onChange={(e) => type(e.target.value)}
                   />
                 )}
                 <div className="pf-bar pf-bar--bottom">
                   <span className="pf-ednote">{edNote}</span>
-                  <button type="button" className="pf-btn" onClick={() => setEdit(null)} disabled={!dirty || busy}>
+                  <button type="button" className="pf-btn" onClick={() => type(null)} disabled={!dirty || busy}>
                     Revert
                   </button>
                   <button
