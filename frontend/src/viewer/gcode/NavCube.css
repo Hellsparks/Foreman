@@ -1,0 +1,49 @@
+/* Navigation cube, over a stage's top right corner. */
+.gv__cube {
+  position: absolute;
+  top: var(--fw-space-2);
+  right: var(--fw-space-2);
+  width: 112px;
+  height: 112px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.gv__facet {
+  cursor: pointer;
+  outline: none;
+  pointer-events: auto;
+}
+
+.gv__facet polygon {
+  fill: var(--fw-raised);
+  stroke: var(--fw-muted);
+  stroke-width: 3;
+  stroke-linejoin: round;
+}
+
+.gv__facet--edge polygon,
+.gv__facet--corner polygon {
+  fill: var(--fw-surface);
+}
+
+.gv__facet text {
+  fill: var(--fw-text);
+  font: 700 30px var(--fw-mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
+.gv__facet:hover polygon,
+.gv__facet:focus-visible polygon,
+.gv__facet:active polygon {
+  fill: var(--fw-accent);
+  stroke: var(--fw-accent);
+}
+
+.gv__facet:hover text,
+.gv__facet:focus-visible text,
+.gv__facet:active text {
+  fill: var(--fw-on-accent);
+}

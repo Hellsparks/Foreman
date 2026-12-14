@@ -132,23 +132,13 @@
 .sw-preview { flex: 1 1 360px; align-items: center; justify-content: center; background: var(--fw-surface); }
 .sw-grow { flex: 1; }
 .sw-search { max-width: 320px; }
-.sw-plate {
-  --sw-colour: var(--fw-muted);
-  container-type: inline-size; position: relative; width: 375px; max-width: 100%; aspect-ratio: 75 / 40;
-  background: var(--sw-colour); border: var(--fw-border-width) solid var(--fw-muted); box-shadow: var(--fw-shadow-overlay); overflow: hidden;
+/* The 3D preview (exports/SwatchPreview). */
+.sw-view { position: relative; width: 100%; max-width: 640px; aspect-ratio: 75 / 44; }
+.sw-view__note {
+  position: absolute; left: 0; right: 0; bottom: 0; margin: 0; padding: var(--fw-space-2); text-align: center;
+  font-size: 12px; color: var(--fw-muted);
 }
-/* Debossed text reads as a shade of the filament colour. */
-.sw-plate--light { --sw-ink: color-mix(in srgb, var(--sw-colour) 45%, var(--fw-inverse)); }
-.sw-plate--dark { --sw-ink: color-mix(in srgb, var(--sw-colour) 45%, var(--fw-on-inverse)); }
-.sw-line {
-  position: absolute; transform: translateY(-50%); white-space: nowrap; line-height: 1;
-  font-family: "Liberation Sans", sans-serif; color: var(--sw-ink);
-}
-.sw-groove { position: absolute; left: 0; right: 0; border-top: var(--fw-border-width) solid var(--sw-ink); opacity: .5; }
-.sw-hole {
-  position: absolute; width: 5.3%; aspect-ratio: 1; transform: translate(-50%, -50%); border-radius: 50%;
-  background: var(--fw-surface); border: var(--fw-border-width) solid var(--sw-ink);
-}
+.sw-preview > .tl-row { align-self: stretch; justify-content: center; }
 /* Export: the two lists under the cards share the full width. */
 .ex-page { grid-template-columns: repeat(auto-fit, minmax(min(100%, 600px), 1fr)); }
 .ex-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--fw-space-3); }
@@ -166,6 +156,11 @@
    the Filament page comes first. */
 @media (max-width: 759px) {
   .ex-card > p { display: none; }
+  /* A finger on the small preview scrolls the page; Enlarge is for turning it. */
+  .sw-view canvas { pointer-events: none; }
+  .sw-view .mv__canvas { touch-action: auto; }
+  .sw-preview { flex-basis: auto; }
+  .sw-enlarge { min-height: 44px; }
   .sw-batch > p { display: none; }
   .sw-page--batch > .sw-batch { order: -1; }
   .sw-page--batch .sw-batch__list { max-height: 30vh; }

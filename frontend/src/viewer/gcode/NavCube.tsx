@@ -1,4 +1,5 @@
 import { FACETS, project, type Vec } from "./cube";
+import "./NavCube.css";
 
 interface Props {
   alpha: number;
