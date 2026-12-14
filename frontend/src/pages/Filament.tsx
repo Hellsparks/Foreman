@@ -9,9 +9,9 @@ import { createPortal } from "react-dom";
 import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import type { ShellContext } from "../shell/Shell";
 import { useEventStream } from "../hooks/useEventStream";
+import SpoolInspector from "../filament/SpoolInspector";
 import {
   colourKind,
-  grams,
   leftFraction,
   leftLabel,
   LOW_GRAMS,
@@ -19,6 +19,7 @@ import {
   SPOOL_TOPICS,
   spools,
   whereLabel,
+  type LoadedSlot,
   type SpoolRow,
 } from "../api/spools";
 import SpoolSwatch, { ColourSwatch } from "../filament/SpoolSwatch";
@@ -44,6 +45,7 @@ import InventoryTab from "../filament/InventoryTab";
 import LocationsTab, { NO_LOCATION } from "../filament/LocationsTab";
 import { inventoryApi, type Inventory, type Locations } from "../api/inventory";
 import { FILAMENT_TABS } from "../shell/sections";
+import { exportsApi } from "../api/exports";
 
 const TABS = FILAMENT_TABS;
 type Tab = (typeof TABS)[number][0];
@@ -52,7 +54,6 @@ type Tab = (typeof TABS)[number][0];
 type Panel =
   | { kind: "spool"; id: number }
   | { kind: "load"; id: number }
-  | { kind: "edit"; id: number }
   | { kind: "new-spool"; filamentId: number | null; qty?: number; ams?: { printer: number; slot: number } | null }
   | { kind: "filament"; id: number | null; vendor?: string }
   | { kind: "vendor"; id: number | null };
@@ -74,7 +75,8 @@ export default function Filament() {
   const [rows, setRows] = useState<SpoolRow[] | null>(null);
   const [fils, setFils] = useState<FilamentRow[] | null>(null);
   const [vendors, setVendors] = useState<VendorRow[]>([]);
-  const [locations, setLocations] = useState<string[]>([]);
+  const [slots, setSlots] = useState<LoadedSlot[]>([]);
+  const [addingPlace, setAddingPlace] = useState(false);
   const [inv, setInv] = useState<Inventory | null>(null);
   const [locs, setLocs] = useState<Locations | null>(null);
   const [loc, setLoc] = useState("");
@@ -93,18 +95,18 @@ export default function Filament() {
 
   const load = useCallback(async () => {
     try {
-      const [sp, fl, vd, lc, iv, ls] = await Promise.all([
+      const [sp, fl, vd, sl, iv, ls] = await Promise.all([
         spools.list(showArchived),
         filamentApi.filaments(),
         filamentApi.vendors(),
-        filamentApi.locations(),
+        spools.loaded(),
         inventoryApi.get(),
         inventoryApi.locations(),
       ]);
       setRows(sp);
       setFils(fl);
       setVendors(vd);
-      setLocations(lc);
+      setSlots(sl);
       setInv(iv);
       setLocs(ls);
       setError(null);
@@ -130,6 +132,8 @@ export default function Filament() {
 
   const all = rows ?? [];
   const filaments = fils ?? [];
+  // Empty locations count too: a spool can be moved into one.
+  const locations = (locs?.locations ?? []).map((l) => l.name);
   const materials = useMemo(() => topMaterials(all.map((r) => r.spool.material)), [all]);
   const filMaterials = useMemo(() => topMaterials(filaments.map((f) => f.material)), [filaments]);
 
@@ -155,7 +159,7 @@ export default function Filament() {
 
   const kg = all.reduce((a, r) => a + (r.spool.remaining_weight ?? 0), 0) / 1000;
   const lowCount = all.filter((r) => r.spool.remaining_weight != null && r.spool.remaining_weight < LOW_GRAMS).length;
-  const spoolId = panel && (panel.kind === "spool" || panel.kind === "load" || panel.kind === "edit") ? panel.id : null;
+  const spoolId = panel && (panel.kind === "spool" || panel.kind === "load") ? panel.id : null;
   const cur = all.find((r) => r.spool.id === spoolId) ?? null;
   const curFil = panel?.kind === "filament" && panel.id != null ? filaments.find((f) => f.id === panel.id) ?? null : null;
   const curVendor = panel?.kind === "vendor" && panel.id != null ? vendors.find((v) => v.id === panel.id) ?? null : null;
@@ -193,6 +197,9 @@ export default function Filament() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params]);
 
+  const exportFile = (run: () => Promise<void>) =>
+    void run().catch((e) => setError(e instanceof Error ? e.message : String(e)));
+
   return (
     <div className="fil-page">
       <PageHeader
@@ -211,7 +218,23 @@ export default function Filament() {
               ? { label: "Add filament", onClick: () => show({ kind: "filament", id: null }) }
               : tab === "vendors"
                 ? { label: "Add vendor", onClick: () => show({ kind: "vendor", id: null }) }
-                : null
+                : tab === "locations"
+                  ? { label: "Add location", onClick: () => setAddingPlace(true) }
+                  : null
+        }
+        more={
+          tab === "spools"
+            ? [
+                { label: showArchived ? "Hide archived spools" : "Show archived spools", onClick: () => setShowArchived((v) => !v) },
+                { label: "Export spools (CSV)", onClick: () => exportFile(exportsApi.spoolsCsv) },
+                { label: "Export Spoolman JSON", onClick: () => exportFile(exportsApi.spoolmanJson) },
+              ]
+            : tab === "filaments"
+              ? [
+                  { label: "Export Orca profiles", onClick: () => exportFile(() => exportsApi.orca(null)) },
+                  { label: "Export HueForge library", onClick: () => exportFile(() => exportsApi.hueforge(null)) },
+                ]
+              : []
         }
       >
         <EdgePanel side="left" label="Filament sections">
@@ -264,11 +287,16 @@ export default function Filament() {
         ) : tab === "locations" ? (
           <LocationsTab
             data={locs}
+            rows={all}
+            slots={slots}
+            adding={addingPlace}
+            onAddDone={() => setAddingPlace(false)}
+            onOpenSpool={(id) => show({ kind: "spool", id })}
             onShow={(l) => {
               setLoc(l);
               setTab("spools");
             }}
-            onRenamed={(m) => {
+            onChanged={(m) => {
               setToast(m);
               setLoc("");
               void load();
@@ -395,19 +423,19 @@ export default function Filament() {
         createPortal(
           panel.kind === "load" && cur ? (
             <LoadSpoolPanel spoolId={cur.spool.id} onClose={() => show({ kind: "spool", id: cur.spool.id })} onLoaded={() => void load()} />
-          ) : panel.kind === "edit" && cur ? (
-            <EditSpoolPanel
-              row={cur}
-              onClose={() => show({ kind: "spool", id: cur.spool.id })}
-              onSaved={() => void load().then(() => show({ kind: "spool", id: cur.spool.id }))}
-            />
           ) : panel.kind === "spool" && cur ? (
             <SpoolInspector
+              key={`spool-${cur.spool.id}`}
               row={cur}
+              locations={locations}
+              filamentPrice={filaments.find((f) => f.id === cur.spool.filament_id)?.price ?? null}
               onClose={close}
               onLoad={() => show({ kind: "load", id: cur.spool.id })}
-              onEdit={() => show({ kind: "edit", id: cur.spool.id })}
               onEditFilament={() => show({ kind: "filament", id: cur.spool.filament_id })}
+              onChange={async (c) => {
+                await spools.edit(cur.spool.id, { location: null, lot_nr: null, comment: null, price: null, archived: null, ...c });
+                await load();
+              }}
               onReweigh={async (g) => {
                 await spools.reweigh(cur.spool.id, g);
                 setToast(`Reweighed #${cur.spool.id}: ${Math.round(g)} g left, range cleared`);
@@ -730,292 +758,3 @@ function VendorsTab({
   );
 }
 
-// ── Spool inspector ───────────────────────────────────────────────────────────
-
-function SpoolInspector({
-  row,
-  onClose,
-  onLoad,
-  onEdit,
-  onEditFilament,
-  onReweigh,
-  onClone,
-  onArchive,
-}: {
-  row: SpoolRow;
-  onClose: () => void;
-  onLoad: () => void;
-  onEdit: () => void;
-  onEditFilament: () => void;
-  /** The owner weighed it: grams of filament now on the spool. */
-  onReweigh: (grams: number) => Promise<void>;
-  onClone: (n: number) => Promise<void>;
-  onArchive: (archived: boolean) => Promise<void>;
-}) {
-  const s = row.spool;
-  const [confirmArchive, setConfirmArchive] = useState(false);
-  const [archErr, setArchErr] = useState<string | null>(null);
-  const [cloneN, setCloneN] = useState<number | null>(null);
-  const [cloneBusy, setCloneBusy] = useState(false);
-  const [weighed, setWeighed] = useState("");
-  const [weighBusy, setWeighBusy] = useState(false);
-  useEffect(() => {
-    setConfirmArchive(false);
-    setCloneN(null);
-    setWeighed("");
-  }, [s.id]);
-  const weighedGrams = weighed.trim() === "" ? NaN : Number(weighed);
-  const reweigh = async () => {
-    if (!Number.isFinite(weighedGrams) || weighedGrams < 0) return;
-    setWeighBusy(true);
-    setArchErr(null);
-    try {
-      await onReweigh(weighedGrams);
-      setWeighed("");
-    } catch (e) {
-      setArchErr(e instanceof Error ? e.message : String(e));
-    } finally {
-      setWeighBusy(false);
-    }
-  };
-  const clone = async () => {
-    if (cloneN == null) return;
-    setCloneBusy(true);
-    setArchErr(null);
-    try {
-      await onClone(cloneN);
-      setCloneN(null);
-    } catch (e) {
-      setArchErr(e instanceof Error ? e.message : String(e));
-    } finally {
-      setCloneBusy(false);
-    }
-  };
-  const archive = async () => {
-    if (!s.archived && !confirmArchive) {
-      setConfirmArchive(true);
-      return;
-    }
-    setArchErr(null);
-    try {
-      await onArchive(!s.archived);
-      setConfirmArchive(false);
-    } catch (e) {
-      setArchErr(e instanceof Error ? e.message : String(e));
-    }
-  };
-  const isLow = s.remaining_weight != null && s.remaining_weight < LOW_GRAMS;
-  const colours = s.multi_color_hexes.length > 1 ? s.multi_color_hexes.map((h) => `#${h}`).join(" ") : s.color_hex ? `#${s.color_hex}` : "no colour";
-  const facts: [string, string][] = [
-    ["Colour", `${colourKind(s)} · ${colours}`],
-    ["Where", whereLabel(s, row.loaded)],
-    ["Location", s.location || "—"],
-    ["Diameter", `${s.diameter} mm`],
-    ["Nozzle / bed", `${s.extruder_temp ?? "—"} / ${s.bed_temp ?? "—"} °C`],
-    ["Price", s.price != null ? s.price.toFixed(2) : "—"],
-    ["Lot", s.lot_nr || "—"],
-    ["Last used", s.last_used ? new Date(s.last_used).toLocaleString() : "Never"],
-    ["Abrasive", s.abrasive ? "Yes" : "No"],
-  ];
-  if (s.comment) facts.push(["Comment", s.comment]);
-  return (
-    <div className="spool-insp">
-      <div className="spool-insp__head">
-        <SpoolSwatch spool={s} size={44} />
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div className="fil-eyebrow">Spool #{s.id}</div>
-          <h2 className="spool-insp__name">{s.name}</h2>
-          <div className="fil-sub" style={{ fontSize: 13 }}>
-            {s.vendor ?? "No vendor"} · {materialLabel(s)}
-          </div>
-        </div>
-        <button type="button" className="fil-close" aria-label="Close inspector" onClick={onClose}>
-          ✕
-        </button>
-      </div>
-
-      <div className="spool-insp__box">
-        <div className="fil-bar fil-bar--big" aria-hidden="true">
-          <div className={`fil-bar__fill${isLow ? " fil-bar__fill--low" : ""}`} style={{ width: `${Math.round(leftFraction(s) * 100)}%` }} />
-        </div>
-        <div className="spool-insp__split">
-          <span className={isLow ? "fil-left--low" : undefined}>{leftLabel(s)} left</span>
-          <span className="fil-sub">used {grams(s.used_weight)}</span>
-          <span className="fil-sub">of {grams(s.initial_weight)}</span>
-        </div>
-      </div>
-
-      <div className="spool-insp__actions">
-        <button type="button" className="fil-btn fil-btn--primary" onClick={onLoad}>
-          Load onto…
-        </button>
-        <button type="button" className="fil-btn" onClick={onEdit}>
-          Edit spool
-        </button>
-        <button type="button" className="fil-btn" onClick={onEditFilament}>
-          Edit filament
-        </button>
-        <button type="button" className="fil-btn" aria-expanded={cloneN != null} onClick={() => setCloneN(cloneN == null ? 1 : null)}>
-          Clone…
-        </button>
-        {cloneN != null && (
-          <div className="spool-insp__clone" style={{ gridColumn: "1 / -1" }}>
-            <span className="fil-sub">Copies (same filament, weights, location, lot; full):</span>
-            <div className="ns-qty__ctl">
-              <button type="button" className="fil-btn fil-btn--small" aria-label="Fewer" disabled={cloneN <= 1} onClick={() => setCloneN(cloneN - 1)}>
-                −
-              </button>
-              <output className="ns-qty__n">{cloneN}</output>
-              <button type="button" className="fil-btn fil-btn--small" aria-label="More" disabled={cloneN >= 50} onClick={() => setCloneN(cloneN + 1)}>
-                +
-              </button>
-            </div>
-            <button type="button" className="fil-btn fil-btn--small" disabled={cloneBusy} onClick={() => void clone()}>
-              {cloneBusy ? "Cloning…" : `Clone ${cloneN}×`}
-            </button>
-          </div>
-        )}
-        <button
-          type="button"
-          className="fil-btn"
-          style={{ gridColumn: "1 / -1" }}
-          onClick={() => void archive()}
-        >
-          {s.archived ? "Unarchive" : confirmArchive ? `Archive #${s.id}? Click again to confirm` : "Archive"}
-        </button>
-      </div>
-      {row.loaded.length > 0 && !s.archived && confirmArchive && (
-        <p className="fil-muted">It stays loaded on {row.loaded.map((l) => `${l.printer_name} ${l.label}`).join(", ")} until you unload it.</p>
-      )}
-      {archErr && <p className="fil-note fil-note--bad" role="alert">{archErr}</p>}
-
-      <section aria-label="Reweigh" className="spool-insp__box">
-        <h3>Reweigh</h3>
-        <span className="fil-sub">
-          {s.remaining_min != null && s.remaining_max != null
-            ? `Foreman's estimate is ${leftLabel(s)}. Weigh the filament and enter it to make it exact.`
-            : "Weigh the filament on the spool and enter it here; the estimate becomes exact."}
-        </span>
-        {row.loaded[0]?.usage_label && <span className="fil-sub">Use is {row.loaded[0].usage_label}.</span>}
-        <div style={{ display: "flex", gap: "var(--fw-space-2)", alignItems: "center" }}>
-          <input
-            className="fil-input"
-            type="number"
-            inputMode="decimal"
-            min={0}
-            step="any"
-            aria-label="Filament left, in grams"
-            placeholder="g left"
-            value={weighed}
-            onChange={(e) => setWeighed(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && void reweigh()}
-            style={{ width: 110 }}
-          />
-          <button type="button" className="fil-btn" disabled={weighBusy || !Number.isFinite(weighedGrams) || weighedGrams < 0} onClick={() => void reweigh()}>
-            {weighBusy ? "Saving…" : "Reweigh"}
-          </button>
-        </div>
-      </section>
-
-      <section aria-label="Weigh" className="spool-insp__box">
-        <div style={{ display: "flex", alignItems: "center", gap: "var(--fw-space-2)" }}>
-          <h3>Weigh · scale</h3>
-          <span className="fil-sub">○ no scale yet</span>
-        </div>
-        <span className="fil-sub">
-          Put the spool on a Teamster scale to update what is left. Devices arrive in a later session.
-        </span>
-        <button type="button" className="fil-btn" disabled>
-          Use scale weight
-        </button>
-      </section>
-
-      <div className="spool-insp__box spool-insp__colour">
-        <SpoolSwatch spool={s} size={24} />
-        <span style={{ flex: 1 }}>{colours}</span>
-        <button type="button" className="fil-btn fil-btn--small" disabled title="TD1 colorimeter comes with devices">
-          Measure
-        </button>
-      </div>
-
-      <div className="spool-insp__box" style={{ gap: 2 }}>
-        {facts.map(([k, v]) => (
-          <div key={k} className="spool-insp__fact">
-            <span>{k}</span>
-            <span>{v}</span>
-          </div>
-        ))}
-      </div>
-
-
-    </div>
-  );
-}
-
-// ── Edit (spool fields only; the filament has its own form) ──────────────────
-
-function EditSpoolPanel({ row, onClose, onSaved }: { row: SpoolRow; onClose: () => void; onSaved: () => void }) {
-  const s = row.spool;
-  const [location, setLocation] = useState(s.location ?? "");
-  const [lot, setLot] = useState(s.lot_nr ?? "");
-  const [comment, setComment] = useState(s.comment ?? "");
-  const [price, setPrice] = useState(s.price != null ? String(s.price) : "");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const save = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      const p = price.trim() === "" ? null : Number(price);
-      if (p !== null && (!Number.isFinite(p) || p < 0)) throw new Error("Price must be a number, 0 or more.");
-      await spools.edit(s.id, { location, lot_nr: lot, comment, price: p, archived: null });
-      onSaved();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="spool-insp">
-      <div className="spool-insp__head">
-        <SpoolSwatch spool={s} size={44} />
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div className="fil-eyebrow">Edit spool #{s.id}</div>
-          <h2 className="spool-insp__name">{s.name}</h2>
-        </div>
-        <button type="button" className="fil-close" aria-label="Close" onClick={onClose}>
-          ✕
-        </button>
-      </div>
-      <label className="fil-field">
-        <span className="fil-field__label">Location</span>
-        <input className="fil-input" value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Shelf A1" />
-      </label>
-      <label className="fil-field">
-        <span className="fil-field__label">Lot number</span>
-        <input className="fil-input" value={lot} onChange={(e) => setLot(e.target.value)} />
-      </label>
-      <label className="fil-field">
-        <span className="fil-field__label">Price</span>
-        <input className="fil-input" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} />
-      </label>
-      <label className="fil-field">
-        <span className="fil-field__label">Comment</span>
-        <input className="fil-input" value={comment} onChange={(e) => setComment(e.target.value)} />
-      </label>
-      <p className="fil-muted">Material, colour and vendor live on the filament: use Edit filament.</p>
-      {error && <p className="fil-note fil-note--bad" role="alert">{error}</p>}
-      <div style={{ flex: 1 }} />
-      <div className="load-panel__foot">
-        <button type="button" className="fil-btn fil-btn--primary" disabled={busy} onClick={() => void save()}>
-          {busy ? "Saving…" : "Save spool"}
-        </button>
-        <button type="button" className="fil-btn" onClick={onClose}>
-          Cancel
-        </button>
-      </div>
-    </div>
-  );
-}

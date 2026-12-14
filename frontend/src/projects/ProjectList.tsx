@@ -46,7 +46,6 @@ export default function ProjectList() {
     <div className="prj">
       <PageHeader
         title="Projects"
-        section={filter === "active" ? "Active" : "Archived"}
         stats="Due soonest first. Progress counts prints, not plates."
         primary={{ label: "New project", to: "new" }}
         more={[{ label: "Templates", to: "templates" }]}

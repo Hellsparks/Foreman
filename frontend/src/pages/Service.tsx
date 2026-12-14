@@ -186,7 +186,6 @@ export default function Service() {
     <div className="svc">
       <PageHeader
         title="Service"
-        section={over + soon > 0 ? `${over + soon} due` : undefined}
         stats={
           ov
             ? `${over} overdue · ${soon} due soon · ${tasks.length} task${tasks.length === 1 ? "" : "s"} across ${printers.length} printer${printers.length === 1 ? "" : "s"}`
@@ -274,9 +273,12 @@ export function PrinterServiceTab({ printerId }: { printerId: number }) {
           <button type="button" className="svc-btn svc-btn--small" onClick={() => show({ kind: "printer", id: printerId })}>
             History
           </button>
-          <button type="button" className="svc-btn svc-btn--small" onClick={() => show({ kind: "new", printerId })}>
-            Add task
-          </button>
+          {/* With no tasks, the empty line below has the button. */}
+          {!(ov && mine.length === 0) && (
+            <button type="button" className="svc-btn svc-btn--small" onClick={() => show({ kind: "new", printerId })}>
+              Add task
+            </button>
+          )}
         </div>
         {error && (
           <p className="svc-error" role="alert">

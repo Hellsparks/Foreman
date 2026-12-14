@@ -55,7 +55,8 @@ body {
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
-  padding: var(--fw-space-4) var(--fw-space-8) var(--fw-space-8);
+  --work-pad-top: var(--fw-space-4);
+  padding: var(--work-pad-top) var(--fw-space-8) var(--fw-space-8);
 }
 
 /* ── Navigation rail ─────────────────────────────────────────────────────── */
@@ -638,7 +639,19 @@ body {
   }
 
   .shell__work {
-    padding: var(--fw-space-2) var(--fw-space-4) var(--fw-space-6);
+    --work-pad-top: var(--fw-space-2);
+    padding: var(--work-pad-top) var(--fw-space-4) var(--fw-space-6);
+  }
+
+  /* Lists that bleed to the screen edge: the sticky row covers the gutters too. */
+  .shell .fil-main > .ui-fbar,
+  .shell .jh-main > .ui-fbar {
+    margin-inline: 0;
+    padding-inline: var(--fw-space-4);
+  }
+  .shell .fil-page .ui-actionrow,
+  .shell .jobs-page .ui-actionrow {
+    padding-inline: var(--fw-space-4);
   }
 
 

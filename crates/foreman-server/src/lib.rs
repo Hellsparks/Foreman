@@ -1062,10 +1062,13 @@ fn api_routes() -> Router<AppState> {
             "/api/inventory/{filament_id}",
             put(api::inventory::track).delete(api::inventory::untrack),
         )
-        .route("/api/spool-locations", get(api::inventory::locations))
+        .route(
+            "/api/spool-locations",
+            get(api::inventory::locations).post(api::inventory::add_location),
+        )
         .route(
             "/api/spool-locations/{name}",
-            patch(api::inventory::rename_location),
+            patch(api::inventory::rename_location).delete(api::inventory::delete_location),
         )
         .route("/api/printers/{id}/spools", get(api::spools::printer_slots))
         .route(
@@ -1421,6 +1424,11 @@ fn api_routes() -> Router<AppState> {
             post(api::ssh::trust_host_key),
         )
         .route("/api/printers/{id}/ssh/test", post(api::ssh::test_ssh))
+        .route("/api/printers/{id}/ssh/host", get(api::ssh::get_host))
+        .route(
+            "/api/printers/{id}/ssh/install-key",
+            post(api::ssh::install_key),
+        )
         .route(
             "/api/printers/{id}/ssh/session",
             get(api::ssh::session_status).delete(api::ssh::close_session),

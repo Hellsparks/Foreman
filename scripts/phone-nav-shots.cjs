@@ -44,7 +44,8 @@ const ok = (c, m) => {
     await touch("touchStart", x, from);
     for (let i = 1; i <= 6; i++) await touch("touchMove", x, from + ((to - from) * i) / 6);
     await touch("touchEnd");
-    await page.waitForTimeout(500);
+    // Short on purpose: one tap right after a swipe has to work.
+    await page.waitForTimeout(250);
   };
   const centre = async (label) => {
     const b = await page.locator(".phone-nav__btn", { hasText: label }).boundingBox();

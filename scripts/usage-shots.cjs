@@ -43,11 +43,11 @@ const ok = (c, m) => {
 
   await page.goto(`${BASE}/filament?spool=${SPOOL_LOW}`, { waitUntil: "domcontentloaded" });
   await page.waitForTimeout(1500);
-  const insp = page.getByRole("region", { name: "Reweigh" }).or(page.locator("section[aria-label=Reweigh]")).first();
-  ok(await insp.isVisible().catch(() => false), "spool inspector has the Reweigh section");
+  const insp = page.locator("section[aria-label=Weight]");
+  ok(await insp.isVisible().catch(() => false), "spool inspector has the Weight box");
   await page.screenshot({ path: path.join(OUT, "spool-inspector-reweigh.png") });
   await page.getByLabel("Filament left, in grams").fill("33");
-  await page.getByRole("button", { name: "Reweigh", exact: true }).click();
+  await insp.getByRole("button", { name: "Save", exact: true }).click();
   await page.waitForTimeout(1500);
   const after = await page.locator("body").innerText();
   ok(!/≈ 30 g \(20-40\)/.test(after) && /33 g/.test(after), "after Reweigh the range is gone and the spool shows 33 g");

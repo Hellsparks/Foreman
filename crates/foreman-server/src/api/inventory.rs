@@ -4,7 +4,9 @@
 //! - `PUT    /api/inventory/{filament_id}`  — track / set `{target, buy_below}`
 //! - `DELETE /api/inventory/{filament_id}`  — stop tracking
 //! - `GET    /api/spool-locations`                — locations with spool counts
+//! - `POST   /api/spool-locations`                — `{name}`: add an empty location
 //! - `PATCH  /api/spool-locations/{name}`         — `{name}`: rename (moves every spool)
+//! - `DELETE /api/spool-locations/{name}`         — remove an empty location
 
 use axum::{
     extract::{Path, State},
@@ -58,6 +60,31 @@ pub async fn locations(State(state): State<AppState>) -> Result<Json<Locations>,
         .await
         .map(Json)
         .map_err(err)
+}
+
+/// `POST /api/spool-locations`: add an empty location.
+pub async fn add_location(
+    State(state): State<AppState>,
+    Json(req): Json<RenameLocation>,
+) -> Result<(StatusCode, Json<Value>), ApiErr> {
+    inventory::add_location(sm(&state)?, &req.name)
+        .await
+        .map_err(err)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "name": req.name.trim() })),
+    ))
+}
+
+/// `DELETE /api/spool-locations/{name}`: remove an empty location.
+pub async fn delete_location(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Result<(StatusCode, Json<Value>), ApiErr> {
+    inventory::delete_location(sm(&state)?, &name)
+        .await
+        .map_err(err)?;
+    Ok((StatusCode::OK, Json(json!({ "name": name }))))
 }
 
 pub async fn rename_location(

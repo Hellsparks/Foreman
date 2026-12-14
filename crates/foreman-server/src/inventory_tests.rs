@@ -257,6 +257,59 @@ async fn queued_jobs_reserve_weight_on_the_loaded_spool() {
 }
 
 #[tokio::test]
+async fn an_empty_location_can_be_added_and_deleted_a_used_one_cannot() {
+    let (_d, app, state, auth) = setup().await;
+    let sm = sm(&state);
+    let a = add_spool(sm, "PLA", "ff0000", 500.0).await;
+    set_location(sm, a, "Shelf A").await;
+
+    let add = json!({ "name": " Dry box " });
+    for _ in 0..2 {
+        let (s, v) = call(
+            &app,
+            "POST",
+            "/api/spool-locations",
+            &auth,
+            Some(add.clone()),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{v}");
+    }
+    let list = setting::get(&sm.db.pool, "locations").await.expect("get");
+    assert_eq!(list.as_deref(), Some(r#"["Dry box"]"#));
+
+    let (s, _) = call(
+        &app,
+        "DELETE",
+        "/api/spool-locations/Shelf%20A",
+        &auth,
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "it has a spool on it");
+    let (s, v) = call(
+        &app,
+        "DELETE",
+        "/api/spool-locations/Dry%20box",
+        &auth,
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (_, v) = call(&app, "GET", "/api/spool-locations", &auth, None).await;
+    assert_eq!(v["locations"].as_array().expect("list").len(), 1);
+    let (s, _) = call(
+        &app,
+        "DELETE",
+        "/api/spool-locations/Dry%20box",
+        &auth,
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn renaming_a_location_moves_every_spool_on_it() {
     let (_d, app, state, auth) = setup().await;
     let sm = sm(&state);

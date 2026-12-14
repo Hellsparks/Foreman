@@ -1,19 +1,25 @@
 /**
  * One page header for every page (plan 09 phase B).
  *
- * Desktop: title, an optional one-line stats line, one primary action and a
- * "⋯" menu for the rest. Children (section tabs) render under the title row.
+ * Desktop: title, an optional one-line stats line and a "⋯" menu for the rest.
+ * Children (section tabs) render under the title row.
  *
- * Phone (doc 06 §1): the 48 px top bar carries the title ("Jobs · History") and
- * at most two icon buttons: the page's own (`phoneActions`, e.g. a search) and
- * one "⋯" that holds the primary action and the rest. The page's own heading
- * stays for screen readers only; the stats line is hidden.
+ * Phone (doc 06 §1): the 48 px top bar carries the sub-page name ("Spools"),
+ * or the section name where there is none, and at most two icon buttons: the
+ * page's own (`phoneActions`, e.g. a search) and a "⋯" when it has two or more
+ * actions. The page's own heading stays for screen readers only; the stats line
+ * is hidden.
+ *
+ * The primary action ("Add spool") sits at the right end of the page's filter
+ * row, which stays put while the list scrolls. Without a filter row it is in
+ * the header on desktop and in its own row on phone.
  */
 import type { ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useHref, useNavigate } from "react-router-dom";
 import { usePhone } from "../hooks/useMediaQuery";
 import OverflowMenu from "./OverflowMenu";
-import { HeaderActions, PageSearchSlot, PhoneTitle } from "./PhoneHeader";
+import { HeaderActions, PageSearchSlot, PhoneTitle, usePagePrimarySlot } from "./PhoneHeader";
 import { Menu } from "./Popover";
 
 export interface PageAction {
@@ -28,7 +34,7 @@ export interface PageAction {
 
 interface Props {
   title: string;
-  /** Phone header suffix: "Jobs · History". */
+  /** The sub-page: on phone it is the header title instead of `title`. */
   section?: ReactNode;
   /** One line of figures under the title (desktop only). */
   stats?: ReactNode;
@@ -53,17 +59,49 @@ const Dots = () => (
   </svg>
 );
 
+function ActionButton({ action, className, run }: { action: PageAction; className: string; run: (a: PageAction) => void }) {
+  const href = useHref(action.to ?? ".");
+  if (action.to && !action.disabled) {
+    return (
+      <a
+        className={className}
+        href={href}
+        onClick={(e) => {
+          e.preventDefault();
+          run(action);
+        }}
+      >
+        {action.label}
+      </a>
+    );
+  }
+  return (
+    <button type="button" className={className} disabled={action.disabled} onClick={() => run(action)}>
+      {action.label}
+    </button>
+  );
+}
+
 export default function PageHeader({ title, section, stats, primary, more = [], phoneActions, phoneStats, children, className }: Props) {
   const phone = usePhone();
   const nav = useNavigate();
-  const primaryHref = useHref(primary?.to ?? ".");
+  const slot = usePagePrimarySlot();
   const run = (a: PageAction) => (a.to ? nav(a.to) : a.onClick?.());
-  const menuItems = (primary ? [primary, ...more] : more).map((a) => ({
+  const menuItems = more.map((a) => ({
     label: a.label,
     disabled: a.disabled,
     danger: a.danger,
     onSelect: () => run(a),
   }));
+  // Phone: a "⋯" with a single entry is just that entry, as a button.
+  const lone = phone && more.length === 1 ? more[0] : null;
+  const buttons = (lone || primary) && (
+    <>
+      {lone && <ActionButton action={lone} className="ui-page-head__secondary" run={run} />}
+      {primary && <ActionButton action={primary} className="ui-page-head__primary" run={run} />}
+    </>
+  );
+  const inRow = buttons && slot ? createPortal(buttons, slot) : null;
 
   return (
     <header className={`ui-page-head${className ? ` ${className}` : ""}`}>
@@ -72,12 +110,12 @@ export default function PageHeader({ title, section, stats, primary, more = [], 
           <h1 className="ui-page-head__title phone-dup-title">{title}</h1>
           {stats != null && !phone && <p className="ui-page-head__stats">{stats}</p>}
         </div>
-        {!phone && (primary || more.length > 0) && (
+        {!phone && (more.length > 0 || (primary && !slot)) && (
           <div className="ui-page-head__actions">
             {more.length > 0 && (
               <Menu
                 label={`${title} actions`}
-                items={more.map((a) => ({ label: a.label, disabled: a.disabled, danger: a.danger, onSelect: () => run(a) }))}
+                items={menuItems}
                 trigger={(t) => (
                   <button {...t} type="button" className="ui-page-head__more" aria-label={`More ${title.toLowerCase()} actions`}>
                     <Dots />
@@ -85,26 +123,12 @@ export default function PageHeader({ title, section, stats, primary, more = [], 
                 )}
               />
             )}
-            {primary &&
-              (primary.to && !primary.disabled ? (
-                <a
-                  className="ui-page-head__primary"
-                  href={primaryHref}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    nav(primary.to as string);
-                  }}
-                >
-                  {primary.label}
-                </a>
-              ) : (
-                <button type="button" className="ui-page-head__primary" disabled={primary.disabled} onClick={() => run(primary)}>
-                  {primary.label}
-                </button>
-              ))}
+            {!slot && buttons}
           </div>
         )}
       </div>
+      {inRow}
+      {phone && !slot && buttons && <div className="ui-actionrow">{buttons}</div>}
       {children}
       <PhoneTitle>
         {phoneStats && stats != null ? (
@@ -113,17 +137,14 @@ export default function PageHeader({ title, section, stats, primary, more = [], 
             <small className="topbar__pstats">{stats}</small>
           </span>
         ) : (
-          <>
-            {title}
-            {section != null && section !== "" ? <span> · {section}</span> : null}
-          </>
+          section || title
         )}
       </PhoneTitle>
       {phone && (
         <HeaderActions>
           <PageSearchSlot />
           {phoneActions}
-          {menuItems.length > 0 && <OverflowMenu label={`${title} actions`} items={menuItems} />}
+          {menuItems.length > 1 && <OverflowMenu label={`${title} actions`} items={menuItems} />}
         </HeaderActions>
       )}
     </header>

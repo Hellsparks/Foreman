@@ -19,6 +19,7 @@ import {
 } from "../api/projects";
 import { useEventStream } from "../hooks/useEventStream";
 import { usePhone } from "../hooks/useMediaQuery";
+import { useSwipeBack } from "../ui/useSheetDismiss";
 import { useSend } from "../send/SendProvider";
 import { HeaderActions, OverflowMenu, PhoneTitle } from "../ui";
 import { dueLabel } from "./ProjectList";
@@ -39,6 +40,7 @@ export default function ProjectDetail() {
   const nav = useNavigate();
   const { openSend } = useSend();
   const phone = usePhone();
+  const swipeBack = useSwipeBack("/projects");
   const [p, setP] = useState<ProjectView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -104,7 +106,7 @@ export default function ProjectDetail() {
   const planned = p.plates.reduce((a, pl) => a + (pl.file.print_time_secs ?? 0) * pl.counts.copies, 0);
 
   return (
-    <div className="prj">
+    <div className="prj" {...swipeBack}>
       <PhoneTitle>
         <Link to="/projects" className="topbar__back" aria-label="Back to Projects">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
@@ -114,13 +116,19 @@ export default function ProjectDetail() {
         Projects
       </PhoneTitle>
       <HeaderActions>
-        <OverflowMenu
-          label="Project actions"
-          items={[
-            ...(ro ? [] : [{ label: "Rename", onSelect: () => setEditName(p.name) }]),
-            { label: ro ? "Reopen" : "Archive", onSelect: archive, disabled: busy },
-          ]}
-        />
+        {ro ? (
+          <button type="button" className="ui-page-head__secondary" disabled={busy} onClick={archive}>
+            Reopen
+          </button>
+        ) : (
+          <OverflowMenu
+            label="Project actions"
+            items={[
+              { label: "Rename", onSelect: () => setEditName(p.name) },
+              { label: "Archive", onSelect: archive, disabled: busy },
+            ]}
+          />
+        )}
       </HeaderActions>
       <Link className="prj-back" to="/projects">
         ← Projects

@@ -11,7 +11,7 @@ import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { usePhone } from "../hooks/useMediaQuery";
 import FilterSheet from "./FilterSheet";
-import { HeaderActions, HeaderSearch, usePageSearchSlot } from "./PhoneHeader";
+import { HeaderActions, HeaderSearch, PagePrimarySlot, usePageSearchSlot } from "./PhoneHeader";
 
 export type FilterDef =
   /** One-of chips ("All · Good · Failed"). Active when value ≠ defaultValue. */
@@ -163,6 +163,7 @@ export default function FilterBar({ search, filters, onClear, count, label = "Fi
         ) : (
           count != null && <span className="ui-fbar__count">{count}</span>
         )}
+        <PagePrimarySlot />
       </div>
     );
   }
@@ -185,6 +186,7 @@ export default function FilterBar({ search, filters, onClear, count, label = "Fi
         ))}
         {clear}
         {extra}
+        <PagePrimarySlot />
       </div>
       {count != null && <div className="ui-fbar__count">{count}</div>}
     </div>

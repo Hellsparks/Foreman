@@ -5,6 +5,7 @@
  */
 import { useEffect, useRef, type ReactNode } from "react";
 import { usePhone } from "../hooks/useMediaQuery";
+import { useSheetDismiss } from "./useSheetDismiss";
 
 interface Props {
   open: boolean;
@@ -16,6 +17,7 @@ interface Props {
 export default function PhoneSheet({ open, onClose, label, children }: Props) {
   const phone = usePhone();
   const close = useRef<HTMLButtonElement>(null);
+  const dismiss = useSheetDismiss(phone && open, onClose);
   useEffect(() => {
     if (!phone || !open) return;
     close.current?.focus();
@@ -27,7 +29,7 @@ export default function PhoneSheet({ open, onClose, label, children }: Props) {
   return (
     <>
       {open && <div className="phone-sheet__scrim" onClick={onClose} />}
-      <div className="phone-sheet phone-sheet--tall" role="dialog" aria-label={label} data-open={open} inert={!open ? true : undefined}>
+      <div {...dismiss} className="phone-sheet phone-sheet--tall" role="dialog" aria-label={label} data-open={open} inert={!open ? true : undefined}>
         <div className="phone-sheet__head">
           <span className="phone-sheet__title">{label}</span>
           <button ref={close} type="button" className="phone-sheet__close" aria-label="Close" onClick={onClose}>

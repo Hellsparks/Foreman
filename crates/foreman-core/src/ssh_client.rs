@@ -178,6 +178,21 @@ pub async fn auth_with_password(
     Ok(())
 }
 
+/// The command that adds `public_key` to the logged-in user's `authorized_keys`, once.
+/// It runs under `sh`, so the account's login shell doesn't matter.
+pub fn install_key_command(public_key: &str) -> Result<String, AppError> {
+    let safe = |c: char| c.is_ascii_alphanumeric() || " +/=-_.@".contains(c);
+    if public_key.is_empty() || !public_key.chars().all(safe) {
+        return Err(AppError::Internal("unexpected public key".into()));
+    }
+    let file = "~/.ssh/authorized_keys";
+    // The blank line first keeps the key off the end of a last line with no newline.
+    Ok(format!(
+        "sh -c 'umask 077; mkdir -p ~/.ssh && touch {file} && chmod 700 ~/.ssh && chmod 600 {file} \
+         && {{ grep -qxF \"{public_key}\" {file} || printf \"\\n%s\\n\" \"{public_key}\" >> {file}; }}'"
+    ))
+}
+
 /// Run one command on an exec channel; returns `(stdout, stderr, exit_code)`.
 pub async fn exec_command(
     conn: &SshConnection,
@@ -380,6 +395,16 @@ mod tests {
         let (mut h, s) = handler(Some("SHA256:something-else".into()));
         assert!(!h.check_server_key(&pk).await.expect("check"));
         assert!(!s.lock().expect("lock").host_key_accepted);
+    }
+
+    #[test]
+    fn install_command_takes_a_key_and_nothing_that_would_break_the_quoting() {
+        let cmd = install_key_command("ssh-ed25519 AAAA+/= foreman").expect("command");
+        assert!(cmd.starts_with("sh -c '") && cmd.ends_with('\''));
+        assert!(cmd.contains("grep -qxF \"ssh-ed25519 AAAA+/= foreman\""));
+        for bad in ["", "a'b", "a\"b", "a$b", "a`b", "a\nb"] {
+            assert!(install_key_command(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

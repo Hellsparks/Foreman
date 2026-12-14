@@ -78,6 +78,17 @@ export default function PhoneNav({ sheet, onSheet, slotRef }: Props) {
   );
   const gesture = useSheetGesture<SheetKey>(openSheet);
 
+  // A swipe up on the bar must stay ours: left to the browser it becomes a
+  // fling, and the next tap only "stops" it, so the sheet's entries needed two
+  // taps. React's touch listeners are passive, hence the listener by hand.
+  const bar = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const el = bar.current;
+    const keep = (e: TouchEvent) => e.cancelable && e.preventDefault();
+    el?.addEventListener("touchmove", keep, { passive: false });
+    return () => el?.removeEventListener("touchmove", keep);
+  }, []);
+
   // Any navigation closes the sheet.
   const closeLatest = useRef(close);
   closeLatest.current = close;
@@ -185,7 +196,7 @@ export default function PhoneNav({ sheet, onSheet, slotRef }: Props) {
 
   return (
     <>
-      <nav className="phone-nav" aria-label="Main">
+      <nav ref={bar} className="phone-nav" aria-label="Main">
         <NavLink to="/fleet" className="phone-nav__btn" aria-current={onPrinter ? "page" : undefined} {...gesture("fleet")}>
           <Icon name="Fleet" />Fleet
         </NavLink>

@@ -442,19 +442,56 @@ pub async fn locations(sm: &Spoolman) -> Result<Locations, AppError> {
     })
 }
 
-/// Rename a location: every spool on it (archived too, as Spoolman does) and
-/// Spoolman's location list. Renaming onto an existing name merges the two.
-/// Returns the number of spools moved.
-pub async fn rename_location(sm: &Spoolman, old: &str, new: &str) -> Result<u32, AppError> {
-    let new = new.trim();
-    if new.is_empty() {
+fn location_name(name: &str) -> Result<&str, AppError> {
+    let name = name.trim();
+    if name.is_empty() {
         return Err(AppError::InvalidInput("Give the location a name.".into()));
     }
-    if new.chars().count() > LOCATION_MAX_LEN {
+    if name.chars().count() > LOCATION_MAX_LEN {
         return Err(AppError::InvalidInput(format!(
             "Location names are at most {LOCATION_MAX_LEN} characters."
         )));
     }
+    Ok(name)
+}
+
+/// Add an empty location to Spoolman's location list. Adding one that exists
+/// changes nothing.
+pub async fn add_location(sm: &Spoolman, name: &str) -> Result<(), AppError> {
+    let name = location_name(name)?;
+    let mut listed = location_setting(sm).await?;
+    if !listed.iter().any(|l| l == name) {
+        listed.push(name.to_owned());
+        set_setting(sm, "locations", &serde_json::json!(listed)).await?;
+        info!(name, "location added");
+    }
+    Ok(())
+}
+
+/// Take an empty location off Spoolman's list. Refused while a spool is on it.
+pub async fn delete_location(sm: &Spoolman, name: &str) -> Result<(), AppError> {
+    let spools = spools::all(sm, false).await?;
+    if spools.iter().any(|s| s.location.as_deref() == Some(name)) {
+        return Err(AppError::InvalidInput(format!(
+            "{name} still has spools on it. Move them first."
+        )));
+    }
+    let mut listed = location_setting(sm).await?;
+    let before = listed.len();
+    listed.retain(|l| l != name);
+    if listed.len() == before {
+        return Err(AppError::NotFound(format!("location {name:?}")));
+    }
+    set_setting(sm, "locations", &serde_json::json!(listed)).await?;
+    info!(name, "location deleted");
+    Ok(())
+}
+
+/// Rename a location: every spool on it (archived too, as Spoolman does) and
+/// Spoolman's location list. Renaming onto an existing name merges the two.
+/// Returns the number of spools moved.
+pub async fn rename_location(sm: &Spoolman, old: &str, new: &str) -> Result<u32, AppError> {
+    let new = location_name(new)?;
     let all = spools::all(sm, true).await?;
     let moved: Vec<i64> = all
         .iter()

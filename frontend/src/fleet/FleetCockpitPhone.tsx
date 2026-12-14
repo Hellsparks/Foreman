@@ -53,7 +53,8 @@ export default function FleetCockpitPhone({
 }: Props) {
   const c = useCockpit(printers, statusOf, slots, onLoadSpool);
   const { counts, filter, setFilter, busy } = c;
-  const header = <PageHeader title="Fleet" stats={c.stats} phoneStats primary={addAction} />;
+  // "Add printer" is rare: it sits after the printers, not above them.
+  const header = <PageHeader title="Fleet" stats={c.stats} phoneStats />;
 
   if (printers.length === 0) {
     return (
@@ -78,7 +79,6 @@ export default function FleetCockpitPhone({
           </button>
         ))}
       </div>
-      {addPanel}
 
       {c.needs.length > 0 && (
         <section className="cockpit-needs cockpit-pneeds" aria-label="Needs you">
@@ -128,6 +128,10 @@ export default function FleetCockpitPhone({
           ))
         )}
       </section>
+      <button type="button" className="ui-page-head__secondary cockpit-padd" onClick={addAction.onClick}>
+        {addAction.label}
+      </button>
+      {addPanel}
 
       <Fold label="Up next" count={c.upNextLoaded ? c.upNext.length : null} link={<Link to="/jobs">Open Jobs</Link>}>
         <UpNext rows={c.upNext} loaded={c.upNextLoaded} />

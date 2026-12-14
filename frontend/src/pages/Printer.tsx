@@ -20,6 +20,7 @@ import { useSignedUrl } from "../hooks/useSignedUrl";
 import ConnectSlicer from "../slicer/ConnectSlicer";
 import { LazyPrinterGcodeTab } from "../viewer/gcode/lazy";
 import { usePhone } from "../hooks/useMediaQuery";
+import { useSwipeBack } from "../ui/useSheetDismiss";
 import "./Printer.css";
 import { liveSections, noCameraText } from "./liveSections";
 import LiveWatch from "./LiveWatch";
@@ -118,6 +119,7 @@ export default function Printer() {
   }, [activeTab]);
 
   const phone = usePhone();
+  const swipeBack = useSwipeBack("/fleet");
   const [controlsOpen, setControlsOpen] = useState(false);
   const tabsRef = useRef<HTMLDivElement>(null);
   // Phone: the tab row scrolls sideways; keep the active tab in view.
@@ -294,7 +296,7 @@ export default function Printer() {
   // Render
   // ---------------------------------------------------------------------------
   return (
-    <div className="printer-page">
+    <div className="printer-page" {...swipeBack}>
       {/* ── Header ─────────────────────────────────────────────── */}
       {topbarSlot &&
         createPortal(
@@ -321,7 +323,13 @@ export default function Printer() {
                 via {viaPath(printer)}
               </span>
             )}
-            <StatusChip tone={statusTone(chipState(state, liveStatus))} symbol={statusSymbol(chipState(state, liveStatus))} word={statusWord(chipState(state, liveStatus))} />
+            {/* Phone: the symbol alone, so the name has the room. */}
+            <StatusChip
+              tone={statusTone(chipState(state, liveStatus))}
+              symbol={statusSymbol(chipState(state, liveStatus))}
+              word={statusWord(chipState(state, liveStatus))}
+              short={phone ? "" : undefined}
+            />
             {streamedNote(liveStatus) && (
               <span
                 className="printer-header__streamed"

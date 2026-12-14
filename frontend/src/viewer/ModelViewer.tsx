@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getBytes } from "../api/client";
 import { usePhone } from "../hooks/useMediaQuery";
+import { useSheetDismiss } from "../ui/useSheetDismiss";
 import { OverlayPortal } from "../ui";
 import NavCube from "./gcode/NavCube";
 import { firstPlate, parseScene, plateLabel, type Scene } from "./scene";
@@ -13,6 +14,7 @@ export type ViewerProps = { name: string; onClose: () => void } & ({ fileId: num
 /** Full-window 3D view. Loaded on demand (it carries three.js). */
 export default function ModelViewer({ fileId, scene: given, name, onClose }: ViewerProps) {
   const phone = usePhone();
+  const dismiss = useSheetDismiss(phone, onClose);
   const [model, setModel] = useState<Scene | null>(given ?? null);
   // A model in hand is flat: seen from above, with the navigation cube.
   const flat = fileId === undefined;
@@ -78,7 +80,7 @@ export default function ModelViewer({ fileId, scene: given, name, onClose }: Vie
   return (
     <OverlayPortal>
       <div className={`mv-scrim${phone ? " mv-scrim--phone" : ""}`} role="presentation" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-        <div className="mv" role="dialog" aria-modal="true" aria-label={`3D view of ${name}`}>
+        <div {...dismiss} className="mv" role="dialog" aria-modal="true" aria-label={`3D view of ${name}`}>
           <div className="mv__head">
             <h2 className="mv__title">{name}</h2>
             <button type="button" className="ui-btn ui-btn--secondary" onClick={() => stage.current?.resetView()} disabled={!model?.parts.length}>

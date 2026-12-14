@@ -20,6 +20,8 @@ Navigation within a page (Library locations, Filament sections, Jobs views, prin
 - Panels overlay content, never push it. Max 85% viewport width. State remembered per page.
 - On desktop these are the existing sidebars — same components, different presentation at the breakpoint.
 
+**Phone (2026-12-14):** no grab tab. A detail view that opens over a list (file, spool, filament, vendor, location, printer, job, task, project, settings section, viewers, attention) is full screen with a close icon. A sideways swipe or Android back closes it and returns to the list where it was. The swipe never starts on a canvas, slider or other draggable control.
+
 ## 3. Attention moves into the bell (desktop too)
 - Remove the Attention strip from Fleet entirely. Fleet is printers.
 - The bell + count in the top bar (desktop) or header (phone) opens a dropdown panel of open items with their actions.
@@ -43,6 +45,12 @@ Navigation within a page (Library locations, Filament sections, Jobs views, prin
 A tap goes there. Swipe up on a button, or long-press it, for that section's pages as a list in a bottom sheet (Fleet: the printers, or the open printer's sections; More: the other sections and their sub-pages). The current page is highlighted. Swipe down or tap the backdrop to close.
 
 The middle slot was Scan; it becomes Start print (pick file → pick printer → confirm plate clear → go), the most common phone action. Since UI phase D it opens the shared Send dialog as a full-screen sheet (doc 09 §D); there is no `/start` page any more. Scan returns under Filament when the devices exist.
+
+## 5b. Header and filter row (2026-12-14)
+- Phone header title: the sub-page name alone ("Spools", "History"), or the section name where there is none. No "Section · Sub-page".
+- The page's primary action ("Add spool") is a button at the right end of the filter row, never a "+" in the header. A page without a filter row gets the button in its own row (Fleet: after the printers).
+- The filter row stays under the header while the list scrolls, phone and desktop.
+- Header search filters the page's list, or opens the command palette. "⋯" only with two or more real actions; a single one is a plain button.
 
 ## 6. Text
 - Names truncate to one line with an ellipsis; two lines only for the primary item on a detail page.

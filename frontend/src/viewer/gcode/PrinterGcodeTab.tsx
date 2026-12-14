@@ -51,7 +51,9 @@ export default function PrinterGcodeTab({ printerId, status, bedSize }: Props) {
         </>
       ) : (
         <div className="gv__empty">
-          <p>Nothing is printing. The G-code of a print shows here and follows it as it goes.</p>
+          <p>
+            Nothing is printing.<span className="gv__why"> The G-code of a print shows here and follows it as it goes.</span>
+          </p>
           {last && (
             <button type="button" className="ui-btn ui-btn--secondary" onClick={() => setFile(last)}>
               Show the last file, {last}

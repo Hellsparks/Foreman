@@ -77,30 +77,37 @@ export function HeaderSearch({ value, onChange, label }: SearchProps) {
   );
 }
 
-// ── Page search slot ─────────────────────────────────────────────────────────
-// PageHeader puts this slot before its "⋯", so a FilterBar's search icon lands
-// left of the menu (title · search · ⋯) whatever order the two mount in.
+// ── Page slots ───────────────────────────────────────────────────────────────
+// A PageHeader and its page's FilterBar lend each other a spot, whatever order
+// the two mount in: the search icon sits before the "⋯" in the header, and the
+// page's primary action ("Add spool") at the right end of the filter row.
 
-let searchSlot: HTMLElement | null = null;
-const slotListeners = new Set<() => void>();
-const setSearchSlot = (el: HTMLElement | null) => {
-  if (searchSlot === el) return;
-  searchSlot = el;
-  slotListeners.forEach((l) => l());
-};
+function makeSlot(className: string) {
+  let slot: HTMLElement | null = null;
+  const listeners = new Set<() => void>();
+  const set = (el: HTMLElement | null) => {
+    if (slot === el) return;
+    slot = el;
+    listeners.forEach((l) => l());
+  };
+  const subscribe = (l: () => void) => {
+    listeners.add(l);
+    return () => listeners.delete(l);
+  };
+  return {
+    Slot: () => <span className={className} ref={set} />,
+    useSlot: () => useSyncExternalStore(subscribe, () => slot),
+  };
+}
 
+const search = makeSlot("topbar__search-slot");
 /** Rendered by PageHeader inside its header actions. */
-export function PageSearchSlot() {
-  return <span className="topbar__search-slot" ref={setSearchSlot} />;
-}
-
+export const PageSearchSlot = search.Slot;
 /** The current page's search slot, or null when the page has no PageHeader. */
-export function usePageSearchSlot(): HTMLElement | null {
-  return useSyncExternalStore(
-    (l) => {
-      slotListeners.add(l);
-      return () => slotListeners.delete(l);
-    },
-    () => searchSlot,
-  );
-}
+export const usePageSearchSlot = search.useSlot;
+
+const primary = makeSlot("ui-fbar__primary");
+/** Rendered by FilterBar at the end of its row. */
+export const PagePrimarySlot = primary.Slot;
+/** The filter row's spot for the primary action, or null when there is no row. */
+export const usePagePrimarySlot = primary.useSlot;
