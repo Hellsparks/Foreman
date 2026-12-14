@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from "react";
+import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { FilamentProvider } from "../filament/policy";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { setupApi } from "../api/setup";
@@ -8,7 +8,8 @@ import { IS_TAURI } from "./window";
 import DesktopNotices from "../desktop/DesktopNotices";
 import Inspector from "./Inspector";
 import NativeUiHost from "../nativeUi/NativeUiHost";
-import PhoneNav from "./PhoneNav";
+import PhoneNav, { type SheetKey } from "./PhoneNav";
+import { NavSlotContext } from "./navSlot";
 import SendProvider from "../send/SendProvider";
 import { useEventStream } from "../hooks/useEventStream";
 import type { PrinterStatus } from "../api/types/PrinterStatus";
@@ -96,10 +97,19 @@ export default function Shell() {
 
   const stateOf = useCallback((id: number) => statuses[id]?.state ?? null, [statuses]);
 
+  // Phone: the bottom bar's sheet, and where the page's section switcher goes.
+  const [sheet, setSheet] = useState<{ key: SheetKey; open: boolean }>({ key: "more", open: false });
+  const [navSlot, setNavSlot] = useState<HTMLDivElement | null>(null);
+  const navSlotValue = useMemo(
+    () => ({ slot: navSlot, close: () => setSheet((s) => ({ ...s, open: false })) }),
+    [navSlot],
+  );
+
   return (
     <FilamentProvider>
     <SendProvider stateOf={stateOf}>
     <NativeUiHost>
+    <NavSlotContext.Provider value={navSlotValue}>
     <div className="shell">
       <Rail
         collapsed={railCollapsed}
@@ -124,9 +134,10 @@ export default function Shell() {
           </Inspector>
         </div>
 
-        <PhoneNav />
+        <PhoneNav sheet={sheet} onSheet={setSheet} slotRef={setNavSlot} />
       </div>
     </div>
+    </NavSlotContext.Provider>
     </NativeUiHost>
     </SendProvider>
     </FilamentProvider>

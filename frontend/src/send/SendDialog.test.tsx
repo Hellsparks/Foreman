@@ -314,7 +314,7 @@ describe("every door opens the same dialog", () => {
 
   it("phone Start print opens it on the file step, full screen", async () => {
     mq.phone = true;
-    await mount(<PhoneNav />);
+    await mount(<PhoneNav sheet={{ key: "more", open: false }} onSheet={() => {}} slotRef={() => {}} />);
     await click(byText(".phone-nav button", "Start print"));
     expect(dialog()?.getAttribute("data-step")).toBe("file");
     expect(dialog()?.classList.contains("sd--phone")).toBe(true);
