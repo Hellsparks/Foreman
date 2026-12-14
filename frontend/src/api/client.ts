@@ -524,6 +524,11 @@ export const api = {
   deleteSsh: (id: number) => req<void>("DELETE", `/api/printers/${id}/ssh`),
   /** Foreman's ed25519 public key (authorized_keys line). */
   getSshPublicKey: () => req<{ public_key: string }>("GET", "/api/ssh/public-key"),
+  /** The address SSH connects to (the active connection path's host). */
+  sshHost: (id: number) => req<{ host: string }>("GET", `/api/printers/${id}/ssh/host`),
+  /** Log in with the password once and add Foreman's key; nothing is stored. */
+  installSshKey: (id: number, password: string) =>
+    req<{ user: string; host: string }>("POST", `/api/printers/${id}/ssh/install-key`, { password }),
   /** Pin the changed host key the printer presented. */
   trustHostKey: (id: number) => req<PrinterSsh>("POST", `/api/printers/${id}/ssh/trust`),
   /** Connect + authenticate; runs no command. */

@@ -868,3 +868,7 @@
     padding-bottom: 0;
   }
 }
+/* A toast must not sit on the open file's Save button. */
+@media (max-width: 759px) {
+  body:has(.pfm-file) .ui-toast-stack { top: calc(var(--fw-control-h) + var(--fw-space-5)); bottom: auto; }
+}

@@ -1424,6 +1424,11 @@ fn api_routes() -> Router<AppState> {
             post(api::ssh::trust_host_key),
         )
         .route("/api/printers/{id}/ssh/test", post(api::ssh::test_ssh))
+        .route("/api/printers/{id}/ssh/host", get(api::ssh::get_host))
+        .route(
+            "/api/printers/{id}/ssh/install-key",
+            post(api::ssh::install_key),
+        )
         .route(
             "/api/printers/{id}/ssh/session",
             get(api::ssh::session_status).delete(api::ssh::close_session),

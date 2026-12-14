@@ -149,6 +149,39 @@ async fn raise_host_key_attention(state: &AppState, printer_id: i64, presented: 
 
 /// Connect + pin/verify host key + authenticate.
 pub(crate) async fn open_session(state: &AppState, printer_id: i64) -> ApiResult<Session> {
+    let Session {
+        mut conn,
+        cfg,
+        host,
+    } = connect_pinned(state, printer_id).await?;
+
+    let auth = if cfg.auth_type == "password" {
+        let sealed = repo::printer_ssh::get_sealed_password(&state.foreman_db.pool, printer_id)
+            .await?
+            .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "no SSH password stored"))?;
+        let password = state.secrets.open(&sealed)?;
+        ssh_client::auth_with_password(&mut conn, &cfg.ssh_user, &password).await
+    } else {
+        ssh_client::auth_with_key(&mut conn, &cfg.ssh_user, Arc::clone(&state.ssh_identity.0)).await
+    };
+    if let Err(e) = auth {
+        conn.disconnect().await;
+        return Err(auth_failed(e));
+    }
+
+    Ok(Session { conn, cfg, host })
+}
+
+fn auth_failed(e: AppError) -> ApiError {
+    ApiError {
+        status: StatusCode::BAD_GATEWAY,
+        message: e.to_string(),
+        code: Some("ssh_auth_failed"),
+    }
+}
+
+/// Connect + pin/verify the host key. The session is not yet authenticated.
+async fn connect_pinned(state: &AppState, printer_id: i64) -> ApiResult<Session> {
     let pool = &state.foreman_db.pool;
     let cfg = repo::printer_ssh::get(pool, printer_id)
         .await
@@ -161,8 +194,7 @@ pub(crate) async fn open_session(state: &AppState, printer_id: i64) -> ApiResult
     let port = u16::try_from(cfg.ssh_port)
         .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid SSH port"))?;
 
-    let mut conn = match ssh_client::connect(&host, port, cfg.host_key_fingerprint.as_deref()).await
-    {
+    let conn = match ssh_client::connect(&host, port, cfg.host_key_fingerprint.as_deref()).await {
         Ok(c) => c,
         Err(ConnectError::HostKeyMismatch { presented }) => {
             warn!(printer_id, %presented, "SSH host key changed — refusing");
@@ -189,24 +221,6 @@ pub(crate) async fn open_session(state: &AppState, printer_id: i64) -> ApiResult
             repo::printer_ssh::store_host_key(pool, printer_id, &fp).await?;
             info!(printer_id, %fp, "TOFU: pinned SSH host key");
         }
-    }
-
-    let auth = if cfg.auth_type == "password" {
-        let sealed = repo::printer_ssh::get_sealed_password(pool, printer_id)
-            .await?
-            .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "no SSH password stored"))?;
-        let password = state.secrets.open(&sealed)?;
-        ssh_client::auth_with_password(&mut conn, &cfg.ssh_user, &password).await
-    } else {
-        ssh_client::auth_with_key(&mut conn, &cfg.ssh_user, Arc::clone(&state.ssh_identity.0)).await
-    };
-    if let Err(e) = auth {
-        conn.disconnect().await;
-        return Err(ApiError {
-            status: StatusCode::BAD_GATEWAY,
-            message: e.to_string(),
-            code: Some("ssh_auth_failed"),
-        });
     }
 
     Ok(Session { conn, cfg, host })
@@ -268,6 +282,56 @@ pub(crate) async fn audit(state: &AppState, printer_id: i64, user: &str, command
 /// `GET /api/ssh/public-key`
 pub async fn get_public_key(State(state): State<AppState>) -> impl IntoResponse {
     Json(json!({ "public_key": state.ssh_identity.1 }))
+}
+
+/// `GET /api/printers/{id}/ssh/host` — the address SSH connects to.
+pub async fn get_host(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<serde_json::Value>> {
+    Ok(Json(json!({ "host": resolve_host(&state, id).await? })))
+}
+
+/// Deliberately not `Debug`: the password is used once and kept nowhere.
+#[derive(Deserialize)]
+pub struct InstallKey {
+    password: String,
+}
+
+/// `POST /api/printers/{id}/ssh/install-key` — log in with the password once and add
+/// Foreman's public key to the user's `authorized_keys`.
+pub async fn install_key(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(body): Json<InstallKey>,
+) -> ApiResult<Json<serde_json::Value>> {
+    if body.password.is_empty() {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "enter the password"));
+    }
+    let command = ssh_client::install_key_command(&state.ssh_identity.1)?;
+    let mut s = connect_pinned(&state, id).await?;
+    if let Err(e) =
+        ssh_client::auth_with_password(&mut s.conn, &s.cfg.ssh_user, &body.password).await
+    {
+        s.conn.disconnect().await;
+        return Err(auth_failed(e));
+    }
+    let run = ssh_client::exec_command(&s.conn, &command).await;
+    s.conn.disconnect().await;
+    let (_, stderr, code) = run?;
+    if code != 0 {
+        return Err(ApiError::new(
+            StatusCode::BAD_GATEWAY,
+            format!(
+                "the printer could not save the key: {}",
+                String::from_utf8_lossy(&stderr).trim()
+            ),
+        ));
+    }
+    state.ssh_pool.close(id).await;
+    audit(&state, id, &s.cfg.ssh_user, "install Foreman SSH key").await;
+    info!(printer_id = id, "Foreman SSH key installed");
+    Ok(Json(json!({ "user": s.cfg.ssh_user, "host": s.host })))
 }
 
 /// `GET /api/printers/{id}/ssh`

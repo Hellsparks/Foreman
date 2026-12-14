@@ -14,7 +14,10 @@ import "./PrinterFiles.css";
 // Helpers
 // ---------------------------------------------------------------------------
 
-const TEXT_RE = /\.(cfg|conf|log|sh|md|txt|json|ini|toml|ya?ml|py|service)$|^\.[^.]/i;
+/** Everything else opens in the editor, extension or none (`authorized_keys`);
+ *  the server refuses what turns out not to be text. */
+const BINARY_RE = /\.(gcode|3mf|stl|step|png|jpe?g|gif|webp|bmp|ico|mp4|avi|zip|gz|xz|bz2|tar|7z|bin|so|o|a|pyc|db|sqlite3?|uf2|elf|hex|pdf|ttf|woff2?)$/i;
+const isTextName = (name: string) => !BINARY_RE.test(name);
 const IMAGE_RE = /\.(png|jpe?g|gif|webp|bmp)$/i;
 const DANGER_RE = /\b(sudo|rm|reboot|shutdown|dd|mkfs)\b/;
 
@@ -387,7 +390,7 @@ function FileBrowser({
     setDelArm(false);
     setRestartArm(false);
     setRenaming(null);
-    if (TEXT_RE.test(e.name)) {
+    if (isTextName(e.name)) {
       api
         .readFile(printerId, e.path)
         .then(setFile)
@@ -411,7 +414,7 @@ function FileBrowser({
     { label: "logs", path: roots.logs },
   ];
 
-  const isText = !!sel && TEXT_RE.test(sel.name);
+  const isText = !!sel && isTextName(sel.name);
   const downloadHref = useSignedUrl(sel ? api.downloadPath(printerId, sel.path) : null);
   const previewSrc = useSignedUrl(sel && IMAGE_RE.test(sel.name) ? api.previewPath(printerId, sel.path) : null);
   const original = file?.content ?? "";
@@ -1493,6 +1496,9 @@ export function SshSettings({
   const [password, setPassword] = useState("");
   const [idle, setIdle] = useState(900);
   const [pubKey, setPubKey] = useState("");
+  const [host, setHost] = useState("");
+  /** The password for "Install key"; `null` while the box is closed. */
+  const [once, setOnce] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -1514,6 +1520,10 @@ export function SshSettings({
     api
       .getSshPublicKey()
       .then((r) => setPubKey(r.public_key))
+      .catch(() => {});
+    api
+      .sshHost(printerId)
+      .then((r) => setHost(r.host))
       .catch(() => {});
   }, [printerId, firmware]);
 
@@ -1584,11 +1594,39 @@ export function SshSettings({
     }
   };
 
-  const copy = () => {
+  const copy = (text: string, what: string) => {
+    const failedCopy = () => setMsg({ ok: false, text: "Copy failed: select the text and copy it by hand" });
+    // Missing on plain http.
+    if (!navigator.clipboard) return failedCopy();
     navigator.clipboard
-      .writeText(pubKey)
-      .then(() => setMsg({ ok: true, text: "Public key copied" }))
-      .catch(() => setMsg({ ok: false, text: "Copy failed — select the key and copy it manually" }));
+      .writeText(text)
+      .then(() => setMsg({ ok: true, text: `${what} copied` }))
+      .catch(failedCopy);
+  };
+
+  const who = user.trim() || "pi";
+  const keyFile = `${who === "root" ? "/root" : `/home/${who}`}/.ssh/authorized_keys`;
+  // Runs from bash, fish or PowerShell: the printer's shell does the work.
+  const oneLiner =
+    pubKey && host
+      ? `ssh ${port === 22 ? "" : `-p ${port} `}${who}@${host} "mkdir -p ~/.ssh; printf '\\n%s\\n' '${pubKey}' >> ~/.ssh/authorized_keys; chmod 700 ~/.ssh; chmod 600 ~/.ssh/authorized_keys"`
+      : "";
+
+  const install = async () => {
+    if (!once) return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      await api.installSshKey(printerId, once);
+      setOnce(null);
+      const r = await api.testSsh(printerId);
+      setMsg({ ok: true, text: `Key installed. Connected as ${r.user}@${r.host} with it.` });
+      apply(await api.getSsh(printerId));
+    } catch (e) {
+      setMsg({ ok: false, text: errText(e) });
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -1657,12 +1695,54 @@ export function SshSettings({
       {auth === "key" ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           <span className="pf-hint">
-            Add this line to <span className="pf-mono">~/.ssh/authorized_keys</span> on the printer.
+            Foreman's key goes on its own line in this file, on the printer{host ? ` (${host})` : ""}:
           </span>
-          <pre className="pf-ssh__key">{pubKey || "…"}</pre>
-          <div>
-            <button type="button" className="pf-btn pf-btn--sm" onClick={copy} disabled={!pubKey}>
-              Copy public key
+          <pre className="pf-ssh__key">{keyFile}</pre>
+
+          {once === null ? (
+            <div className="pf-ssh__row">
+              <button type="button" className="pf-btn--primary" onClick={() => setOnce("")} disabled={busy || !cfg || touched}>
+                Install key…
+              </button>
+              <span className="pf-hint">
+                {!cfg || touched ? "Press Save changes first." : "Asks for the password once; it is not stored."}
+              </span>
+            </div>
+          ) : (
+            <form
+              className="pf-ssh__row"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void install();
+              }}
+            >
+              <input
+                className="pf-ssh__field"
+                type="password"
+                autoFocus
+                autoComplete="off"
+                aria-label={`Password for ${who} on the printer`}
+                placeholder={`Password for ${who}`}
+                value={once}
+                onChange={(e) => setOnce(e.target.value)}
+              />
+              <button type="submit" className="pf-btn--primary" disabled={busy || !once}>
+                {busy ? "Installing…" : "Install"}
+              </button>
+              <button type="button" className="pf-btn" onClick={() => setOnce(null)}>
+                Cancel
+              </button>
+            </form>
+          )}
+
+          <span className="pf-hint">Or run this in a terminal on any computer that reaches the printer:</span>
+          <pre className="pf-ssh__key">{oneLiner || "…"}</pre>
+          <div className="pf-ssh__row">
+            <button type="button" className="pf-btn pf-btn--sm" onClick={() => copy(oneLiner, "Command")} disabled={!oneLiner}>
+              Copy command
+            </button>
+            <button type="button" className="pf-btn pf-btn--sm" onClick={() => copy(pubKey, "Public key")} disabled={!pubKey}>
+              Copy public key only
             </button>
           </div>
         </div>
