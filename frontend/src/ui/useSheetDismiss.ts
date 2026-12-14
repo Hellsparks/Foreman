@@ -44,6 +44,14 @@ function useSideSwipe(active: boolean, onSwipe: () => void) {
       const own = e.touches.length !== 1 || el.closest(OWN_DRAG) || (inner && inner !== box && box.contains(inner)) || scrollsSideways(el, box);
       from = own ? null : { x: e.touches[0].clientX, y: e.touches[0].clientY };
     };
+    // Keep a sideways swipe from the browser: as a fling it would swallow the
+    // next tap. Up and down stays the browser's, for scrolling.
+    const move = (e: TouchEvent) => {
+      if (!from || !e.cancelable) return;
+      const dx = Math.abs(e.touches[0].clientX - from.x);
+      const dy = Math.abs(e.touches[0].clientY - from.y);
+      if (dx > 8 && dx >= dy * 1.5) e.preventDefault();
+    };
     const end = (e: TouchEvent) => {
       const at = from;
       from = null;
@@ -56,8 +64,10 @@ function useSideSwipe(active: boolean, onSwipe: () => void) {
       window.setTimeout(() => swiped.current(), LEAVE_MS);
     };
     box.addEventListener("touchstart", start, { passive: true });
+    box.addEventListener("touchmove", move, { passive: false });
     box.addEventListener("touchend", end);
     return () => {
+      box.removeEventListener("touchmove", move);
       box.removeEventListener("touchstart", start);
       box.removeEventListener("touchend", end);
     };

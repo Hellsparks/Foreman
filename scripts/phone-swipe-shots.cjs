@@ -45,7 +45,8 @@ const ok = (c, m) => {
     await touch("touchStart", 50, y);
     for (let i = 1; i <= 6; i++) await touch("touchMove", 50 + 40 * i, y + i);
     await touch("touchEnd");
-    await page.waitForTimeout(2000);
+    // Short on purpose: one tap right after a swipe has to work.
+    await page.waitForTimeout(400);
   };
   const where = () => new URL(page.url()).pathname;
   const open = page.locator(".edge-panel--right[data-open='true']");
