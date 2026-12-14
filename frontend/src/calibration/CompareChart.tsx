@@ -1,7 +1,7 @@
 /** The checked runs' power spectral density on one axis: drag to zoom, hover to read. */
 import { useEffect, useState } from "react";
 import { valueAt, type Line } from "./compareLogic";
-import { ticks } from "./resonanceLogic";
+import { compact, ticks } from "./resonanceLogic";
 import { useWidth } from "./useWidth";
 
 const PAD = { left: 56, right: 10, top: 18, bottom: 28 };
@@ -18,12 +18,11 @@ interface Props {
   number: (id: number) => number;
 }
 
-const fmt = (v: number, normalised: boolean) => (normalised ? v.toFixed(3) : v.toExponential(2));
 const lineClass = (l: Line) => `res-s${l.slot} res-l--${l.style}`;
 
-/** Just over half the window, so the chart is what the page is about. */
+/** Most of the window: the chart is what the page is about. */
 function useChartHeight(narrow: boolean) {
-  const measure = () => Math.round(Math.min(720, Math.max(280, window.innerHeight * (narrow ? 0.42 : 0.55))));
+  const measure = () => Math.round(Math.max(narrow ? 360 : 560, window.innerHeight * (narrow ? 0.5 : 0.65)));
   const [height, setHeight] = useState(measure);
   useEffect(() => {
     const resize = () => setHeight(measure());
@@ -54,10 +53,13 @@ export default function CompareChart({ lines, maxFreq, log, normalised, peaks, n
     const share = log ? Math.log10(Math.max(p, floor) / floor) / DECADES : p / (top * 1.05);
     return height - PAD.bottom - share * plotH;
   };
+  // A line about every 40 px up and 50 px along; a log scale has 1, 2 and 5 of each decade.
   const yTicks = log
-    ? Array.from({ length: DECADES + 1 }, (_, i) => 10 ** (Math.floor(Math.log10(top)) - i)).filter((t) => t >= floor && t <= top)
-    : ticks(top, 5);
-  const step = ticks(hi - lo, width < 500 ? 4 : 12)[1] || 1;
+    ? Array.from({ length: DECADES + 1 }, (_, i) => 10 ** (Math.floor(Math.log10(top)) - i))
+        .flatMap((d) => [5 * d, 2 * d, d])
+        .filter((t) => t >= floor && t <= top * 1.05)
+    : ticks(top * 1.05, Math.max(5, Math.floor(plotH / 40))).filter((t) => t <= top * 1.05);
+  const step = ticks(hi - lo, Math.max(4, Math.floor(plotW / (width < 500 ? 40 : 48))))[1] || 1;
   const xTicks: number[] = [];
   for (let t = Math.ceil(lo / step) * step; t <= hi; t += step) xTicks.push(t);
 
@@ -125,7 +127,7 @@ export default function CompareChart({ lines, maxFreq, log, normalised, peaks, n
           <g key={`p${t}`}>
             <line className="res-grid" x1={PAD.left} x2={width - PAD.right} y1={y(t)} y2={y(t)} />
             <text className="res-tick" x={PAD.left - 6} y={y(t) + 4} textAnchor="end">
-              {t === 0 ? "0" : normalised && !log ? t.toFixed(1) : t.toExponential(0)}
+              {compact(t)}
             </text>
           </g>
         ))}
@@ -166,7 +168,7 @@ export default function CompareChart({ lines, maxFreq, log, normalised, peaks, n
             return (
               <span key={`${l.id}-${l.label}`} className={`res-readout__item ${lineClass(l)}`}>
                 <span className="res-swatch" aria-hidden="true" />
-                {number(l.id)} {l.label}: <b>{v == null ? "–" : fmt(v, normalised)}</b>
+                {number(l.id)} {l.label}: <b>{v == null ? "–" : normalised ? v.toFixed(3) : compact(v)}</b>
               </span>
             );
           })}

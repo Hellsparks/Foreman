@@ -56,6 +56,12 @@ export function ticks(max: number, count = 5): number[] {
   return out;
 }
 
+/** A figure for an axis or readout: 65000 is "65k", 1250000 "1.25M". */
+export function compact(v: number): string {
+  const [scale, unit] = Math.abs(v) >= 1e6 ? [1e6, "M"] : Math.abs(v) >= 1e3 ? [1e3, "k"] : [1, ""];
+  return `${Number((v / scale).toPrecision(3))}${unit}`;
+}
+
 /** Index of the frequency closest to `hz` in an ascending list. */
 export function nearest(freqs: number[], hz: number): number {
   let lo = 0;

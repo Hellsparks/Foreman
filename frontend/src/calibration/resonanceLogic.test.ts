@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ShakeTuneRun } from "../api/types/ShakeTuneRun";
-import { excerpt, keyMetric, nearest, ticks } from "./resonanceLogic";
+import { compact, excerpt, keyMetric, nearest, ticks } from "./resonanceLogic";
 
 const metrics = (patch: Partial<ShakeTuneRun["metrics"]>): ShakeTuneRun["metrics"] => ({
   peak_hz: null,
@@ -53,6 +53,10 @@ describe("resonance helpers", () => {
     expect(excerpt("tightened belts\nsecond line")).toBe("tightened belts");
     expect(excerpt("abcdefghij", 5)).toBe("abcd…");
     expect(excerpt(null)).toBe("");
+  });
+
+  it("writes large figures with k and M, never as exponents", () => {
+    expect([0, 0.05, 950, 5000, 65000, 8912, 1.25e6].map(compact)).toEqual(["0", "0.05", "950", "5k", "65k", "8.91k", "1.25M"]);
   });
 
   it("picks round ticks and the closest bin", () => {
