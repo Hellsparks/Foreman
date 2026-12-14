@@ -16,6 +16,7 @@ const run = (patch: Partial<ShakeTuneRun>): ShakeTuneRun => ({
   st_version: null,
   has_graph: true,
   has_raw: false,
+  has_curves: false,
   tags: [],
   note: null,
   note_by: null,

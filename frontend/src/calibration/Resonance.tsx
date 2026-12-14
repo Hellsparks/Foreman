@@ -3,13 +3,16 @@
  * the left, the run on the right; on a phone one after the other. It only reads
  * from printers.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { shaketuneApi, type ShakeTuneOverview, type ShakeTuneRun, type ShakeTuneRunDetail } from "../api/shaketune";
 import { useEventStream } from "../hooks/useEventStream";
 import { usePhone } from "../hooks/useMediaQuery";
 import { BackButton, EmptyState, FilterBar, relTime, StatusChip } from "../ui";
 import ResonanceRun from "./ResonanceRun";
+import ResonanceCompare from "./ResonanceCompare";
+import ResonanceTrends from "./ResonanceTrends";
+import { baselineOf, blockedReason, previousOf } from "./compareLogic";
 import { excerpt, KIND_LABEL, keyMetric } from "./resonanceLogic";
 import "./Resonance.css";
 
@@ -31,6 +34,10 @@ export default function Resonance() {
   const kind = params.get("kind") ?? "";
   const tag = params.get("tag") ?? "";
   const open = Number(params.get("run")) || null;
+  const compareParam = params.get("compare") ?? "";
+  const compared = useMemo(() => compareParam.split(",").map(Number).filter(Boolean), [compareParam]);
+  const [ticked, setTicked] = useState<number[]>(compared);
+  const [compareVersion, setCompareVersion] = useState(0);
   const set = useCallback(
     (changes: Record<string, string>) =>
       setParams(
@@ -42,7 +49,7 @@ export default function Resonance() {
           }
           return next;
         },
-        { replace: !("run" in changes) },
+        { replace: !changes.run && !changes.compare },
       ),
     [setParams],
   );
@@ -58,7 +65,10 @@ export default function Resonance() {
   }, []);
   useEffect(() => void load(), [load]);
   useEventStream(
-    useCallback(() => void load(), [load]),
+    useCallback(() => {
+      void load();
+      setCompareVersion((v) => v + 1);
+    }, [load]),
     TOPICS,
   );
 
@@ -66,7 +76,14 @@ export default function Resonance() {
     (r) => (!printer || String(r.printer_id) === printer) && (!kind || r.kind === kind) && (!tag || r.tags.includes(tag)),
   );
   // Desktop shows the newest run until one is picked.
-  const selected = open ?? (phone ? null : (shown[0]?.id ?? null));
+  const comparing = compared.length >= 2;
+  const selected = comparing ? null : (open ?? (phone ? null : (shown[0]?.id ?? null)));
+  const tickedRuns = ticked.flatMap((id) => runs.filter((r) => r.id === id));
+  const openRun = (id: number) => set({ run: String(id), compare: "" });
+  const compare = (ids: number[]) => {
+    setTicked(ids);
+    set({ compare: ids.join(","), run: "" });
+  };
 
   useEffect(() => {
     if (selected == null) return setDetail(null);
@@ -91,7 +108,8 @@ export default function Resonance() {
     try {
       const r = await shaketuneApi.scan(id);
       const found = `${r.added} new, ${r.on_printer} on the printer, ${r.with_raw} with raw data.`;
-      setMessage(r.problems.length ? `${found} Problems: ${r.problems.join("; ")}` : found);
+      const later = r.deferred ? " The printer is busy, so new results weren't copied; try again when it's idle." : "";
+      setMessage(r.problems.length ? `${found} Problems: ${r.problems.join("; ")}` : found + later);
       setError(null);
       await load();
     } catch (e) {
@@ -127,8 +145,11 @@ export default function Resonance() {
   const nameOf = (id: number) => overview.printers.find((p) => p.id === id)?.name ?? `Printer ${id}`;
   const chosen = overview.printers.find((p) => String(p.id) === printer);
   const scannable = chosen ?? (overview.printers.length === 1 ? overview.printers[0] : undefined);
-  const showList = !phone || selected == null;
-  const showRun = !phone || selected != null;
+  const viewing = selected != null || comparing;
+  const showList = !phone || !viewing;
+  const showRun = !phone || viewing;
+  // Trends belong to one printer: the filtered one, or the only one.
+  const trendPrinter = chosen ?? (overview.printers.length === 1 ? overview.printers[0] : undefined);
 
   return (
     <div className="res">
@@ -182,15 +203,44 @@ export default function Resonance() {
               {message}
             </p>
           )}
+          {showList && trendPrinter && <ResonanceTrends printerId={trendPrinter.id} version={runs} onOpen={openRun} />}
           <div className="res-split">
             {showList &&
               (shown.length === 0 ? (
                 <EmptyState>{runs.length ? "No run matches the filters." : "No results copied yet. Run a Shake&Tune test on the printer."}</EmptyState>
               ) : (
+                <div className="res-block">
+                <div className="res-pickbar">
+                  <button type="button" className="res-btn" disabled={tickedRuns.length < 2} onClick={() => compare(tickedRuns.map((r) => r.id))}>
+                    Compare{tickedRuns.length ? ` ${tickedRuns.length}` : ""} runs
+                  </button>
+                  {ticked.length > 0 ? (
+                    <button type="button" className="res-btn" onClick={() => (setTicked([]), set({ compare: "" }))}>
+                      Clear
+                    </button>
+                  ) : (
+                    <span className="tl-muted res-small">Tick 2 to 8 runs of one test.</span>
+                  )}
+                </div>
                 <ul className="res-list" aria-label="Runs">
-                  {shown.map((r) => (
-                    <li key={r.id}>
-                      <button type="button" className="res-row" aria-current={r.id === selected || undefined} onClick={() => set({ run: String(r.id) })}>
+                  {shown.map((r) => {
+                    const blocked = blockedReason(r, tickedRuns);
+                    return (
+                    <li key={r.id} className="res-item">
+                      <label className="res-tick-box" title={blocked ?? undefined}>
+                        <input
+                          type="checkbox"
+                          aria-label={`Compare ${KIND_LABEL[r.kind]}, ${new Date(r.ran_at).toLocaleString()}`}
+                          disabled={blocked != null}
+                          checked={ticked.includes(r.id)}
+                          onChange={(e) => {
+                            const next = e.target.checked ? [...ticked, r.id] : ticked.filter((id) => id !== r.id);
+                            setTicked(next);
+                            if (comparing) set({ compare: next.length >= 2 ? next.join(",") : "" });
+                          }}
+                        />
+                      </label>
+                      <button type="button" className="res-row" aria-current={r.id === selected || undefined} onClick={() => openRun(r.id)}>
                         <span className="res-row__top">
                           <b>{KIND_LABEL[r.kind]}</b>
                           <span className="tl-muted">{relTime(r.ran_at)}</span>
@@ -210,20 +260,39 @@ export default function Resonance() {
                           </span>
                         )}
                         {r.note && <span className="res-row__note">{excerpt(r.note)}</span>}
+                        {!r.has_curves && blocked && <span className="res-row__note">Can't compare: {blocked}</span>}
                       </button>
                     </li>
-                  ))}
+                    );
+                  })}
                 </ul>
+                </div>
               ))}
             {showRun && (
               <div className="res-view">
-                {phone && <BackButton label="Runs" onClick={() => set({ run: "" })} />}
+                {phone && <BackButton label="Runs" onClick={() => set({ run: "", compare: "" })} />}
+                {comparing && (
+                  <ResonanceCompare
+                    ids={compared}
+                    nameOf={nameOf}
+                    version={compareVersion}
+                    onRemove={(id) => {
+                      const next = compared.filter((o) => o !== id);
+                      setTicked(next);
+                      set({ compare: next.length >= 2 ? next.join(",") : "" });
+                    }}
+                    onOpen={openRun}
+                  />
+                )}
                 {detail && detail.run.id === selected && (
                   <ResonanceRun
                     key={detail.run.id}
                     detail={detail}
                     printerName={nameOf(detail.run.printer_id)}
                     allTags={overview.tags}
+                    baseline={baselineOf(detail.run, runs)}
+                    previous={previousOf(detail.run, runs)}
+                    onCompare={(other) => compare([detail.run.id, other])}
                     onChange={onChange}
                     onError={setError}
                   />

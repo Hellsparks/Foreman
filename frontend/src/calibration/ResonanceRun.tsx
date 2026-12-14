@@ -10,13 +10,17 @@ interface Props {
   printerName: string;
   /** Tags used on any run, offered when typing a new one. */
   allTags: string[];
+  /** Runs this one can be laid over, if any. */
+  baseline: { id: number } | null;
+  previous: { id: number } | null;
+  onCompare: (other: number) => void;
   onChange: (next: ShakeTuneRunDetail) => void;
   onError: (message: string | null) => void;
 }
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-export default function ResonanceRun({ detail, printerName, allTags, onChange, onError }: Props) {
+export default function ResonanceRun({ detail, printerName, allTags, baseline, previous, onCompare, onChange, onError }: Props) {
   const { run, curves } = detail;
   const [note, setNote] = useState(run.note ?? "");
   const [tag, setTag] = useState("");
@@ -89,6 +93,21 @@ export default function ResonanceRun({ detail, printerName, allTags, onChange, o
           {run.is_baseline ? "Baseline ✓" : "Set as baseline"}
         </button>
       </header>
+
+      {run.has_curves && (baseline || previous) && (
+        <div className="tl-row">
+          {baseline && (
+            <button type="button" className="res-btn" onClick={() => onCompare(baseline.id)}>
+              Compare with baseline
+            </button>
+          )}
+          {previous && (
+            <button type="button" className="res-btn" onClick={() => onCompare(previous.id)}>
+              Compare with previous
+            </button>
+          )}
+        </div>
+      )}
 
       {tiles.length > 0 && (
         <div className="tl-tiles">

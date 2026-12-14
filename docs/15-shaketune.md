@@ -37,6 +37,14 @@ Calibration > Resonance tab: printer picker, run list left, run view right. Prin
 - Migration is 0032 (0031 belongs to the slicer key branch).
 - Not built: the Resonance card on the printer page. Curves can be toggled per axis or belt; log/linear, zoom and comparing runs are ST-2.
 
+## 5b. ST-2 as built (2026-12-14)
+- Real HellV0 shaper runs with raw data: peaks X 89.4 Hz, Y 67.8 and 98.6 Hz, damping 0.110 and 0.060, equal to Shake&Tune's console. `.stdata` is about 4 MB per axis.
+- Belts maths is not yet checked against a real run: HellV0 shut down ("Timer too close") during the first one.
+- New results are only downloaded while the printer is idle (`idle_timeout` and `print_stats`); a busy printer is retried every 60 s. Downloading loads the same computer that feeds the motion.
+- API: `GET /api/shaketune/compare?ids=` and `/trends?printer=`. A run is comparable while its curves are stored, so pruning raw data does not remove it from comparisons.
+- Line styles are four Fieldwork inks, then the same four dashed, numbered in the legend. With both belts shown, belt B is faded.
+- Trends show belt similarity and X/Y peak; completed service tasks are vertical markers. Damping and recommended frequency are in the compare table, not the trends.
+
 ## 6. Brief: ST-1
 Branch shaketune-archive from main. HellV0 is read-only: list and download its existing ShakeTune_results files only, run no commands, write no config.
 
