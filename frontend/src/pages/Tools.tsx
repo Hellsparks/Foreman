@@ -7,26 +7,19 @@ import Exports, { FileOrcaExport } from "../exports/Exports";
 import { useFilament } from "../filament/policy";
 import Swatches from "../exports/Swatches";
 import { EdgePanel, EmptyState, PageHeader } from "../ui";
+import { TOOLS_RECORD_TABS, TOOLS_TABS } from "../shell/sections";
 import "./Tools.css";
 
-type Tab = "cal" | "swatch" | "import" | "export";
-const TABS: [Tab, string][] = [
-  ["cal", "Calibration"],
-  ["swatch", "Swatches"],
-  ["import", "Import"],
-  ["export", "Export"],
-];
-/** Tabs that need filament records (TD values, swatches); gone while tracking is Off. */
-const RECORD_TABS: Tab[] = ["swatch"];
+type Tab = (typeof TOOLS_TABS)[number][0];
 
 export default function Tools() {
   // `?tab=swatch&filament=12,15`: the Filament page's "Make swatches".
   const [params] = useSearchParams();
-  const [tab, setTab] = useState<Tab>(() => TABS.find(([id]) => id === params.get("tab"))?.[0] ?? "cal");
+  const [tab, setTab] = useState<Tab>(() => TOOLS_TABS.find(([id]) => id === params.get("tab"))?.[0] ?? "cal");
   const [rows, setRows] = useState<ExportRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { filamentRecords } = useFilament();
-  const tabs = TABS.filter(([id]) => filamentRecords || !RECORD_TABS.includes(id));
+  const tabs = TOOLS_TABS.filter(([id]) => filamentRecords || !TOOLS_RECORD_TABS.includes(id));
   const needRows = filamentRecords && (tab === "swatch" || tab === "export");
   useEffect(() => {
     if (!needRows) return;
@@ -42,8 +35,8 @@ export default function Tools() {
 
   return (
     <div className={`tl${tab === "swatch" && filamentRecords && rows !== null ? " tl--fill" : ""}`}>
-      <PageHeader className="tl-head" title="Tools" section={TABS.find(([id]) => id === tab)?.[1]}>
-        <EdgePanel side="left" label="Tools sections" storageKey="tools.sections">
+      <PageHeader className="tl-head" title="Tools" section={TOOLS_TABS.find(([id]) => id === tab)?.[1]}>
+        <EdgePanel side="left" label="Tools sections">
         <div role="tablist" aria-label="Tools" className="tl-tabs">
           {tabs.map(([id, label]) => (
             <button key={id} type="button" role="tab" aria-selected={tab === id} className="tl-tab" onClick={() => setTab(id)}>

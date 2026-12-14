@@ -262,7 +262,6 @@
   visibility: hidden;
   transition: transform var(--fw-duration-expand, 240ms) cubic-bezier(0.2, 0, 0, 1), visibility 0s linear var(--fw-duration-expand, 240ms);
 }
-.edge-panel--left { left: 0; transform: translateX(-100%); border-right: var(--fw-border-width) solid var(--fw-border); }
 .edge-panel--right { right: 0; transform: translateX(100%); border-left: var(--fw-border-width) solid var(--fw-border); }
 .edge-panel[data-open="true"] { transform: none; visibility: visible; transition-delay: 0s; }
 .edge-tab {
@@ -282,9 +281,7 @@
   touch-action: none;
   transition: left var(--fw-duration-expand, 240ms) cubic-bezier(0.2, 0, 0, 1), right var(--fw-duration-expand, 240ms) cubic-bezier(0.2, 0, 0, 1);
 }
-.edge-tab--left { left: 0; justify-content: flex-start; }
 .edge-tab--right { right: 0; justify-content: flex-end; }
-.edge-tab--left[data-open="true"] { left: min(85vw, 360px); }
 .edge-tab--right[data-open="true"] { right: min(85vw, 360px); }
 .edge-tab__grip {
   display: flex;
@@ -296,7 +293,6 @@
   border: var(--fw-border-width) solid var(--fw-border);
   box-shadow: var(--fw-shadow-overlay);
 }
-.edge-tab--left .edge-tab__grip { border-left: 0; border-radius: 0 var(--fw-radius) var(--fw-radius) 0; }
 .edge-tab--right .edge-tab__grip { border-right: 0; border-radius: var(--fw-radius) 0 0 var(--fw-radius); }
 .edge-tab:focus-visible { outline: none; }
 .edge-tab:focus-visible .edge-tab__grip { outline: 2px solid var(--fw-focus); outline-offset: 2px; }
@@ -308,7 +304,6 @@
    narrow gutter on that side, and the closed tab (grip + tap area) fits in it.
    Margin on the work area itself, so pages that bleed edge to edge with negative
    margins stay inside the gutter too. The open tab rides on the panel as before. */
-.shell__work:has(.edge-tab--left) { margin-left: var(--edge-gutter, 24px); }
 .shell__work:has(.edge-tab--right) { margin-right: var(--edge-gutter, 24px); }
 .edge-tab[data-open="false"] { width: var(--edge-gutter, 24px); }
 
@@ -411,15 +406,15 @@
   }
   .ui-filter-body > * { flex-wrap: wrap; }
 
-  /* Section tabs inside a left panel: one 48 px row each. */
-  .edge-panel [role="tablist"] {
+  /* Section tabs inside the bottom bar sheet: one 48 px row each. */
+  .nav-slot [role="tablist"] {
     display: flex;
     flex-direction: column;
     margin: 0;
     border: 0;
     overflow: visible;
   }
-  .edge-panel [role="tablist"] > [role="tab"] {
+  .nav-slot [role="tablist"] > [role="tab"] {
     display: flex;
     align-items: center;
     justify-content: flex-start;
@@ -435,12 +430,12 @@
     text-align: left;
     font: inherit;
   }
-  .edge-panel [role="tablist"] > [role="tab"][aria-selected="true"] {
+  .nav-slot [role="tablist"] > [role="tab"][aria-selected="true"] {
     border-left-color: var(--fw-accent);
     background: var(--fw-background);
     font-weight: bold;
   }
-  .edge-panel__label {
+  .nav-slot__label {
     display: block;
     padding: var(--fw-space-3) var(--fw-space-4) var(--fw-space-2);
     font: var(--fw-type-label) / 1 var(--fw-mono);
@@ -555,8 +550,8 @@
   .shell .prj-card--phone .prj-card__count { font-size: var(--fw-type-label); color: var(--fw-muted); white-space: nowrap; }
   .shell .prj-card--phone .prj-bar { grid-column: 2 / -1; margin: 0; }
   .prj-phone-add { display: grid; grid-template-columns: 1fr 1fr; gap: var(--fw-space-2); }
-  .edge-panel .prj-segs { display: flex; flex-direction: column; }
-  .edge-panel .prj-seg { min-height: 48px; width: 100%; text-align: left; border-radius: 0; padding: 0 var(--fw-space-4); }
+  .nav-slot .prj-segs { display: flex; flex-direction: column; }
+  .nav-slot .prj-seg { min-height: 48px; width: 100%; text-align: left; border-radius: 0; padding: 0 var(--fw-space-4); }
 }
 @media (max-width: 759px) {
   /* Header back link (detail pages). */
@@ -785,10 +780,10 @@
 }
 @media (max-width: 759px) {
   /* Library locations inside the panel: a list again (tokens.css makes it a strip below 700 px). */
-  .edge-panel .fw-browser-locations { display: block; overflow: visible; border-bottom: 0; }
-  .edge-panel .fw-browser-locations > span { display: block; }
-  .edge-panel .fw-browser-locations button { width: 100%; flex-shrink: 1; }
-  .edge-panel .fw-browser-locations .fw-loc-conn { width: var(--fw-control-h); flex: none; }
+  .nav-slot .fw-browser-locations { display: block; overflow: visible; border-bottom: 0; }
+  .nav-slot .fw-browser-locations > span { display: block; }
+  .nav-slot .fw-browser-locations button { width: 100%; flex-shrink: 1; }
+  .nav-slot .fw-browser-locations .fw-loc-conn { width: var(--fw-control-h); flex: none; }
   /* Small file art: the fallback label must fit the face. */
   .shell .fw-document-face { overflow: hidden; }
   .shell .fw-document-face__blank { font-size: 9px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
@@ -800,6 +795,7 @@
   .phone-sheet .live-panel button { min-height: var(--fw-control-h); }
   .edge-panel .inspector__close,
   .edge-panel .svc-insp__close,
+  .nav-slot button,
   .edge-panel button { min-height: var(--fw-control-h); }
   .edge-panel .inspector__close { min-width: var(--fw-control-h); }
   .edge-panel .fil-insp,

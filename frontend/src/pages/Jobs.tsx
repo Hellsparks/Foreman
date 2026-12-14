@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useOutletContext, useSearchParams } from "react-router-dom";
 import type { QueueLane } from "../api/queue";
 import type { ShellContext } from "../shell/Shell";
+import { JOBS_TABS } from "../shell/sections";
 import { EdgePanel, PageHeader, ToastStack, useToasts } from "../ui";
 import { JobsHistory, JobsStats } from "./JobsHistory";
 import { QueueBoard, useQueueBoard } from "./QueueBoard";
@@ -52,11 +53,7 @@ export default function Jobs() {
     ].join(" · ");
   }, [lanes, statuses, waitingCards]);
 
-  const tabs: [Tab, string][] = [
-    ["queue", "Queue"],
-    ["history", "History"],
-    ["stats", "Stats"],
-  ];
+  const tabs = JOBS_TABS;
 
   return (
     <div className="jobs-page">
@@ -67,7 +64,7 @@ export default function Jobs() {
         stats={headline}
         primary={{ label: "Add job", to: "/library" }}
       >
-        <EdgePanel side="left" label="Jobs sections" storageKey="jobs.sections">
+        <EdgePanel side="left" label="Jobs sections">
         <div role="tablist" aria-label="Jobs sections" className="jobs-tabs">
           {tabs.map(([id, label]) => (
             <button

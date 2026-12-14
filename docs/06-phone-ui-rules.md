@@ -14,8 +14,7 @@ Rule: not "make it smaller" but "show less of it".
 Content begins within 48 px of the viewport top. No repeated page heading, no description paragraph, no summary strip between header and first row of data. A screen that needs a toolbar needs a sheet or a panel instead.
 
 ## 2. Drag-out panels, not stacked sections
-Secondary surfaces become edge panels with a visible grab tab:
-- Left tab = navigation within the page (Library locations, Filament sections, Settings groups)
+Navigation within a page (Library locations, Filament sections, Jobs views, printer sections) has no tab on the page: it sits in the bottom bar's sheet (§5). Details for the selection become a right edge panel with a visible grab tab:
 - Right tab = details for the selection (file inspector, spool inspector, printer details)
 - Tab ≈ 20 × 64 px, vertically centred, chevron. Tap or drag opens; drag, backdrop tap or Escape closes.
 - Panels overlay content, never push it. Max 85% viewport width. State remembered per page.
@@ -40,6 +39,8 @@ Secondary surfaces become edge panels with a visible grab tab:
 
 ## 5. Bottom bar
 **Fleet · Jobs · Start print · Filament · More**
+
+A tap goes there. Swipe up on a button, or long-press it, for that section's pages as a list in a bottom sheet (Fleet: the printers, or the open printer's sections; More: the other sections and their sub-pages). The current page is highlighted. Swipe down or tap the backdrop to close.
 
 The middle slot was Scan; it becomes Start print (pick file → pick printer → confirm plate clear → go), the most common phone action. Since UI phase D it opens the shared Send dialog as a full-screen sheet (doc 09 §D); there is no `/start` page any more. Scan returns under Filament when the devices exist.
 

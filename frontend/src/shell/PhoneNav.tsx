@@ -1,8 +1,12 @@
-import { useEffect, useId, useRef, useState } from "react";
-import { NavLink, useLocation } from "react-router-dom";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Link, NavLink, useLocation } from "react-router-dom";
+import { api, type PrinterWithStatus } from "../api/client";
 import { OverlayPortal } from "../ui/Popover";
 import { useFilament } from "../filament/policy";
+import { SETTINGS_SECTIONS } from "../pages/Settings";
 import { useSend } from "../send/SendProvider";
+import { FILAMENT_TABS, JOBS_TABS, TOOLS_RECORD_TABS, TOOLS_TABS } from "./sections";
+import { useSheetGesture } from "./useSheetGesture";
 
 // Icons from PhoneFleet.dc.html (viewBox 24, stroke 1.8).
 const ICONS: Record<string, string> = {
@@ -33,66 +37,180 @@ const MORE_ITEMS = [
   { to: "/settings", label: "Settings" },
 ];
 
+/** The bottom-bar buttons that have a sheet. */
+export type SheetKey = "fleet" | "jobs" | "filament" | "library" | "more";
+
+const TITLES: Record<SheetKey, string> = { fleet: "Fleet", jobs: "Jobs", filament: "Filament", library: "Library", more: "More" };
+
+const under = (pathname: string, to: string) => pathname === to || pathname.startsWith(to + "/");
+
+interface Props {
+  sheet: { key: SheetKey; open: boolean };
+  onSheet: (sheet: { key: SheetKey; open: boolean }) => void;
+  /** Where the current page's section switcher renders (EdgePanel). */
+  slotRef: (el: HTMLDivElement | null) => void;
+}
+
 /**
  * Bottom tab bar for phone (below 760 px), after PhoneFleet.dc.html and doc 06 §5:
  * Fleet · Jobs · Start print (accent, centre: opens the Send dialog) · Filament · More.
- * Start print was Scan; Scan comes back under Filament when the devices exist.
- * "More" opens a sheet with the remaining sections. Hidden on desktop by CSS.
+ * A tap goes there ("More" opens its sheet). Swipe up on a button, or long-press
+ * it, for that section's pages as a list in a bottom sheet. Hidden on desktop.
  */
-export default function PhoneNav() {
-  const [moreOpen, setMoreOpen] = useState(false);
-  const { pathname } = useLocation();
+export default function PhoneNav({ sheet, onSheet, slotRef }: Props) {
+  const { pathname, key: locationKey } = useLocation();
   const { openSend } = useSend();
+  const { spools, filamentRecords } = useFilament();
   const sheetId = useId();
-  const moreRef = useRef<HTMLButtonElement>(null);
+  const sheetEl = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const [printers, setPrinters] = useState<PrinterWithStatus[]>([]);
+  const { key, open } = sheet;
+
+  const close = useCallback(() => onSheet({ key, open: false }), [key, onSheet]);
+  const openSheet = useCallback(
+    (next: SheetKey) => {
+      opener.current = document.activeElement as HTMLElement | null;
+      onSheet({ key: next, open: true });
+    },
+    [onSheet],
+  );
+  const gesture = useSheetGesture<SheetKey>(openSheet);
 
   // Any navigation closes the sheet.
-  useEffect(() => setMoreOpen(false), [pathname]);
+  const closeLatest = useRef(close);
+  closeLatest.current = close;
+  useEffect(() => closeLatest.current(), [locationKey]);
 
   useEffect(() => {
-    if (!moreOpen) return;
+    if (!open) return;
     closeRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        setMoreOpen(false);
-        moreRef.current?.focus();
+        close();
+        opener.current?.focus();
       }
     };
+    // Swipe down closes, unless the list is scrolled and the finger is scrolling it back.
+    const el = sheetEl.current;
+    const body = el?.querySelector<HTMLElement>(".phone-sheet__list");
+    let from: number | null = null;
+    const onStart = (e: TouchEvent) => {
+      from = !body || body.scrollTop <= 0 || !body.contains(e.target as Node) ? e.touches[0].clientY : null;
+    };
+    const onEnd = (e: TouchEvent) => {
+      if (from != null && e.changedTouches[0].clientY - from > 48) close();
+      from = null;
+    };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [moreOpen]);
+    el?.addEventListener("touchstart", onStart, { passive: true });
+    el?.addEventListener("touchend", onEnd);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      el?.removeEventListener("touchstart", onStart);
+      el?.removeEventListener("touchend", onEnd);
+    };
+  }, [open, close]);
+
+  const onPrinter = under(pathname, "/printer");
+  useEffect(() => {
+    if (!open || key !== "fleet") return;
+    api.listPrinters().then(setPrinters, () => setPrinters([]));
+  }, [open, key]);
 
   // The fourth tab is Filament while spools are tracked, else Library (doc 07 §A).
-  const { spools } = useFilament();
-  const fourth = spools ? { to: "/filament", label: "Filament" } : MORE_ITEMS[0];
+  const fourth = spools ? { to: "/filament", label: "Filament", key: "filament" as const } : { ...MORE_ITEMS[0], key: "library" as const };
   const more = MORE_ITEMS.filter((i) => i.to !== fourth.to);
-  const inMore = more.some((i) => pathname === i.to || pathname.startsWith(i.to + "/"));
+  const inMore = more.some((i) => under(pathname, i.to));
+
+  const slot = <div key="slot" ref={slotRef} className="phone-sheet__slot" />;
+
+  const row = (to: string, label: string, icon?: string, current?: boolean) => (
+    <li key={to}>
+      <Link to={to} className="phone-sheet__link" aria-current={current ? "page" : undefined}>
+        {icon && <Icon name={icon} />}
+        <span>{label}</span>
+      </Link>
+    </li>
+  );
+  const sub = (to: string, label: string) => (
+    <li key={to}>
+      <NavLink to={to} className="phone-sheet__link phone-sheet__link--sub">
+        <span>{label}</span>
+      </NavLink>
+    </li>
+  );
+  // ?tab= links: several share one path, so none of them is marked current.
+  const tabLinks = (path: string, tabs: ReadonlyArray<readonly [string, string]>, subRows = false) =>
+    tabs.map(([id, label]) => (
+      <li key={id}>
+        <Link to={`${path}?tab=${id}`} className={`phone-sheet__link${subRows ? " phone-sheet__link--sub" : ""}`}>
+          <span>{label}</span>
+        </Link>
+      </li>
+    ));
+
+  let rows: ReactNode;
+  if (key === "fleet") {
+    rows = [
+      onPrinter && <li key="slot">{slot}</li>,
+      row("/fleet", "All printers", "Fleet", under(pathname, "/fleet")),
+      !onPrinter && printers.map((p) => row(`/printer/${p.id}`, p.name)),
+    ];
+  } else if (key === "jobs") {
+    rows = under(pathname, "/jobs") ? <li>{slot}</li> : tabLinks("/jobs", JOBS_TABS);
+  } else if (key === "filament") {
+    rows = under(pathname, "/filament") ? <li>{slot}</li> : tabLinks("/filament", FILAMENT_TABS);
+  } else if (key === "library") {
+    rows = under(pathname, "/library") ? <li>{slot}</li> : row("/library", "Library", "Library");
+  } else {
+    rows = more.map(({ to, label }) => {
+      const here = under(pathname, to);
+      return (
+        <li key={to}>
+          <ul role="list" className="phone-sheet__group">
+            {row(to, label, label, here)}
+            {to === "/settings"
+              ? SETTINGS_SECTIONS.map((s) => sub(`/settings/${s.id}`, s.label))
+              : here && <li key="slot">{slot}</li>}
+            {to === "/tools" &&
+              !here &&
+              tabLinks("/tools", TOOLS_TABS.filter(([id]) => filamentRecords || !TOOLS_RECORD_TABS.includes(id)), true)}
+          </ul>
+        </li>
+      );
+    });
+  }
 
   return (
     <>
       <nav className="phone-nav" aria-label="Main">
-        <NavLink to="/fleet" className="phone-nav__btn">
+        <NavLink to="/fleet" className="phone-nav__btn" aria-current={onPrinter ? "page" : undefined} {...gesture("fleet")}>
           <Icon name="Fleet" />Fleet
         </NavLink>
-        <NavLink to="/jobs" className="phone-nav__btn">
+        <NavLink to="/jobs" className="phone-nav__btn" {...gesture("jobs")}>
           <Icon name="Jobs" />Jobs
         </NavLink>
         <button type="button" className="phone-nav__btn phone-nav__btn--start" aria-haspopup="dialog" onClick={() => openSend()}>
           <Icon name="Start" size={24} sw={2} />Start print
         </button>
-        <NavLink to={fourth.to} className="phone-nav__btn">
+        <NavLink to={fourth.to} className="phone-nav__btn" {...gesture(fourth.key)}>
           <Icon name={fourth.label} />{fourth.label}
         </NavLink>
         <button
-          ref={moreRef}
           type="button"
           className="phone-nav__btn"
           aria-haspopup="dialog"
-          aria-expanded={moreOpen}
+          aria-expanded={open && key === "more"}
           aria-controls={sheetId}
           aria-current={inMore ? "page" : undefined}
-          onClick={() => setMoreOpen((o) => !o)}
+          {...gesture("more")}
+          onClick={(e) => {
+            e.currentTarget.focus();
+            if (open && key === "more") close();
+            else openSheet("more");
+          }}
         >
           <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" />
@@ -102,34 +220,28 @@ export default function PhoneNav() {
       </nav>
 
       <OverlayPortal>
-      {moreOpen && <div className="phone-sheet__scrim" onClick={() => setMoreOpen(false)} />}
-      <div
-        id={sheetId}
-        className="phone-sheet"
-        role="dialog"
-        aria-label="More sections"
-        data-open={moreOpen}
-        inert={!moreOpen ? true : undefined}
-      >
-        <div className="phone-sheet__head">
-          <span className="phone-sheet__title">More</span>
-          <button ref={closeRef} type="button" className="phone-sheet__close" aria-label="Close" onClick={() => setMoreOpen(false)}>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-              <path d="M5 5l14 14M19 5L5 19" />
-            </svg>
-          </button>
+        {open && <div className="phone-sheet__scrim" onClick={close} />}
+        <div
+          ref={sheetEl}
+          id={sheetId}
+          className="phone-sheet phone-sheet--nav"
+          role="dialog"
+          aria-label={TITLES[key]}
+          data-open={open}
+          inert={!open ? true : undefined}
+        >
+          <div className="phone-sheet__head">
+            <span className="phone-sheet__title">{TITLES[key]}</span>
+            <button ref={closeRef} type="button" className="phone-sheet__close" aria-label="Close" onClick={close}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                <path d="M5 5l14 14M19 5L5 19" />
+              </svg>
+            </button>
+          </div>
+          <ul className="phone-sheet__list" role="list">
+            {rows}
+          </ul>
         </div>
-        <ul className="phone-sheet__list" role="list">
-          {more.map(({ to, label }) => (
-            <li key={to}>
-              <NavLink to={to} className="phone-sheet__link">
-                <Icon name={label} />
-                <span>{label}</span>
-              </NavLink>
-            </li>
-          ))}
-        </ul>
-      </div>
       </OverlayPortal>
     </>
   );

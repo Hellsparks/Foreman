@@ -1094,7 +1094,7 @@ export default function Library() {
         )}
 
         <div className="fw-browser-body" data-inspector={sel ? "true" : undefined}>
-          <EdgePanel side="left" label="Locations" storageKey="library.locations">
+          <EdgePanel side="left" label="Locations">
           <nav className="fw-browser-locations" aria-label="File locations">
             <span>LIBRARY</span>
             {libLocs.map((l) => (

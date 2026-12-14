@@ -51,7 +51,7 @@ export default function ProjectList() {
         primary={{ label: "New project", to: "new" }}
         more={[{ label: "Templates", to: "templates" }]}
       />
-      <EdgePanel side="left" label="Show projects" storageKey="projects.filter">
+      <EdgePanel side="left" label="Show projects">
       <div role="group" aria-label="Show" className="prj-segs">
         {(
           [

@@ -762,6 +762,14 @@ body {
     border-top-color: var(--fw-accent);
   }
 
+  /* Swipe up and long-press are the button's own: no scroll, callout or selection. */
+  .phone-nav__btn:not(.phone-nav__btn--start) {
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+
   /* Start print: accent, centre (doc 06 §5) */
   .phone-nav__btn--start,
   .phone-nav__btn--start[aria-current="page"] {
@@ -839,6 +847,23 @@ body {
     margin: 0;
     padding: 0;
     overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .phone-sheet__list li > .phone-sheet__group {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .phone-sheet__link.phone-sheet__link--sub {
+    min-height: var(--fw-control-h);
+    padding-left: var(--fw-space-8);
+  }
+
+  /* The current page's own section switcher, indented like the sub-pages. */
+  .phone-sheet--nav .phone-sheet__group .phone-sheet__slot {
+    padding-left: var(--fw-space-4);
   }
 
   .phone-sheet__link {

@@ -336,7 +336,7 @@ export default function Printer() {
           topbarSlot,
         )}
       <header className="printer-header">
-        <EdgePanel side="left" label="Printer sections" storageKey="printer.sections">
+        <EdgePanel side="left" label="Printer sections">
         <div className="printer-tabs" role="tablist" aria-label="Printer sections" ref={tabsRef}>
           {TABS.filter((t) => (t !== "Terminal" || printer.capabilities.terminal) && (t !== "Files" || printer.capabilities.files))
             .filter((t) => t !== "G-code" || printer.firmware === "moonraker")

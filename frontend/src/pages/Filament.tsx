@@ -43,14 +43,9 @@ import Checkbox from "../ui/Checkbox";
 import InventoryTab from "../filament/InventoryTab";
 import LocationsTab, { NO_LOCATION } from "../filament/LocationsTab";
 import { inventoryApi, type Inventory, type Locations } from "../api/inventory";
+import { FILAMENT_TABS } from "../shell/sections";
 
-const TABS = [
-  ["spools", "Spools"],
-  ["filaments", "Filaments"],
-  ["inventory", "Inventory"],
-  ["vendors", "Vendors"],
-  ["locations", "Locations"],
-] as const;
+const TABS = FILAMENT_TABS;
 type Tab = (typeof TABS)[number][0];
 
 /** What the inspector shows. */
@@ -219,7 +214,7 @@ export default function Filament() {
                 : null
         }
       >
-        <EdgePanel side="left" label="Filament sections" storageKey="filament.sections">
+        <EdgePanel side="left" label="Filament sections">
         <div role="tablist" aria-label="Filament sections" className="fil-tabs">
           {TABS.map(([id, label]) => (
             <button key={id} type="button" role="tab" aria-selected={tab === id} className="fil-tab" onClick={() => setTab(id)}>
