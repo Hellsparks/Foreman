@@ -59,6 +59,9 @@ mod search_tests;
 pub mod setup;
 #[cfg(test)]
 mod setup_tests;
+mod shaketune;
+#[cfg(test)]
+mod shaketune_tests;
 mod spools;
 #[cfg(test)]
 mod spools_tests;
@@ -302,6 +305,8 @@ pub async fn serve_with(
         std::env::var("FOREMAN_PUSH_TEST_ORIGIN").ok(),
     ));
     push::start(Arc::clone(&push), &tx);
+    // Likewise Shake&Tune results, reported when a printer connects.
+    let shaketune_changes = shaketune::watch(tx.subscribe());
 
     // Driver manager: load printers from DB and spawn drivers.
     let driver_manager = DriverManager::new(Arc::clone(&tx), foreman_db.pool.clone());
@@ -414,6 +419,7 @@ pub async fn serve_with(
         ofd: Arc::new(ofd::Ofd::from_env(&cfg.data_dir)),
         push,
     };
+    shaketune::start(app_state.clone(), shaketune_changes);
     // Foreman's side of printer dialogs (a Prusa "wrong filament" check) in their
     // Attention items.
     app_state
@@ -1156,6 +1162,24 @@ fn api_routes() -> Router<AppState> {
         .route(
             "/api/calibration/shrinkage/{id}",
             post(api::calibration::shrink_save),
+        )
+        // Shake&Tune history (doc 15)
+        .route("/api/shaketune/overview", get(api::shaketune::overview))
+        .route("/api/shaketune/settings", put(api::shaketune::settings))
+        .route("/api/shaketune/runs", get(api::shaketune::runs))
+        .route(
+            "/api/shaketune/runs/{id}",
+            get(api::shaketune::run).patch(api::shaketune::update),
+        )
+        .route("/api/shaketune/runs/{id}/png", get(api::shaketune::png))
+        .route("/api/shaketune/runs/{id}/raw", get(api::shaketune::raw))
+        .route(
+            "/api/shaketune/runs/{id}/recompute",
+            post(api::shaketune::recompute),
+        )
+        .route(
+            "/api/printers/{id}/shaketune/scan",
+            post(api::shaketune::scan),
         )
         // Exports + swatches (5.5, W11)
         .route("/api/exports", get(api::exports::list))

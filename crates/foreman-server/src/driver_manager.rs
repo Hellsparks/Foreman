@@ -1409,6 +1409,8 @@ impl DriverManager {
                 // PrusaLink: read on the first answered poll, which may come after
                 // connect (printer off at start, restarted).
                 caps.host_spool_plugins = live.host_spool_plugins;
+                // Moonraker reads [shaketune] after connect and after Klipper restarts.
+                caps.shaketune = live.shaketune;
                 if live.firmware_version.is_some() {
                     caps.bed_size = live.bed_size.or(caps.bed_size);
                     caps.extruder_count = live.extruder_count.max(1);

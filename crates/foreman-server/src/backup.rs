@@ -377,6 +377,8 @@ pub async fn create(src: &Sources, opts: &BackupOptions) -> Result<BackupEntry, 
     if opts.include_library {
         dirs.push("library");
     }
+    // Shake&Tune graphs and raw data: the printer deletes old results.
+    dirs.push("shaketune");
     for d in dirs {
         walk(&src.data_dir.join(d), d, &mut entries)
             .map_err(|e| io_err(format!("read {d}/"), e))?;
@@ -944,6 +946,10 @@ pub async fn apply_pending(src: &Sources) -> Result<Option<Applied>, AppError> {
     let mut dirs: Vec<&str> = THEME_DIRS.to_vec();
     if manifest.library_included {
         dirs.push("library");
+    }
+    // Only replaced when the backup has it: older backups must not wipe it.
+    if staged.join("shaketune").is_dir() {
+        dirs.push("shaketune");
     }
     for d in dirs {
         let target = dd.join(d);

@@ -93,6 +93,7 @@ if-addrs = { workspace = true }
 tempfile = "3"
 tokio-tungstenite = { workspace = true }
 tower = { workspace = true, features = ["util"] }
+zstd = "0.13"
 
 [package.metadata.dist]
 # The web UI, staged by the release workflow (frontend/dist copied here).
