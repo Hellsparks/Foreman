@@ -440,6 +440,33 @@
   gap: 3px;
 }
 
+/* Position and homed state (Mainsail's toolhead panel). After --home and --primary: these win. */
+.jog-btn--homed { border-color: var(--fw-success); color: var(--fw-success); }
+.jog-btn--unhomed { border-color: var(--fw-warning); color: var(--fw-warning); }
+.jog-btn--flag { border-color: var(--fw-warning); border-style: dashed; }
+
+.motion { display: flex; flex-direction: column; gap: var(--fw-space-1); min-width: 0; }
+.motion__cells { display: flex; gap: 3px; }
+.motion__cell {
+  flex: 1;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--fw-space-2);
+  min-width: 0;
+  padding: var(--fw-space-1) var(--fw-space-2);
+  border: var(--fw-border-width) solid var(--fw-border);
+  border-radius: var(--fw-radius);
+  font: 14px var(--fw-mono);
+}
+.motion__cell--homed { border-color: var(--fw-success); }
+.motion__cell--homed span { color: var(--fw-success); font-weight: 700; }
+.motion__cell--unhomed { border-color: var(--fw-warning); }
+.motion__cell--unhomed span,
+.motion__cell--unhomed b { color: var(--fw-warning); }
+.motion__mode { color: var(--fw-muted); font-size: 12px; }
+.motion__warning { color: var(--fw-warning); font-size: 12px; }
+
 /* Step selector */
 .step-bar {
   display: grid;

@@ -24,6 +24,7 @@ import { useSwipeBack } from "../ui/useSheetDismiss";
 import "./Printer.css";
 import { liveSections, noCameraText } from "./liveSections";
 import LiveWatch from "./LiveWatch";
+import { homeButton, moveButton, PositionReadout } from "./motion";
 import { nativeUiTarget, useOpenNativeUi } from "../nativeUi/NativeUiHost";
 import { chipState, statusSymbol, statusTone, statusWord, streamedNote } from "../fleet/cardParts";
 import PrinterDialogBanner from "./PrinterDialogBanner";
@@ -256,6 +257,11 @@ export default function Printer() {
   // ---------------------------------------------------------------------------
   // Derived data
   // ---------------------------------------------------------------------------
+  const motion = liveStatus?.motion;
+  const [moveX, moveY, moveZ] = (["X", "Y", "Z"] as const).map((a) => moveButton(motion, a));
+  const [homeX, homeY, homeZ] = (["X", "Y", "Z"] as const).map((a) => homeButton(motion, [a]));
+  const homeXY = homeButton(motion, ["X", "Y"]);
+  const homeAll = homeButton(motion, ["X", "Y", "Z"]);
   const nozzleActual = liveStatus?.nozzle?.actual ?? 0;
   const nozzleTarget = liveStatus?.nozzle?.target ?? 0;
   const bedActual = liveStatus?.bed?.actual ?? 0;
@@ -734,6 +740,8 @@ export default function Printer() {
                 </p>
               )}
 
+              <PositionReadout motion={motion} />
+
               {/* Jog pad + Z column + Home column */}
               {can.jog && (
               <div className="jog-layout">
@@ -741,33 +749,33 @@ export default function Printer() {
                 <div className="jog-pad" role="group" aria-label="Move X and Y">
                   {/* Row 1 */}
                   <span />
-                  <button className="jog-btn" disabled={isPrinting} onClick={() => cmd("jog", { y: step })} aria-label="Move Y+">Y+</button>
+                  <button className={`jog-btn${moveY.className}`} title={moveY.title} disabled={isPrinting} onClick={() => cmd("jog", { y: step })} aria-label="Move Y+">Y+</button>
                   <span />
                   {/* Row 2 */}
-                  <button className="jog-btn" disabled={isPrinting} onClick={() => cmd("jog", { x: -step })} aria-label="Move X-">X−</button>
-                  <button className="jog-btn jog-btn--home" disabled={isPrinting} onClick={() => cmd("home", { axes: ["X", "Y"] })} aria-label="Home XY">⌂</button>
-                  <button className="jog-btn" disabled={isPrinting} onClick={() => cmd("jog", { x: step })} aria-label="Move X+">X+</button>
+                  <button className={`jog-btn${moveX.className}`} title={moveX.title} disabled={isPrinting} onClick={() => cmd("jog", { x: -step })} aria-label="Move X-">X−</button>
+                  <button className={`jog-btn jog-btn--home${homeXY.className}`} title={homeXY.title} disabled={isPrinting} onClick={() => cmd("home", { axes: ["X", "Y"] })} aria-label="Home XY">⌂</button>
+                  <button className={`jog-btn${moveX.className}`} title={moveX.title} disabled={isPrinting} onClick={() => cmd("jog", { x: step })} aria-label="Move X+">X+</button>
                   {/* Row 3 */}
                   <span />
-                  <button className="jog-btn" disabled={isPrinting} onClick={() => cmd("jog", { y: -step })} aria-label="Move Y-">Y−</button>
+                  <button className={`jog-btn${moveY.className}`} title={moveY.title} disabled={isPrinting} onClick={() => cmd("jog", { y: -step })} aria-label="Move Y-">Y−</button>
                   <span />
                 </div>
 
                 {/* Z column */}
                 <div className="jog-z-col" role="group" aria-label="Move Z">
-                  <button className="jog-btn" disabled={isPrinting} onClick={() => cmd("jog", { z: step })} aria-label="Move Z up">Z+</button>
-                  <button className="jog-btn jog-btn--home" disabled={isPrinting} onClick={() => cmd("home", { axes: ["Z"] })} aria-label="Home Z">⌂Z</button>
-                  <button className="jog-btn" disabled={isPrinting} onClick={() => cmd("jog", { z: -step })} aria-label="Move Z down">Z−</button>
+                  <button className={`jog-btn${moveZ.className}`} title={moveZ.title} disabled={isPrinting} onClick={() => cmd("jog", { z: step })} aria-label="Move Z up">Z+</button>
+                  <button className={`jog-btn jog-btn--home${homeZ.className}`} title={homeZ.title} disabled={isPrinting} onClick={() => cmd("home", { axes: ["Z"] })} aria-label="Home Z">⌂Z</button>
+                  <button className={`jog-btn${moveZ.className}`} title={moveZ.title} disabled={isPrinting} onClick={() => cmd("jog", { z: -step })} aria-label="Move Z down">Z−</button>
                 </div>
 
                 {/* Home all + Home X/Y + level */}
                 <div className="jog-home-col" role="group" aria-label="Homing">
-                  <button className="jog-btn jog-btn--primary" disabled={isPrinting} onClick={() => cmd("home")} style={{ width: "100%", height: "var(--fw-control-h)" }}>
+                  <button className={`jog-btn${homeAll.className || " jog-btn--primary"}`} title={homeAll.title} disabled={isPrinting} onClick={() => cmd("home")} style={{ width: "100%", height: "var(--fw-control-h)" }}>
                     ⌂ Home all
                   </button>
                   <div className="home-xy-row">
-                    <button className="jog-btn" disabled={isPrinting} onClick={() => cmd("home", { axes: ["X"] })} style={{ width: "100%", height: "var(--fw-control-h)" }}>⌂ X</button>
-                    <button className="jog-btn" disabled={isPrinting} onClick={() => cmd("home", { axes: ["Y"] })} style={{ width: "100%", height: "var(--fw-control-h)" }}>⌂ Y</button>
+                    <button className={`jog-btn${homeX.className}`} title={homeX.title} disabled={isPrinting} onClick={() => cmd("home", { axes: ["X"] })} style={{ width: "100%", height: "var(--fw-control-h)" }}>⌂ X</button>
+                    <button className={`jog-btn${homeY.className}`} title={homeY.title} disabled={isPrinting} onClick={() => cmd("home", { axes: ["Y"] })} style={{ width: "100%", height: "var(--fw-control-h)" }}>⌂ Y</button>
                   </div>
                   {can.motorsOff && (
                   <button className="jog-btn" disabled={isPrinting} onClick={() => cmd("motors_off")} style={{ width: "100%", height: "var(--fw-control-h)", fontSize: 11 }}>
