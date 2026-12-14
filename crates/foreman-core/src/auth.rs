@@ -9,7 +9,7 @@ use argon2::{
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64URL, Engine as _};
 use chrono::Utc;
 use sha2::{Digest, Sha256};
-use sqlx::{FromRow, SqlitePool};
+use sqlx::{FromRow, SqliteConnection, SqlitePool};
 
 use crate::{domain::ApiKey, error::AppError};
 
@@ -266,6 +266,7 @@ struct ApiKeyRow {
     prefix: String,
     created_at: String,
     last_used_at: Option<String>,
+    printer_id: Option<i64>,
 }
 
 impl From<ApiKeyRow> for ApiKey {
@@ -276,6 +277,7 @@ impl From<ApiKeyRow> for ApiKey {
             prefix: r.prefix,
             created_at: r.created_at,
             last_used_at: r.last_used_at,
+            printer_id: r.printer_id,
         }
     }
 }
@@ -288,23 +290,61 @@ pub async fn create_api_key(pool: &SqlitePool, name: &str) -> Result<(ApiKey, St
             "key name must be 1–64 characters".into(),
         ));
     }
+    let mut conn = pool.acquire().await.map_err(db_err)?;
+    insert_api_key(&mut conn, name, None).await
+}
+
+/// The slicer key of one printer: uploads made with it go to that printer. The
+/// printer has one at a time, so making a new one revokes the old one.
+pub async fn create_printer_key(
+    pool: &SqlitePool,
+    printer_id: i64,
+    printer_name: &str,
+) -> Result<(ApiKey, String), AppError> {
+    let mut name = String::from("Slicer: ");
+    for c in printer_name.trim().chars() {
+        if name.len() + c.len_utf8() > 64 {
+            break;
+        }
+        name.push(c);
+    }
+    let mut tx = pool.begin().await.map_err(db_err)?;
+    sqlx::query("UPDATE api_key SET revoked_at = ? WHERE printer_id = ? AND revoked_at IS NULL")
+        .bind(Utc::now().to_rfc3339())
+        .bind(printer_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+    let made = insert_api_key(&mut tx, &name, Some(printer_id)).await?;
+    tx.commit().await.map_err(db_err)?;
+    Ok(made)
+}
+
+async fn insert_api_key(
+    conn: &mut SqliteConnection,
+    name: &str,
+    printer_id: Option<i64>,
+) -> Result<(ApiKey, String), AppError> {
     let key = random_token(API_KEY_PREFIX)?;
     let prefix: String = key.chars().take(API_KEY_PREFIX.len() + 6).collect();
-    let id =
-        sqlx::query("INSERT INTO api_key (name, prefix, key_hash, created_at) VALUES (?, ?, ?, ?)")
-            .bind(name)
-            .bind(&prefix)
-            .bind(token_hash(&key))
-            .bind(Utc::now().to_rfc3339())
-            .execute(pool)
-            .await
-            .map_err(db_err)?
-            .last_insert_rowid();
+    let id = sqlx::query(
+        "INSERT INTO api_key (name, prefix, key_hash, created_at, printer_id) \
+         VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(name)
+    .bind(&prefix)
+    .bind(token_hash(&key))
+    .bind(Utc::now().to_rfc3339())
+    .bind(printer_id)
+    .execute(&mut *conn)
+    .await
+    .map_err(db_err)?
+    .last_insert_rowid();
     let row: ApiKeyRow = sqlx::query_as(
-        "SELECT id, name, prefix, created_at, last_used_at FROM api_key WHERE id = ?",
+        "SELECT id, name, prefix, created_at, last_used_at, printer_id FROM api_key WHERE id = ?",
     )
     .bind(id)
-    .fetch_one(pool)
+    .fetch_one(conn)
     .await
     .map_err(db_err)?;
     Ok((row.into(), key))
@@ -312,7 +352,7 @@ pub async fn create_api_key(pool: &SqlitePool, name: &str) -> Result<(ApiKey, St
 
 pub async fn list_api_keys(pool: &SqlitePool) -> Result<Vec<ApiKey>, AppError> {
     let rows: Vec<ApiKeyRow> = sqlx::query_as(
-        "SELECT id, name, prefix, created_at, last_used_at FROM api_key \
+        "SELECT id, name, prefix, created_at, last_used_at, printer_id FROM api_key \
          WHERE revoked_at IS NULL ORDER BY id",
     )
     .fetch_all(pool)
@@ -344,23 +384,32 @@ pub async fn api_key_name(pool: &SqlitePool, id: i64) -> Result<Option<String>, 
         .map_err(db_err)
 }
 
-/// The id of the active key matching `key`, marking it used.
-pub async fn check_api_key(pool: &SqlitePool, key: &str) -> Result<Option<i64>, AppError> {
-    let id: Option<i64> =
-        sqlx::query_scalar("SELECT id FROM api_key WHERE key_hash = ? AND revoked_at IS NULL")
-            .bind(token_hash(key))
-            .fetch_optional(pool)
-            .await
-            .map_err(db_err)?;
-    if let Some(id) = id {
+/// An active key that a request presented.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, FromRow)]
+pub struct CheckedKey {
+    pub id: i64,
+    /// Set for a printer's slicer key.
+    pub printer_id: Option<i64>,
+}
+
+/// The active key matching `key`, marking it used.
+pub async fn check_api_key(pool: &SqlitePool, key: &str) -> Result<Option<CheckedKey>, AppError> {
+    let found: Option<CheckedKey> = sqlx::query_as(
+        "SELECT id, printer_id FROM api_key WHERE key_hash = ? AND revoked_at IS NULL",
+    )
+    .bind(token_hash(key))
+    .fetch_optional(pool)
+    .await
+    .map_err(db_err)?;
+    if let Some(k) = found {
         sqlx::query("UPDATE api_key SET last_used_at = ? WHERE id = ?")
             .bind(Utc::now().to_rfc3339())
-            .bind(id)
+            .bind(k.id)
             .execute(pool)
             .await
             .map_err(db_err)?;
     }
-    Ok(id)
+    Ok(found)
 }
 
 // ---------------------------------------------------------------------------
@@ -484,10 +533,46 @@ mod tests {
         assert_ne!(stored, plain);
         assert_eq!(
             check_api_key(&db.pool, &plain).await.expect("q"),
-            Some(key.id)
+            Some(CheckedKey {
+                id: key.id,
+                printer_id: None
+            })
         );
         assert_eq!(check_api_key(&db.pool, "fmk_nope").await.expect("q"), None);
         revoke_api_key(&db.pool, key.id).await.expect("revoke");
+        assert_eq!(check_api_key(&db.pool, &plain).await.expect("q"), None);
+        assert!(list_api_keys(&db.pool).await.expect("q").is_empty());
+    }
+
+    #[tokio::test]
+    async fn printer_key_is_replaced_and_goes_with_its_printer() {
+        let (db, _d) = db().await;
+        sqlx::query(
+            "INSERT INTO printer (id, name, firmware, tags, created_at, updated_at) \
+             VALUES (3, 'Sim', 'moonraker', '[]', 'x', 'x')",
+        )
+        .execute(&db.pool)
+        .await
+        .expect("printer");
+        let (old, old_plain) = create_printer_key(&db.pool, 3, &"Å".repeat(80))
+            .await
+            .expect("k");
+        assert!(old.name.starts_with("Slicer: Å") && old.name.len() <= 64);
+        assert_eq!(old.printer_id, Some(3));
+        let (new, plain) = create_printer_key(&db.pool, 3, "Sim").await.expect("k2");
+        assert_eq!(check_api_key(&db.pool, &old_plain).await.expect("q"), None);
+        assert_eq!(
+            check_api_key(&db.pool, &plain).await.expect("q"),
+            Some(CheckedKey {
+                id: new.id,
+                printer_id: Some(3)
+            })
+        );
+        // Printer ids are reused, so the key must not survive its printer.
+        sqlx::query("DELETE FROM printer WHERE id = 3")
+            .execute(&db.pool)
+            .await
+            .expect("delete");
         assert_eq!(check_api_key(&db.pool, &plain).await.expect("q"), None);
         assert!(list_api_keys(&db.pool).await.expect("q").is_empty());
     }

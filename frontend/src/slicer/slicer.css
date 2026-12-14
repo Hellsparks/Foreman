@@ -17,6 +17,8 @@
 .slicer-error { color: var(--fw-danger); }
 .slicer-key { display: flex; flex-direction: column; align-items: flex-start; gap: var(--fw-space-2); }
 .slicer-key > .slicer-copy { align-self: stretch; }
+.slicer-key__actions { display: flex; flex-wrap: wrap; gap: var(--fw-space-2); align-self: stretch; }
+.slicer-key code { font: 13px var(--fw-mono); }
 
 .slicer-copy {
   display: flex;
@@ -59,7 +61,8 @@
   .slicer-box { padding: var(--fw-space-3); }
   .slicer-copy__label { flex-basis: 100%; }
   .slicer-copy > button,
-  .slicer-key > button { width: 100%; min-height: 48px; }
+  .slicer-key > button,
+  .slicer-key__actions > button { width: 100%; min-height: 48px; }
   .slicer-sends { grid-template-columns: minmax(0, 1fr); }
   .slicer-others summary { min-height: 44px; display: flex; align-items: center; }
 }

@@ -393,6 +393,7 @@ async fn code_only_dialog_becomes_an_attention_item_and_is_never_answered() {
         filename: Some("Foreman_mk4_tiny.gcode".into()),
         printer_material: Some(String::new()),
         gcode: None,
+        motion: None,
         waiting_at_printer: true,
         display_message: Some(d.summary()),
         dialog: Some(Box::new(d)),

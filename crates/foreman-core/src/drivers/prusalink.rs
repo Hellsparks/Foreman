@@ -42,8 +42,8 @@ use crate::{
     },
     error::AppError,
     events::{
-        ConnectionEvent, ConnectionEventKind, PrintEnd, PrinterState, PrinterStatus, ServerEvent,
-        TempReading,
+        ConnectionEvent, ConnectionEventKind, Motion, PrintEnd, PrinterState, PrinterStatus,
+        ServerEvent, TempReading,
     },
     storage::PrinterStorage,
 };
@@ -264,6 +264,8 @@ pub struct PrusaState {
     pub state: String,
     pub nozzle: Option<TempReading>,
     pub bed: Option<TempReading>,
+    /// `axis_x/y/z` of the last status answer (X and Y are left out while printing).
+    pub axis: [Option<f64>; 3],
     /// When a poll last brought temperatures (see [`with_connect`]).
     pub temps_at: Option<Instant>,
     /// Filament the printer says is loaded (`GET /api/printer` `telemetry.material`;
@@ -319,6 +321,7 @@ impl PrusaState {
         }
         self.nozzle = nozzle.or(self.nozzle.take());
         self.bed = bed.or(self.bed.take());
+        self.axis = [f("axis_x"), f("axis_y"), f("axis_z")];
         self.printer_message = p
             .pointer("/status_printer/message")
             .and_then(Value::as_str)
@@ -452,6 +455,14 @@ impl PrusaState {
             dialog: None,
             printer_material: self.material.clone(),
             gcode: None,
+            // PrusaLink doesn't say what is homed.
+            motion: (self.synced && self.axis.iter().any(Option::is_some)).then(|| {
+                Box::new(Motion {
+                    position: self.axis,
+                    absolute: None,
+                    homed: None,
+                })
+            }),
         }
     }
 

@@ -220,7 +220,8 @@ pub async fn handle(
         return unauthorized("API key required (Authorization: Bearer <key> or X-Api-Key)");
     };
     let key_id = match core_auth::check_api_key(pool, key).await {
-        Ok(Some(id)) => id,
+        Ok(Some(k)) if k.printer_id.is_none() => k.id,
+        Ok(Some(_)) => return unauthorized("this key only works for slicer uploads"),
         Ok(None) => return unauthorized("invalid API key"),
         Err(e) => {
             warn!("mcp: key check failed: {e}");
@@ -336,7 +337,10 @@ pub async fn handle(
 
     let ctx = AuthCtx {
         username: format!("mcp:{key_name}"),
-        kind: AuthKind::ApiKey { id: key_id },
+        kind: AuthKind::ApiKey {
+            id: key_id,
+            printer_id: None,
+        },
     };
     let out = dispatch(
         &state, &svc, &ctx, &key_name, &policy, method, &params, modern,
