@@ -76,6 +76,9 @@ pub struct ShakeTuneCaps {
     pub max_freq: f64,
     /// `[printer] kinematics`.
     pub kinematics: Option<String>,
+    /// `[printer] square_corner_velocity`, which the shaper fit depends on.
+    #[serde(default)]
+    pub square_corner_velocity: Option<f64>,
 }
 
 /// A webcam discovered via the firmware API.

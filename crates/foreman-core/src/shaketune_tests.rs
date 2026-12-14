@@ -48,9 +48,15 @@ fn psd_matches_klipper() {
 #[test]
 fn shaper_peak_and_damping() {
     let m = signal("axis_X", &[(52.0, 100.0)], 4.0);
-    let (curves, metrics) = analyse(Kind::ShaperX, &[m], 200.0, Some("corexy"))
-        .unwrap()
-        .unwrap();
+    let (curves, metrics) = analyse(
+        Kind::ShaperX,
+        &[m],
+        200.0,
+        Some("corexy"),
+        Printer::default(),
+    )
+    .unwrap()
+    .unwrap();
     close(metrics.peak_hz.unwrap(), 51.566_528_635_049_61);
     close(metrics.damping.unwrap(), 0.039_375_776_795_442_13);
     close(curves.series[0].psd[33], 227.808_218_898_454_95);
@@ -62,9 +68,15 @@ fn shaper_peak_and_damping() {
 fn matching_belts_are_healthy() {
     let a = signal("belt_A", &[(50.0, 100.0), (95.0, 60.0)], 3.0);
     let b = signal("belt_B", &[(51.0, 95.0), (96.0, 55.0)], 3.0);
-    let (curves, metrics) = analyse(Kind::Belts, &[a, b], 200.0, Some("corexy"))
-        .unwrap()
-        .unwrap();
+    let (curves, metrics) = analyse(
+        Kind::Belts,
+        &[a, b],
+        200.0,
+        Some("corexy"),
+        Printer::default(),
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(curves.freqs.len(), 500);
     assert_eq!(curves.series[0].label, "Belt A");
     close(curves.series[0].peaks[0], 50.100_200_400_801_604);
@@ -81,17 +93,29 @@ fn different_belts_are_flagged_and_cartesians_get_no_score() {
     let a = signal("belt_A", &[(45.0, 100.0), (120.0, 80.0)], 3.0);
     let b = signal("belt_B", &[(62.0, 90.0)], 3.0);
     let both = [a, b];
-    let (_, metrics) = analyse(Kind::Belts, &both, 200.0, Some("corexy"))
-        .unwrap()
-        .unwrap();
+    let (_, metrics) = analyse(
+        Kind::Belts,
+        &both,
+        200.0,
+        Some("corexy"),
+        Printer::default(),
+    )
+    .unwrap()
+    .unwrap();
     close(metrics.similarity.unwrap(), 0.0);
     assert_eq!(
         metrics.mechanical_health.as_deref(),
         Some("Mechanical issue detected")
     );
-    let (_, cartesian) = analyse(Kind::Belts, &both, 200.0, Some("cartesian"))
-        .unwrap()
-        .unwrap();
+    let (_, cartesian) = analyse(
+        Kind::Belts,
+        &both,
+        200.0,
+        Some("cartesian"),
+        Printer::default(),
+    )
+    .unwrap()
+    .unwrap();
     assert!(cartesian.similarity.is_none() && cartesian.mechanical_health.is_none());
 }
 

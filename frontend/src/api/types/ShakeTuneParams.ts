@@ -7,4 +7,8 @@ export type ShakeTuneParams = {
 /**
  * The G-code command that started it, when still in the console history.
  */
-command: string | null, kinematics: string | null, max_freq: number, klipper_version: string | null, };
+command: string | null, kinematics: string | null, max_freq: number, klipper_version: string | null, 
+/**
+ * `[printer] square_corner_velocity` when the run was copied.
+ */
+scv: number | null, };

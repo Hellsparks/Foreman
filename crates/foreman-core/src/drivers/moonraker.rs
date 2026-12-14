@@ -1036,6 +1036,10 @@ impl MoonrakerDriver {
                 .and_then(|p| p.get("kinematics"))
                 .and_then(Value::as_str)
                 .map(str::to_owned),
+            square_corner_velocity: settings
+                .get("printer")
+                .and_then(|p| p.get("square_corner_velocity"))
+                .and_then(Value::as_f64),
         })
     }
 

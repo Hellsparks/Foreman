@@ -19,6 +19,9 @@ pub struct RunParams {
     pub kinematics: Option<String>,
     pub max_freq: f64,
     pub klipper_version: Option<String>,
+    /// `[printer] square_corner_velocity` when the run was copied.
+    #[serde(default)]
+    pub scv: Option<f64>,
 }
 
 /// One run, as listed.

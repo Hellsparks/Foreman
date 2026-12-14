@@ -11,4 +11,8 @@ keep_raw_data: boolean, show_macros_in_webui: boolean, max_freq: number,
 /**
  * `[printer] kinematics`.
  */
-kinematics: string | null, };
+kinematics: string | null, 
+/**
+ * `[printer] square_corner_velocity`, which the shaper fit depends on.
+ */
+square_corner_velocity: number | null, };

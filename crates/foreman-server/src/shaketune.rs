@@ -102,6 +102,12 @@ pub fn watch(mut events: broadcast::Receiver<ServerEvent>) -> mpsc::UnboundedRec
 pub fn start(state: AppState, mut changes: mpsc::UnboundedReceiver<i64>) {
     let locks: ScanLocks = Arc::default();
     let waiting: Arc<Mutex<HashSet<i64>>> = Arc::default();
+    let stored = state.clone();
+    tokio::spawn(async move {
+        if let Err(e) = upgrade_analysis(&stored).await {
+            warn!("shaketune: could not upgrade stored runs: {e}");
+        }
+    });
     tokio::spawn(async move {
         while let Some(printer_id) = changes.recv().await {
             // One pending scan per printer covers every change before it starts.
@@ -463,6 +469,7 @@ pub async fn scan(state: &AppState, printer_id: i64) -> Result<ScanReport, AppEr
                 kinematics: caps.kinematics.clone(),
                 max_freq: caps.max_freq,
                 klipper_version: klipper.clone(),
+                scv: caps.square_corner_velocity,
             };
             let age = Utc::now().timestamp() as f64 - png.modified;
             let new = NewRun {
@@ -492,6 +499,16 @@ pub async fn scan(state: &AppState, printer_id: i64) -> Result<ScanReport, AppEr
             }
         }
     }
+    // Runs analysed without this printer's SCV get it now that it is known.
+    if let Some(scv) = caps.square_corner_velocity {
+        for run in repo::shaketune::list(&state.foreman_db.pool, Some(printer_id), None).await? {
+            if run.has_raw && run.metrics.scv_assumed {
+                if let Err(e) = recompute_with(state, run.id, Some(scv)).await {
+                    report.problems.push(format!("{}: {e}", run.stem));
+                }
+            }
+        }
+    }
     if report.added > 0 {
         prune_raw(state, printer_id).await?;
         let _ = state
@@ -502,8 +519,34 @@ pub async fn scan(state: &AppState, printer_id: i64) -> Result<ScanReport, AppEr
     Ok(report)
 }
 
+/// Computes the runs an older version analysed again, where the raw data is
+/// still here.
+pub async fn upgrade_analysis(state: &AppState) -> Result<(), AppError> {
+    for run in repo::shaketune::list(&state.foreman_db.pool, None, None).await? {
+        if run.has_raw && run.metrics.version < st::ANALYSIS_VERSION {
+            if let Err(e) = recompute(state, run.id).await {
+                warn!(run = run.id, "shaketune: recompute failed: {e}");
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Curves and metrics again, from the stored raw data.
 pub async fn recompute(state: &AppState, id: i64) -> Result<(), AppError> {
+    let run = repo::shaketune::get(&state.foreman_db.pool, id).await?;
+    // The run's own setting, else what the printer says now.
+    let scv = match run.params.scv {
+        Some(v) => Some(v),
+        None => caps(state, run.printer_id)
+            .await
+            .ok()
+            .and_then(|c| c.square_corner_velocity),
+    };
+    recompute_with(state, id, scv).await
+}
+
+async fn recompute_with(state: &AppState, id: i64, scv: Option<f64>) -> Result<(), AppError> {
     let pool = &state.foreman_db.pool;
     let run: Run = repo::shaketune::get(pool, id).await?;
     let (_, raw) = repo::shaketune::paths(pool, id).await?;
@@ -522,6 +565,10 @@ pub async fn recompute(state: &AppState, id: i64) -> Result<(), AppError> {
             &measurements,
             run.params.max_freq,
             run.params.kinematics.as_deref(),
+            st::Printer {
+                scv,
+                klipper_version: run.params.klipper_version.as_deref(),
+            },
         )
     })
     .await
