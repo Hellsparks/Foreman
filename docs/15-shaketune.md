@@ -31,6 +31,12 @@ API: GET /api/shaketune/runs?printer=&kind=, GET /api/shaketune/runs/{id} (+ /pn
 ## 4. UI
 Calibration > Resonance tab: printer picker, run list left, run view right. Printer page: small Resonance card on Klipper printers with shaketune. Phone: list then run.
 
+## 5. ST-1 as built (2026-12-14)
+- HellV0, read-only scan: Shake&Tune v6.0.0, corexy, max_freq 120, keep_raw_data False. Two runs copied (shaper X and Y, 2026-02-19, 2.8 MB PNG each), no .stdata or CSV, so real raw sizes are still unmeasured. No belts or vibrations results there.
+- Console lines come from `server.gcode_store` at scan time (matched to the PNG's write time); no live `notify_gcode_response` listener. Runs older than the console history say "not captured".
+- Migration is 0032 (0031 belongs to the slicer key branch).
+- Not built: the Resonance card on the printer page. Curves can be toggled per axis or belt; log/linear, zoom and comparing runs are ST-2.
+
 ## 6. Brief: ST-1
 Branch shaketune-archive from main. HellV0 is read-only: list and download its existing ShakeTune_results files only, run no commands, write no config.
 
