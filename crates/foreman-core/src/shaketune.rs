@@ -11,7 +11,10 @@ use std::io::BufRead;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::error::AppError;
+use crate::{
+    error::AppError,
+    shaper::{self, ShaperFit},
+};
 
 /// Klipper `WINDOW_T_SEC`: length of one Welch window.
 const WINDOW_SECS: f64 = 0.5;
@@ -466,12 +469,28 @@ pub struct Series {
     pub peaks: Vec<f64>,
 }
 
+/// How much of each frequency a fitted shaper leaves, 0..1.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[ts(export, rename = "ShakeTuneShaperResponse")]
+pub struct ShaperResponse {
+    pub name: String,
+    pub vals: Vec<f64>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 #[ts(export, rename = "ShakeTuneCurves")]
 pub struct Curves {
     pub freqs: Vec<f64>,
     pub series: Vec<Series>,
+    /// Shaper runs: one response curve per fitted shaper, on `freqs`.
+    #[serde(default)]
+    pub shapers: Vec<ShaperResponse>,
 }
+
+/// Version of what `analyse` stores; runs below it are computed again.
+pub const ANALYSIS_VERSION: u32 = 2;
+/// Klipper's default `square_corner_velocity`, for when the printer's is unknown.
+pub const DEFAULT_SCV: f64 = 5.0;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 #[ts(export, rename = "ShakeTuneMetrics")]
@@ -480,6 +499,27 @@ pub struct Metrics {
     pub damping: Option<f64>,
     pub similarity: Option<f64>,
     pub mechanical_health: Option<String>,
+    /// Shaper runs: Shake&Tune's table, computed from the raw data.
+    #[serde(default)]
+    pub shapers: Vec<ShaperFit>,
+    #[serde(default)]
+    pub recommendations: Vec<Recommendation>,
+    /// The `square_corner_velocity` the table assumes; `scv_assumed` when the
+    /// printer's own was not known.
+    #[serde(default)]
+    pub scv: Option<f64>,
+    #[serde(default)]
+    pub scv_assumed: bool,
+    #[serde(default)]
+    pub version: u32,
+}
+
+/// What the shaper fit needs to know about the printer.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Printer<'a> {
+    /// `square_corner_velocity`.
+    pub scv: Option<f64>,
+    pub klipper_version: Option<&'a str>,
 }
 
 /// Curves and metrics from a run's raw data. Shaper and belts runs only; the
@@ -489,6 +529,7 @@ pub fn analyse(
     measurements: &[Measurement],
     max_freq: f64,
     kinematics: Option<&str>,
+    printer: Printer<'_>,
 ) -> Result<Option<(Curves, Metrics)>, AppError> {
     let max_freq = if max_freq > 0.0 { max_freq } else { 200.0 };
     match kind {
@@ -496,7 +537,7 @@ pub fn analyse(
             let m = measurements
                 .first()
                 .ok_or_else(|| invalid("no measurement"))?;
-            shaper(m, max_freq).map(Some)
+            shaper_run(m, max_freq, printer).map(Some)
         }
         Kind::Belts => match measurements {
             [a, b] => belts(a, b, max_freq, kinematics).map(Some),
@@ -506,7 +547,11 @@ pub fn analyse(
     }
 }
 
-fn shaper(m: &Measurement, max_freq: f64) -> Result<(Curves, Metrics), AppError> {
+fn shaper_run(
+    m: &Measurement,
+    max_freq: f64,
+    printer: Printer<'_>,
+) -> Result<(Curves, Metrics), AppError> {
     let mut p = freq_response(&m.samples)?;
     for psd in [&mut p.x, &mut p.y, &mut p.z, &mut p.all] {
         normalize_to_frequencies(&p.freqs, psd);
@@ -515,7 +560,8 @@ fn shaper(m: &Measurement, max_freq: f64) -> Result<(Curves, Metrics), AppError>
     let keep = p.freqs.partition_point(|&f| f <= max_freq);
     let freqs = p.freqs[..keep].to_vec();
     let top = p.all[..keep].iter().copied().fold(0.0, f64::max);
-    let peaks = detect_peaks(&p.all[..keep], 0.1 * top, 5, 3)
+    // Shake&Tune's `PEAKS_DETECTION_THRESHOLD` for shapers.
+    let peaks = detect_peaks(&p.all[..keep], 0.05 * top, 5, 3)
         .into_iter()
         .map(|i| freqs[i])
         .collect();
@@ -524,6 +570,35 @@ fn shaper(m: &Measurement, max_freq: f64) -> Result<(Curves, Metrics), AppError>
         psd: psd[..keep].to_vec(),
         peaks,
     };
+    // The fit looks above `max_freq` too, so it gets the whole spectrum.
+    let setup = shaper::Setup {
+        damping,
+        scv: printer.scv.unwrap_or(DEFAULT_SCV),
+        max_freq,
+        comma_bug: shaper::has_comma_bug(printer.klipper_version),
+    };
+    let fits = shaper::find(&p.freqs, &p.all, setup);
+    let mut metrics = Metrics {
+        peak_hz,
+        damping,
+        scv: Some(setup.scv),
+        scv_assumed: printer.scv.is_none(),
+        version: ANALYSIS_VERSION,
+        ..Metrics::default()
+    };
+    let mut responses = Vec::new();
+    if let Some(fits) = fits {
+        for row in &fits.table {
+            if let Some(vals) = shaper::curve(&row.name, row.freq_hz, setup, &freqs) {
+                responses.push(ShaperResponse {
+                    name: row.name.clone(),
+                    vals,
+                });
+            }
+        }
+        metrics.recommendations = recommendations(&fits, damping);
+        metrics.shapers = fits.table;
+    }
     let curves = Curves {
         series: vec![
             series("X+Y+Z", &p.all, peaks),
@@ -532,13 +607,32 @@ fn shaper(m: &Measurement, max_freq: f64) -> Result<(Curves, Metrics), AppError>
             series("Z", &p.z, Vec::new()),
         ],
         freqs,
-    };
-    let metrics = Metrics {
-        peak_hz,
-        damping,
-        ..Metrics::default()
+        shapers: responses,
     };
     Ok((curves, metrics))
+}
+
+/// The fit as Shake&Tune words it: one "best" shaper, or a performance and a
+/// low-vibration one.
+fn recommendations(fits: &shaper::Fits, damping: Option<f64>) -> Vec<Recommendation> {
+    let row = |name: &str, role: &str| {
+        let fit = fits.table.iter().find(|r| r.name == name)?;
+        Some(Recommendation {
+            role: role.to_owned(),
+            shaper: name.to_ascii_uppercase(),
+            freq_hz: fit.freq_hz,
+            damping,
+        })
+    };
+    let low = match &fits.performance {
+        Some(_) => "low_vibration",
+        None => "best",
+    };
+    fits.performance
+        .iter()
+        .filter_map(|p| row(p, "performance"))
+        .chain(row(&fits.best, low))
+        .collect()
 }
 
 fn belts(
@@ -600,7 +694,9 @@ fn belts(
     let curves = Curves {
         series: vec![series(a, pa, &peaks_a), series(b, pb, &peaks_b)],
         freqs,
+        shapers: Vec::new(),
     };
+    metrics.version = ANALYSIS_VERSION;
     Ok((curves, metrics))
 }
 

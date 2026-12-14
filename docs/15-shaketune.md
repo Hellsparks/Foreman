@@ -45,6 +45,15 @@ Calibration > Resonance tab: printer picker, run list left, run view right. Prin
 - Line styles are four Fieldwork inks, then the same four dashed, numbered in the legend. With both belts shown, belt B is faded.
 - Trends show belt similarity and X/Y peak; completed service tasks are vertical markers. Damping and recommended frequency are in the compare table, not the trends.
 
+## 5c. Rework after first use (2026-12-14)
+Replaces the layout in sections 4 and 6, and the "do NOT port Klipper's shaper fitting" rule in section 2: console capture left imported runs without recommendations.
+
+- The fit is ported (`foreman-core/src/shaper.rs`) and computed from the raw data; console lines are only the fallback. On both real HellV0 runs all ten table rows and both recommendations equal the printer's own graphs (pinned by `shaper_tests.rs`).
+- Klipper builds `v0.13.0-273` to `v0.13.0-593` have a missing comma in 3HUMP_EI (fixed upstream in `0d1445a723`). Foreman reproduces it for those builds, because that is what the printer runs.
+- The fit depends on `square_corner_velocity`; runs analysed while it was unknown assume 5.0, say so, and are redone when the printer connects. Stored runs are recomputed once on startup (`ANALYSIS_VERSION`).
+- Tools → Resonance is its own tab (Calibration is now called Calistar). One printer picker; runs checked on the left are drawn at once, X and Y together. Under the chart: peak and recommended shaper over time, then each run's table, note, tags and baseline. The printer's PNG opens in a dialog. "Keep raw data" is in Settings → Printers.
+- Not built: the spectrogram.
+
 ## 6. Brief: ST-1
 Branch shaketune-archive from main. HellV0 is read-only: list and download its existing ShakeTune_results files only, run no commands, write no config.
 

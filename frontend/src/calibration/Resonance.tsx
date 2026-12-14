@@ -1,43 +1,46 @@
 /**
- * Tools → Calibration → Resonance (doc 15): the Shake&Tune history. Run list on
- * the left, the run on the right; on a phone one after the other. It only reads
- * from printers.
+ * Tools → Resonance (doc 15): the Shake&Tune history of one printer. Runs are
+ * checked on the left and laid over each other in the chart; under it, how the
+ * figures moved over time and what each checked run recommends. On a phone the
+ * three follow each other. It only reads from printers.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { shaketuneApi, type ShakeTuneOverview, type ShakeTuneRun, type ShakeTuneRunDetail } from "../api/shaketune";
 import { useEventStream } from "../hooks/useEventStream";
-import { usePhone } from "../hooks/useMediaQuery";
-import { BackButton, EmptyState, FilterBar, relTime, StatusChip } from "../ui";
-import ResonanceRun from "./ResonanceRun";
-import ResonanceCompare from "./ResonanceCompare";
+import { EmptyState, StatusChip } from "../ui";
+import CompareChart from "./CompareChart";
 import ResonanceTrends from "./ResonanceTrends";
-import { baselineOf, blockedReason, previousOf } from "./compareLogic";
+import RunResults from "./RunResults";
+import { assignSlots, blockedReason, defaultRuns, familyOf, legendLabel, linesFor, recommendations, TOTAL, toggleRun } from "./compareLogic";
 import { excerpt, KIND_LABEL, keyMetric } from "./resonanceLogic";
 import "./Resonance.css";
 
 const TOPICS = ["shaketune"];
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+/** The curves a shaper chart can draw, and what the buttons call them. */
+const SHAPER_SERIES: [string, string][] = [
+  [TOTAL, "Total"],
+  ["X", "X"],
+  ["Y", "Y"],
+  ["Z", "Z"],
+];
 
 export default function Resonance() {
   const [params, setParams] = useSearchParams();
-  const phone = usePhone();
   const [overview, setOverview] = useState<ShakeTuneOverview | null>(null);
-  const [runs, setRuns] = useState<ShakeTuneRun[]>([]);
-  const [detail, setDetail] = useState<ShakeTuneRunDetail | null>(null);
+  const [allRuns, setRuns] = useState<ShakeTuneRun[]>([]);
+  const [details, setDetails] = useState<Map<number, ShakeTuneRunDetail>>(new Map());
+  const [version, setVersion] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
-  const [scanning, setScanning] = useState(false);
+  const [curveSet, setCurveSet] = useState<Set<string>>(new Set([TOTAL, "Belt A", "Belt B"]));
+  const [log, setLog] = useState(false);
+  const [normalise, setNormalise] = useState(false);
+  const [responses, setResponses] = useState(true);
+  const [peaks, setPeaks] = useState(true);
+  const slotRef = useRef(new Map<number, number>());
 
-  // Filters and the open run live in the address, so a run can be linked to.
-  const printer = params.get("printer") ?? "";
-  const kind = params.get("kind") ?? "";
-  const tag = params.get("tag") ?? "";
-  const open = Number(params.get("run")) || null;
-  const compareParam = params.get("compare") ?? "";
-  const compared = useMemo(() => compareParam.split(",").map(Number).filter(Boolean), [compareParam]);
-  const [ticked, setTicked] = useState<number[]>(compared);
-  const [compareVersion, setCompareVersion] = useState(0);
+  // The printer and the checked runs live in the address, so a view can be linked to.
   const set = useCallback(
     (changes: Record<string, string>) =>
       setParams(
@@ -49,7 +52,7 @@ export default function Resonance() {
           }
           return next;
         },
-        { replace: !changes.run && !changes.compare },
+        { replace: true },
       ),
     [setParams],
   );
@@ -59,77 +62,43 @@ export default function Resonance() {
       const [o, r] = await Promise.all([shaketuneApi.overview(), shaketuneApi.runs()]);
       setOverview(o);
       setRuns(r);
+      setVersion((v) => v + 1);
     } catch (e) {
       setError(errText(e));
     }
   }, []);
   useEffect(() => void load(), [load]);
   useEventStream(
-    useCallback(() => {
-      void load();
-      setCompareVersion((v) => v + 1);
-    }, [load]),
+    useCallback(() => void load(), [load]),
     TOPICS,
   );
 
-  const shown = runs.filter(
-    (r) => (!printer || String(r.printer_id) === printer) && (!kind || r.kind === kind) && (!tag || r.tags.includes(tag)),
-  );
-  // Desktop shows the newest run until one is picked.
-  const comparing = compared.length >= 2;
-  const selected = comparing ? null : (open ?? (phone ? null : (shown[0]?.id ?? null)));
-  const tickedRuns = ticked.flatMap((id) => runs.filter((r) => r.id === id));
-  const openRun = (id: number) => set({ run: String(id), compare: "" });
-  const compare = (ids: number[]) => {
-    setTicked(ids);
-    set({ compare: ids.join(","), run: "" });
-  };
+  const printer = overview?.printers.find((p) => String(p.id) === params.get("printer")) ?? overview?.printers[0];
+  const runs = useMemo(() => allRuns.filter((r) => r.printer_id === printer?.id), [allRuns, printer?.id]);
+  const picked = params.get("runs") ?? params.get("run");
+  const checked = useMemo(() => {
+    const ids = picked == null ? defaultRuns(runs) : picked.split(",").map(Number);
+    return ids.filter((id) => runs.some((r) => r.id === id));
+  }, [picked, runs]);
+  const show = (ids: number[]) => set({ runs: ids.length ? ids.join(",") : "none", run: "" });
 
+  // The checked runs' curves, again after anything changed.
+  const key = checked.join(",");
   useEffect(() => {
-    if (selected == null) return setDetail(null);
     let live = true;
-    void shaketuneApi.run(selected).then(
-      (d) => live && setDetail(d),
+    const ids = key ? key.split(",").map(Number) : [];
+    void Promise.all(ids.map((id) => shaketuneApi.run(id))).then(
+      (list) => live && setDetails(new Map(list.map((d) => [d.run.id, d]))),
       (e) => live && setError(errText(e)),
     );
     return () => {
       live = false;
     };
-  }, [selected]);
+  }, [key, version]);
 
   const onChange = (next: ShakeTuneRunDetail) => {
-    setDetail(next);
+    setDetails((m) => new Map(m).set(next.run.id, next));
     void load();
-  };
-
-  const scan = async (id: number) => {
-    setScanning(true);
-    setMessage(null);
-    try {
-      const r = await shaketuneApi.scan(id);
-      const found = `${r.added} new, ${r.on_printer} on the printer, ${r.with_raw} with raw data.`;
-      const later = r.deferred ? " The printer is busy, so new results weren't copied; try again when it's idle." : "";
-      setMessage(r.problems.length ? `${found} Problems: ${r.problems.join("; ")}` : found + later);
-      setError(null);
-      await load();
-    } catch (e) {
-      setError(errText(e));
-    } finally {
-      setScanning(false);
-    }
-  };
-
-  const saveKeep = async (value: string) => {
-    const keep = Number(value);
-    if (!Number.isInteger(keep) || keep < 0 || keep === overview?.keep_raw_runs) return;
-    try {
-      await shaketuneApi.saveSettings({ keep_raw_runs: keep });
-      setError(null);
-      await load();
-      if (selected != null) setDetail(await shaketuneApi.run(selected));
-    } catch (e) {
-      setError(errText(e));
-    }
   };
 
   if (!overview) {
@@ -141,166 +110,185 @@ export default function Resonance() {
       <p className="tl-muted">Loading runs…</p>
     );
   }
+  if (!printer) {
+    return <EmptyState>No Klipper printer with Shake&amp;Tune is connected yet. Results are copied here as they appear.</EmptyState>;
+  }
 
-  const nameOf = (id: number) => overview.printers.find((p) => p.id === id)?.name ?? `Printer ${id}`;
-  const chosen = overview.printers.find((p) => String(p.id) === printer);
-  const scannable = chosen ?? (overview.printers.length === 1 ? overview.printers[0] : undefined);
-  const viewing = selected != null || comparing;
-  const showList = !phone || !viewing;
-  const showRun = !phone || viewing;
-  // Trends belong to one printer: the filtered one, or the only one.
-  const trendPrinter = chosen ?? (overview.printers.length === 1 ? overview.printers[0] : undefined);
+  const shown = checked.flatMap((id) => details.get(id) ?? []);
+  const drawn = shown.filter((d) => d.curves && familyOf(d.run.kind));
+  const belts = drawn[0]?.run.kind === "belts";
+  const slots = (slotRef.current = assignSlots(slotRef.current, checked));
+  const number = (id: number) => checked.indexOf(id) + 1;
+  const toggles: [string, string][] = belts ? drawn[0].curves!.series.map((s) => [s.label, s.label]) : SHAPER_SERIES;
+  const lines = linesFor(drawn, { series: curveSet, responses, normalise }, slots);
+  // Only as far as every drawn run measured.
+  const maxFreq = drawn.length ? Math.min(...drawn.map((d) => d.curves!.freqs[d.curves!.freqs.length - 1] ?? 0)) : 0;
+  const groups = Object.entries(KIND_LABEL)
+    .map(([kind, label]) => ({ label, runs: runs.filter((r) => r.kind === kind) }))
+    .filter((g) => g.runs.length);
 
   return (
     <div className="res">
+      <div className="res-top">
+        <select
+          className="tl-input res-printer"
+          aria-label="Printer"
+          value={printer.id}
+          onChange={(e) => set({ printer: e.target.value, runs: "", run: "" })}
+        >
+          {overview.printers.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+      </div>
       {error && (
         <p className="tl-error" role="alert">
           {error}
         </p>
       )}
-      {overview.printers.length === 0 ? (
-        <EmptyState>No Klipper printer with Shake&amp;Tune is connected yet. Results are copied here as they appear.</EmptyState>
+
+      {runs.length === 0 ? (
+        <EmptyState>No results copied yet. Run a Shake&amp;Tune test on the printer.</EmptyState>
       ) : (
-        <>
-          {showList && (
-            <FilterBar
-              label="Run filters"
-              filters={[
-                { kind: "select", key: "printer", label: "Printer", value: printer, onChange: (v) => set({ printer: v, run: "" }), options: [["", "All printers"], ...overview.printers.map((p): [string, string] => [String(p.id), p.name])] },
-                { kind: "select", key: "kind", label: "Test", value: kind, onChange: (v) => set({ kind: v, run: "" }), options: [["", "All tests"], ...Object.entries(KIND_LABEL)] },
-                ...(overview.tags.length
-                  ? [{ kind: "select" as const, key: "tag", label: "Tag", value: tag, onChange: (v: string) => set({ tag: v, run: "" }), options: [["", "All tags"], ...overview.tags.map((t): [string, string] => [t, t])] as [string, string][] }]
-                  : []),
-              ]}
-              onClear={() => set({ printer: "", kind: "", tag: "", run: "" })}
-              count={`${shown.length} of ${runs.length} runs`}
-              extra={
-                <>
-                  {scannable?.installed && (
-                    <button type="button" className="res-btn" disabled={scanning} onClick={() => void scan(scannable.id)}>
-                      {scanning ? "Copying…" : "Copy new results"}
-                    </button>
-                  )}
-                  <label className="res-keep" title="Raw recordings are large. Graphs, curves and notes are always kept.">
-                    Keep raw data for
-                    <input
-                      className="tl-input"
-                      type="number"
-                      min={0}
-                      key={overview.keep_raw_runs}
-                      defaultValue={overview.keep_raw_runs}
-                      onBlur={(e) => void saveKeep(e.target.value)}
-                      onKeyDown={(e) => e.key === "Enter" && void saveKeep(e.currentTarget.value)}
-                    />
-                    runs
-                  </label>
-                </>
-              }
-            />
-          )}
-          {message && (
-            <p className="tl-note" role="status">
-              {message}
-            </p>
-          )}
-          {showList && trendPrinter && <ResonanceTrends printerId={trendPrinter.id} version={runs} onOpen={openRun} />}
-          <div className="res-split">
-            {showList &&
-              (shown.length === 0 ? (
-                <EmptyState>{runs.length ? "No run matches the filters." : "No results copied yet. Run a Shake&Tune test on the printer."}</EmptyState>
-              ) : (
-                <div className="res-block">
-                <div className="res-pickbar">
-                  <button type="button" className="res-btn" disabled={tickedRuns.length < 2} onClick={() => compare(tickedRuns.map((r) => r.id))}>
-                    Compare{tickedRuns.length ? ` ${tickedRuns.length}` : ""} runs
-                  </button>
-                  {ticked.length > 0 ? (
-                    <button type="button" className="res-btn" onClick={() => (setTicked([]), set({ compare: "" }))}>
-                      Clear
-                    </button>
-                  ) : (
-                    <span className="tl-muted res-small">Tick 2 to 8 runs of one test.</span>
-                  )}
-                </div>
-                <ul className="res-list" aria-label="Runs">
-                  {shown.map((r) => {
-                    const blocked = blockedReason(r, tickedRuns);
+        <div className="res-split">
+          <div className="res-runs">
+            {groups.map((g) => (
+              <section key={g.label} aria-label={g.label}>
+                <h3 className="tl-kicker res-runs__group">{g.label}</h3>
+                <ul className="res-list">
+                  {g.runs.map((r) => {
+                    const blocked = blockedReason(r);
+                    const pick = recommendations(r)[0];
+                    const on = checked.includes(r.id);
                     return (
-                    <li key={r.id} className="res-item">
-                      <label className="res-tick-box" title={blocked ?? undefined}>
-                        <input
-                          type="checkbox"
-                          aria-label={`Compare ${KIND_LABEL[r.kind]}, ${new Date(r.ran_at).toLocaleString()}`}
-                          disabled={blocked != null}
-                          checked={ticked.includes(r.id)}
-                          onChange={(e) => {
-                            const next = e.target.checked ? [...ticked, r.id] : ticked.filter((id) => id !== r.id);
-                            setTicked(next);
-                            if (comparing) set({ compare: next.length >= 2 ? next.join(",") : "" });
-                          }}
-                        />
-                      </label>
-                      <button type="button" className="res-row" aria-current={r.id === selected || undefined} onClick={() => openRun(r.id)}>
-                        <span className="res-row__top">
-                          <b>{KIND_LABEL[r.kind]}</b>
-                          <span className="tl-muted">{relTime(r.ran_at)}</span>
-                        </span>
-                        <span className="res-row__mid">
-                          {!printer && overview.printers.length > 1 && <span>{nameOf(r.printer_id)}</span>}
-                          <span>{keyMetric(r)}</span>
-                        </span>
-                        {(r.is_baseline || r.tags.length > 0) && (
-                          <span className="res-row__tags">
-                            {r.is_baseline && <StatusChip tone="info" symbol="●" word="Baseline" />}
-                            {r.tags.map((t) => (
-                              <span key={t} className="res-tag">
-                                {t}
-                              </span>
-                            ))}
+                      <li key={r.id} className={`res-item res-s${on ? slots.get(r.id) : "-off"}`} data-on={on || undefined} data-blocked={blocked != null || undefined}>
+                        <label className="res-tick-box">
+                          <input
+                            type="checkbox"
+                            aria-label={`Show ${KIND_LABEL[r.kind]}, ${new Date(r.ran_at).toLocaleString()}`}
+                            checked={on}
+                            onChange={(e) => show(toggleRun(checked, r.id, e.target.checked, runs))}
+                          />
+                        </label>
+                        <button type="button" className="res-row" onClick={() => show([r.id])}>
+                          <span className="res-row__top">
+                            <b>{new Date(r.ran_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</b>
                           </span>
-                        )}
-                        {r.note && <span className="res-row__note">{excerpt(r.note)}</span>}
-                        {!r.has_curves && blocked && <span className="res-row__note">Can't compare: {blocked}</span>}
-                      </button>
-                    </li>
+                          <span className="res-row__mid">
+                            {r.metrics.peak_hz != null ? (
+                              <>
+                                <span>peak {r.metrics.peak_hz.toFixed(1)} Hz</span>
+                                {pick && (
+                                  <span>
+                                    {pick.shaper} @ {pick.freq_hz.toFixed(1)}
+                                  </span>
+                                )}
+                              </>
+                            ) : (
+                              <span>{keyMetric(r)}</span>
+                            )}
+                          </span>
+                          {(r.is_baseline || r.tags.length > 0) && (
+                            <span className="res-row__tags">
+                              {r.is_baseline && <StatusChip tone="info" symbol="●" word="Baseline" />}
+                              {r.tags.map((t) => (
+                                <span key={t} className="res-tag">
+                                  {t}
+                                </span>
+                              ))}
+                            </span>
+                          )}
+                          {r.note && <span className="res-row__note">{excerpt(r.note)}</span>}
+                          {blocked && <span className="res-row__note">Not in the chart: {blocked}</span>}
+                        </button>
+                      </li>
                     );
                   })}
                 </ul>
+              </section>
+            ))}
+          </div>
+
+          <div className="res-view">
+            {drawn.length > 0 ? (
+              <section className="res-block" aria-label="Chart">
+                <div className="res-opts">
+                  {toggles.map(([label, text]) => (
+                    <button
+                      key={label}
+                      type="button"
+                      className="res-btn"
+                      aria-pressed={curveSet.has(label)}
+                      onClick={() =>
+                        setCurveSet((s) => {
+                          const next = new Set(s);
+                          if (!next.delete(label)) next.add(label);
+                          return next;
+                        })
+                      }
+                    >
+                      {text}
+                    </button>
+                  ))}
+                  <span className="res-opts__gap" />
+                  {!belts && (
+                    <button type="button" className="res-btn" aria-pressed={responses} onClick={() => setResponses((v) => !v)}>
+                      With shaper
+                    </button>
+                  )}
+                  <button type="button" className="res-btn" aria-pressed={peaks} onClick={() => setPeaks((v) => !v)}>
+                    Peaks
+                  </button>
+                  <button type="button" className="res-btn" aria-pressed={log} onClick={() => setLog((v) => !v)}>
+                    Log
+                  </button>
+                  <button type="button" className="res-btn" aria-pressed={normalise} onClick={() => setNormalise((v) => !v)}>
+                    Normalise
+                  </button>
                 </div>
-              ))}
-            {showRun && (
-              <div className="res-view">
-                {phone && <BackButton label="Runs" onClick={() => set({ run: "", compare: "" })} />}
-                {comparing && (
-                  <ResonanceCompare
-                    ids={compared}
-                    nameOf={nameOf}
-                    version={compareVersion}
-                    onRemove={(id) => {
-                      const next = compared.filter((o) => o !== id);
-                      setTicked(next);
-                      set({ compare: next.length >= 2 ? next.join(",") : "" });
-                    }}
-                    onOpen={openRun}
-                  />
+                <ol className="res-keys">
+                  {drawn.map(({ run }) => (
+                    <li key={run.id} className={`res-key res-s${slots.get(run.id)}`}>
+                      <span className="res-swatch" aria-hidden="true" />
+                      <span className="res-key__name">
+                        {number(run.id)}. {legendLabel(run)}
+                      </span>
+                      <button type="button" className="res-key__drop" aria-label={`Remove run ${number(run.id)}`} onClick={() => show(checked.filter((id) => id !== run.id))}>
+                        ×
+                      </button>
+                    </li>
+                  ))}
+                </ol>
+                <CompareChart lines={lines} maxFreq={maxFreq} log={log} normalised={normalise} peaks={peaks} number={number} />
+                {responses && !belts && lines.some((l) => l.style === "response") && (
+                  <p className="tl-muted res-small">Dotted: the vibrations left with the recommended shaper.</p>
                 )}
-                {detail && detail.run.id === selected && (
-                  <ResonanceRun
-                    key={detail.run.id}
-                    detail={detail}
-                    printerName={nameOf(detail.run.printer_id)}
+              </section>
+            ) : (
+              shown.length === 0 && <p className="tl-muted">{checked.length ? "Loading…" : "Check a run to draw it."}</p>
+            )}
+
+            <ResonanceTrends printerId={printer.id} version={version} onOpen={(id) => show([id])} />
+
+            {shown.length > 0 && (
+              <div className="res-results">
+                {shown.map((d) => (
+                  <RunResults
+                    key={d.run.id}
+                    detail={d}
+                    number={number(d.run.id)}
+                    slot={slots.get(d.run.id) ?? 0}
                     allTags={overview.tags}
-                    baseline={baselineOf(detail.run, runs)}
-                    previous={previousOf(detail.run, runs)}
-                    onCompare={(other) => compare([detail.run.id, other])}
                     onChange={onChange}
                     onError={setError}
                   />
-                )}
+                ))}
               </div>
             )}
           </div>
-        </>
+        </div>
       )}
     </div>
   );

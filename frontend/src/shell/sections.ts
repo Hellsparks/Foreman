@@ -14,7 +14,8 @@ export const FILAMENT_TABS = [
 ] as const;
 
 export const TOOLS_TABS = [
-  ["cal", "Calibration"],
+  ["cal", "Calistar"],
+  ["resonance", "Resonance"],
   ["swatch", "Swatches"],
   ["import", "Import"],
   ["export", "Export"],

@@ -43,7 +43,7 @@ export default function ResonanceCard({ printerId }: { printerId: number }) {
           );
         })}
       </dl>
-      <Link className="res-link" to={`/tools?tab=cal&view=resonance&printer=${printerId}`}>
+      <Link className="res-link" to={`/tools?tab=resonance&printer=${printerId}`}>
         Open history
       </Link>
     </section>

@@ -32,6 +32,7 @@ impl Klipper {
     fn caps(&self) -> PrinterCapabilities {
         PrinterCapabilities {
             shaketune: Some(ShakeTuneCaps {
+                square_corner_velocity: Some(6.0),
                 result_folder: "~/printer_data/config/ShakeTune_results".into(),
                 number_of_results_to_keep: 10,
                 keep_raw_data: self.keep_raw,

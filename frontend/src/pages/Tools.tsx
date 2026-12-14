@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { exportsApi, type ExportRow } from "../api/exports";
 import Calibration from "../calibration/Calibration";
+import Resonance from "../calibration/Resonance";
 import Exports, { FileOrcaExport } from "../exports/Exports";
 import { useFilament } from "../filament/policy";
 import Swatches from "../exports/Swatches";
@@ -15,7 +16,11 @@ type Tab = (typeof TOOLS_TABS)[number][0];
 export default function Tools() {
   // `?tab=swatch&filament=12,15`: the Filament page's "Make swatches".
   const [params] = useSearchParams();
-  const [tab, setTab] = useState<Tab>(() => TOOLS_TABS.find(([id]) => id === params.get("tab"))?.[0] ?? "cal");
+  const [tab, setTab] = useState<Tab>(() => {
+    // Old links: the history was once a view inside the calibration tab.
+    if (params.get("view") === "resonance") return "resonance";
+    return TOOLS_TABS.find(([id]) => id === params.get("tab"))?.[0] ?? "cal";
+  });
   const [rows, setRows] = useState<ExportRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { filamentRecords } = useFilament();
@@ -53,6 +58,8 @@ export default function Tools() {
       )}
       {tab === "cal" ? (
         <Calibration />
+      ) : tab === "resonance" ? (
+        <Resonance />
       ) : tab === "import" ? (
         <EmptyState>Import is coming in a later session.</EmptyState>
       ) : !filamentRecords ? (
