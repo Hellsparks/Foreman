@@ -3,7 +3,8 @@ import { useFilament } from "../filament/policy";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, type PrinterWithStatus } from "../api/client";
-import { FAIL_REASONS, jobs, type Job, type JobOutcome, type JobStats } from "../api/jobs";
+import { FAIL_CATEGORIES, failLabel, jobs, type FailCategory, type Job, type JobOutcome, type JobStats } from "../api/jobs";
+import FailureStats from "./FailureStats";
 import { useEventStream } from "../hooks/useEventStream";
 import { useSignedUrl } from "../hooks/useSignedUrl";
 import { EmptyState, FilterBar, StatusChip, relTime, type Tone } from "../ui";
@@ -49,8 +50,10 @@ export function outcomeChip(j: Job): { tone: Tone; sym: string; word: string } {
   switch (j.outcome) {
     case "good":
       return { tone: "ok", sym: "✓", word: "Good" };
-    case "failed":
-      return { tone: "bad", sym: "✖", word: j.fail_reason ? `Failed · ${j.fail_reason}` : "Failed" };
+    case "failed": {
+      const why = j.fail_category ? failLabel(j.fail_category) : j.fail_reason;
+      return { tone: "bad", sym: "✖", word: why ? `Failed · ${why}` : "Failed" };
+    }
     case "cancelled":
       return { tone: "off", sym: "○", word: "Cancelled" };
     default:
@@ -183,9 +186,13 @@ export function JobsHistory({
 
   const selected = list.find((j) => j.id === sel) ?? (linked?.id === sel ? linked : null);
 
-  const rate = async (j: Job, o: JobOutcome, reason?: string | null) => {
+  const rate = async (j: Job, o: JobOutcome, category?: FailCategory) => {
     try {
-      const upd = await jobs.rate(j.id, o, reason);
+      // Failed keeps the job's note and, unless another is picked, its category.
+      const upd =
+        o === "failed"
+          ? await jobs.rate(j.id, o, j.fail_reason, category ?? j.fail_category ?? undefined)
+          : await jobs.rate(j.id, o);
       setList((prev) => prev.map((x) => (x.id === upd.id ? upd : x)));
       notify(`${j.file_name} marked ${outcomeChip(upd).word}`);
     } catch (e) {
@@ -302,7 +309,7 @@ export function JobsHistory({
         <JobInspector
           job={selected}
           onClose={() => setSel(null)}
-          onRate={(o, r) => void rate(selected, o, r)}
+          onRate={(o, c) => void rate(selected, o, c)}
           onDelete={() => void remove(selected)}
         />
         </EdgePanel>
@@ -319,7 +326,7 @@ function JobInspector({
 }: {
   job: Job;
   onClose: () => void;
-  onRate: (o: JobOutcome, reason?: string | null) => void;
+  onRate: (o: JobOutcome, category?: FailCategory) => void;
   onDelete: () => void;
 }) {
   const { spools } = useFilament();
@@ -350,6 +357,7 @@ function JobInspector({
           ? "when it ends"
           : "none (no spool linked)",
   ]);
+  if (j.fail_reason) facts.push(["Note", j.fail_reason]);
   if (j.error) facts.push(["Error", j.error]);
 
   const cur = j.outcome;
@@ -387,7 +395,7 @@ function JobInspector({
                 type="button"
                 aria-pressed={cur === o}
                 className={`jh-seg__btn jh-outs__btn${cur === o ? " jh-seg__btn--on" : ""}`}
-                onClick={() => onRate(o, o === "failed" ? j.fail_reason : null)}
+                onClick={() => onRate(o)}
               >
                 {label}
               </button>
@@ -395,15 +403,15 @@ function JobInspector({
           </div>
           {cur === "failed" && (
             <div role="group" aria-label="Failure reason" className="jh-reasons">
-              {FAIL_REASONS.map((r) => (
+              {FAIL_CATEGORIES.map(([c, label]) => (
                 <button
-                  key={r}
+                  key={c}
                   type="button"
-                  aria-pressed={j.fail_reason === r}
-                  className={`jh-seg__btn jh-reason${j.fail_reason === r ? " jh-seg__btn--on" : ""}`}
-                  onClick={() => onRate("failed", r)}
+                  aria-pressed={j.fail_category === c}
+                  className={`jh-seg__btn jh-reason${j.fail_category === c ? " jh-seg__btn--on" : ""}`}
+                  onClick={() => onRate("failed", c)}
                 >
-                  {r}
+                  {label}
                 </button>
               ))}
             </div>
@@ -442,8 +450,8 @@ function pct(v: number | null | undefined): string {
   return v == null ? "—" : `${Math.round(v * 100)}%`;
 }
 
-export function JobsStats() {
-  const [days, setDays] = useState(7);
+export function JobsStats({ fixedPrinterId }: { fixedPrinterId?: number } = {}) {
+  const [days, setDays] = useState(30);
   const [stats, setStats] = useState<JobStats | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const printers = usePrinters();
@@ -451,12 +459,12 @@ export function JobsStats() {
   const load = useCallback(async () => {
     try {
       const from = new Date(Date.now() - days * 86_400_000).toISOString();
-      setStats(await jobs.stats(from, new Date().toISOString()));
+      setStats(await jobs.stats(from, new Date().toISOString(), fixedPrinterId));
       setErr(null);
     } catch (e) {
       setErr(errText(e));
     }
-  }, [days]);
+  }, [days, fixedPrinterId]);
   useEffect(() => void load(), [load]);
   useJobEvents(load);
 
@@ -489,12 +497,12 @@ export function JobsStats() {
       return p;
     });
     for (const p of printers) {
-      if (!seen.has(p.id)) {
+      if (!seen.has(p.id) && (fixedPrinterId == null || p.id === fixedPrinterId)) {
         out.push({ printer_id: p.id, name: p.name, hours: 0, jobs: 0, good: 0, failed: 0, cancelled: 0, failure_rate: 0, utilization_pct: 0 });
       }
     }
     return out;
-  }, [s, printers]);
+  }, [s, printers, fixedPrinterId]);
 
   const maxMat = s ? Math.max(1, ...s.by_material.map((m) => m.grams)) : 1;
 
@@ -544,6 +552,7 @@ export function JobsStats() {
           </div>
         ))}
       </section>
+      {s && <FailureStats stats={s} days={days} spools={spools} />}
       <div className="jh-two">
         <section className="jh-panel" aria-labelledby="jh-mat">
           <h2 id="jh-mat" className="jh-cap">

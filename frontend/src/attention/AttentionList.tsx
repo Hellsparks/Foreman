@@ -7,7 +7,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { amsAskOf } from "../api/ams";
 import { api, type AttentionItem } from "../api/client";
-import { FAIL_REASONS, jobs, type JobOutcome } from "../api/jobs";
+import { FAIL_CATEGORIES, failLabel, jobs, type FailCategory, type JobOutcome } from "../api/jobs";
 import { queue } from "../api/queue";
 import { attributeJobOf, wideSpoolOf } from "../api/usage";
 import { StatusChip } from "../ui";
@@ -37,7 +37,7 @@ interface Action {
 
 export default function AttentionList({ items, printerNames = {}, onResolved, onNavigate }: Props) {
   const navigate = useNavigate();
-  const [rated, setRated] = useState<Record<number, { outcome: JobOutcome; reason?: string }>>({});
+  const [rated, setRated] = useState<Record<number, { outcome: JobOutcome; category?: FailCategory }>>({});
   const [reasonFor, setReasonFor] = useState<number | null>(null);
   const [error, setError] = useState("");
 
@@ -56,12 +56,12 @@ export default function AttentionList({ items, printerNames = {}, onResolved, on
     }
   };
 
-  const rate = async (item: AttentionItem, outcome: JobOutcome, reason?: string) => {
+  const rate = async (item: AttentionItem, outcome: JobOutcome, category?: FailCategory) => {
     if (item.job_id == null) return;
     try {
-      await jobs.rate(item.job_id, outcome, reason ?? null);
-      setRated((prev) => ({ ...prev, [item.id]: { outcome, reason } }));
-      setReasonFor(outcome === "failed" && !reason ? item.id : null);
+      await jobs.rate(item.job_id, outcome, null, category);
+      setRated((prev) => ({ ...prev, [item.id]: { outcome, category } }));
+      setReasonFor(outcome === "failed" && !category ? item.id : null);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -123,7 +123,7 @@ export default function AttentionList({ items, printerNames = {}, onResolved, on
               {item.kind === "print_finished" && item.job_id != null && (
                 <div className="attn-rate" role="group" aria-label="How did it go?">
                   <span className="attn-rate__label">
-                    {r ? (r.outcome === "good" ? "Rated ✓ Good" : `Rated ✖ Failed${r.reason ? ` · ${r.reason}` : ""}`) : "How did it go?"}
+                    {r ? (r.outcome === "good" ? "Rated ✓ Good" : `Rated ✖ Failed${r.category ? ` · ${failLabel(r.category)}` : ""}`) : "How did it go?"}
                   </span>
                   <button type="button" className="attn-chip" aria-pressed={r?.outcome === "good"} onClick={() => void rate(item, "good")}>
                     ✓ Good
@@ -132,9 +132,9 @@ export default function AttentionList({ items, printerNames = {}, onResolved, on
                     ✖ Failed
                   </button>
                   {reasonFor === item.id &&
-                    FAIL_REASONS.map((reason) => (
-                      <button key={reason} type="button" className="attn-chip attn-chip--reason" onClick={() => void rate(item, "failed", reason)}>
-                        {reason}
+                    FAIL_CATEGORIES.map(([category, label]) => (
+                      <button key={category} type="button" className="attn-chip attn-chip--reason" onClick={() => void rate(item, "failed", category)}>
+                        {label}
                       </button>
                     ))}
                 </div>

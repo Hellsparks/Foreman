@@ -694,7 +694,8 @@
   }
   .shell .fil-main > :not(.fil-table-wrap),
   .shell .jobs-page > :not(.jh-layout):not(.jobs-main),
-  .shell .jobs-main > :not(.jh-table-wrap) {
+  .shell .jobs-main > :not(.jh-table-wrap),
+  .shell .printer-histview {
     margin-left: var(--fw-space-4);
     margin-right: var(--fw-space-4);
   }

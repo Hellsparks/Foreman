@@ -423,6 +423,19 @@
 .jh-bar__track { flex: 1 1 120px; height: 14px; background: var(--fw-surface); border: var(--fw-border-width) solid var(--fw-border); }
 .jh-bar__fill { height: 100%; background: var(--fw-info); }
 .jh-bar__val { min-width: 96px; text-align: right; font: 12px var(--fw-mono); }
+.jh-bar__fill--fail { background: var(--fw-danger); }
+
+/* Failure rate over time, one block per printer */
+.jh-fail { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.jh-fail + .jh-fail { border-top: var(--fw-border-width) solid var(--fw-border); padding-top: 10px; }
+.jh-fail__head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--fw-space-2); font-size: 13px; }
+.jh-fail__name { font-weight: 700; overflow-wrap: anywhere; }
+.jh-fail__why { font-size: 12px; color: var(--fw-muted); }
+.jh-trend__cols { display: flex; gap: 2px; height: 48px; border-bottom: var(--fw-border-width) solid var(--fw-muted); }
+.jh-trend__col { flex: 1; min-width: 0; display: flex; align-items: flex-end; background: var(--fw-surface); }
+.jh-trend__fill { width: 100%; min-height: 4px; background: var(--fw-danger); }
+.jh-trend__fill--none { height: 4px; background: var(--fw-info); }
+.jh-trend__axis { display: flex; justify-content: space-between; font: 11px var(--fw-mono); color: var(--fw-muted); }
 
 @media (max-width: 600px) {
   .jh-insp { max-width: none; flex-basis: 100%; }

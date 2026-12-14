@@ -13,7 +13,7 @@ import PrinterSpoolsTab from "../filament/PrinterSpoolsTab";
 import { useFilament } from "../filament/policy";
 import { QueueBoard, useQueueBoard } from "./QueueBoard";
 import { PrinterServiceTab } from "./Service";
-import { JobsHistory } from "./JobsHistory";
+import { JobsHistory, JobsStats } from "./JobsHistory";
 import { CloudHistoryPanel } from "../integrations/CloudHistory";
 import type { SshSettingsHandle } from "./PrinterFiles";
 import { useSignedUrl } from "../hooks/useSignedUrl";
@@ -950,10 +950,28 @@ function PrinterQueueTab({ printerId }: { printerId: number }) {
 
 function PrinterHistoryTab({ printerId, cloudLinked }: { printerId: number; cloudLinked: boolean }) {
   const { toasts, addToast, removeToast } = useToasts();
+  const [view, setView] = useState<"jobs" | "stats">("jobs");
   return (
     <div className="printer-tabfill" role="tabpanel" aria-label="History">
-      <JobsHistory notify={addToast} fixedPrinterId={printerId} />
-      {cloudLinked && <CloudHistoryPanel printerId={printerId} />}
+      <div role="group" aria-label="History view" className="jh-seg printer-histview">
+        {(["jobs", "stats"] as const).map((v) => (
+          <button
+            key={v}
+            type="button"
+            aria-pressed={view === v}
+            className={`jh-seg__btn${view === v ? " jh-seg__btn--on" : ""}`}
+            onClick={() => setView(v)}
+          >
+            {v === "jobs" ? "Jobs" : "Stats"}
+          </button>
+        ))}
+      </div>
+      {view === "jobs" ? (
+        <JobsHistory notify={addToast} fixedPrinterId={printerId} />
+      ) : (
+        <JobsStats fixedPrinterId={printerId} />
+      )}
+      {view === "jobs" && cloudLinked && <CloudHistoryPanel printerId={printerId} />}
       <ToastStack toasts={toasts} onDismiss={removeToast} />
     </div>
   );

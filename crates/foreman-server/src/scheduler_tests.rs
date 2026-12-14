@@ -782,7 +782,7 @@ mod jobs {
         assert_eq!(r.jobs().await.len(), 1);
 
         // Rating from the Attention item.
-        let rated = repo::job::set_outcome(&r.pool, j.id, JobOutcome::Good, None)
+        let rated = repo::job::set_outcome(&r.pool, j.id, JobOutcome::Good, None, None)
             .await
             .expect("rate");
         assert_eq!(rated.outcome, Some(JobOutcome::Good));
