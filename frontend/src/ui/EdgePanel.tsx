@@ -9,12 +9,14 @@
  *    for inspectors) it is an overlay panel on the right edge with a grab tab,
  *    vertically centred: tap or drag opens; drag back, backdrop or Escape
  *    closes. The grip is 20 × 64 px in a 44 × 64 px button.
- *    On phone it is a full-screen sheet with no tab; its content has the close.
+ *    On phone it is a full-screen sheet with no tab; its content has the close,
+ *    and a sideways swipe or "back" closes it too.
  */
 import { useContext, useEffect, useId, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { PHONE_QUERY, useMediaQuery } from "../hooks/useMediaQuery";
 import { NavSlotContext } from "../shell/navSlot";
+import { useSheetDismiss } from "./useSheetDismiss";
 
 interface Props {
   side: "left" | "right";
@@ -43,6 +45,7 @@ export default function EdgePanel({ side, label, open = false, onOpenChange, ava
   const tab = useRef<HTMLButtonElement>(null);
   const drag = useRef<{ x: number; y: number } | null>(null);
   const right = side === "right";
+  const dismiss = useSheetDismiss(right && full && open, () => onOpenChange?.(false));
 
   useEffect(() => {
     if (!right || !overlay || !open) return;
@@ -101,8 +104,9 @@ export default function EdgePanel({ side, label, open = false, onOpenChange, ava
         aria-label={label}
         data-open={open}
         inert={!open ? true : undefined}
-        onPointerDown={onDown}
-        onPointerUp={onUp}
+        onPointerDown={full ? undefined : onDown}
+        onPointerUp={full ? undefined : onUp}
+        {...dismiss}
       >
         {children}
       </div>

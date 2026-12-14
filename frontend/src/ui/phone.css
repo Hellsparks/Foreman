@@ -264,7 +264,10 @@
 }
 .edge-panel--right { right: 0; transform: translateX(100%); border-left: var(--fw-border-width) solid var(--fw-border); }
 .edge-panel[data-open="true"] { transform: none; visibility: visible; transition-delay: 0s; }
-.edge-panel.edge-panel--full { width: 100%; border: 0; }
+.edge-panel.edge-panel--full { width: 100%; border: 0; touch-action: pan-y pinch-zoom; }
+/* Swiped away: slide out the way the finger went. */
+.edge-panel.edge-panel--full[data-leaving="left"] { transform: translateX(-100%); }
+.edge-panel.edge-panel--full[data-leaving="right"] { transform: translateX(100%); }
 .edge-tab {
   position: fixed;
   top: 50%;

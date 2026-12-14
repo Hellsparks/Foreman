@@ -79,6 +79,31 @@ const ok = (c, m) => {
     await page.getByRole("button", { name: "Close", exact: true }).tap();
     await page.waitForTimeout(500);
     ok((await panel.count()) === 0, `${width}: the close icon closes it`);
+    ok(new URL(page.url()).pathname === "/library", `${width}: and stays on the Library`);
+
+    const cdp = await c.newCDPSession(page);
+    const touch = (type, x, y) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
+    const swipe = async (x0, y0, x1, y1) => {
+      await touch("touchStart", x0, y0);
+      for (let i = 1; i <= 6; i++) await touch("touchMove", x0 + ((x1 - x0) * i) / 6, y0 + ((y1 - y0) * i) / 6);
+      await touch("touchEnd");
+      await page.waitForTimeout(700);
+    };
+    const reopen = async () => {
+      await file.tap();
+      await page.waitForTimeout(900);
+    };
+    for (const [name, x0, x1] of [["right", 60, 260], ["left", 280, 80]]) {
+      await reopen();
+      await swipe(x0, 600, x1, 610);
+      ok((await panel.count()) === 0, `${width}: swipe ${name} closes it`);
+    }
+    await reopen();
+    await swipe(200, 700, 180, 450);
+    ok((await panel.count()) === 1, `${width}: a vertical swipe does not`);
+    await page.goBack();
+    await page.waitForTimeout(700);
+    ok((await panel.count()) === 0 && new URL(page.url()).pathname === "/library", `${width}: back closes it and stays on the Library`);
     ok(errors.length === 0, `${width}: no page errors ${errors.join("; ")}`);
     await c.close();
   }
