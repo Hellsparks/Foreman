@@ -19,4 +19,8 @@ with_raw: number,
 /**
  * Results that could not be copied, with the reason.
  */
-problems: Array<string>, };
+problems: Array<string>, 
+/**
+ * New results were left for later because the printer was busy.
+ */
+deferred: boolean, };

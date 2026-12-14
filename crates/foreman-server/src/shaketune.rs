@@ -35,6 +35,8 @@ const RAW_KIND: &str = "shaketune_raw";
 const IMPORTED_AFTER: f64 = 600.0;
 /// Wait after a change before scanning, so the X and Y results land together.
 const SETTLE: Duration = Duration::from_secs(3);
+/// Wait before looking again at a printer that was too busy to copy from.
+const BUSY_RETRY: Duration = Duration::from_secs(60);
 const MAX_PNG: usize = 32 * 1024 * 1024;
 const MAX_RAW: usize = 128 * 1024 * 1024;
 
@@ -50,6 +52,8 @@ pub struct ScanReport {
     pub with_raw: u32,
     /// Results that could not be copied, with the reason.
     pub problems: Vec<String>,
+    /// New results were left for later because the printer was busy.
+    pub deferred: bool,
 }
 
 pub async fn keep_raw_runs(state: &AppState) -> Result<u32, AppError> {
@@ -109,18 +113,28 @@ pub fn start(state: AppState, mut changes: mpsc::UnboundedReceiver<i64>) {
             tokio::spawn(async move {
                 tokio::time::sleep(SETTLE).await;
                 let _one = lock.lock().await;
-                waiting.lock().await.remove(&printer_id);
-                match scan(&state, printer_id).await {
-                    Ok(r) if r.added > 0 || !r.problems.is_empty() => info!(
-                        printer_id,
-                        added = r.added,
-                        on_printer = r.on_printer,
-                        with_raw = r.with_raw,
-                        problems = ?r.problems,
-                        "shaketune: scanned"
-                    ),
-                    Ok(_) => {}
-                    Err(e) => warn!(printer_id, "shaketune: scan failed: {e}"),
+                loop {
+                    waiting.lock().await.remove(&printer_id);
+                    match scan(&state, printer_id).await {
+                        Ok(r) if r.deferred => {
+                            // A newer change has its own scan queued; else try again.
+                            if waiting.lock().await.insert(printer_id) {
+                                tokio::time::sleep(BUSY_RETRY).await;
+                                continue;
+                            }
+                        }
+                        Ok(r) if r.added > 0 || !r.problems.is_empty() => info!(
+                            printer_id,
+                            added = r.added,
+                            on_printer = r.on_printer,
+                            with_raw = r.with_raw,
+                            problems = ?r.problems,
+                            "shaketune: scanned"
+                        ),
+                        Ok(_) => {}
+                        Err(e) => warn!(printer_id, "shaketune: scan failed: {e}"),
+                    }
+                    break;
                 }
             });
         }
@@ -215,6 +229,20 @@ impl Moonraker {
     }
 
     /// Recent console lines; empty when Moonraker does not give them.
+    /// Printing, moving or running a macro. An unanswered query counts as idle:
+    /// a shut down Klipper has nothing to disturb.
+    async fn busy(&self) -> bool {
+        let Ok(mut url) = self.url(&["printer", "objects", "query"]) else {
+            return false;
+        };
+        url.set_query(Some("idle_timeout&print_stats"));
+        let Ok(v) = self.json::<Value>(url).await else {
+            return false;
+        };
+        v["status"]["idle_timeout"]["state"] == "Printing"
+            || v["status"]["print_stats"]["state"] == "printing"
+    }
+
     async fn console(&self) -> Vec<ConsoleLine> {
         #[derive(Deserialize)]
         struct Store {
@@ -385,7 +413,13 @@ pub async fn scan(state: &AppState, printer_id: i64) -> Result<ScanReport, AppEr
             if repo::shaketune::exists(&state.foreman_db.pool, printer_id, kind, stem).await? {
                 continue;
             }
+            // Downloading loads the printer's computer, which also feeds its
+            // motion: never while it is printing or measuring.
             if printer.is_none() {
+                if mr.busy().await {
+                    report.deferred = true;
+                    return Ok(report);
+                }
                 printer = Some((
                     mr.console().await,
                     mr.klipper_version().await,

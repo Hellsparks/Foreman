@@ -90,6 +90,10 @@ fn stdata() -> Vec<u8> {
 
 /// Moonraker with two X shaper results, the older one without raw data.
 async fn moonraker() -> String {
+    moonraker_in("Ready").await
+}
+
+async fn moonraker_in(idle: &'static str) -> String {
     async fn directory(
         Query(q): Query<std::collections::HashMap<String, String>>,
     ) -> Result<Json<Value>, StatusCode> {
@@ -115,6 +119,12 @@ async fn moonraker() -> String {
             "/server/files/roots",
             get(|| async { Json(json!({"result": [{"name": "config", "path": "/home/pi/printer_data/config"}]})) }),
         )
+        .route(
+            "/printer/objects/query",
+            get(move || async move {
+                Json(json!({"result": {"status": {"idle_timeout": {"state": idle}}}}))
+            }),
+        )
         .route("/server/files/directory", get(directory))
         .route("/server/files/{*path}", get(file))
         .route(
@@ -135,6 +145,37 @@ async fn moonraker() -> String {
         let _ = axum::serve(listener, router).await;
     });
     url
+}
+
+#[tokio::test]
+async fn copies_nothing_while_the_printer_is_busy() {
+    let dir = tempfile::TempDir::new().expect("dir");
+    let (_router, state) = app(&dir, true).await;
+    let pool = state.foreman_db.pool.clone();
+    let printer = repo::printer::create(
+        &pool,
+        CreatePrinter {
+            name: "Voron".into(),
+            firmware: FirmwareKind::Moonraker,
+            primary_url: Some(moonraker_in("Printing").await),
+            ..serde_json::from_value(json!({"name": "x", "firmware": "moonraker"})).expect("create")
+        },
+    )
+    .await
+    .expect("printer");
+    let driver = Arc::new(Klipper { keep_raw: true });
+    let caps = driver.caps();
+    state
+        .driver_manager
+        .insert_test_driver(printer.id, driver, caps, None)
+        .await;
+
+    let report = shaketune::scan(&state, printer.id).await.expect("scan");
+    assert!(report.deferred && report.added == 0);
+    assert!(repo::shaketune::list(&pool, None, None)
+        .await
+        .expect("runs")
+        .is_empty());
 }
 
 #[tokio::test]
