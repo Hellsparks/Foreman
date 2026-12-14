@@ -299,6 +299,10 @@ pub const MIGRATIONS: &[Migration] = &[
         id: "0031_printer_slicer_key",
         sql: include_str!("../migrations/0031_printer_slicer_key.sql"),
     },
+    Migration {
+        id: "0032_shaketune",
+        sql: include_str!("../migrations/0032_shaketune.sql"),
+    },
 ];
 
 /// Schema level of this build: the legacy level plus one per [`MIGRATIONS`] entry.

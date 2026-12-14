@@ -27,7 +27,9 @@ use serde_json::{json, Value};
 use tokio::sync::{broadcast, watch, Mutex, RwLock};
 use tracing::{debug, error, info, warn};
 
-use crate::driver::{PrinterCapabilities, PrinterCommand, PrinterDriver, PrinterFile, WebcamInfo};
+use crate::driver::{
+    PrinterCapabilities, PrinterCommand, PrinterDriver, PrinterFile, ShakeTuneCaps, WebcamInfo,
+};
 use crate::drivers::moonraker_files::MoonrakerFiles;
 use crate::error::AppError;
 use crate::events::{
@@ -104,6 +106,21 @@ fn jog_gcode(x: Option<f64>, y: Option<f64>, z: Option<f64>, speed: Option<f64>)
         mv.push_str(&format!(" F{s:.0}"));
     }
     format!("G91\n{mv}\nG90")
+}
+
+/// Whether a `notify_filelist_changed` payload is a graph appearing in Shake&Tune's
+/// result folder (`folder` is the configured path; Moonraker's is root-relative).
+fn is_new_result(change: &Value, folder: &str) -> bool {
+    let item = change.get("item");
+    let field = |key: &str| item.and_then(|i| i.get(key)).and_then(Value::as_str);
+    let dir = folder
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or(folder);
+    field("root") == Some("config")
+        && field("path")
+            .is_some_and(|p| p.ends_with(".png") && p.split('/').any(|segment| segment == dir))
 }
 
 /// `[spoolman] server:` from a `server.config` result (`{"config": {"spoolman": {...}}}`;
@@ -821,6 +838,15 @@ impl MoonrakerDriver {
                                 .await?;
                                 ws_send_rpc(&mut ws_tx, config_query_id, "printer.objects.query", Some(config_query_params())).await?;
                                 ws_send_rpc(&mut ws_tx, macros_id, "printer.objects.list", None).await?;
+                            } else if method == "notify_filelist_changed" {
+                                let folder = capabilities.read().await.as_ref()
+                                    .and_then(|c| c.shaketune.as_ref())
+                                    .map(|s| s.result_folder.clone());
+                                if let (Some(folder), Some(change)) = (folder, resp.params.as_ref().and_then(|p| p.first())) {
+                                    if is_new_result(change, &folder) {
+                                        let _ = bus_tx.send(ServerEvent::ShakeTuneChanged { printer_id });
+                                    }
+                                }
                             }
                         }
                         continue;
@@ -874,6 +900,10 @@ impl MoonrakerDriver {
                     } else if id == config_query_id {
                         // Parse bed size + extruder count from config.
                         Self::parse_config_capabilities(&result, capabilities).await;
+                        // Shake&Tune installed: look for results not copied yet.
+                        if capabilities.read().await.as_ref().is_some_and(|c| c.shaketune.is_some()) {
+                            let _ = bus_tx.send(ServerEvent::ShakeTuneChanged { printer_id });
+                        }
                     } else if id == webcams_id {
                         // Parse webcam list.
                         Self::parse_webcams(&result, capabilities, http_base).await;
@@ -944,6 +974,7 @@ impl MoonrakerDriver {
         // Extruder count + nozzle diameter from configfile.
         if let Some(configfile) = status.get("configfile") {
             if let Some(settings) = configfile.get("settings").and_then(|v| v.as_object()) {
+                c.shaketune = Self::parse_shaketune(settings);
                 let mut ext_count: u32 = 0;
                 for key in settings.keys() {
                     if key == "extruder" || key.starts_with("extruder") {
@@ -977,6 +1008,35 @@ impl MoonrakerDriver {
                 }
             }
         }
+    }
+
+    /// `[shaketune]` from `configfile.settings`; None when not installed.
+    fn parse_shaketune(settings: &serde_json::Map<String, Value>) -> Option<ShakeTuneCaps> {
+        let s = settings.get("shaketune")?;
+        // Klipper reports unset options with their defaults, but not for every
+        // option in every version, so the defaults are repeated here.
+        let flag =
+            |key: &str, default: bool| s.get(key).and_then(Value::as_bool).unwrap_or(default);
+        Some(ShakeTuneCaps {
+            result_folder: s
+                .get("result_folder")
+                .and_then(Value::as_str)
+                .unwrap_or("~/printer_data/config/ShakeTune_results")
+                .to_owned(),
+            number_of_results_to_keep: s
+                .get("number_of_results_to_keep")
+                .and_then(Value::as_u64)
+                .and_then(|v| u32::try_from(v).ok())
+                .unwrap_or(10),
+            keep_raw_data: flag("keep_raw_data", false),
+            show_macros_in_webui: flag("show_macros_in_webui", true),
+            max_freq: s.get("max_freq").and_then(Value::as_f64).unwrap_or(200.0),
+            kinematics: settings
+                .get("printer")
+                .and_then(|p| p.get("kinematics"))
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        })
     }
 
     async fn parse_webcams(

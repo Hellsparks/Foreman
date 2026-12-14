@@ -4,6 +4,9 @@
  * button that says so.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import Resonance from "./Resonance";
+import "./Resonance.css";
 import { calibrationApi, type ShrinkFilament, type SkewPrinter } from "../api/calibration";
 import { useFilament } from "../filament/policy";
 import { useEventStream } from "../hooks/useEventStream";
@@ -16,7 +19,38 @@ function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+const VIEWS = [
+  ["calistar", "Calistar"],
+  ["resonance", "Resonance"],
+] as const;
+
+/** `?view=resonance`: the Shake&Tune history (doc 15), else the Calistar page. */
 export default function Calibration() {
+  const [params, setParams] = useSearchParams();
+  const view = params.get("view") === "resonance" ? "resonance" : "calistar";
+  return (
+    <>
+      <div role="tablist" aria-label="Calibration" className="tl-views">
+        {VIEWS.map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={view === id}
+            className="ui-fbar__chip ui-fbar__toggle"
+            aria-pressed={view === id}
+            onClick={() => setParams(id === "resonance" ? { view: id } : {}, { replace: true })}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {view === "resonance" ? <Resonance /> : <Calistar />}
+    </>
+  );
+}
+
+function Calistar() {
   const [printers, setPrinters] = useState<SkewPrinter[]>([]);
   const [filaments, setFilaments] = useState<ShrinkFilament[]>([]);
   const [error, setError] = useState<string | null>(null);

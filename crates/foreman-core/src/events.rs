@@ -429,6 +429,14 @@ pub enum ServerEvent {
         #[ts(type = "number | null")]
         spool_id: Option<i64>,
     },
+    /// A Klipper printer's Shake&Tune results changed (or it just connected).
+    ShakeTuneChanged {
+        printer_id: i64,
+    },
+    /// New Shake&Tune runs were copied. Clients refetch `GET /api/shaketune/runs`.
+    ShakeTuneArchived {
+        printer_id: i64,
+    },
     /// Device discovery / change (Phase 4).
     Device {
         printer_id: Option<i64>,
@@ -470,6 +478,9 @@ impl ServerEvent {
             ServerEvent::QueueChanged { .. } => Some("queue"),
             ServerEvent::SpoolLoaded { .. } => Some("spool"),
             ServerEvent::Device { .. } => Some("device"),
+            ServerEvent::ShakeTuneChanged { .. } | ServerEvent::ShakeTuneArchived { .. } => {
+                Some("shaketune")
+            }
         }
     }
 
@@ -485,6 +496,8 @@ impl ServerEvent {
             ServerEvent::Device { printer_id, .. } => *printer_id,
             ServerEvent::QueueChanged { printer_id } => *printer_id,
             ServerEvent::SpoolLoaded { printer_id, .. } => Some(*printer_id),
+            ServerEvent::ShakeTuneChanged { printer_id } => Some(*printer_id),
+            ServerEvent::ShakeTuneArchived { printer_id } => Some(*printer_id),
             _ => None,
         }
     }

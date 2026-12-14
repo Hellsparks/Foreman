@@ -14,6 +14,7 @@ pub mod project;
 pub mod push;
 pub mod queue;
 pub mod setting;
+pub mod shaketune;
 pub mod shell_macro;
 pub mod temp_preset;
 pub mod tracked_filament;

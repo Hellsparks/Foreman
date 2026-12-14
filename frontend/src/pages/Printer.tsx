@@ -24,6 +24,7 @@ import { useSwipeBack } from "../ui/useSheetDismiss";
 import "./Printer.css";
 import { liveSections, noCameraText } from "./liveSections";
 import LiveWatch from "./LiveWatch";
+import ResonanceCard from "../calibration/ResonanceCard";
 import { homeButton, moveButton, PositionReadout } from "./motion";
 import { nativeUiTarget, useOpenNativeUi } from "../nativeUi/NativeUiHost";
 import { chipState, statusSymbol, statusTone, statusWord, streamedNote } from "../fleet/cardParts";
@@ -882,6 +883,7 @@ export default function Printer() {
               </div>
             </section>
             )}
+            {printer.firmware === "moonraker" && <ResonanceCard printerId={printer.id} />}
           </div>
           </PhoneSheet>
           )}

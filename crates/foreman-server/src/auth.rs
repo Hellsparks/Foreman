@@ -262,6 +262,8 @@ pub fn url_token_path_allowed(path: &str) -> bool {
         || printer_tail("/api/library/files/", "/download")
         || printer_tail("/api/printers/", "/storage/thumb")
         || printer_tail("/api/printers/", "/storage/download")
+        || printer_tail("/api/shaketune/runs/", "/png")
+        || printer_tail("/api/shaketune/runs/", "/raw")
 }
 
 impl UrlGrants {

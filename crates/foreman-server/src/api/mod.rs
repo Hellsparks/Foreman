@@ -23,6 +23,7 @@ pub mod remote_access;
 pub mod search;
 pub mod send;
 pub mod setup;
+pub mod shaketune;
 pub mod slicers;
 pub mod spools;
 pub mod ssh;

@@ -55,4 +55,15 @@ Foreman is GPL-3.0-or-later. It bundles the following third-party works.
 - **Licence:** MIT —
   [`crates/foreman-server/data/ofd/LICENSE`](crates/foreman-server/data/ofd/LICENSE).
 
+## Klippain Shake&Tune and Klipper (resonance maths)
+
+- **What:** no files are bundled. `crates/foreman-core/src/shaketune.rs` is a Rust port
+  of the power spectral density, peak, damping, belt similarity and health maths.
+- **Authors:** Félix Boisselier (Frix_x) and contributors; Kevin O'Connor, Dmitry Butyugin
+  and the Klipper contributors.
+- **Source:** https://github.com/Frix-x/klippain-shaketune v6.0.0 (commit `354ee4b`):
+  `shaketune/helpers/common_func.py`, `shaketune/graph_creators/computations/belts_computation.py`;
+  https://github.com/Klipper3d/klipper `klippy/extras/shaper_calibrate.py`.
+- **Licence:** GNU GPL v3, as Foreman.
+
 Rust and npm dependencies carry their own licences in their packages.
