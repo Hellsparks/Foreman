@@ -268,6 +268,27 @@
 /* Swiped away: slide out the way the finger went. */
 .edge-panel.edge-panel--full[data-leaving="left"] { transform: translateX(-100%); }
 .edge-panel.edge-panel--full[data-leaving="right"] { transform: translateX(100%); }
+/* The same for sheets, viewers and detail pages (ui/useSheetDismiss). */
+@media (max-width: 759px) {
+  .phone-sheet.phone-sheet--tall,
+  .attn-pop__inner,
+  .mv,
+  .prj,
+  .printer-page,
+  .set-section { transition: transform var(--fw-duration-expand, 240ms) cubic-bezier(0.2, 0, 0, 1), visibility 0s; }
+  .phone-sheet.phone-sheet--tall[data-leaving="left"],
+  .attn-pop__inner[data-leaving="left"],
+  .mv[data-leaving="left"],
+  .prj[data-leaving="left"],
+  .printer-page[data-leaving="left"],
+  .set-section[data-leaving="left"] { transform: translateX(-100%); }
+  .phone-sheet.phone-sheet--tall[data-leaving="right"],
+  .attn-pop__inner[data-leaving="right"],
+  .mv[data-leaving="right"],
+  .prj[data-leaving="right"],
+  .printer-page[data-leaving="right"],
+  .set-section[data-leaving="right"] { transform: translateX(100%); }
+}
 .edge-tab {
   position: fixed;
   top: 50%;

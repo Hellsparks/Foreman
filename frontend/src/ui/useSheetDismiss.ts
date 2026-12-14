@@ -1,32 +1,87 @@
-import { useEffect, useId, useRef, useState, type TouchEvent } from "react";
-
-/** Sideways travel that closes the sheet. */
-const SWIPE = 60;
-/** The slide-out, before the sheet is told to close. */
-const LEAVE_MS = 180;
-/** Things with a drag of their own. */
-const OWN_DRAG = 'canvas, input, textarea, select, [role="slider"]';
-
 /**
- * Phone: a full-screen sheet goes back to the list with a swipe left or right,
- * or with the browser's back button / Android back gesture.
+ * Phone: every detail view over a list goes back the same way (doc 06).
+ *  - A swipe left or right, over 60 px and mostly sideways.
+ *  - The browser's back button / Android back gesture.
+ * `useSheetDismiss` for a sheet or panel, `useSwipeBack` for a detail page.
  */
+import { useEffect, useId, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { usePhone } from "../hooks/useMediaQuery";
+
+/** Sideways travel that closes the view. */
+const SWIPE = 60;
+/** The slide-out, before the view is told to close. */
+const LEAVE_MS = 180;
+/** Things with a drag of their own: a swipe never starts on them. */
+const OWN_DRAG = 'canvas, iframe, input, textarea, select, [role="slider"], [draggable="true"], .xterm';
+
+/** Whether `el`, or a parent up to `root`, scrolls sideways itself. */
+function scrollsSideways(el: Element, root: Element): boolean {
+  for (let n: Element | null = el; n && n !== root; n = n.parentElement) {
+    if (n.scrollWidth > n.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(n).overflowX)) return true;
+  }
+  return false;
+}
+
+function useSideSwipe(active: boolean, onSwipe: () => void) {
+  const swiped = useRef(onSwipe);
+  swiped.current = onSwipe;
+  const [leaving, setLeaving] = useState<"left" | "right">();
+  useEffect(() => {
+    if (active) setLeaving(undefined);
+  }, [active]);
+
+  // Listeners on the box itself: pages portal their content into panels, and
+  // React's events would follow the component tree instead of the screen.
+  const [box, setBox] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!active || !box) return;
+    let from: { x: number; y: number } | null = null;
+    const start = (e: TouchEvent) => {
+      const el = e.target as Element;
+      // A dialog inside the view handles itself.
+      const inner = el.closest('[role="dialog"]');
+      const own = e.touches.length !== 1 || el.closest(OWN_DRAG) || (inner && inner !== box && box.contains(inner)) || scrollsSideways(el, box);
+      from = own ? null : { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    };
+    const end = (e: TouchEvent) => {
+      const at = from;
+      from = null;
+      if (!at) return;
+      const dx = e.changedTouches[0].clientX - at.x;
+      const dy = e.changedTouches[0].clientY - at.y;
+      // Clearly sideways, so scrolling stays scrolling.
+      if (Math.abs(dx) <= SWIPE || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+      setLeaving(dx > 0 ? "right" : "left");
+      window.setTimeout(() => swiped.current(), LEAVE_MS);
+    };
+    box.addEventListener("touchstart", start, { passive: true });
+    box.addEventListener("touchend", end);
+    return () => {
+      box.removeEventListener("touchstart", start);
+      box.removeEventListener("touchend", end);
+    };
+  }, [active, box]);
+
+  return { ref: setBox, "data-leaving": leaving };
+}
+
+/** A sheet or panel over a list. Spread the result on its box. */
 export function useSheetDismiss(active: boolean, onClose: () => void) {
   const close = useRef(onClose);
   close.current = onClose;
   const mark = useId();
   const live = useRef(false);
-  const from = useRef<{ x: number; y: number } | null>(null);
-  const [leaving, setLeaving] = useState<"left" | "right">();
 
-  // While open the sheet holds a history entry of its own, so "back" closes it.
+  // While open the view holds a history entry of its own, so "back" closes it.
+  // Stacked views (a viewer over a file) close one at a time.
   useEffect(() => {
     if (!active) return;
-    setLeaving(undefined);
     live.current = true;
-    if (history.state?.fwSheet !== mark) history.pushState({ ...history.state, fwSheet: mark }, "");
+    if (history.state?.fwSheet !== mark) history.pushState({ ...history.state, fwSheet: mark, fwUnder: history.state?.fwSheet }, "");
     const onPop = () => {
-      if (history.state?.fwSheet !== mark) close.current();
+      const now = history.state;
+      if (now?.fwSheet !== mark && now?.fwUnder !== mark) close.current();
     };
     window.addEventListener("popstate", onPop);
     return () => {
@@ -39,24 +94,16 @@ export function useSheetDismiss(active: boolean, onClose: () => void) {
     };
   }, [active, mark]);
 
-  if (!active) return { "data-leaving": leaving };
-  return {
-    "data-leaving": leaving,
-    onTouchStart: (e: TouchEvent) => {
-      const el = e.target as Element;
-      const own = !e.currentTarget.contains(el) || el.closest(OWN_DRAG) || e.touches.length !== 1;
-      from.current = own ? null : { x: e.touches[0].clientX, y: e.touches[0].clientY };
-    },
-    onTouchEnd: (e: TouchEvent) => {
-      const at = from.current;
-      from.current = null;
-      if (!at) return;
-      const dx = e.changedTouches[0].clientX - at.x;
-      const dy = e.changedTouches[0].clientY - at.y;
-      // Clearly sideways, so scrolling the sheet stays scrolling.
-      if (Math.abs(dx) <= SWIPE || Math.abs(dx) < Math.abs(dy) * 1.5) return;
-      setLeaving(dx > 0 ? "right" : "left");
-      window.setTimeout(() => close.current(), LEAVE_MS);
-    },
-  };
+  return useSideSwipe(active, onClose);
+}
+
+/** A detail page: swipe goes back to where it was opened from, else to `list`. */
+export function useSwipeBack(list: string) {
+  const phone = usePhone();
+  const navigate = useNavigate();
+  // "Back" is the browser's own here: the page is a route.
+  return useSideSwipe(phone, () => {
+    if ((history.state?.idx ?? 0) > 0) navigate(-1);
+    else navigate(list);
+  });
 }

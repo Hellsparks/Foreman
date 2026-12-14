@@ -10,6 +10,7 @@ import Inspector from "./Inspector";
 import NativeUiHost from "../nativeUi/NativeUiHost";
 import PhoneNav, { type SheetKey } from "./PhoneNav";
 import { NavSlotContext } from "./navSlot";
+import { useScrollMemory } from "./useScrollMemory";
 import SendProvider from "../send/SendProvider";
 import { useEventStream } from "../hooks/useEventStream";
 import type { PrinterStatus } from "../api/types/PrinterStatus";
@@ -59,6 +60,7 @@ function useSetupRedirect() {
 
 export default function Shell() {
   useSetupRedirect();
+  useScrollMemory("main-content");
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
 

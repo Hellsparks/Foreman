@@ -20,6 +20,7 @@ import InstallItem from "../pwa/InstallItem";
 import { SlicerSettings } from "../slicer/ConnectSlicer";
 import { IS_TAURI } from "../shell/window";
 import { usePhone } from "../hooks/useMediaQuery";
+import { useSwipeBack } from "../ui/useSheetDismiss";
 import { BackButton, PageHeader } from "../ui";
 import "../settings/settings.css";
 
@@ -71,6 +72,7 @@ export const DEFAULT_SECTION = SETTINGS_SECTIONS[0].id;
 
 export default function Settings() {
   const phone = usePhone();
+  const swipeBack = useSwipeBack("/settings");
   const nav = useNavigate();
   const id = (useParams()["*"] ?? "").split("/")[0];
   const current = SETTINGS_SECTIONS.find((s) => s.id === id) ?? null;
@@ -98,7 +100,7 @@ export default function Settings() {
       <PageHeader title="Settings" section={current?.label} />
       {phone ? (
         current ? (
-          <div className="set-section" aria-label={current.label} role="region">
+          <div className="set-section" aria-label={current.label} role="region" {...swipeBack}>
             <BackButton label="Settings" className="set-back" onClick={() => nav("/settings")} />
             {current.render()}
           </div>

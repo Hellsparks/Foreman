@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getGcode, latin1 } from "../../api/client";
 import { usePhone } from "../../hooks/useMediaQuery";
+import { useSheetDismiss } from "../../ui/useSheetDismiss";
 import { OverlayPortal } from "../../ui";
 import GcodeView from "./GcodeView";
 import "../ModelViewer.css";
@@ -14,6 +15,7 @@ interface Props {
 /** Full-window G-code view of a Library file. Loaded on demand (it carries Babylon.js). */
 export default function LibraryGcode({ fileId, name, onClose }: Props) {
   const phone = usePhone();
+  const dismiss = useSheetDismiss(phone, onClose);
   const [plate, setPlate] = useState<number | null>(null);
   const [plates, setPlates] = useState<number[]>([]);
   const [text, setText] = useState<string | null>(null);
@@ -57,7 +59,7 @@ export default function LibraryGcode({ fileId, name, onClose }: Props) {
   return (
     <OverlayPortal>
       <div className={`mv-scrim${phone ? " mv-scrim--phone" : ""}`} role="presentation" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-        <div className="mv" role="dialog" aria-modal="true" aria-label={`G-code view of ${name}`}>
+        <div {...dismiss} className="mv" role="dialog" aria-modal="true" aria-label={`G-code view of ${name}`}>
           <div className="mv__head">
             <h2 className="mv__title">{name}</h2>
             <button ref={close} type="button" className="ui-btn ui-btn--secondary" onClick={onClose}>

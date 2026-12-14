@@ -20,6 +20,8 @@ Navigation within a page (Library locations, Filament sections, Jobs views, prin
 - Panels overlay content, never push it. Max 85% viewport width. State remembered per page.
 - On desktop these are the existing sidebars — same components, different presentation at the breakpoint.
 
+**Phone (2026-12-14):** no grab tab. A detail view that opens over a list (file, spool, filament, vendor, location, printer, job, task, project, settings section, viewers, attention) is full screen with a close icon. A sideways swipe or Android back closes it and returns to the list where it was. The swipe never starts on a canvas, slider or other draggable control.
+
 ## 3. Attention moves into the bell (desktop too)
 - Remove the Attention strip from Fleet entirely. Fleet is printers.
 - The bell + count in the top bar (desktop) or header (phone) opens a dropdown panel of open items with their actions.

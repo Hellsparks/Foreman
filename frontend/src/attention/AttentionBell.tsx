@@ -8,6 +8,8 @@
  */
 import { useEffect, useId, useRef, useState } from "react";
 import Popover from "../ui/Popover";
+import { usePhone } from "../hooks/useMediaQuery";
+import { useSheetDismiss } from "../ui/useSheetDismiss";
 import { useLocation, useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import AttentionList from "./AttentionList";
@@ -16,6 +18,8 @@ import { useAttention } from "./useAttention";
 export default function AttentionBell() {
   const { items, remove } = useAttention();
   const [open, setOpen] = useState(false);
+  const phone = usePhone();
+  const dismiss = useSheetDismiss(phone && open, () => setOpen(false));
   const [names, setNames] = useState<Record<number, string>>({});
   const id = useId();
   const btn = useRef<HTMLButtonElement>(null);
@@ -60,7 +64,7 @@ export default function AttentionBell() {
         sheetOnPhone
         className="attn-pop"
       >
-        <div className="attn-pop__inner">
+        <div className="attn-pop__inner" {...dismiss}>
           <div className="attn-pop__head">
             <span className="attn-pop__title">Attention · {n}</span>
             <button type="button" className="attn-pop__close" aria-label="Close" onClick={() => setOpen(false)}>
