@@ -22,6 +22,8 @@ import {
 import { kindLabel } from "../api/projects";
 import { Checkbox, EdgePanel, HeaderActions, HeaderSearch, OverflowMenu } from "../ui";
 import { OVERLAY_INSPECTOR_QUERY, usePhone } from "../hooks/useMediaQuery";
+import FileInspectorPhone, { type InspectorAction } from "../library/FileInspectorPhone";
+import type { MenuItem } from "../ui/Popover";
 import { useSend } from "../send/SendProvider";
 import ModelViewer from "../viewer/lazy";
 import { LazyLibraryGcode } from "../viewer/gcode/lazy";
@@ -255,6 +257,8 @@ export default function Library() {
   const [undoIds, setUndoIds] = useState<number[]>([]);
   const [bulkArm, setBulkArm] = useState(false);
   const [delArm, setDelArm] = useState(false);
+  // Phone inspector: the rename field shows only once asked for.
+  const [renaming, setRenaming] = useState(false);
   const [drag, setDrag] = useState<Item[] | null>(null);
   const [sftp, setSftp] = useState<Record<number, "open" | "closed" | "busy">>({});
   const fileInput = useRef<HTMLInputElement>(null);
@@ -382,6 +386,7 @@ export default function Library() {
   useEffect(() => {
     setDetails(null);
     setDelArm(false);
+    setRenaming(false);
     if (sel) setRname(sel.name);
   }, [sel?.key]);
 
@@ -834,6 +839,63 @@ export default function Library() {
     ];
   })();
 
+  const phoneInspector = (s: Item) => {
+    const libFile = !s.isDir && s.libId != null;
+    const deleteWord = s.where.kind === "library" ? "Move to trash" : "Delete";
+    const actions: InspectorAction[] = [];
+    const menu: MenuItem[] = [];
+    if (isTrash) {
+      actions.push({ label: "Restore", primary: true, onSelect: () => void restore([s.libId as number]) });
+    } else {
+      if (selSendable) actions.push({ label: "Send…", primary: true, onSelect: () => openSend(s.libId as number) });
+      if (libFile && (s.kind === "STL" || s.kind === "3MF"))
+        actions.push({ label: "3D view", onSelect: () => setModel3d({ id: s.libId as number, name: s.name }) });
+      if (libFile && (s.kind === "GCODE" || s.kind === "BGCODE" || /\.gcode\.3mf$/i.test(s.name)))
+        actions.push({ label: "G-code view", onSelect: () => setGcodeView({ id: s.libId as number, name: s.name }) });
+      if (delArm) actions.push({ label: `${deleteWord}? Tap again`, danger: true, onSelect: () => void doDelete([s]) });
+      menu.push({ label: "Copy", onSelect: () => clipItems([s], "copy") });
+      menu.push({ label: "Cut", disabled: s.printing, onSelect: () => clipItems([s], "cut") });
+      if (s.libId != null) menu.push({ key: "star", label: s.starred ? "★ Starred" : "☆ Star", onSelect: () => void toggleStar() });
+      if (!s.isDir) menu.push({ label: "Download", onSelect: () => void download(s) });
+      menu.push({ label: "Rename", disabled: s.printing, onSelect: () => setRenaming(true) });
+      menu.push({ key: "delete", label: s.printing ? "Printing now" : deleteWord, danger: true, disabled: s.printing, onSelect: () => setDelArm(true) });
+    }
+    const place = s.where.kind === "printer" ? printerName(s.where.id) : isTrash ? "Trash" : "Library";
+    return (
+      <FileInspectorPhone
+        key={s.key}
+        name={`${s.name}${s.starred ? " ★" : ""}`}
+        meta={[s.isDir ? "FOLDER" : s.kind, s.isDir ? null : fmtSize(s.size), place].filter(Boolean).join(" · ")}
+        preview={s.isDir ? null : <Thumb path={s.thumb} alt={`Preview of ${s.name}`} className="fw-inspector-preview" fallback={s.kind} />}
+        notice={s.printing ? "▶ Printing now · can't be moved, replaced or deleted" : undefined}
+        actions={actions}
+        menu={menu}
+        facts={facts}
+        extra={renaming && !isTrash ? renameForm(s) : null}
+        onClose={() => setSelKey(null)}
+      />
+    );
+  };
+
+  const renameForm = (s: Item) => (
+    <div className="fw-browser-form" style={{ padding: 0, border: 0 }}>
+      <label>
+        Rename {s.isDir ? "folder" : "file"}
+        <input
+          type="text"
+          value={rname}
+          maxLength={120}
+          disabled={s.printing}
+          onChange={(e) => setRname(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && void rename()}
+        />
+      </label>
+      <button type="button" className="fb-button" onClick={() => void rename()} disabled={s.printing || !rname.trim() || rname.trim() === s.name}>
+        Save name
+      </button>
+    </div>
+  );
+
   const footCount =
     `${vis.length} OF ${items.length} ITEMS` +
     (pickN ? ` · ${pickN} SELECTED` : "") +
@@ -1261,6 +1323,7 @@ export default function Library() {
 
           {sel && (
             <EdgePanel side="right" label="File details" open onOpenChange={(o) => !o && setSelKey(null)} overlayQuery={OVERLAY_INSPECTOR_QUERY}>
+            {phone ? phoneInspector(sel) : (
             <aside className="fw-file-inspector" aria-label="File inspector">
               {!sel.isDir && (
                 <div>
@@ -1373,30 +1436,9 @@ export default function Library() {
                   </div>
                 ))}
               </div>
-              {!isTrash && (
-                <div className="fw-browser-form" style={{ padding: 0, border: 0 }}>
-                  <label>
-                    Rename {sel.isDir ? "folder" : "file"}
-                    <input
-                      type="text"
-                      value={rname}
-                      maxLength={120}
-                      disabled={sel.printing}
-                      onChange={(e) => setRname(e.target.value)}
-                      onKeyDown={(e) => e.key === "Enter" && void rename()}
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    className="fb-button"
-                    onClick={() => void rename()}
-                    disabled={sel.printing || !rname.trim() || rname.trim() === sel.name}
-                  >
-                    Save name
-                  </button>
-                </div>
-              )}
+              {!isTrash && renameForm(sel)}
             </aside>
+            )}
             </EdgePanel>
           )}
         </div>

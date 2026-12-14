@@ -1,0 +1,62 @@
+/* Phone only (FileInspectorPhone.tsx). */
+.edge-panel .fw-file-inspector.fip {
+  gap: var(--fw-space-2);
+  padding: var(--fw-space-2) var(--fw-space-3) var(--fw-space-4);
+}
+.fip__head { display: flex; align-items: center; gap: var(--fw-space-2); }
+.fw-file-inspector .fip__title { flex: 1; min-width: 0; margin: 0; font-size: 16px; }
+.fip__name {
+  display: block;
+  width: 100%;
+  min-height: var(--fw-control-h);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fw-text);
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fip__name[data-whole="true"] { white-space: normal; overflow-wrap: anywhere; }
+.fip__icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--fw-control-h);
+  min-height: var(--fw-control-h);
+  border: 0;
+  background: transparent;
+  color: var(--fw-text);
+  cursor: pointer;
+}
+.fip__more { border: var(--fw-border-width) solid var(--fw-border); border-radius: var(--fw-radius-control); font-size: 20px; }
+.fip__name:focus-visible,
+.fip__icon:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: -2px; }
+.fip__meta,
+.fip__notice {
+  margin: 0;
+  font: 12px var(--fw-mono);
+  color: var(--fw-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fip__notice { color: var(--fw-info); white-space: normal; }
+.fip .fw-inspector-preview { aspect-ratio: auto; height: 40dvh; max-height: 40dvh; flex: none; }
+.fip__actions { display: flex; gap: var(--fw-space-2); }
+.fip__actions > .fb-button { flex: 1; min-width: 0; }
+.fip__actions > .fip__more { margin-left: auto; }
+.fip__facts { margin: 0; display: flex; flex-direction: column; }
+.fip__fact {
+  display: grid;
+  grid-template-columns: 9.5em minmax(0, 1fr);
+  gap: var(--fw-space-2);
+  align-items: baseline;
+  padding: var(--fw-space-1) 0;
+  border-bottom: var(--fw-border-width) solid var(--fw-border);
+}
+.fip__fact dt { font: 11px var(--fw-mono); letter-spacing: 0.06em; color: var(--fw-muted); }
+.fip__fact dd { margin: 0; font-size: 14px; overflow-wrap: anywhere; }

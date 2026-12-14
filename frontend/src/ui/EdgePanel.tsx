@@ -9,6 +9,7 @@
  *    for inspectors) it is an overlay panel on the right edge with a grab tab,
  *    vertically centred: tap or drag opens; drag back, backdrop or Escape
  *    closes. The grip is 20 × 64 px in a 44 × 64 px button.
+ *    On phone it is a full-screen sheet with no tab; its content has the close.
  */
 import { useContext, useEffect, useId, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -35,6 +36,8 @@ const DRAG = 24;
 
 export default function EdgePanel({ side, label, open = false, onOpenChange, available = true, overlayQuery = PHONE_QUERY, children }: Props) {
   const overlay = useMediaQuery(overlayQuery);
+  // Phone: a right panel is a full-screen sheet with its own close button, no tab.
+  const full = useMediaQuery(PHONE_QUERY);
   const navSlot = useContext(NavSlotContext);
   const id = useId();
   const tab = useRef<HTMLButtonElement>(null);
@@ -93,7 +96,7 @@ export default function EdgePanel({ side, label, open = false, onOpenChange, ava
       {open && <div className="edge-scrim" onClick={() => onOpenChange?.(false)} />}
       <div
         id={id}
-        className="edge-panel edge-panel--right"
+        className={`edge-panel edge-panel--right${full ? " edge-panel--full" : ""}`}
         role="dialog"
         aria-label={label}
         data-open={open}
@@ -103,7 +106,7 @@ export default function EdgePanel({ side, label, open = false, onOpenChange, ava
       >
         {children}
       </div>
-      {available && (
+      {available && !full && (
         <button
           ref={tab}
           type="button"
