@@ -33,8 +33,6 @@ export default function Resonance() {
   const [details, setDetails] = useState<Map<number, ShakeTuneRunDetail>>(new Map());
   const [version, setVersion] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
-  const [scanning, setScanning] = useState(false);
   const [curveSet, setCurveSet] = useState<Set<string>>(new Set([TOTAL, "Belt A", "Belt B"]));
   const [log, setLog] = useState(false);
   const [normalise, setNormalise] = useState(false);
@@ -103,23 +101,6 @@ export default function Resonance() {
     void load();
   };
 
-  const scan = async (id: number) => {
-    setScanning(true);
-    setMessage(null);
-    try {
-      const r = await shaketuneApi.scan(id);
-      const found = r.added ? `${r.added} new result${r.added === 1 ? "" : "s"} copied.` : "Nothing new on the printer.";
-      const later = r.deferred ? " The printer is busy, so new results weren't copied; try again when it's idle." : "";
-      setMessage(r.problems.length ? `${found} Problems: ${r.problems.join("; ")}` : later ? later.trim() : found);
-      setError(null);
-      await load();
-    } catch (e) {
-      setError(errText(e));
-    } finally {
-      setScanning(false);
-    }
-  };
-
   if (!overview) {
     return error ? (
       <p className="tl-error" role="alert">
@@ -153,10 +134,7 @@ export default function Resonance() {
           className="tl-input res-printer"
           aria-label="Printer"
           value={printer.id}
-          onChange={(e) => {
-            setMessage(null);
-            set({ printer: e.target.value, runs: "", run: "" });
-          }}
+          onChange={(e) => set({ printer: e.target.value, runs: "", run: "" })}
         >
           {overview.printers.map((p) => (
             <option key={p.id} value={p.id}>
@@ -164,16 +142,6 @@ export default function Resonance() {
             </option>
           ))}
         </select>
-        {printer.installed && (
-          <button type="button" className="res-btn" disabled={scanning} onClick={() => void scan(printer.id)}>
-            {scanning ? "Copying…" : "Copy new results"}
-          </button>
-        )}
-        {message && (
-          <span className="tl-muted res-small" role="status">
-            {message}
-          </span>
-        )}
       </div>
       {error && (
         <p className="tl-error" role="alert">

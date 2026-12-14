@@ -7,10 +7,9 @@ import type { ShakeTuneOverview } from "./types/ShakeTuneOverview";
 import type { ShakeTunePatch } from "./types/ShakeTunePatch";
 import type { ShakeTuneRun } from "./types/ShakeTuneRun";
 import type { ShakeTuneRunDetail } from "./types/ShakeTuneRunDetail";
-import type { ShakeTuneScan } from "./types/ShakeTuneScan";
 import type { ShakeTuneSettings } from "./types/ShakeTuneSettings";
 
-export type { ShakeTuneTrends, ShakeTuneKind, ShakeTuneOverview, ShakeTunePatch, ShakeTuneRun, ShakeTuneRunDetail, ShakeTuneScan };
+export type { ShakeTuneTrends, ShakeTuneKind, ShakeTuneOverview, ShakeTunePatch, ShakeTuneRun, ShakeTuneRunDetail };
 
 export const shaketuneApi = {
   overview: () => request<ShakeTuneOverview>("GET", "/api/shaketune/overview"),
@@ -19,7 +18,6 @@ export const shaketuneApi = {
   run: (id: number) => request<ShakeTuneRunDetail>("GET", `/api/shaketune/runs/${id}`),
   update: (id: number, patch: ShakeTunePatch) => request<ShakeTuneRunDetail>("PATCH", `/api/shaketune/runs/${id}`, patch),
   recompute: (id: number) => request<ShakeTuneRunDetail>("POST", `/api/shaketune/runs/${id}/recompute`, {}),
-  scan: (printerId: number) => request<ShakeTuneScan>("POST", `/api/printers/${printerId}/shaketune/scan`, {}),
   saveSettings: (s: ShakeTuneSettings) => request<ShakeTuneSettings>("PUT", "/api/shaketune/settings", s),
   graphUrl: (id: number) => signedUrl(`/api/shaketune/runs/${id}/png`),
   rawUrl: (id: number) => signedUrl(`/api/shaketune/runs/${id}/raw`),
