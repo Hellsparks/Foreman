@@ -273,9 +273,12 @@ export function PrinterServiceTab({ printerId }: { printerId: number }) {
           <button type="button" className="svc-btn svc-btn--small" onClick={() => show({ kind: "printer", id: printerId })}>
             History
           </button>
-          <button type="button" className="svc-btn svc-btn--small" onClick={() => show({ kind: "new", printerId })}>
-            Add task
-          </button>
+          {/* With no tasks, the empty line below has the button. */}
+          {!(ov && mine.length === 0) && (
+            <button type="button" className="svc-btn svc-btn--small" onClick={() => show({ kind: "new", printerId })}>
+              Add task
+            </button>
+          )}
         </div>
         {error && (
           <p className="svc-error" role="alert">

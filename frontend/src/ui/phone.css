@@ -838,3 +838,33 @@
   /* Service: an empty "Due work" box is not worth a screen of chrome on phone. */
   .shell .svc-sec[aria-label="Due work"]:has(.ui-empty) { display: none; }
 }
+
+/* ── Printer tabs on phone: no repeated headers or helper paragraphs ───── */
+@media (max-width: 759px) {
+  /* Queue: the name and state are already in the header bar. */
+  .shell .printer-tabfill .jobs-lane { border: 0; background: transparent; min-height: 0; }
+  .shell .printer-tabfill .jobs-lane__title > b,
+  .shell .printer-tabfill .jobs-lane__state { display: none; }
+  .shell .pf-hint.pf-hint--term,
+  .shell .gv__why,
+  .shell .psp-hint { display: none; }
+  /* Terminal: the snippet buttons are one row that scrolls sideways. */
+  .shell .pf-term__bar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .shell .pf-term__bar > * { flex: none; white-space: nowrap; }
+  .shell .svc--printer .svc-sec__title { font-size: 11px; letter-spacing: 0; }
+  /* The status symbol alone in the printer header. */
+  .shell .topbar__page .ui-status-chip { flex: none; }
+}
+@media (max-width: 759px) {
+  .shell .pf { padding: 0 0 var(--fw-space-4); gap: var(--fw-space-2); }
+  .shell .pfm-item[aria-label="Up one folder"] .pfm-item__name { grid-row: 1 / span 2; }
+  /* History: Jobs | Stats shares the filter button's row. */
+  .shell .printer-histview:has(+ .jh-layout) {
+    align-self: flex-end;
+    position: relative;
+    z-index: 6;
+    margin-top: var(--fw-space-2);
+    margin-bottom: calc(-1 * var(--fw-control-h) - var(--fw-space-2));
+    padding-bottom: 0;
+  }
+}

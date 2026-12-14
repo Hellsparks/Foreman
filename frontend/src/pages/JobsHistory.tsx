@@ -282,8 +282,9 @@ export function JobsHistory({
                     <td>
                       <span className="jh-file">
                         <Thumb path={j.thumb_url} />
-                        <button type="button" className="jh-file__btn" onClick={() => setSel(j.id)}>
-                          {j.file_name}
+                        {/* Some printers report a full path: the file's name is what tells jobs apart. */}
+                        <button type="button" className="jh-file__btn" title={j.file_name} onClick={() => setSel(j.id)}>
+                          {j.file_name.slice(j.file_name.lastIndexOf("/") + 1)}
                         </button>
                       </span>
                     </td>

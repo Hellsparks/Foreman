@@ -324,7 +324,7 @@ export default function PrinterSpoolsTab({ printerId }: { printerId: number }) {
             Low &lt; 100 g
           </button>
         </div>
-        <p className="fil-muted">
+        <p className="fil-muted psp-hint">
           {slot
             ? `Click a spool to assign it to ${slot.label}, or drag it onto a slot.`
             : writable.length

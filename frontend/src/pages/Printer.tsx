@@ -323,7 +323,13 @@ export default function Printer() {
                 via {viaPath(printer)}
               </span>
             )}
-            <StatusChip tone={statusTone(chipState(state, liveStatus))} symbol={statusSymbol(chipState(state, liveStatus))} word={statusWord(chipState(state, liveStatus))} />
+            {/* Phone: the symbol alone, so the name has the room. */}
+            <StatusChip
+              tone={statusTone(chipState(state, liveStatus))}
+              symbol={statusSymbol(chipState(state, liveStatus))}
+              word={statusWord(chipState(state, liveStatus))}
+              short={phone ? "" : undefined}
+            />
             {streamedNote(liveStatus) && (
               <span
                 className="printer-header__streamed"
@@ -360,11 +366,6 @@ export default function Printer() {
         {phone ? (
           ((isPrinting && can?.printControl) || webUi) && (
             <HeaderActions>
-            {!(isPrinting && can?.printControl) && webUi ? (
-              <button type="button" className="ui-page-head__secondary" onClick={() => openNativeUi(webUi)}>
-                {webUi.kind} ↗
-              </button>
-            ) : (
             <Menu
               label="Printer actions"
               items={[
@@ -384,7 +385,6 @@ export default function Printer() {
                 </button>
               )}
             />
-            )}
             </HeaderActions>
           )
         ) : (
