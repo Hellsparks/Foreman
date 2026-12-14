@@ -19,6 +19,9 @@ export const inventoryApi = {
   track: (filamentId: number, t: TrackFilament) => request<Inventory>("PUT", `/api/inventory/${filamentId}`, t),
   untrack: (filamentId: number) => request<Inventory>("DELETE", `/api/inventory/${filamentId}`),
   locations: () => request<Locations>("GET", "/api/spool-locations"),
+  addLocation: (name: string) => request<{ name: string }>("POST", "/api/spool-locations", { name } satisfies RenameLocation),
+  /** Only an empty location can be deleted. */
+  deleteLocation: (name: string) => request<{ name: string }>("DELETE", `/api/spool-locations/${encodeURIComponent(name)}`),
   renameLocation: (name: string, to: string) =>
     request<{ name: string; spools_moved: number }>(
       "PATCH",

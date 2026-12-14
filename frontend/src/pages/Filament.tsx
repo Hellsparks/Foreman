@@ -19,6 +19,7 @@ import {
   SPOOL_TOPICS,
   spools,
   whereLabel,
+  type LoadedSlot,
   type SpoolRow,
 } from "../api/spools";
 import SpoolSwatch, { ColourSwatch } from "../filament/SpoolSwatch";
@@ -74,7 +75,8 @@ export default function Filament() {
   const [rows, setRows] = useState<SpoolRow[] | null>(null);
   const [fils, setFils] = useState<FilamentRow[] | null>(null);
   const [vendors, setVendors] = useState<VendorRow[]>([]);
-  const [locations, setLocations] = useState<string[]>([]);
+  const [slots, setSlots] = useState<LoadedSlot[]>([]);
+  const [addingPlace, setAddingPlace] = useState(false);
   const [inv, setInv] = useState<Inventory | null>(null);
   const [locs, setLocs] = useState<Locations | null>(null);
   const [loc, setLoc] = useState("");
@@ -93,18 +95,18 @@ export default function Filament() {
 
   const load = useCallback(async () => {
     try {
-      const [sp, fl, vd, lc, iv, ls] = await Promise.all([
+      const [sp, fl, vd, sl, iv, ls] = await Promise.all([
         spools.list(showArchived),
         filamentApi.filaments(),
         filamentApi.vendors(),
-        filamentApi.locations(),
+        spools.loaded(),
         inventoryApi.get(),
         inventoryApi.locations(),
       ]);
       setRows(sp);
       setFils(fl);
       setVendors(vd);
-      setLocations(lc);
+      setSlots(sl);
       setInv(iv);
       setLocs(ls);
       setError(null);
@@ -130,6 +132,8 @@ export default function Filament() {
 
   const all = rows ?? [];
   const filaments = fils ?? [];
+  // Empty locations count too: a spool can be moved into one.
+  const locations = (locs?.locations ?? []).map((l) => l.name);
   const materials = useMemo(() => topMaterials(all.map((r) => r.spool.material)), [all]);
   const filMaterials = useMemo(() => topMaterials(filaments.map((f) => f.material)), [filaments]);
 
@@ -214,7 +218,9 @@ export default function Filament() {
               ? { label: "Add filament", onClick: () => show({ kind: "filament", id: null }) }
               : tab === "vendors"
                 ? { label: "Add vendor", onClick: () => show({ kind: "vendor", id: null }) }
-                : null
+                : tab === "locations"
+                  ? { label: "Add location", onClick: () => setAddingPlace(true) }
+                  : null
         }
         more={
           tab === "spools"
@@ -281,11 +287,16 @@ export default function Filament() {
         ) : tab === "locations" ? (
           <LocationsTab
             data={locs}
+            rows={all}
+            slots={slots}
+            adding={addingPlace}
+            onAddDone={() => setAddingPlace(false)}
+            onOpenSpool={(id) => show({ kind: "spool", id })}
             onShow={(l) => {
               setLoc(l);
               setTab("spools");
             }}
-            onRenamed={(m) => {
+            onChanged={(m) => {
               setToast(m);
               setLoc("");
               void load();

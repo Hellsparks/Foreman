@@ -1062,10 +1062,13 @@ fn api_routes() -> Router<AppState> {
             "/api/inventory/{filament_id}",
             put(api::inventory::track).delete(api::inventory::untrack),
         )
-        .route("/api/spool-locations", get(api::inventory::locations))
+        .route(
+            "/api/spool-locations",
+            get(api::inventory::locations).post(api::inventory::add_location),
+        )
         .route(
             "/api/spool-locations/{name}",
-            patch(api::inventory::rename_location),
+            patch(api::inventory::rename_location).delete(api::inventory::delete_location),
         )
         .route("/api/printers/{id}/spools", get(api::spools::printer_slots))
         .route(
