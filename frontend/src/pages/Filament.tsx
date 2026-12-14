@@ -417,6 +417,7 @@ export default function Filament() {
               key={`spool-${cur.spool.id}`}
               row={cur}
               locations={locations}
+              filamentPrice={filaments.find((f) => f.id === cur.spool.filament_id)?.price ?? null}
               onClose={close}
               onLoad={() => show({ kind: "load", id: cur.spool.id })}
               onEditFilament={() => show({ kind: "filament", id: cur.spool.filament_id })}

@@ -12,13 +12,14 @@ export interface SpoolChange {
   location?: string;
   lot_nr?: string;
   comment?: string;
-  price?: number;
 }
 
 interface Props {
   row: SpoolRow;
   /** Every location in use, to move the spool to. */
   locations: string[];
+  /** The filament's price; a spool's own price is not edited here. */
+  filamentPrice: number | null;
   onClose: () => void;
   onLoad: () => void;
   onEditFilament: () => void;
@@ -32,19 +33,7 @@ interface Props {
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** A value that turns into an input when tapped; Enter or Save keeps it. */
-function EditFact({
-  label,
-  value,
-  shown,
-  inputMode,
-  onSave,
-}: {
-  label: string;
-  value: string;
-  shown?: string;
-  inputMode?: "decimal";
-  onSave: (v: string) => Promise<void>;
-}) {
+function EditFact({ label, value, onSave }: { label: string; value: string; onSave: (v: string) => Promise<void> }) {
   const [draft, setDraft] = useState<string | null>(null);
   const save = async () => {
     if (draft == null) return;
@@ -57,7 +46,7 @@ function EditFact({
       <dd>
         {draft == null ? (
           <button type="button" className="si__tap" aria-label={`Edit ${label.toLowerCase()}`} onClick={() => setDraft(value)}>
-            <span>{shown ?? (value || "—")}</span>
+            <span>{value || "—"}</span>
             <span aria-hidden="true">✎</span>
           </button>
         ) : (
@@ -72,7 +61,6 @@ function EditFact({
               autoFocus
               className="fil-input"
               aria-label={label}
-              inputMode={inputMode}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
@@ -103,7 +91,7 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-export default function SpoolInspector({ row, locations, onClose, onLoad, onEditFilament, onChange, onReweigh, onClone, onArchive }: Props) {
+export default function SpoolInspector({ row, locations, filamentPrice, onClose, onLoad, onEditFilament, onChange, onReweigh, onClone, onArchive }: Props) {
   const s = row.spool;
   const [error, setError] = useState<string | null>(null);
   const [confirmArchive, setConfirmArchive] = useState(false);
@@ -142,14 +130,6 @@ export default function SpoolInspector({ row, locations, onClose, onLoad, onEdit
       await onChange({ location });
       setNewPlace(null);
     });
-  const savePrice = (v: string) =>
-    run(async () => {
-      const price = Number(v.replace(",", "."));
-      if (v.trim() === "") return;
-      if (!Number.isFinite(price) || price < 0) throw new Error("Price must be a number, 0 or more.");
-      await onChange({ price });
-    });
-
   const isLow = s.remaining_weight != null && s.remaining_weight < LOW_GRAMS;
   const colours = s.multi_color_hexes.length > 1 ? s.multi_color_hexes.map((h) => `#${h}`).join(" ") : s.color_hex ? `#${s.color_hex}` : "no colour";
   const onPrinter = row.loaded.map((l) => `${l.printer_name} ${l.label}`).join(", ");
@@ -317,7 +297,7 @@ export default function SpoolInspector({ row, locations, onClose, onLoad, onEdit
         </Fact>
         <EditFact label="Comment" value={s.comment ?? ""} onSave={(comment) => run(() => onChange({ comment }))} />
         <EditFact label="Lot" value={s.lot_nr ?? ""} onSave={(lot_nr) => run(() => onChange({ lot_nr }))} />
-        <EditFact label="Price" value={s.price != null ? String(s.price) : ""} shown={s.price != null ? s.price.toFixed(2) : "—"} inputMode="decimal" onSave={savePrice} />
+        {filamentPrice != null && <Fact label="Price">{filamentPrice.toFixed(2)}</Fact>}
         <Fact label="Colour">
           <SpoolSwatch spool={s} size={16} /> {colourKind(s)} · {colours}
         </Fact>

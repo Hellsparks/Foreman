@@ -48,6 +48,7 @@ const ok = (c, m) => {
     await page.screenshot({ path: path.join(OUT, `${name}.png`) });
     ok((await view.getByRole("button", { name: /Edit spool|Measure/ }).count()) === 0, `${name}: no "Edit spool" or "Measure"`);
     ok((await view.locator("section[aria-label=Weight]").count()) === 1, `${name}: one Weight box`);
+    ok((await view.getByRole("button", { name: "Edit price" }).count()) === 0, `${name}: price is read-only`);
     const overflow = await view.evaluate((el) => el.scrollWidth - el.clientWidth);
     ok(overflow <= 0, `${name}: nothing spills sideways (${overflow})`);
 
