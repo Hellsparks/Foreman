@@ -53,6 +53,8 @@ aes-gcm = { workspace = true }
 md5 = "0.8"
 # Gzipped web pages (PrusaLink serves its UI pre-compressed)
 flate2 = "1"
+# Shake&Tune raw accelerometer files (.stdata)
+zstd = "0.13"
 
 # Admin password hashing (Argon2id)
 argon2 = { workspace = true }

@@ -295,6 +295,10 @@ pub const MIGRATIONS: &[Migration] = &[
         id: "0030_fail_category",
         sql: include_str!("../migrations/0030_fail_category.sql"),
     },
+    Migration {
+        id: "0032_shaketune",
+        sql: include_str!("../migrations/0032_shaketune.sql"),
+    },
 ];
 
 /// Schema level of this build: the legacy level plus one per [`MIGRATIONS`] entry.

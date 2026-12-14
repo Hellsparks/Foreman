@@ -59,6 +59,23 @@ pub struct PrinterCapabilities {
     /// The server classifies them with `host_spool::classify`.
     #[serde(default)]
     pub host_spool_plugins: Vec<crate::host_spool::HostSpoolPlugin>,
+    /// Klippain Shake&Tune (`[shaketune]` in the Klipper config), if installed.
+    #[serde(default)]
+    pub shaketune: Option<ShakeTuneCaps>,
+}
+
+/// The `[shaketune]` settings Foreman needs (with Shake&Tune's defaults).
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ShakeTuneCaps {
+    pub result_folder: String,
+    pub number_of_results_to_keep: u32,
+    /// False = the printer deletes the raw recording after drawing the graph.
+    pub keep_raw_data: bool,
+    pub show_macros_in_webui: bool,
+    pub max_freq: f64,
+    /// `[printer] kinematics`.
+    pub kinematics: Option<String>,
 }
 
 /// A webcam discovered via the firmware API.
