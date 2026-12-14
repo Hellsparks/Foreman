@@ -55,6 +55,13 @@ async function errorText(res: Response, fallback: string): Promise<string> {
   }
 }
 
+/** The JSON body of an ok response; `undefined` when there is none (204, or empty). */
+async function parseBody<T>(res: Response): Promise<T> {
+  if (res.status === 204) return undefined as T;
+  const text = await res.text();
+  return (text ? JSON.parse(text) : undefined) as T;
+}
+
 async function get<T>(path: string): Promise<T> {
   const res = await apiFetch(path, {
     headers: { Accept: "application/json" },
@@ -62,7 +69,7 @@ async function get<T>(path: string): Promise<T> {
   if (!res.ok) {
     throw new ApiError(res.status, `GET ${path} → ${res.status}`);
   }
-  return res.json() as Promise<T>;
+  return parseBody<T>(res);
 }
 
 async function post<T>(path: string, body?: unknown): Promise<T> {
@@ -77,7 +84,7 @@ async function post<T>(path: string, body?: unknown): Promise<T> {
   if (!res.ok) {
     throw new ApiError(res.status, await errorText(res, `POST ${path} → ${res.status}`));
   }
-  return res.json() as Promise<T>;
+  return parseBody<T>(res);
 }
 
 async function put<T>(path: string, body?: unknown): Promise<T> {
@@ -92,7 +99,7 @@ async function put<T>(path: string, body?: unknown): Promise<T> {
   if (!res.ok) {
     throw new ApiError(res.status, await errorText(res, `PUT ${path} → ${res.status}`));
   }
-  return res.json() as Promise<T>;
+  return parseBody<T>(res);
 }
 
 async function del(path: string): Promise<void> {
@@ -297,8 +304,7 @@ async function req<T>(
     }
     throw new ApiError(res.status, msg, code);
   }
-  if (res.status === 204) return undefined as T;
-  return res.json() as Promise<T>;
+  return parseBody<T>(res);
 }
 
 /** POST JSON, get a file back (zip / STL / JSON download) with its suggested name. */
