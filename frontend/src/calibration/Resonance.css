@@ -118,18 +118,22 @@
 .res-dialog__bar { display: flex; justify-content: space-between; align-items: center; gap: var(--fw-space-3); margin-bottom: var(--fw-space-2); }
 .res-dialog img { display: block; max-width: 100%; height: auto; }
 
-/* Over time: one small chart per figure, one axis each. */
+/* Run by run: one small bar chart per figure, its dates underneath. */
 .res-trends { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: var(--fw-space-3); }
 .res-trend { margin: 0; min-width: 0; border: var(--fw-border-width) solid var(--fw-border); background: var(--fw-raised); }
 .res-trend figcaption { display: flex; justify-content: space-between; align-items: baseline; gap: var(--fw-space-2); padding: var(--fw-space-2) var(--fw-space-3) 0; font-size: 13px; }
-.res-trend svg { display: block; max-width: 100%; }
-.res-trend__line { fill: none; stroke: var(--fw-text); stroke-width: 2; }
-.res-trend__line--second { stroke: var(--fw-info); stroke-dasharray: 5 3; }
-.res-dot__second { fill: var(--fw-info); }
-.res-dot { cursor: pointer; }
-.res-dot__hit { fill: transparent; }
-.res-dot__mark { fill: var(--fw-text); stroke: var(--fw-raised); stroke-width: 2; }
-.res-dot__tag { fill: none; stroke: var(--fw-accent); stroke-width: 2; }
-.res-dot:hover .res-dot__mark, .res-dot:focus-visible .res-dot__mark { fill: var(--fw-focus); }
+.res-trend__scroll { overflow-x: auto; }
+.res-trend svg { display: block; }
+.res-bar { cursor: pointer; }
+.res-bar__hit { fill: transparent; }
+.res-bar:hover .res-bar__hit, .res-bar:focus-visible .res-bar__hit { fill: var(--fw-surface); }
+.res-bar__main { fill: var(--fw-text); }
+.res-bar__second { fill: var(--fw-info); }
+.res-bar__value { fill: var(--fw-text); font: 11px var(--fw-mono); }
+.res-bar__tagged { text-decoration: underline; }
+.res-trends__key { display: flex; flex-wrap: wrap; align-items: center; gap: var(--fw-space-2); }
+.res-key__bar { width: 10px; height: 10px; }
+.res-key__bar--main { background: var(--fw-text); }
+.res-key__bar--second { background: var(--fw-info); margin-left: var(--fw-space-3); }
 .res-service line { stroke: var(--fw-muted); stroke-width: 1; stroke-dasharray: 3 3; }
 .res-service rect { fill: var(--fw-muted); }
