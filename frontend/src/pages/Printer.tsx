@@ -360,6 +360,11 @@ export default function Printer() {
         {phone ? (
           ((isPrinting && can?.printControl) || webUi) && (
             <HeaderActions>
+            {!(isPrinting && can?.printControl) && webUi ? (
+              <button type="button" className="ui-page-head__secondary" onClick={() => openNativeUi(webUi)}>
+                {webUi.kind} ↗
+              </button>
+            ) : (
             <Menu
               label="Printer actions"
               items={[
@@ -379,6 +384,7 @@ export default function Printer() {
                 </button>
               )}
             />
+            )}
             </HeaderActions>
           )
         ) : (

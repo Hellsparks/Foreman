@@ -44,6 +44,7 @@ import InventoryTab from "../filament/InventoryTab";
 import LocationsTab, { NO_LOCATION } from "../filament/LocationsTab";
 import { inventoryApi, type Inventory, type Locations } from "../api/inventory";
 import { FILAMENT_TABS } from "../shell/sections";
+import { exportsApi } from "../api/exports";
 
 const TABS = FILAMENT_TABS;
 type Tab = (typeof TABS)[number][0];
@@ -193,6 +194,9 @@ export default function Filament() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params]);
 
+  const exportFile = (run: () => Promise<void>) =>
+    void run().catch((e) => setError(e instanceof Error ? e.message : String(e)));
+
   return (
     <div className="fil-page">
       <PageHeader
@@ -212,6 +216,20 @@ export default function Filament() {
               : tab === "vendors"
                 ? { label: "Add vendor", onClick: () => show({ kind: "vendor", id: null }) }
                 : null
+        }
+        more={
+          tab === "spools"
+            ? [
+                { label: showArchived ? "Hide archived spools" : "Show archived spools", onClick: () => setShowArchived((v) => !v) },
+                { label: "Export spools (CSV)", onClick: () => exportFile(exportsApi.spoolsCsv) },
+                { label: "Export Spoolman JSON", onClick: () => exportFile(exportsApi.spoolmanJson) },
+              ]
+            : tab === "filaments"
+              ? [
+                  { label: "Export Orca profiles", onClick: () => exportFile(() => exportsApi.orca(null)) },
+                  { label: "Export HueForge library", onClick: () => exportFile(() => exportsApi.hueforge(null)) },
+                ]
+              : []
         }
       >
         <EdgePanel side="left" label="Filament sections">

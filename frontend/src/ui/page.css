@@ -59,8 +59,39 @@
   cursor: pointer;
 }
 .ui-page-head__more:hover { background: var(--fw-surface); }
+.ui-page-head__secondary {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--fw-control-h);
+  padding: 0 var(--fw-space-3);
+  border: var(--fw-border-width) solid var(--fw-muted);
+  border-radius: var(--fw-radius-control);
+  background: transparent;
+  color: var(--fw-text);
+  font: var(--fw-type-ui) var(--fw-mono);
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+}
 .ui-page-head__primary:focus-visible,
+.ui-page-head__secondary:focus-visible,
 .ui-page-head__more:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: 2px; }
+
+/* The primary action at the right end of a filter row, or in its own row. */
+.ui-fbar__primary { display: flex; gap: var(--fw-space-2); margin-left: auto; }
+.ui-fbar__primary:empty { display: none; }
+.ui-actionrow { display: flex; justify-content: flex-end; gap: var(--fw-space-2); }
+
+/* Filter and action rows stay under the header while the list scrolls. */
+.shell__work .ui-fbar,
+.shell__work .ui-actionrow,
+.shell__work .cockpit-pchips {
+  position: sticky;
+  top: calc(-1 * var(--work-pad-top));
+  z-index: 5;
+  padding-block: var(--fw-space-2);
+  background: var(--fw-background);
+}
 
 /* ── FilterBar ──────────────────────────────────────────────────────────── */
 .ui-fbar {

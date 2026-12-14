@@ -365,7 +365,7 @@
   .topbar__psearch-btn[data-active="true"] { border-color: var(--fw-accent); }
   /* Open page search takes the whole header. */
   .topbar:has(.topbar__psearch) > :not(.topbar__actions),
-  .topbar:has(.topbar__psearch) .topbar__actions > :not(.topbar__psearch) {
+  .topbar:has(.topbar__psearch) .topbar__actions > :not(.topbar__psearch):not(.topbar__search-slot) {
     display: none;
   }
   .topbar__psearch {

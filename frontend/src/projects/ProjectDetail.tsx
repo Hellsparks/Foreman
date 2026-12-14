@@ -116,13 +116,19 @@ export default function ProjectDetail() {
         Projects
       </PhoneTitle>
       <HeaderActions>
-        <OverflowMenu
-          label="Project actions"
-          items={[
-            ...(ro ? [] : [{ label: "Rename", onSelect: () => setEditName(p.name) }]),
-            { label: ro ? "Reopen" : "Archive", onSelect: archive, disabled: busy },
-          ]}
-        />
+        {ro ? (
+          <button type="button" className="ui-page-head__secondary" disabled={busy} onClick={archive}>
+            Reopen
+          </button>
+        ) : (
+          <OverflowMenu
+            label="Project actions"
+            items={[
+              { label: "Rename", onSelect: () => setEditName(p.name) },
+              { label: "Archive", onSelect: archive, disabled: busy },
+            ]}
+          />
+        )}
       </HeaderActions>
       <Link className="prj-back" to="/projects">
         ← Projects

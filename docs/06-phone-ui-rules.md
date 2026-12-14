@@ -46,6 +46,12 @@ A tap goes there. Swipe up on a button, or long-press it, for that section's pag
 
 The middle slot was Scan; it becomes Start print (pick file → pick printer → confirm plate clear → go), the most common phone action. Since UI phase D it opens the shared Send dialog as a full-screen sheet (doc 09 §D); there is no `/start` page any more. Scan returns under Filament when the devices exist.
 
+## 5b. Header and filter row (2026-12-14)
+- Phone header title: the sub-page name alone ("Spools", "History"), or the section name where there is none. No "Section · Sub-page".
+- The page's primary action ("Add spool") is a button at the right end of the filter row, never a "+" in the header. A page without a filter row gets the button in its own row (Fleet: after the printers).
+- The filter row stays under the header while the list scrolls, phone and desktop.
+- Header search filters the page's list, or opens the command palette. "⋯" only with two or more real actions; a single one is a plain button.
+
 ## 6. Text
 - Names truncate to one line with an ellipsis; two lines only for the primary item on a detail page.
 - No sentence-long helper text on phone.

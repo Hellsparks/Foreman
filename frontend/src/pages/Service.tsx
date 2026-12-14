@@ -186,7 +186,6 @@ export default function Service() {
     <div className="svc">
       <PageHeader
         title="Service"
-        section={over + soon > 0 ? `${over + soon} due` : undefined}
         stats={
           ov
             ? `${over} overdue · ${soon} due soon · ${tasks.length} task${tasks.length === 1 ? "" : "s"} across ${printers.length} printer${printers.length === 1 ? "" : "s"}`
