@@ -7,6 +7,7 @@
 import type { ReactNode } from "react";
 import { Navigate, NavLink, useNavigate, useParams } from "react-router-dom";
 import SecuritySettings from "../auth/SecuritySettings";
+import ResonanceSettings from "../calibration/ResonanceSettings";
 import BackupSettings from "../backup/BackupSettings";
 import FilamentSettings from "../filament/FilamentSettings";
 import RerunSetup from "../setup/RerunSetup";
@@ -32,7 +33,16 @@ export interface SettingsSection {
 
 export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: "appearance", label: "Appearance", render: () => <AppearanceSection /> },
-  { id: "printers", label: "Printers", render: () => <PrintersSection /> },
+  {
+    id: "printers",
+    label: "Printers",
+    render: () => (
+      <>
+        <PrintersSection />
+        <ResonanceSettings />
+      </>
+    ),
+  },
   { id: "slicers", label: "Slicers", render: () => <SlicerSettings /> },
   { id: "filament", label: "Filament", render: () => <FilamentSettings /> },
   {

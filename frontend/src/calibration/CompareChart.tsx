@@ -1,10 +1,10 @@
-/** Several runs' power spectral density on one axis: drag to zoom, hover to read. */
-import { useState } from "react";
+/** The checked runs' power spectral density on one axis: drag to zoom, hover to read. */
+import { useEffect, useState } from "react";
 import { valueAt, type Line } from "./compareLogic";
 import { ticks } from "./resonanceLogic";
 import { useWidth } from "./useWidth";
 
-const PAD = { left: 56, right: 10, top: 12, bottom: 28 };
+const PAD = { left: 56, right: 10, top: 18, bottom: 28 };
 /** Log scale spans this many decades below the top. */
 const DECADES = 4;
 
@@ -13,15 +13,30 @@ interface Props {
   maxFreq: number;
   log: boolean;
   normalised: boolean;
+  peaks: boolean;
   /** Numbers each run in the readout, matching the legend. */
   number: (id: number) => number;
 }
 
 const fmt = (v: number, normalised: boolean) => (normalised ? v.toFixed(3) : v.toExponential(2));
+const lineClass = (l: Line) => `res-s${l.slot} res-l--${l.style}`;
 
-export default function CompareChart({ lines, maxFreq, log, normalised, number }: Props) {
+/** Just over half the window, so the chart is what the page is about. */
+function useChartHeight(narrow: boolean) {
+  const measure = () => Math.round(Math.min(720, Math.max(280, window.innerHeight * (narrow ? 0.42 : 0.55))));
+  const [height, setHeight] = useState(measure);
+  useEffect(() => {
+    const resize = () => setHeight(measure());
+    resize();
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  });
+  return height;
+}
+
+export default function CompareChart({ lines, maxFreq, log, normalised, peaks, number }: Props) {
   const [box, width] = useWidth<HTMLDivElement>();
-  const height = width < 500 ? 280 : 380;
+  const height = useChartHeight(width < 500);
   const [zoom, setZoom] = useState<[number, number] | null>(null);
   const [drag, setDrag] = useState<[number, number] | null>(null);
   const [hover, setHover] = useState<number | null>(null);
@@ -41,10 +56,23 @@ export default function CompareChart({ lines, maxFreq, log, normalised, number }
   };
   const yTicks = log
     ? Array.from({ length: DECADES + 1 }, (_, i) => 10 ** (Math.floor(Math.log10(top)) - i)).filter((t) => t >= floor && t <= top)
-    : ticks(top, 4);
-  const step = ticks(hi - lo, width < 500 ? 4 : 8)[1] || 1;
+    : ticks(top, 5);
+  const step = ticks(hi - lo, width < 500 ? 4 : 12)[1] || 1;
   const xTicks: number[] = [];
   for (let t = Math.ceil(lo / step) * step; t <= hi; t += step) xTicks.push(t);
+
+  // One label per peak; a label that would sit on another one is left out.
+  const labels: { px: number; py: number; text: string; line: Line }[] = [];
+  if (peaks) {
+    for (const l of lines) {
+      for (const f of l.peaks) {
+        if (f < lo || f > hi) continue;
+        const [px, py] = [x(f), y(valueAt(l, f) ?? 0)];
+        if (labels.some((o) => Math.abs(o.px - px) < 48 && Math.abs(o.py - py) < 14)) continue;
+        labels.push({ px, py, text: `${f.toFixed(1)} Hz`, line: l });
+      }
+    }
+  }
 
   const freqAt = (e: React.PointerEvent<SVGSVGElement>) => {
     const px = e.clientX - e.currentTarget.getBoundingClientRect().left;
@@ -53,14 +81,6 @@ export default function CompareChart({ lines, maxFreq, log, normalised, number }
 
   return (
     <div className="res-chart" ref={box}>
-      <div className="res-chart__tools">
-        <span className="tl-muted">{zoom ? `${lo.toFixed(0)} to ${hi.toFixed(0)} Hz` : "Drag across the chart to zoom"}</span>
-        {zoom && (
-          <button type="button" className="res-btn" onClick={() => setZoom(null)}>
-            Reset zoom
-          </button>
-        )}
-      </div>
       <svg
         width={width}
         height={height}
@@ -111,7 +131,7 @@ export default function CompareChart({ lines, maxFreq, log, normalised, number }
         ))}
         <g clipPath="url(#res-compare-clip)">
           {lines.map((l) => (
-            <g key={`${l.id}-${l.label}`} className={`res-s${l.slot}${l.second ? " res-s--second" : ""}`}>
+            <g key={`${l.id}-${l.label}`} className={lineClass(l)}>
               <polyline
                 className="res-path"
                 points={l.freqs
@@ -120,30 +140,41 @@ export default function CompareChart({ lines, maxFreq, log, normalised, number }
                   .map(([f, v]) => `${x(f).toFixed(1)},${y(v).toFixed(1)}`)
                   .join(" ")}
               />
-              {l.peaks
-                .filter((f) => f >= lo && f <= hi)
-                .map((f) => (
-                  <circle key={f} className="res-peak" cx={x(f)} cy={y(valueAt(l, f) ?? 0)} r={4} />
-                ))}
             </g>
           ))}
           {drag && <rect className="res-drag" x={x(Math.min(...drag))} width={Math.abs(x(drag[1]) - x(drag[0]))} y={PAD.top} height={plotH} />}
           {hover != null && !drag && <line className="res-cursor" x1={x(hover)} x2={x(hover)} y1={PAD.top} y2={height - PAD.bottom} />}
         </g>
+        {labels.map((p) => (
+          <g key={`${p.line.id}-${p.line.label}-${p.text}`} className={lineClass(p.line)}>
+            <circle className="res-peak" cx={p.px} cy={p.py} r={4} />
+            <text className="res-peak__label" x={p.px} y={Math.max(11, p.py - 8)} textAnchor="middle">
+              {p.text}
+            </text>
+          </g>
+        ))}
       </svg>
       <div className="res-readout" aria-live="off">
-        <span className="res-readout__at">{hover != null ? `${hover.toFixed(1)} Hz` : "Hover to read the curves"}</span>
+        {hover == null ? (
+          <span className="res-readout__at">{zoom ? "Hover to read the curves" : "Hover to read the curves, drag to zoom"}</span>
+        ) : (
+          <span className="res-readout__at">{hover.toFixed(1)} Hz</span>
+        )}
         {hover != null &&
           lines.map((l) => {
             const v = valueAt(l, hover);
             return (
-              <span key={`${l.id}-${l.label}`} className={`res-readout__item res-s${l.slot}${l.second ? " res-s--second" : ""}`}>
+              <span key={`${l.id}-${l.label}`} className={`res-readout__item ${lineClass(l)}`}>
                 <span className="res-swatch" aria-hidden="true" />
-                {number(l.id)}
-                {lines.some((o) => o.second) ? ` ${l.label}` : ""}: <b>{v == null ? "–" : fmt(v, normalised)}</b>
+                {number(l.id)} {l.label}: <b>{v == null ? "–" : fmt(v, normalised)}</b>
               </span>
             );
           })}
+        {zoom && (
+          <button type="button" className="res-btn res-readout__reset" onClick={() => setZoom(null)}>
+            Reset zoom ({lo.toFixed(0)} to {hi.toFixed(0)} Hz)
+          </button>
+        )}
       </div>
     </div>
   );

@@ -24,7 +24,8 @@ export function roleLabel(role: string): string {
 /** The one figure shown for a run in the list; "" when there is none. */
 export function keyMetric(run: ShakeTuneRun): string {
   if (run.kind === "shaper_x" || run.kind === "shaper_y") {
-    const best = run.console.recommendations[0];
+    // Foreman's own from the raw data, else what the console said.
+    const best = (run.metrics.recommendations.length ? run.metrics : run.console).recommendations[0];
     if (best) return `${best.shaper} @ ${best.freq_hz.toFixed(1)} Hz`;
     return run.metrics.peak_hz != null ? `peak ${run.metrics.peak_hz.toFixed(1)} Hz` : "";
   }

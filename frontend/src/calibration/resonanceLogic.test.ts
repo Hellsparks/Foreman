@@ -2,6 +2,19 @@ import { describe, expect, it } from "vitest";
 import type { ShakeTuneRun } from "../api/types/ShakeTuneRun";
 import { excerpt, keyMetric, nearest, ticks } from "./resonanceLogic";
 
+const metrics = (patch: Partial<ShakeTuneRun["metrics"]>): ShakeTuneRun["metrics"] => ({
+  peak_hz: null,
+  damping: null,
+  similarity: null,
+  mechanical_health: null,
+  shapers: [],
+  recommendations: [],
+  scv: null,
+  scv_assumed: false,
+  version: 2,
+  ...patch,
+});
+
 const run = (patch: Partial<ShakeTuneRun>): ShakeTuneRun => ({
   id: 1,
   printer_id: 1,
@@ -10,9 +23,9 @@ const run = (patch: Partial<ShakeTuneRun>): ShakeTuneRun => ({
   ran_at: "2026-01-01T00:00:00Z",
   imported_at: "2026-01-01T00:00:00Z",
   source: "watched",
-  params: { command: null, kinematics: null, max_freq: 200, klipper_version: null },
+  params: { command: null, kinematics: null, max_freq: 200, klipper_version: null, scv: null },
   console: { recommendations: [], similarity: null, mechanical_health: null, vibration_symmetry: null, lines: [] },
-  metrics: { peak_hz: null, damping: null, similarity: null, mechanical_health: null },
+  metrics: metrics({}),
   st_version: null,
   has_graph: true,
   has_raw: false,
@@ -28,8 +41,9 @@ const run = (patch: Partial<ShakeTuneRun>): ShakeTuneRun => ({
 describe("resonance helpers", () => {
   it("shows the printer's figure first, else Foreman's, else nothing", () => {
     expect(keyMetric(run({}))).toBe("");
-    expect(keyMetric(run({ metrics: { peak_hz: 52.34, damping: null, similarity: null, mechanical_health: null } }))).toBe("peak 52.3 Hz");
-    expect(keyMetric(run({ kind: "belts", metrics: { peak_hz: null, damping: null, similarity: 91, mechanical_health: null } }))).toBe("91.0 % similar");
+    expect(keyMetric(run({ metrics: metrics({ peak_hz: 52.34 }) }))).toBe("peak 52.3 Hz");
+    expect(keyMetric(run({ kind: "belts", metrics: metrics({ similarity: 91 }) }))).toBe("91.0 % similar");
+    expect(keyMetric(run({ metrics: metrics({ recommendations: [{ role: "best", shaper: "EI", freq_hz: 84.6, damping: null }] }) }))).toBe("EI @ 84.6 Hz");
     expect(
       keyMetric(run({ console: { recommendations: [{ role: "best", shaper: "MZV", freq_hz: 52.4, damping: 0.07 }], similarity: null, mechanical_health: null, vibration_symmetry: null, lines: [] } })),
     ).toBe("MZV @ 52.4 Hz");
