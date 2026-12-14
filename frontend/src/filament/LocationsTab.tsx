@@ -129,7 +129,7 @@ export default function LocationsTab({
             {data.locations.length === 0 && data.unplaced === 0 && (
               <tr>
                 <td colSpan={4} style={{ padding: "var(--fw-space-4)" }} className="fil-placeholder">
-                  No locations yet. Set one on a spool (Edit spool → Location).
+                  No locations yet. Set one on a spool (open a spool → Location).
                 </td>
               </tr>
             )}

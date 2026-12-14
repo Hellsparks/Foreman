@@ -292,7 +292,44 @@
 .spool-insp__fact > span:first-child { color: var(--fw-muted); }
 .spool-insp__fact > span:last-child { text-align: right; }
 .spool-insp__actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--fw-space-2); }
-.spool-insp__colour { flex-direction: row; align-items: center; gap: 10px; font: 12px var(--fw-mono); }
+
+/* Spool inspector (SpoolInspector.tsx): compact, edited in place. */
+.spool-insp.si { gap: var(--fw-space-3); padding: var(--fw-space-3) var(--fw-space-4) var(--fw-space-4); }
+.spool-insp.si > * { flex: none; }
+.si__head { align-items: center; gap: var(--fw-space-2); }
+.si__title { flex: 1; min-width: 0; }
+.si__title .spool-insp__name { margin: 0; font-size: 18px; overflow-wrap: anywhere; }
+.si__weigh { display: flex; align-items: center; gap: var(--fw-space-2); }
+.si__weigh .fil-input { width: 110px; min-width: 0; }
+.si__facts { margin: 0; display: flex; flex-direction: column; }
+.si__fact {
+  display: grid;
+  grid-template-columns: 7.5em minmax(0, 1fr);
+  gap: var(--fw-space-2);
+  align-items: center;
+  min-height: var(--fw-control-h);
+  border-bottom: var(--fw-border-width) solid var(--fw-border);
+}
+.si__fact dt { font-size: 13px; color: var(--fw-muted); }
+.si__fact dd { margin: 0; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
+.si__tap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--fw-space-2);
+  width: 100%;
+  min-height: var(--fw-control-h);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fw-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.si__tap:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: -2px; }
+.si__edit { display: flex; gap: var(--fw-space-1); }
+.si__edit .fil-input { flex: 1; min-width: 0; }
 
 /* ── Filament form (4.2): collapsing sections ───────────────────────────── */
 /* Form sections and field rows reflow with the room they get (doc 06 §10). */
