@@ -26,6 +26,12 @@ const STATES: Record<Overview["state"], { tone: Tone; symbol: string; word: stri
   error: { tone: "bad", symbol: "✖", word: "Can't read Tailscale", next: "" },
 };
 
+/** `https://farm.ts.net:8443/docs`: where something already published answers. */
+function servedAt(name: string | null, e: Overview["serving"][number]): string {
+  const port = e.port === 443 ? "" : `:${e.port}`;
+  return e.target.startsWith("tcp://") ? `${name ?? "this machine"}${port}` : `https://${name ?? "this machine"}${port}${e.path === "/" ? "" : e.path}`;
+}
+
 /** Also works over plain HTTP on the LAN, where `navigator.clipboard` is missing. */
 function CopyRow({ text, label }: { text: string; label: string }) {
   const [state, setState] = useState<"idle" | "copied" | "selected">("idle");
@@ -185,11 +191,36 @@ export default function RemoteAccess() {
           )}
         </Step>
         <Step n={3} title="Publish Foreman inside your tailnet">
-          <p>
-            Run this on the Foreman machine. It stays set after a restart.{" "}
-            <ExternalLink href={SERVE_DOCS_URL}>About Tailscale Serve</ExternalLink>
-          </p>
-          {info ? <CopyRow text={info.serve_command} label="serve command" /> : null}
+          {info?.published ? (
+            <p data-testid="published">
+              ✓ Foreman is already published at <code className="remote__mono">{info.url}</code>. There is nothing to run.
+            </p>
+          ) : (
+            <>
+              <p>
+                Run this on the Foreman machine. It stays set after a restart.{" "}
+                <ExternalLink href={SERVE_DOCS_URL}>About Tailscale Serve</ExternalLink>
+              </p>
+              {info?.serve_command ? <CopyRow text={info.serve_command} label="serve command" /> : null}
+            </>
+          )}
+          {info?.state === "running" && info.port_note && (
+            <p className="remote__hint" data-testid="port-note">
+              {info.port_note}
+            </p>
+          )}
+          {info?.state === "running" && info.serving.length > 0 && (
+            <>
+              <p className="remote__label">Already published on this machine (this page never changes it)</p>
+              <ul className="remote__serving" data-testid="serving">
+                {info.serving.map((e) => (
+                  <li key={`${e.port}${e.path}`}>
+                    <code className="remote__mono">{servedAt(info.dns_name, e)}</code> → <code className="remote__mono">{e.target}</code>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
           <p className="remote__hint">On Linux, if it says access denied, run this once and try again:</p>
           <CopyRow text="sudo tailscale set --operator=$USER" label="operator command" />
           <p className="remote__hint">
