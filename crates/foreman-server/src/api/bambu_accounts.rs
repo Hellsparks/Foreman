@@ -85,6 +85,11 @@ impl BambuSignins {
         }
     }
 
+    /// The cloud client (the Models tab checks a token MakerWorld refused with it).
+    pub(crate) fn cloud(&self) -> &BambuCloud {
+        &self.cloud
+    }
+
     fn slot(&self, id: i64) -> Arc<Mutex<Option<Held>>> {
         let mut map = self.slots.lock().unwrap_or_else(|p| p.into_inner());
         Arc::clone(map.entry(id).or_default())
@@ -306,7 +311,7 @@ async fn store_token(s: &AppState, id: i64, t: &IssuedToken) -> ApiResult<()> {
 }
 
 /// The account's region and token, or 409 when it is signed out.
-async fn account_token(s: &AppState, id: i64) -> ApiResult<(BambuAccount, Token)> {
+pub(crate) async fn account_token(s: &AppState, id: i64) -> ApiResult<(BambuAccount, Token)> {
     let pool = &s.foreman_db.pool;
     let a = bambu_account::get(pool, id).await?;
     let sealed = bambu_account::get_sealed_token(pool, id)
@@ -318,7 +323,7 @@ async fn account_token(s: &AppState, id: i64) -> ApiResult<(BambuAccount, Token)
 /// A REST call on this account failed. A rejected token (401) stops the account's cloud
 /// connection and raises its Attention item (once); a refusal (403) is logged and raised
 /// verbatim, not retried; other errors are only recorded.
-async fn record_call_failure(s: &AppState, id: i64, e: &CloudError) -> ApiError {
+pub(crate) async fn record_call_failure(s: &AppState, id: i64, e: &CloudError) -> ApiError {
     match e {
         CloudError::Forbidden(r) => match s.driver_manager.cloud().await {
             Some(hub) => hub.refused(id, r).await,
@@ -393,6 +398,47 @@ pub async fn create(
         "bambu: account added"
     );
     Ok((StatusCode::CREATED, Json(view(a, None, Utc::now()))))
+}
+
+/// `PUT /api/bambu/accounts/{id}/makerworld` body: both fields optional.
+#[derive(Debug, Deserialize, TS)]
+#[ts(export)]
+pub struct MakerworldSettings {
+    /// "Use for MakerWorld downloads" (turning it on turns it off on the others).
+    #[serde(default)]
+    pub use_for_makerworld: Option<bool>,
+    /// The daily download limit; `null` clears it (it is filled again when MakerWorld
+    /// refuses a download for the limit).
+    #[serde(default, with = "double_option")]
+    #[ts(type = "number | null | undefined")]
+    pub daily_limit: Option<Option<i64>>,
+}
+
+/// `Option<Option<T>>` that tells a missing field from `null`.
+mod double_option {
+    use serde::{Deserialize, Deserializer};
+    pub fn deserialize<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+        d: D,
+    ) -> Result<Option<Option<T>>, D::Error> {
+        Option::<T>::deserialize(d).map(Some)
+    }
+}
+
+/// `PUT /api/bambu/accounts/{id}/makerworld`: the account's MakerWorld settings (doc 24 W6, W12).
+pub async fn set_makerworld(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+    Json(req): Json<MakerworldSettings>,
+) -> ApiResult<Json<BambuAccountView>> {
+    let pool = &s.foreman_db.pool;
+    if let Some(on) = req.use_for_makerworld {
+        bambu_account::set_makerworld_use(pool, id, on).await?;
+    }
+    if let Some(limit) = req.daily_limit {
+        bambu_account::set_makerworld_limit(pool, id, limit).await?;
+    }
+    info!(account_id = id, "bambu: MakerWorld settings changed");
+    Ok(Json(load_view(&s, id).await?))
 }
 
 pub async fn remove(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
@@ -754,6 +800,8 @@ mod tests {
             token_rejected_at: None,
             printer_count: 0,
             created_at: now,
+            makerworld_use: false,
+            makerworld_daily_limit: None,
         }
     }
 

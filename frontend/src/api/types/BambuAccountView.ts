@@ -26,4 +26,12 @@ token_rejected_at: string | null,
 /**
  * Printers that reference this account.
  */
-printer_count: number, created_at: string, };
+printer_count: number, created_at: string, 
+/**
+ * "Use for MakerWorld downloads" (doc 24 W6); one account at most.
+ */
+makerworld_use: boolean, 
+/**
+ * MakerWorld's daily download limit as last observed (doc 24 W12), or as set.
+ */
+makerworld_daily_limit: number | null, };

@@ -311,6 +311,10 @@ pub const MIGRATIONS: &[Migration] = &[
         id: "0034_slicer_per_nozzle",
         sql: include_str!("../migrations/0034_slicer_per_nozzle.sql"),
     },
+    Migration {
+        id: "0035_models_web",
+        sql: include_str!("../migrations/0035_models_web.sql"),
+    },
 ];
 
 /// Schema level of this build: the legacy level plus one per [`MIGRATIONS`] entry.
@@ -560,6 +564,10 @@ pub(crate) async fn reset_to_pre_tracking(pool: &SqlitePool, version: u32) {
         ("job", "fail_category"),
         // 0031_printer_slicer_key
         ("api_key", "printer_id"),
+        // 0035_models_web
+        ("bambu_account", "makerworld_use"),
+        ("bambu_account", "makerworld_daily_limit"),
+        ("bambu_account", "makerworld_blocked_until"),
     ];
     for (table, column) in UNDO_COLUMNS {
         let present: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(

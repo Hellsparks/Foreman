@@ -31,6 +31,7 @@ function acct(p: Partial<BambuAccountView>): BambuAccountView {
     id: 1, label: "Home", region: "global", email: "a@example.com", has_token: false,
     token_expires_at: null, last_ok_at: null, last_error: null, token_rejected_at: null, printer_count: 0,
     created_at: "2026-11-18T00:00:00Z", state: "signed_out", days_left: null, code_channel: null,
+    makerworld_use: false, makerworld_daily_limit: null,
     ...p,
   };
 }

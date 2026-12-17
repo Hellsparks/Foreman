@@ -55,4 +55,6 @@ pub struct AppState {
     pub(crate) push: Arc<crate::push::Push>,
     /// OrcaSlicer: the backend, presets and slice jobs.
     pub slicing: Arc<crate::slicing::Slicing>,
+    /// Models tab: MakerWorld + Printables adapters, image proxy (doc 24).
+    pub models_web: Arc<crate::models_web::ModelsWeb>,
 }

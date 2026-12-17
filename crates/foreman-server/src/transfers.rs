@@ -635,6 +635,80 @@ impl Transfers {
         Ok(t)
     }
 
+    /// List a job that runs elsewhere (a Models import) with the transfers, so it shows,
+    /// progresses and cancels like one. Returns its id and the byte counter to update.
+    pub fn begin_external(
+        &self,
+        name: &str,
+        mode: &str,
+        route: &str,
+        dest_path: &str,
+    ) -> (TransferInfo, Arc<AtomicU64>) {
+        let info = TransferInfo {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: name.to_owned(),
+            mode: mode.to_owned(),
+            route: route.to_owned(),
+            dest_path: dest_path.to_owned(),
+            bytes_done: 0,
+            bytes_total: 0,
+            state: TransferState::Queued,
+            error: None,
+            note: None,
+            created_at: chrono::Utc::now(),
+        };
+        let progress = Arc::new(AtomicU64::new(0));
+        self.lock().push(Job {
+            info: info.clone(),
+            progress: Arc::clone(&progress),
+            abort: None,
+        });
+        let _ = self.bus.send(ServerEvent::TransferStarted {
+            transfer: info.clone(),
+        });
+        (info, progress)
+    }
+
+    /// The task behind an external job, so Cancel can stop it.
+    pub fn set_external_abort(&self, id: &str, abort: tokio::task::AbortHandle) {
+        if let Some(j) = self.lock().iter_mut().find(|j| j.info.id == id) {
+            if j.info.state.is_finished() {
+                abort.abort();
+            } else {
+                j.abort = Some(abort);
+            }
+        }
+    }
+
+    /// Change an external job (state, note, total) and tell the clients.
+    pub fn external_update(&self, id: &str, f: impl FnOnce(&mut TransferInfo)) {
+        if let Some(t) = self.update(id, f) {
+            let _ = self.bus.send(ServerEvent::TransferProgress { transfer: t });
+        }
+    }
+
+    /// Finish an external job: `Ok(note)` done, `Err(message)` failed.
+    pub fn external_finish(&self, id: &str, result: Result<Option<String>, String>) {
+        let t = self.update(id, |i| {
+            if i.state.is_finished() {
+                return;
+            }
+            match result {
+                Ok(note) => {
+                    i.state = TransferState::Done;
+                    i.note = note;
+                }
+                Err(e) => {
+                    i.state = TransferState::Failed;
+                    i.error = Some(e);
+                }
+            }
+        });
+        if let Some(t) = t {
+            let _ = self.bus.send(ServerEvent::TransferFinished { transfer: t });
+        }
+    }
+
     pub fn clear_finished(&self) {
         self.lock().retain(|j| !j.info.state.is_finished());
     }
