@@ -5,7 +5,7 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { inventoryApi, kg, type Locations } from "../api/inventory";
 import { spools, type LoadedSlot, type SpoolRow } from "../api/spools";
-import { EmptyState, FilterBar } from "../ui";
+import { EmptyState, FilterBar, Select } from "../ui";
 import { Menu } from "../ui/Popover";
 import SpoolSwatch from "./SpoolSwatch";
 
@@ -193,13 +193,13 @@ export default function LocationsTab({ data, rows, slots, adding, onAddDone, onO
               )}
               {edit?.card === p.key && edit.kind === "move" && (
                 <CardForm submit="Move" disabled={busy} onSubmit={() => void move(p.key, edit.to)} onCancel={() => setEdit(null)}>
-                  <select className="fil-input" aria-label={`Move spools from ${p.title} to`} value={edit.to} onChange={(e) => setEdit({ ...edit, to: e.target.value })}>
-                    {targets.map((n) => (
-                      <option key={n} value={n}>
-                        {n === NO_LOCATION ? "No location" : n}
-                      </option>
-                    ))}
-                  </select>
+                  <Select
+                    block
+                    aria-label={`Move spools from ${p.title} to`}
+                    value={edit.to}
+                    onChange={(to) => setEdit({ ...edit, to })}
+                    options={targets.map((n) => ({ value: n, label: n === NO_LOCATION ? "No location" : n }))}
+                  />
                 </CardForm>
               )}
               {p.list.length > 0 && (

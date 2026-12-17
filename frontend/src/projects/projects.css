@@ -165,7 +165,7 @@ textarea.prj-input { min-height: 72px; padding: var(--fw-space-2) var(--fw-space
 .np-file__chips { display: flex; flex-wrap: wrap; gap: var(--fw-space-1); margin-top: var(--fw-space-1); }
 .np-map { display: flex; flex-direction: column; gap: 6px; border: var(--fw-border-width) solid var(--fw-border); background: var(--fw-surface); padding: 10px var(--fw-space-3); }
 .np-map__row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto minmax(160px, 1fr); gap: var(--fw-space-2); align-items: center; font-size: 13px; }
-.np-map__row select { min-height: var(--fw-control-h-sm); }
+.np-map__row .prj-select { width: 100%; }
 .np-pool { display: flex; flex-wrap: wrap; gap: var(--fw-space-2); align-items: center; font-size: 12px; color: var(--fw-muted); }
 .np-mat { font: bold 11px var(--fw-mono); padding: 2px 6px; border: var(--fw-border-width) solid var(--fw-border); background: var(--fw-surface); }
 @media (max-width: 640px) {

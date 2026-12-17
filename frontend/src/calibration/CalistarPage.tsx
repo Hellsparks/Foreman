@@ -13,7 +13,7 @@ import { send, type CompatResult, type LibraryEntry } from "../api/library";
 import { isManualSwaps } from "../api/projects";
 import { useFilament } from "../filament/policy";
 import { pct, pickSliced } from "./calLogic";
-import { Checkbox, FilamentPicker, type FilamentOption } from "../ui";
+import { Checkbox, FilamentPicker, Select, type FilamentOption } from "../ui";
 import MacroSection from "./MacroSection";
 import StarMeasure from "./StarMeasure";
 import { ApplyFlow, ExtrusionTile, flowEstimate, useStarSlices } from "./ExtrusionResult";
@@ -229,23 +229,16 @@ export default function CalistarPage({ printers, filaments, onChanged, toast, on
       <section className="tl-sec cs-toolbar" aria-label="Star, printer and filament">
         <label className="tl-field cs-toolbar__size">
           <span className="tl-label">Star size</span>
-          <select className="tl-input" value={model.id} onChange={(e) => setModelId(e.target.value)}>
-            {models.map((x) => (
-              <option key={x.id} value={x.id}>
-                {x.label}
-              </option>
-            ))}
-          </select>
+          <Select block value={model.id} onChange={setModelId} options={models.map((x) => ({ value: x.id, label: x.label }))} />
         </label>
         <label className="tl-field cs-toolbar__printer">
           <span className="tl-label">Printer</span>
-          <select className="tl-input" value={printerId ?? ""} onChange={(e) => setPrinterId(Number(e.target.value))}>
-            {printers.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} · {p.supported ? (p.state ?? "offline") : "no skew apply"}
-              </option>
-            ))}
-          </select>
+          <Select
+            block
+            value={printerId}
+            onChange={setPrinterId}
+            options={printers.map((p) => ({ value: p.id, label: `${p.name} · ${p.supported ? (p.state ?? "offline") : "no skew apply"}` }))}
+          />
         </label>
         {filamentRecords && (
           <div className="tl-field cs-toolbar__filament">

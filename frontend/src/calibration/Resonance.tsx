@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { shaketuneApi, type ShakeTuneOverview, type ShakeTuneRun, type ShakeTuneRunDetail } from "../api/shaketune";
 import { useEventStream } from "../hooks/useEventStream";
-import { EmptyState, StatusChip } from "../ui";
+import { EmptyState, Select, StatusChip } from "../ui";
 import CompareChart from "./CompareChart";
 import ResonanceTrends from "./ResonanceTrends";
 import RunResults from "./RunResults";
@@ -130,18 +130,13 @@ export default function Resonance() {
   return (
     <div className="res">
       <div className="res-top">
-        <select
-          className="tl-input res-printer"
+        <Select
+          className="res-printer"
           aria-label="Printer"
           value={printer.id}
-          onChange={(e) => set({ printer: e.target.value, runs: "", run: "" })}
-        >
-          {overview.printers.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
+          onChange={(id) => set({ printer: String(id), runs: "", run: "" })}
+          options={overview.printers.map((p) => ({ value: p.id, label: p.name }))}
+        />
       </div>
       {error && (
         <p className="tl-error" role="alert">
@@ -167,6 +162,7 @@ export default function Resonance() {
                         <label className="res-tick-box">
                           <input
                             type="checkbox"
+                            className="ui-mark ui-mark--check"
                             aria-label={`Show ${KIND_LABEL[r.kind]}, ${new Date(r.ran_at).toLocaleString()}`}
                             checked={on}
                             onChange={(e) => show(toggleRun(checked, r.id, e.target.checked, runs))}

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { usePhone } from "../../hooks/useMediaQuery";
+import Range from "../../ui/Range";
+import Select from "../../ui/Select";
 import NavCube from "./NavCube";
 import { bedFrom, endOfLayer, filamentColours, layerAt, readLayers, type Bed } from "./meta";
 import { clock, duration, readPath, sample, timeAt } from "./playback";
@@ -178,13 +180,12 @@ export default function GcodeView({ text, error: loadError, bed, live }: Props) 
           <span>
             Layer {shown} / {layers.length}
           </span>
-          <input
-            type="range"
+          <Range
             min={1}
             max={Math.max(1, layers.length)}
             value={Math.max(1, shown)}
             disabled={!ready || layers.length < 2}
-            onChange={(e) => pickLayer(Number(e.target.value))}
+            onChange={pickLayer}
             aria-label="Top layer shown"
           />
         </label>
@@ -195,26 +196,25 @@ export default function GcodeView({ text, error: loadError, bed, live }: Props) 
           <button type="button" className="ui-btn ui-btn--small" disabled={!ready || time === null} onClick={stop}>
             Stop
           </button>
-          <input
-            type="range"
+          <Range
             min={0}
             max={total || 1}
             step="any"
             value={time ?? total}
             disabled={!ready || !total}
-            onChange={(e) => seek(Number(e.target.value))}
+            onChange={seek}
             aria-label="Playback position"
           />
           <span className="gv__clock">
             {clock(time ?? total)} / {clock(total)}
           </span>
-          <select value={speed} onChange={(e) => setSpeed(Number(e.target.value))} aria-label="Playback speed">
-            {SPEEDS.map((s) => (
-              <option key={s} value={s}>
-                {s}×
-              </option>
-            ))}
-          </select>
+          <Select
+            size="sm"
+            value={speed}
+            onChange={setSpeed}
+            aria-label="Playback speed"
+            options={SPEEDS.map((s) => ({ value: s, label: `${s}×` }))}
+          />
         </div>
         <div className="gv__buttons">
           {live && (

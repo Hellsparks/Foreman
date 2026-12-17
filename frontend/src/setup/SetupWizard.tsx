@@ -233,7 +233,7 @@ function DataStep({ ov, busy, act }: { ov: SetupOverview; busy: boolean; act: Ac
               <input
                 type="radio"
                 name="su-source"
-                className="su-check"
+                className="ui-mark ui-mark--radio su-check"
                 checked={choice === o.kind}
                 disabled={disabled || busy}
                 onChange={() => {

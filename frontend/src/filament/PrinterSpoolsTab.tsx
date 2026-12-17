@@ -20,6 +20,7 @@ import {
   type LoadResult,
 } from "../api/spools";
 import EmptyState from "../ui/EmptyState";
+import Checkbox from "../ui/Checkbox";
 import { ToastStack, useToasts } from "../ui/Toast";
 import AssignDialog from "./AssignDialog";
 import SpoolSwatch from "./SpoolSwatch";
@@ -388,10 +389,9 @@ export default function PrinterSpoolsTab({ printerId }: { printerId: number }) {
         )}
 
         {slot && (hidden > 0 || showAll) && (
-          <label className="pspools__all">
-            <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />
+          <Checkbox compact className="pspools__all" checked={showAll} onChange={setShowAll}>
             Assign any spool ({hidden} hidden: {target.material ? `not ${target.material} or ` : ""}won’t print here)
-          </label>
+          </Checkbox>
         )}
       </div>
 

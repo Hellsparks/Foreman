@@ -12,6 +12,10 @@ import {
   Swatch,
   SectionLabel,
   ProgressBar,
+  Checkbox,
+  Radio,
+  Range,
+  Select,
   ToastStack,
   useToasts,
 } from "../ui";
@@ -46,6 +50,10 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 
 export default function DevComponents() {
   const [progressVal, setProgressVal] = useState(60);
+  const [pick, setPick] = useState("petg");
+  const [many, setMany] = useState(3);
+  const [check, setCheck] = useState(true);
+  const [radio, setRadio] = useState<"a" | "b">("a");
   const { toasts, addToast, removeToast } = useToasts();
 
   return (
@@ -161,12 +169,11 @@ export default function DevComponents() {
           <ProgressBar value={100} label="Complete" color="var(--fw-success)" height={8} />
           <ProgressBar value={0}   label="Zero" height={4} />
           <div style={{ display: "flex", alignItems: "center", gap: "var(--fw-space-3)", marginTop: "var(--fw-space-1)" }}>
-            <input
-              type="range"
+            <Range
               min={0}
               max={100}
               value={progressVal}
-              onChange={(e) => setProgressVal(Number(e.target.value))}
+              onChange={setProgressVal}
               style={{ flex: 1, maxWidth: 300 }}
               aria-label="Adjust progress demo value"
             />
@@ -175,6 +182,44 @@ export default function DevComponents() {
             </span>
           </div>
         </div>
+      </Section>
+
+      {/* Form controls ───────────────────────────────────────────────────── */}
+      <Section title="Form controls">
+        <Row>
+          <Select
+            aria-label="Material"
+            value={pick}
+            onChange={setPick}
+            options={[
+              { value: "pla", label: "PLA" },
+              { value: "petg", label: "PETG" },
+              { value: "abs", label: "ABS" },
+              { value: "asa", label: "ASA" },
+              { value: "tpu", label: "TPU (flexible)", disabled: true },
+            ]}
+          />
+          <Select
+            aria-label="Many options (searchable)"
+            value={many}
+            onChange={setMany}
+            options={Array.from({ length: 20 }, (_, i) => ({ value: i, label: `Option ${i + 1}` }))}
+          />
+          <Select size="sm" aria-label="Small" value={pick} onChange={setPick} options={[{ value: "pla", label: "PLA" }, { value: "petg", label: "PETG" }]} />
+          <Select aria-label="Disabled" disabled value={pick} onChange={setPick} options={[{ value: "petg", label: "PETG" }]} />
+        </Row>
+        <Row>
+          <input className="ui-input" style={{ maxWidth: 240 }} placeholder="ui-input text field" aria-label="Text field" />
+          <input className="ui-input" style={{ maxWidth: 120 }} type="number" defaultValue={215} aria-label="Number field" />
+          <input type="color" defaultValue="#DA4B27" aria-label="Colour" />
+          <input type="date" aria-label="Date" />
+        </Row>
+        <Row>
+          <Checkbox checked={check} onChange={setCheck}>Checkbox</Checkbox>
+          <Checkbox checked={false} disabled onChange={() => undefined}>Disabled</Checkbox>
+          <Radio name="dev-radio" checked={radio === "a"} onChange={() => setRadio("a")}>Radio A</Radio>
+          <Radio name="dev-radio" checked={radio === "b"} onChange={() => setRadio("b")}>Radio B</Radio>
+        </Row>
       </Section>
 
       {/* ToastStack ──────────────────────────────────────────────────────── */}

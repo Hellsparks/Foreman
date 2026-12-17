@@ -111,11 +111,11 @@ export default function FilamentSettings() {
           <label key={m.mode} style={{ ...box, boxShadow: shown === m.mode ? "inset 3px 0 0 var(--fw-accent-hover)" : undefined }}>
             <input
               type="radio"
+              className="ui-mark ui-mark--radio"
               name="filament-mode"
               checked={shown === m.mode}
               disabled={busy}
               onChange={() => void pick(m.mode)}
-              style={{ marginTop: 3 }}
             />
             <span style={{ display: "flex", flexDirection: "column", gap: 2 }}>
               <b>
