@@ -57,11 +57,16 @@ Facts come from the probe in [orca-probe.md](orca-probe.md) (Orca 2.5.3, Flatpak
      signed in, that is the only user folder Orca loads, and it resolves `inherits`
      only for presets it loaded as user presets. `imported-presets.json` tells
      imported presets apart from Foreman's own.
+   - A user preset's `inherits` must name a **system** preset: Orca refuses a user
+     preset that inherits another user preset ("The input preset file is invalid").
+     An overlay on an imported preset therefore copies that preset's values (and
+     those of any user presets above it) and inherits its system parent.
    - Foreman never writes to the owner's Orca folders.
    - **Import:** the owner's user presets are copied from Orca's data folder. Upload
      takes `.orca_printer`, `.orca_filament`, `.zip` and `.json` files.
-   - **Preset list:** the names come from one `--debug 5` run per Orca version. Orca
-     logs every system preset it loads. The list is cached in the datadir.
+   - **Preset list:** the names come from one `--debug 5` run at startup and on
+     re-scan (about 1 s; 12 152 presets with Orca 2.5.3). Orca logs every system preset
+     it loads. The list is kept in memory.
 5. **Printer mapping.** Each Foreman printer is mapped to:
    - a machine preset and nozzle;
    - a default process and the allowed processes;
@@ -82,14 +87,22 @@ Facts come from the probe in [orca-probe.md](orca-probe.md) (Orca 2.5.3, Flatpak
 7. **Slice request.**
    - **Parts:** Library STL or 3MF ids, each with copies (`--clone-objects`, never
      `--repetitions`, which fails) and an optional ground face.
-   - **Ground face:** a single part uses `--ground-face-point`. With several parts, each
-     STL part is rotated by Foreman (face normal → −Z, dropped to z=0) into a temp STL.
+   - **Ground face:** `{"by":"normal"}` is baked per part by Foreman (face normal →
+     −Z, dropped to z=0) into the job's copy of the STL; Orient is then off.
+     `{"by":"point"}` and `{"by":"largest"}` go to Orca (`--ground-face-point`,
+     `--ground-largest-face`), which applies them to every object, so they are
+     accepted only when the slice has one part.
+   - Models are copied into the job folder: a Flatpak Orca is granted that folder
+     and the datadir only, never the Library.
    - **Options:** arrange on/off, orient on/off, printer, process, filament per part.
    - **Settings overrides** are written into per-slice process/machine overlays, not
      passed as CLI flags.
    - **Output:** a pending `.gcode.3mf`. **Save** puts it in the Library folder
-     `Sliced`, recording its sources and settings in `slice_output`. **Discard** removes
-     it. Send uses the existing Send flow on the saved file.
+     `Sliced`, recording its sources and settings in `slice_output`. Bambu printers
+     get the `.gcode.3mf`; others get `.gcode` (one file per plate); `format` picks
+     either. **Discard** removes it. Send uses the existing Send flow on the saved
+     file. Pending results don't survive a server restart: the work folder
+     (`<data_dir>/slicing/`) is emptied at startup.
    - An inspect endpoint runs `--inspect-mesh` for the face picker.
 8. **Settings list.**
    - `--export-settings` (a separate call) for a printer/process/filament combination,
@@ -101,12 +114,42 @@ Facts come from the probe in [orca-probe.md](orca-probe.md) (Orca 2.5.3, Flatpak
      the machine's exported `printable_area`).
    - It is sliced with the mapping's swatch process, `--arrange 0`, and the swatch
      filament's own overlay.
-   - The result is saved to the Library and ready to Send.
+   - The centred STL is kept in the Library folder `Swatches/STL`; the result is saved
+     to `Sliced/Swatches` and ready to Send. With `"wait": true` (the default) the call
+     answers once it is saved.
 10. **Tests.**
     - A fake `orca-slicer` script (canned result.json, statistics and gcode.3mf; can
       fail or hang) covers the runner, timeout, cancel and discovery order.
     - One real-Orca integration test, gated by `FOREMAN_REAL_ORCA=1`, slices a cube for
       the A1 and for Klipper generic.
+
+    - `bash scripts/slicing-check.sh` runs the whole API against the Orca installed
+      here, on a scratch server with drivers and Spoolman off (no printer is touched).
+
+## API (as built)
+
+| Call | What it does |
+|---|---|
+| `GET /api/slicing/status` | Orca found or not, version, how found, why not; profile version; preset count; queue |
+| `POST /api/slicing/rescan` | Search again (after installing or updating Orca) |
+| `PUT /api/slicing/config` | `{orca_path}`: an Orca program tried first (empty = search only) |
+| `GET /api/slicing/presets` | Machine / process / filament presets (system, imported, Foreman) |
+| `POST /api/slicing/presets/import` | Copy the owner's Orca user presets (read only) |
+| `POST /api/slicing/presets/upload?name=` | A `.orca_printer` / `.orca_filament` / `.zip` / `.json` bundle (raw body) |
+| `GET`/`PUT`/`DELETE /api/slicing/printers/{id}` | The printer's mapping, Foreman's suggestion, the processes that fit |
+| `POST /api/slicing/inspect` | `{library_id}` → Orca's `--inspect-mesh` (size, flat faces) |
+| `POST /api/slicing/settings` | Merged settings for printer / presets / filaments / overrides |
+| `GET /api/slicing/schema` | Every setting: label, tooltip, type, limits, choices, owning preset |
+| `GET`/`POST /api/slicing/jobs` | Slice jobs / start one (`SliceRequest`) |
+| `GET`/`DELETE /api/slicing/jobs/{id}` | One job / discard it |
+| `POST /api/slicing/jobs/{id}/cancel` | Stop a queued or running slice |
+| `POST /api/slicing/jobs/{id}/save` | `{format?, folder?}` → Library |
+| `GET /api/slicing/jobs/{id}/gcode?plate=N` | G-code of a plate (preview) |
+| `GET /api/slicing/jobs/{id}/file` | The pending `.gcode.3mf` |
+| `POST /api/slicing/swatch` | `{printer_id, filament, line1?, line2?, wait?}` |
+
+Job changes go out on `/ws/events` as `slice_job` events (topic `slice`) carrying the
+whole job, progress included.
 
 ## Not in this PR
 
