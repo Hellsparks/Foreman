@@ -103,6 +103,8 @@ $path = @("$Root\cargo\bin", $gitBin) + ($env:Path -split ';' | Where-Object { $
 @"
 `$ErrorActionPreference = 'Continue'
 Set-Location -LiteralPath '$Root'
+# The runner looks up "bash" on its own PATH; without this it finds WSL's System32\bash.exe.
+`$env:Path = '$Root\cargo\bin;$gitBin;' + `$env:Path
 & gh variable set LOCAL_CI_WINDOWS --repo $Repo --body on
 try { & '$Root\run.cmd' } finally { & gh variable set LOCAL_CI_WINDOWS --repo $Repo --body off }
 "@ | Set-Content -Encoding ASCII -LiteralPath "$Root\start.ps1"
