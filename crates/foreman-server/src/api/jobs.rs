@@ -126,6 +126,25 @@ pub async fn rate(
     .map_err(err)?;
     tracing::info!(job = id, outcome = body.outcome.as_str(), category = ?job.fail_category,
         reason = ?job.fail_reason, "job rated");
+    // A swatch job rated Failed has no swatch to show; rated Good, it has one.
+    if let (Some(filament), Some(sm)) = (job.swatch_filament_id, state.tracking.store()) {
+        let printed = match body.outcome {
+            foreman_core::domain::JobOutcome::Good => Some(true),
+            foreman_core::domain::JobOutcome::Failed => Some(false),
+            foreman_core::domain::JobOutcome::Cancelled => None,
+        };
+        if let Some(printed) = printed {
+            let at = printed.then(Utc::now);
+            match crate::filaments::set_swatch(sm, filament, printed, at).await {
+                Ok(_) => tracing::info!(job = id, filament, printed, "swatch set from the rating"),
+                Err(e) => tracing::warn!(
+                    job = id,
+                    filament,
+                    "swatch not updated from the rating: {e}"
+                ),
+            }
+        }
+    }
     let _ = state.bus_tx.send(ServerEvent::Job {
         printer_id: job.printer_id,
         payload: json!({ "kind": "updated", "job_id": id }),

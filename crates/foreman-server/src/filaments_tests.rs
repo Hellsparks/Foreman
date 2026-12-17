@@ -471,3 +471,63 @@ async fn swatch_mark_by_hand_and_from_a_print() {
     .await;
     assert_eq!(s, StatusCode::NOT_FOUND);
 }
+
+/// The "Just finished" rating follows a swatch job: Failed → no swatch, Good → swatch.
+#[tokio::test]
+async fn rating_a_swatch_job_sets_the_swatch() {
+    let (_d, app, state, t) = ready().await;
+    let (_, made) = call(
+        &app,
+        "POST",
+        "/api/filaments",
+        &t,
+        Some(form("Teal", "PLA", &[])),
+    )
+    .await;
+    let filament = made["id"].as_i64().expect("id");
+    let pool = state.foreman_db.pool.clone();
+    let printer = foreman_core::repo::printer::create(
+        &pool,
+        serde_json::from_value(json!({"name": "A1", "firmware": "bambu"})).expect("create"),
+    )
+    .await
+    .expect("printer");
+    let job = foreman_core::repo::job::open(
+        &pool,
+        &foreman_core::repo::job::NewJob {
+            printer_id: printer.id,
+            printer_name: "A1".into(),
+            file_id: None,
+            file_name: format!("swatch-fil{filament}-pla-teal.gcode.3mf"),
+            queue_item_id: None,
+            usage_reporter: "foreman".into(),
+            tools: vec![],
+            thumb_url: None,
+            swatch_filament_id: Some(filament),
+            usage_source: None,
+        },
+    )
+    .await
+    .expect("job");
+    crate::filaments::set_swatch(sm(&state), filament, true, None)
+        .await
+        .expect("printed");
+    let printed = || async {
+        let (_, f) = call(&app, "GET", &format!("/api/filaments/{filament}"), &t, None).await;
+        f["swatch_printed"].clone()
+    };
+    let uri = format!("/api/jobs/{}", job.id);
+    let (s, b) = call(
+        &app,
+        "PATCH",
+        &uri,
+        &t,
+        Some(json!({ "outcome": "failed" })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(printed().await, json!(false));
+    let (s, b) = call(&app, "PATCH", &uri, &t, Some(json!({ "outcome": "good" }))).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(printed().await, json!(true));
+}
