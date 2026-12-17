@@ -43,6 +43,13 @@ build() {
   cd "$pkgname"
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
+  # CachyOS's makepkg adds -C target-cpu=native, which crashed rustc's LLVM (SIGILL)
+  # on this code; a package should not be tied to one CPU anyway.
+  export RUSTFLAGS="-C opt-level=3"
+  # Foreman's release profile is fat LTO in one codegen unit, which takes very long
+  # to build; the package uses thin LTO in parallel units instead.
+  export CARGO_PROFILE_RELEASE_LTO=thin
+  export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
   # The desktop binary embeds frontend/dist, so the UI is built first.
   npm --prefix frontend run build
   # Server first: the desktop crate links the server library too.
