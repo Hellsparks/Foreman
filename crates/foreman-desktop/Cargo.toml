@@ -9,6 +9,14 @@ license.workspace = true
 name = "foreman-desktop"
 path = "src/main.rs"
 
+[features]
+# Embed the built frontend (frontend/dist) in the binary; `tauri build` turns this
+# on, a plain `cargo build --release` needs it (the Arch package does).
+custom-protocol = ["tauri/custom-protocol"]
+# Built by a system package manager (the Arch PKGBUILD): the package manager owns
+# the files, so the in-app updater is off.
+packaged = []
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
