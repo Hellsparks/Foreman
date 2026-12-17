@@ -25,6 +25,10 @@ error: string | null, plates: Array<PlateStats>, warnings: Array<SliceWarning>,
  */
 machine: string, process: string, filaments: Array<string>, 
 /**
+ * Nozzle size (mm) sliced for.
+ */
+nozzle: number | null, 
+/**
  * A filament preset was guessed (no exact match for the spool).
  */
 guessed: Array<string>, saved_entry_id: number | null, 

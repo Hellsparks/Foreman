@@ -63,12 +63,13 @@ up() { curl -s -H "Authorization: Bearer $token" -F "file=@$1" "$BASE/api/librar
 cube="$(up "$RUN/cube.stl")"; bar="$(up "$RUN/bar.stl")"
 
 v="$(api GET "/api/slicing/printers/$kl")"
-echo "      klipper suggestion: $(jq -c .suggestion <<<"$v")"
-check klipper-suggested "$(jq -r .suggestion.machine_preset <<<"$v")" "MyKlipper 0.4 nozzle"
+echo "      klipper suggestion: $(jq -c ".nozzles[0].suggestion" <<<"$v")"
+check klipper-suggested "$(jq -r ".nozzles[] | select(.nozzle == 0.4) | .suggestion.machine_preset" <<<"$v")" "MyKlipper 0.4 nozzle"
 check bad-preset-refused "$(api PUT "/api/slicing/printers/$a1" '{"machine_preset":"No Such Printer"}' | jq -r '.error != null')" true
 v="$(api PUT "/api/slicing/printers/$a1" '{"machine_preset":"Bambu Lab A1 0.4 nozzle","nozzle":0.4,"default_process":"0.20mm Standard @BBL A1","allowed_processes":[],"swatch_process":"0.20mm Standard @BBL A1"}')"
-check a1-mapping-saved "$(jq -r .mapping.machine_preset <<<"$v")" "Bambu Lab A1 0.4 nozzle"
-ok a1-processes "$(jq '.processes | index("0.16mm Optimal @BBL A1") != null' <<<"$v")"
+check a1-mapping-saved "$(jq -r ".nozzles[] | select(.nozzle == 0.4) | .mapping.machine_preset" <<<"$v")" "Bambu Lab A1 0.4 nozzle"
+check a1-nozzles-filled "$(jq -c "[.nozzles[] | select(.mapping != null) | .nozzle]" <<<"$v")" "[0.2,0.4,0.6,0.8]"
+ok a1-processes "$(jq '.nozzles[] | select(.nozzle == 0.4) | .processes | index("0.16mm Optimal @BBL A1") != null' <<<"$v")"
 api PUT "/api/slicing/printers/$kl" '{"machine_preset":"MyKlipper 0.4 nozzle","default_process":"0.20mm Standard @MyKlipper","allowed_processes":[]}' >/dev/null
 
 s="$(api POST /api/slicing/settings "{\"printer_id\":$a1,\"overrides\":{\"layer_height\":0.16,\"sparse_infill_density\":\"25%\"}}")"
@@ -101,6 +102,18 @@ s="$(api POST "/api/slicing/jobs/$id/save" '{}')"
 check a1-saved "$(jq -r .state <<<"$s")" saved
 entry="$(jq -r .saved_entry_id <<<"$s")"
 check saved-in-sliced "$(api GET "/api/library/files/$entry" | jq -r '.entry.path // .path')" "Sliced/cube.gcode.3mf"
+
+# The same A1 with a 0.6 nozzle: its own presets; the saved file says 0.6 (Send's nozzle check reads it).
+q="$(api GET "/api/slicing/printers/$a1/processes?nozzle=0.6")"
+echo "      a1 0.6 qualities: $(jq -c '{machine, default_process, n: (.processes | length)}' <<<"$q")"
+check a1-06-machine "$(jq -r .machine <<<"$q")" "Bambu Lab A1 0.6 nozzle"
+check a1-06-default "$(jq -r .default_process <<<"$q")" "0.30mm Standard @BBL A1 0.6 nozzle"
+j="$(api POST /api/slicing/jobs "{\"printer_id\":$a1,\"nozzle\":0.6,\"name\":\"cube 06\",\"parts\":[{\"library_id\":$cube}]}")"
+j="$(wait_job "$(jq -r .id <<<"$j")")"
+check a1-06-done "$(jq -r .state <<<"$j")" done
+check a1-06-gcode-nozzle "$(api GET "/api/slicing/jobs/$(jq -r .id <<<"$j")/gcode?plate=1" | grep -m1 '^; nozzle_diameter = ' | tr -d '\r')" "; nozzle_diameter = 0.6"
+s="$(api POST "/api/slicing/jobs/$(jq -r .id <<<"$j")/save" '{}')"
+check a1-06-saved-nozzle "$(api GET "/api/library/files/$(jq -r .saved_entry_id <<<"$s")" | jq -r '.meta.nozzle_diameter // .entry.nozzle_diameter')" "0.6"
 
 # Klipper: saved as G-code; then a cancelled job and a discarded one.
 j="$(api POST /api/slicing/jobs "{\"printer_id\":$kl,\"parts\":[{\"library_id\":$cube}],\"filaments\":[{\"preset\":\"Generic PETG @System\"}],\"name\":\"klipper cube\"}")"

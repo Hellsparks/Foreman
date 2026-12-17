@@ -1368,6 +1368,10 @@ fn api_routes() -> Router<AppState> {
                 .put(api::slicing::put_printer)
                 .delete(api::slicing::delete_printer),
         )
+        .route(
+            "/api/slicing/printers/{id}/processes",
+            get(api::slicing::printer_processes),
+        )
         .route("/api/slicing/inspect", post(api::slicing::inspect))
         .route("/api/slicing/settings", post(api::slicing::settings_values))
         .route("/api/slicing/schema", get(api::slicing::schema))

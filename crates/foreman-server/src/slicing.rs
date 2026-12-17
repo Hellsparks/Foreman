@@ -20,12 +20,16 @@ use foreman_core::{
     error::AppError,
     events::ServerEvent,
     exports::orca_profile,
-    repo::{self, slicer::PrinterMapping},
+    repo::{
+        self,
+        slicer::{round_nozzle, PrinterMapping},
+    },
     slicer::{
         datadir::{owner_orca_dirs, DataDir, FOREMAN_USER},
         discover::{discover, Env},
         job::{SliceJobInfo, SliceState},
         mesh::{bed_centre, Mesh},
+        output::SliceWarning,
         presets::{
             self, process_fits, suggest_machine, Overlay, PresetEntry, PresetKind, PrinterHints,
         },
@@ -109,6 +113,9 @@ pub struct SliceRequest {
     /// The printer whose mapping supplies machine / process presets and slots.
     #[ts(type = "number | null")]
     pub printer_id: Option<i64>,
+    /// Nozzle size (mm) whose mapping to use; default: the printer's current one.
+    #[serde(default)]
+    pub nozzle: Option<f64>,
     /// Machine preset; default: the printer's mapping.
     pub machine: Option<String>,
     /// Process preset; default: the mapping's default process.
@@ -151,6 +158,9 @@ pub struct SwatchRequest {
     /// Text; default: "Vendor Material" / name of the filament.
     pub line1: Option<String>,
     pub line2: Option<String>,
+    /// Nozzle size; default: the printer's current one.
+    #[serde(default)]
+    pub nozzle: Option<f64>,
     /// Wait for the slice and save it before answering (default true).
     #[serde(default = "yes")]
     pub wait: bool,
@@ -161,6 +171,8 @@ pub struct SwatchRequest {
 pub struct SettingsRequest {
     #[ts(type = "number | null")]
     pub printer_id: Option<i64>,
+    #[serde(default)]
+    pub nozzle: Option<f64>,
     pub machine: Option<String>,
     pub process: Option<String>,
     #[serde(default)]
@@ -182,18 +194,6 @@ pub struct SlicingStatus {
     pub preset_count: usize,
     pub queued: usize,
     pub running: bool,
-}
-
-/// A printer's mapping and what Foreman would pick.
-#[derive(Debug, Clone, Serialize, TS)]
-#[ts(export)]
-pub struct MappingView {
-    #[ts(type = "number")]
-    pub printer_id: i64,
-    pub mapping: Option<PrinterMapping>,
-    pub suggestion: Option<PrinterMapping>,
-    /// Processes that fit the mapping's (or suggestion's) machine.
-    pub processes: Vec<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -582,54 +582,189 @@ fn default_process(machine: &str, processes: &[&PresetEntry]) -> Option<String> 
         .collect();
     fits.iter()
         .find(|p| p.name.starts_with("0.20mm Standard"))
+        .or_else(|| fits.iter().find(|p| p.name.contains(" Standard ")))
         .or_else(|| fits.first())
         .map(|p| p.name.clone())
 }
 
-pub async fn mapping_view(s: &AppState, printer_id: i64) -> Result<MappingView, AppError> {
-    let mapping = repo::slicer::get(&s.foreman_db.pool, printer_id).await?;
+/// Machine and process presets, split by kind.
+async fn preset_lists(s: &AppState) -> (Vec<PresetEntry>, Vec<PresetEntry>) {
     let all = s.slicing.presets().await;
-    let machines: Vec<PresetEntry> = all
-        .iter()
-        .filter(|p| p.kind == PresetKind::Machine)
-        .cloned()
-        .collect();
-    let processes: Vec<&PresetEntry> = all
-        .iter()
+    let (machines, rest): (Vec<_>, Vec<_>) =
+        all.into_iter().partition(|p| p.kind == PresetKind::Machine);
+    let processes = rest
+        .into_iter()
         .filter(|p| p.kind == PresetKind::Process)
         .collect();
-    let (h, _) = hints(s, printer_id).await?;
-    let suggestion = suggest_machine(&h, &machines).map(|m| PrinterMapping {
-        nozzle: presets::nozzle_of(&m).or(h.nozzle),
-        default_process: default_process(&m, &processes),
-        allowed_processes: Vec::new(),
-        swatch_process: None,
-        machine_preset: m,
-    });
-    let machine = mapping
-        .as_ref()
-        .or(suggestion.as_ref())
-        .map(|m| m.machine_preset.clone())
-        .unwrap_or_default();
-    let fitting = processes
-        .iter()
-        .filter(|p| !machine.is_empty() && process_fits(&p.name, &machine))
-        .map(|p| p.name.clone())
-        .collect();
-    Ok(MappingView {
-        printer_id,
-        mapping,
-        suggestion,
-        processes: fitting,
+    (machines, processes)
+}
+
+/// The nozzle a printer has fitted (what it reports) and the one a slice uses by
+/// default: Bambu's reported nozzle; others the last one sliced for, then the
+/// configured one; then the only one set up; else 0.4.
+pub struct NozzleFacts {
+    pub installed: Option<f64>,
+    pub current: f64,
+}
+
+pub async fn nozzle_facts(s: &AppState, printer_id: i64) -> Result<NozzleFacts, AppError> {
+    let pool = &s.foreman_db.pool;
+    let (h, firmware) = hints(s, printer_id).await?;
+    let installed = h.nozzle.filter(|n| *n > 0.0).map(round_nozzle);
+    let last = repo::slicer::last_nozzle(pool, printer_id).await?;
+    let mapped = repo::slicer::for_printer(pool, printer_id).await?;
+    let only = match mapped.as_slice() {
+        [one] => one.nozzle,
+        _ => None,
+    };
+    let current = if firmware == FirmwareKind::Bambu {
+        installed.or(last)
+    } else {
+        last.or(installed)
+    }
+    .or(only)
+    .unwrap_or(0.4);
+    Ok(NozzleFacts {
+        installed,
+        current: round_nozzle(current),
     })
 }
 
+/// A mapping for `nozzle` made from another nozzle's mapping of the same printer
+/// (Orca's sibling machine preset, its default process).
+fn derive_mapping(
+    from: &[PrinterMapping],
+    nozzle: f64,
+    machines: &[PresetEntry],
+    processes: &[&PresetEntry],
+) -> Option<PrinterMapping> {
+    from.iter().find_map(|m| {
+        let machine = presets::nozzle_sibling(&m.machine_preset, nozzle, machines)?;
+        Some(PrinterMapping {
+            nozzle: Some(round_nozzle(nozzle)),
+            default_process: default_process(&machine, processes),
+            allowed_processes: Vec::new(),
+            swatch_process: None,
+            machine_preset: machine,
+        })
+    })
+}
+
+/// One nozzle size of a printer: its mapping, or what Foreman would pick.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct NozzleView {
+    pub nozzle: f64,
+    /// The printer reports this nozzle fitted.
+    pub installed: bool,
+    pub mapping: Option<PrinterMapping>,
+    pub suggestion: Option<PrinterMapping>,
+    /// Processes that fit the mapping's (or suggestion's) machine.
+    pub processes: Vec<String>,
+}
+
+/// A printer's slicing setup, per nozzle size.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct MappingView {
+    #[ts(type = "number")]
+    pub printer_id: i64,
+    /// The nozzle the printer reports fitted, if it does.
+    pub installed: Option<f64>,
+    /// The nozzle a slice uses when it names none.
+    pub current: f64,
+    /// Smallest first.
+    pub nozzles: Vec<NozzleView>,
+}
+
+fn fitting(machine: &str, processes: &[&PresetEntry]) -> Vec<String> {
+    processes
+        .iter()
+        .filter(|p| !machine.is_empty() && process_fits(&p.name, machine))
+        .map(|p| p.name.clone())
+        .collect()
+}
+
+pub async fn mapping_view(s: &AppState, printer_id: i64) -> Result<MappingView, AppError> {
+    let mapped = repo::slicer::for_printer(&s.foreman_db.pool, printer_id).await?;
+    let (machines, procs) = preset_lists(s).await;
+    let processes: Vec<&PresetEntry> = procs.iter().collect();
+    let (h, _) = hints(s, printer_id).await?;
+    let facts = nozzle_facts(s, printer_id).await?;
+    let suggest_at = |n: f64| {
+        derive_mapping(&mapped, n, &machines, &processes).or_else(|| {
+            let hn = PrinterHints {
+                nozzle: Some(n),
+                ..h.clone()
+            };
+            suggest_machine(&hn, &machines)
+                .filter(|m| presets::nozzle_of(m).is_none_or(|x| (x - n).abs() < 0.01))
+                .map(|m| PrinterMapping {
+                    nozzle: Some(n),
+                    default_process: default_process(&m, &processes),
+                    allowed_processes: Vec::new(),
+                    swatch_process: None,
+                    machine_preset: m,
+                })
+        })
+    };
+    // Sizes: the ones set up, the machine's other sizes in Orca, the fitted one.
+    let mut sizes: Vec<f64> = mapped.iter().filter_map(|m| m.nozzle).collect();
+    let family_of = mapped
+        .first()
+        .map(|m| m.machine_preset.clone())
+        .or_else(|| suggest_at(facts.current).map(|m| m.machine_preset));
+    if let Some(m) = &family_of {
+        sizes.extend(presets::nozzle_family(m, &machines));
+    }
+    sizes.extend(facts.installed);
+    sizes.push(facts.current);
+    let mut sizes: Vec<f64> = sizes.into_iter().map(round_nozzle).collect();
+    sizes.sort_by(f64::total_cmp);
+    sizes.dedup_by(|a, b| (*a - *b).abs() < 0.001);
+    let nozzles = sizes
+        .into_iter()
+        .map(|n| {
+            let mapping = mapped
+                .iter()
+                .find(|m| m.nozzle.is_some_and(|x| (x - n).abs() < 0.001))
+                .cloned();
+            let suggestion = if mapping.is_some() {
+                None
+            } else {
+                suggest_at(n)
+            };
+            let machine = mapping
+                .as_ref()
+                .or(suggestion.as_ref())
+                .map(|m| m.machine_preset.clone())
+                .unwrap_or_default();
+            NozzleView {
+                nozzle: n,
+                installed: facts.installed.is_some_and(|x| (x - n).abs() < 0.001),
+                processes: fitting(&machine, &processes),
+                mapping,
+                suggestion,
+            }
+        })
+        .collect();
+    Ok(MappingView {
+        printer_id,
+        installed: facts.installed,
+        current: facts.current,
+        nozzles,
+    })
+}
+
+/// Save one nozzle's mapping. The first mapping of a printer also sets up its other
+/// nozzle sizes that Orca has presets for (same machine, default process).
 pub async fn put_mapping(
     s: &AppState,
     printer_id: i64,
-    m: PrinterMapping,
+    mut m: PrinterMapping,
 ) -> Result<MappingView, AppError> {
-    repo::printer::get(&s.foreman_db.pool, printer_id).await?;
+    let pool = &s.foreman_db.pool;
+    repo::printer::get(pool, printer_id).await?;
     let sl = &s.slicing;
     sl.require_preset(PresetKind::Machine, &m.machine_preset)
         .await?;
@@ -648,8 +783,92 @@ pub async fn put_mapping(
             ));
         }
     }
-    repo::slicer::put(&s.foreman_db.pool, printer_id, &m).await?;
+    let named = presets::nozzle_of(&m.machine_preset);
+    let nozzle = m.nozzle.or(named).map(round_nozzle).ok_or_else(|| {
+        AppError::InvalidInput("Say which nozzle size this profile is for.".into())
+    })?;
+    if named.is_some_and(|n| (n - nozzle).abs() > 0.001) {
+        return Err(AppError::InvalidInput(format!(
+            "\"{}\" is for another nozzle than {nozzle} mm.",
+            m.machine_preset
+        )));
+    }
+    m.nozzle = Some(nozzle);
+    let before = repo::slicer::for_printer(pool, printer_id).await?;
+    repo::slicer::put(pool, printer_id, &m).await?;
+    if before.is_empty() {
+        let (machines, procs) = preset_lists(s).await;
+        let processes: Vec<&PresetEntry> = procs.iter().collect();
+        let from = std::slice::from_ref(&m);
+        for n in presets::nozzle_family(&m.machine_preset, &machines) {
+            if (n - nozzle).abs() < 0.001 {
+                continue;
+            }
+            if let Some(sib) = derive_mapping(from, n, &machines, &processes) {
+                repo::slicer::put(pool, printer_id, &sib).await?;
+            }
+        }
+    }
     mapping_view(s, printer_id).await
+}
+
+/// The qualities (process presets) offered for a printer at one nozzle size.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct ProcessList {
+    pub nozzle: f64,
+    /// The printer reports this nozzle fitted (None: it reports none).
+    pub installed: Option<bool>,
+    /// Set up for this nozzle (else slicing it is refused).
+    pub mapped: bool,
+    pub machine: Option<String>,
+    pub default_process: Option<String>,
+    pub processes: Vec<String>,
+}
+
+pub async fn process_list(
+    s: &AppState,
+    printer_id: i64,
+    nozzle: Option<f64>,
+) -> Result<ProcessList, AppError> {
+    let facts = nozzle_facts(s, printer_id).await?;
+    let nozzle = nozzle.map(round_nozzle).unwrap_or(facts.current);
+    let mapping = mapping_at(s, printer_id, nozzle).await?;
+    let (_, procs) = preset_lists(s).await;
+    let processes: Vec<&PresetEntry> = procs.iter().collect();
+    let list = match &mapping {
+        Some(m) if !m.allowed_processes.is_empty() => m.allowed_processes.clone(),
+        Some(m) => fitting(&m.machine_preset, &processes),
+        None => Vec::new(),
+    };
+    Ok(ProcessList {
+        nozzle,
+        installed: facts.installed.map(|n| (n - nozzle).abs() < 0.001),
+        mapped: mapping.is_some(),
+        machine: mapping.as_ref().map(|m| m.machine_preset.clone()),
+        default_process: mapping.and_then(|m| m.default_process),
+        processes: list,
+    })
+}
+
+/// The mapping a printer slices with at a nozzle: the stored one, else one derived
+/// from another nozzle's mapping of that printer.
+async fn mapping_at(
+    s: &AppState,
+    printer_id: i64,
+    nozzle: f64,
+) -> Result<Option<PrinterMapping>, AppError> {
+    let pool = &s.foreman_db.pool;
+    if let Some(m) = repo::slicer::get(pool, printer_id, nozzle).await? {
+        return Ok(Some(m));
+    }
+    let all = repo::slicer::for_printer(pool, printer_id).await?;
+    if all.is_empty() {
+        return Ok(None);
+    }
+    let (machines, procs) = preset_lists(s).await;
+    let processes: Vec<&PresetEntry> = procs.iter().collect();
+    Ok(derive_mapping(&all, nozzle, &machines, &processes))
 }
 
 // ---------------------------------------------------------------------------
@@ -804,6 +1023,8 @@ struct RunPresets {
     guessed: Vec<String>,
     filament_ids: Vec<Option<i64>>,
     firmware: Option<FirmwareKind>,
+    nozzle: Option<f64>,
+    installed: Option<f64>,
     /// Every overlay written (removed after the run).
     written: Vec<PathBuf>,
 }
@@ -817,16 +1038,30 @@ impl RunPresets {
 }
 
 /// Machine and process from the request or the printer's mapping.
+struct Picked {
+    machine: String,
+    process: String,
+    firmware: Option<FirmwareKind>,
+    /// The nozzle sliced for, and the one the printer reports fitted.
+    nozzle: Option<f64>,
+    installed: Option<f64>,
+}
+
 async fn pick_presets(
     s: &AppState,
     printer_id: Option<i64>,
+    nozzle: Option<f64>,
     machine: Option<&str>,
     process: Option<&str>,
     swatch: bool,
-) -> Result<(String, String, Option<FirmwareKind>), AppError> {
-    let mapping = match printer_id {
-        Some(id) => repo::slicer::get(&s.foreman_db.pool, id).await?,
-        None => None,
+) -> Result<Picked, AppError> {
+    let (mapping, nozzle, installed) = match printer_id {
+        Some(id) => {
+            let facts = nozzle_facts(s, id).await?;
+            let n = nozzle.map(round_nozzle).unwrap_or(facts.current);
+            (mapping_at(s, id, n).await?, Some(n), facts.installed)
+        }
+        None => (None, nozzle.map(round_nozzle), None),
     };
     let firmware = match printer_id {
         Some(id) => Some(repo::printer::get(&s.foreman_db.pool, id).await?.firmware),
@@ -836,9 +1071,12 @@ async fn pick_presets(
         (Some(m), _) => m.to_owned(),
         (None, Some(m)) => m.machine_preset.clone(),
         (None, None) => {
-            return Err(AppError::InvalidInput(
-                "Pick a machine preset, or set up slicing for this printer first.".into(),
-            ))
+            return Err(AppError::InvalidInput(match nozzle.filter(|_| printer_id.is_some()) {
+                Some(n) => format!(
+                    "This printer has no slicing profile for a {n} mm nozzle yet: set it up in Settings → Slicer."
+                ),
+                None => "Pick a machine preset, or set up slicing for this printer first.".into(),
+            }))
         }
     };
     let from_mapping = mapping.as_ref().and_then(|m| {
@@ -877,7 +1115,13 @@ async fn pick_presets(
     s.slicing
         .require_preset(PresetKind::Process, &process)
         .await?;
-    Ok((machine, process, firmware))
+    Ok(Picked {
+        nozzle: presets::nozzle_of(&machine).map(round_nozzle).or(nozzle),
+        machine,
+        process,
+        firmware,
+        installed,
+    })
 }
 
 /// Write the run's overlays: base presets are never touched.
@@ -898,8 +1142,12 @@ async fn write_presets(
             .map(|(_, m)| m.clone())
             .unwrap_or_default()
     };
-    let (machine_name, process_name, firmware) =
-        pick_presets(s, printer_id, machine, process, swatch).await?;
+    let picked = pick_presets(s, printer_id, req.nozzle, machine, process, swatch).await?;
+    let (machine_name, process_name, firmware) = (
+        picked.machine.clone(),
+        picked.process.clone(),
+        picked.firmware.clone(),
+    );
     let dd = s.slicing.datadir();
     let mut written = Vec::new();
     let mut m = Overlay::on(
@@ -963,6 +1211,8 @@ async fn write_presets(
         guessed,
         filament_ids: ids,
         firmware,
+        nozzle: picked.nozzle,
+        installed: picked.installed,
         written,
     })
 }
@@ -1064,8 +1314,24 @@ async fn stage_models(
 }
 
 /// Queue a slice; returns at once with the queued job.
+/// "Sliced for 0.6 mm; the printer has 0.4 mm fitted."
+pub(crate) fn nozzle_warning(nozzle: Option<f64>, installed: Option<f64>) -> Option<SliceWarning> {
+    let (n, i) = (nozzle?, installed?);
+    ((n - i).abs() > 0.001).then(|| SliceWarning {
+        class: Some("nozzle_not_fitted".into()),
+        message: format!("Sliced for a {n} mm nozzle; the printer reports {i} mm."),
+        reason: format!(
+            "Sliced for a {n} mm nozzle, but the printer has a {i} mm nozzle fitted. Send will refuse it until you swap the nozzle."
+        ),
+    })
+}
+
 pub async fn start(s: &AppState, req: SliceRequest) -> Result<SliceJobInfo, AppError> {
-    start_inner(s, req, None).await
+    let info = start_inner(s, req, None).await?;
+    if let (Some(p), Some(n)) = (info.printer_id, info.nozzle) {
+        repo::slicer::set_last_nozzle(&s.foreman_db.pool, p, n).await?;
+    }
+    Ok(info)
 }
 
 async fn start_inner(
@@ -1098,6 +1364,7 @@ async fn start_inner(
     };
     let preset_req = SettingsRequest {
         printer_id: req.printer_id,
+        nozzle: req.nozzle,
         machine: req.machine.clone(),
         process: req.process.clone(),
         filaments: req.filaments.clone(),
@@ -1150,10 +1417,13 @@ async fn start_inner(
         progress: None,
         error: None,
         plates: Vec::new(),
-        warnings: Vec::new(),
+        warnings: nozzle_warning(presets.nozzle, presets.installed)
+            .into_iter()
+            .collect(),
         machine: presets.machine_name.clone(),
         process: presets.process_name.clone(),
         filaments: presets.filament_labels.clone(),
+        nozzle: presets.nozzle,
         guessed: presets.guessed.clone(),
         saved_entry_id: None,
         created_at: now(),
@@ -1249,7 +1519,7 @@ async fn run_job(
             sl.update(id, |j| {
                 j.info.state = SliceState::Done;
                 j.info.plates = plates;
-                j.info.warnings = warnings;
+                j.info.warnings.extend(warnings);
                 j.info.finished_at = Some(now());
                 j.outcome = Some(outcome);
             })
@@ -1421,6 +1691,7 @@ pub async fn swatch(s: &AppState, req: SwatchRequest) -> Result<SliceJobInfo, Ap
     let tag = format!("swatch-{}", new_id());
     let probe_req = SettingsRequest {
         printer_id: Some(req.printer_id),
+        nozzle: req.nozzle,
         machine: None,
         process: None,
         filaments: vec![req.filament.clone()],
@@ -1481,6 +1752,7 @@ pub async fn swatch(s: &AppState, req: SwatchRequest) -> Result<SliceJobInfo, Ap
         s,
         SliceRequest {
             printer_id: Some(req.printer_id),
+            nozzle: req.nozzle,
             machine: None,
             process: None,
             parts: vec![SlicePart {

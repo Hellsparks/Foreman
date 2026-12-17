@@ -11,6 +11,10 @@ filament: FilamentPick,
  */
 line1: string | null, line2: string | null, 
 /**
+ * Nozzle size; default: the printer's current one.
+ */
+nozzle: number | null, 
+/**
  * Wait for the slice and save it before answering (default true).
  */
 wait: boolean, };

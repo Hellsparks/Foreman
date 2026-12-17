@@ -164,11 +164,19 @@ pub async fn put_printer(
     Ok(Json(svc::put_mapping(&s, id, m).await?))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct NozzleQuery {
+    /// Nozzle size in mm.
+    pub nozzle: Option<f64>,
+}
+
+/// Remove one nozzle's mapping (`?nozzle=0.6`), or all of the printer's.
 pub async fn delete_printer(
     State(s): State<AppState>,
     Path(id): Path<i64>,
+    Query(q): Query<NozzleQuery>,
 ) -> ApiResult<Json<MappingView>> {
-    repo::slicer::delete(&s.foreman_db.pool, id).await?;
+    repo::slicer::delete(&s.foreman_db.pool, id, q.nozzle).await?;
     Ok(Json(svc::mapping_view(&s, id).await?))
 }
 
@@ -295,4 +303,14 @@ pub async fn swatch(
     Json(b): Json<SwatchRequest>,
 ) -> ApiResult<Json<SliceJobInfo>> {
     Ok(Json(svc::swatch(&s, b).await?))
+}
+
+/// The qualities offered for a printer at a nozzle (`?nozzle=0.6`; default: the
+/// printer's current nozzle).
+pub async fn printer_processes(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+    Query(q): Query<NozzleQuery>,
+) -> ApiResult<Json<svc::ProcessList>> {
+    Ok(Json(svc::process_list(&s, id, q.nozzle).await?))
 }

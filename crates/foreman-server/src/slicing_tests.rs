@@ -142,6 +142,8 @@ fn preset(kind: PresetKind, name: &str) -> PresetEntry {
 fn presets() -> Vec<PresetEntry> {
     vec![
         preset(PresetKind::Machine, "Bambu Lab A1 0.4 nozzle"),
+        preset(PresetKind::Machine, "Bambu Lab A1 0.6 nozzle"),
+        preset(PresetKind::Process, "0.30mm Standard @BBL A1 0.6 nozzle"),
         preset(PresetKind::Process, "0.20mm Standard @BBL A1"),
         preset(PresetKind::Process, "0.16mm Optimal @BBL A1"),
         preset(PresetKind::Process, "0.20mm Standard @BBL X1C"),
@@ -264,8 +266,9 @@ async fn mapping_settings_and_a_saved_slice() {
         )
         .await;
     assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["nozzles"][0]["nozzle"], 0.4, "{v}");
     assert_eq!(
-        v["processes"],
+        v["nozzles"][0]["processes"],
         json!(["0.20mm Standard @BBL A1", "0.16mm Optimal @BBL A1"])
     );
 
@@ -511,4 +514,114 @@ async fn pending_results_survive_a_restart_and_expire_after_a_day() {
     let later = crate::slicing::Slicing::new(dir.path(), Arc::clone(&state.bus_tx));
     assert!(later.job(&id).await.is_err());
     assert!(!dir.path().join("slicing").join(&id).exists());
+}
+
+#[tokio::test]
+async fn mappings_per_nozzle_size() {
+    let stub = Arc::new(Stub::default());
+    let (_dir, api, _state, printer, cube) = setup(Arc::clone(&stub)).await;
+    let url = format!("/api/slicing/printers/{printer}");
+
+    // A preset for another nozzle than the one named is refused.
+    let (st, _) = api
+        .send(
+            "PUT",
+            &url,
+            Some(json!({"machine_preset": "Bambu Lab A1 0.4 nozzle", "nozzle": 0.6})),
+        )
+        .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // The first mapping (0.4, nozzle read from the name) also sets up the 0.6.
+    let (st, v) = api
+        .send(
+            "PUT",
+            &url,
+            Some(json!({"machine_preset": "Bambu Lab A1 0.4 nozzle",
+                        "default_process": "0.16mm Optimal @BBL A1"})),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let sizes: Vec<f64> = v["nozzles"]
+        .as_array()
+        .expect("nozzles")
+        .iter()
+        .filter_map(|n| n["nozzle"].as_f64())
+        .collect();
+    assert_eq!(sizes, vec![0.4, 0.6]);
+    assert_eq!(
+        v["nozzles"][1]["mapping"]["machine_preset"],
+        "Bambu Lab A1 0.6 nozzle"
+    );
+    assert_eq!(
+        v["nozzles"][1]["mapping"]["default_process"],
+        "0.30mm Standard @BBL A1 0.6 nozzle"
+    );
+    // No printer connected: it reports no nozzle.
+    assert_eq!(v["installed"], Value::Null);
+
+    // The quality list follows the nozzle.
+    let (_, q) = api
+        .send("GET", &format!("{url}/processes?nozzle=0.6"), None)
+        .await;
+    assert_eq!(q["mapped"], true);
+    assert_eq!(
+        q["processes"],
+        json!(["0.30mm Standard @BBL A1 0.6 nozzle"])
+    );
+    let (_, q) = api
+        .send("GET", &format!("{url}/processes?nozzle=0.8"), None)
+        .await;
+    assert_eq!(q["mapped"], false);
+
+    // A slice for the 0.6 uses its presets and remembers the nozzle.
+    let (st, j) = api
+        .send(
+            "POST",
+            "/api/slicing/jobs",
+            Some(json!({"printer_id": printer, "nozzle": 0.6, "parts": [{"library_id": cube}]})),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{j}");
+    assert_eq!(j["machine"], "Bambu Lab A1 0.6 nozzle");
+    assert_eq!(j["process"], "0.30mm Standard @BBL A1 0.6 nozzle");
+    assert_eq!(j["nozzle"], 0.6);
+    let id = j["id"].as_str().expect("id").to_owned();
+    assert_eq!(api.wait(&id).await["state"], "done");
+    let (_, v) = api.send("GET", &url, None).await;
+    assert_eq!(v["current"], 0.6, "{v}");
+
+    // No profile for 0.8: refused with a reason.
+    let (st, e) = api
+        .send(
+            "POST",
+            "/api/slicing/jobs",
+            Some(json!({"printer_id": printer, "nozzle": 0.8, "parts": [{"library_id": cube}]})),
+        )
+        .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert!(e["error"].as_str().unwrap_or("").contains("0.8 mm"), "{e}");
+
+    // Deleting one size keeps the other.
+    let (_, v) = api.send("DELETE", &format!("{url}?nozzle=0.6"), None).await;
+    assert!(v["nozzles"]
+        .as_array()
+        .expect("nozzles")
+        .iter()
+        .any(|n| n["nozzle"] == 0.4 && n["mapping"].is_object()));
+    assert!(v["nozzles"]
+        .as_array()
+        .expect("nozzles")
+        .iter()
+        .all(|n| n["nozzle"] != 0.6 || n["mapping"].is_null()));
+}
+
+#[test]
+fn nozzle_not_fitted_warning() {
+    use crate::slicing::nozzle_warning;
+    assert!(nozzle_warning(Some(0.4), Some(0.4)).is_none());
+    assert!(nozzle_warning(Some(0.6), None).is_none());
+    let w = nozzle_warning(Some(0.6), Some(0.4)).expect("warning");
+    assert_eq!(w.class.as_deref(), Some("nozzle_not_fitted"));
+    assert!(w.reason.contains("0.6 mm") && w.reason.contains("0.4 mm"));
 }

@@ -8,6 +8,10 @@ export type SliceRequest = {
  */
 printer_id: number | null, 
 /**
+ * Nozzle size (mm) whose mapping to use; default: the printer's current one.
+ */
+nozzle: number | null, 
+/**
  * Machine preset; default: the printer's mapping.
  */
 machine: string | null, 

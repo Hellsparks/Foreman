@@ -424,3 +424,38 @@ fn overlay_on_a_user_preset_inherits_its_system_parent() {
     assert_eq!(sys.inherits, "Bambu PLA Basic @BBL A1");
     assert!(sys.values.is_empty());
 }
+
+#[test]
+fn nozzle_siblings_and_family() {
+    let ms = vec![
+        machine("Bambu Lab A1 0.2 nozzle", "BBL"),
+        machine("Bambu Lab A1 0.4 nozzle", "BBL"),
+        machine("Bambu Lab A1 0.6 nozzle", "BBL"),
+        machine("Bambu Lab A1 0.8 nozzle", "BBL"),
+        machine("Bambu Lab A1 mini 0.6 nozzle", "BBL"),
+        machine("Voron 0.1 0.4 nozzle", "Voron"),
+    ];
+    assert_eq!(
+        presets::nozzle_sibling("Bambu Lab A1 0.4 nozzle", 0.6, &ms).as_deref(),
+        Some("Bambu Lab A1 0.6 nozzle")
+    );
+    // Same nozzle: itself; a size Orca lacks: none; the mini is another machine.
+    assert_eq!(
+        presets::nozzle_sibling("Bambu Lab A1 0.4 nozzle", 0.4, &ms).as_deref(),
+        Some("Bambu Lab A1 0.4 nozzle")
+    );
+    assert_eq!(
+        presets::nozzle_sibling("Bambu Lab A1 0.4 nozzle", 1.0, &ms),
+        None
+    );
+    assert_eq!(
+        presets::nozzle_family("Bambu Lab A1 0.4 nozzle", &ms),
+        vec![0.2, 0.4, 0.6, 0.8]
+    );
+    // "Voron 0.1": the model number is not the nozzle.
+    assert_eq!(
+        presets::nozzle_family("Voron 0.1 0.4 nozzle", &ms),
+        vec![0.4]
+    );
+    assert_eq!(presets::nozzle_family("My printer", &ms), Vec::<f64>::new());
+}

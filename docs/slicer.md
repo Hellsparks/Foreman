@@ -67,14 +67,26 @@ Facts come from the probe in [orca-probe.md](orca-probe.md) (Orca 2.5.3, Flatpak
    - **Preset list:** the names come from one `--debug 5` run at startup and on
      re-scan (about 1 s; 12 152 presets with Orca 2.5.3). Orca logs every system preset
      it loads. The list is kept in memory.
-5. **Printer mapping.** Each Foreman printer is mapped to:
-   - a machine preset and nozzle;
+5. **Printer mapping, per nozzle size.** For each nozzle size, a Foreman printer is
+   mapped to:
+   - a machine preset;
    - a default process and the allowed processes;
    - a swatch process.
 
    Foreman auto-suggests a mapping from the printer model (Bambu serial prefix, Marlin
-   settings, `slicer_profiles`) and the nozzle. The mapping is stored in the DB
-   (migration `0033_slicer`).
+   settings, `slicer_profiles`) and the nozzle. Saving a printer's first mapping also
+   sets up the machine's other nozzle sizes that Orca has presets for (A1: 0.2, 0.4,
+   0.6, 0.8), each with its own default process. Stored in `slicer_printer`, keyed by
+   printer and nozzle (migration `0033_slicer`).
+
+   A slice uses the nozzle the request names, else the printer's current one:
+   - Bambu: the nozzle the printer reports;
+   - others: the last nozzle sliced for (`slicer_last_nozzle`), then the configured one;
+   - then the only nozzle set up, else 0.4.
+
+   Slicing for a nozzle the printer doesn't report fitted adds a `nozzle_not_fitted`
+   warning. The saved file carries `nozzle_diameter`, so Send's existing nozzle check
+   (`compat.rs`, verdict `Nozzle`) refuses it on a printer with another nozzle.
 6. **Filament resolution.**
    - For a printer slot: its spool → Spoolman filament → `orca_profile()` (the exporter
      already picks the OrcaFilamentLibrary parent from `orcaslicer_config` ids or
@@ -139,7 +151,8 @@ Facts come from the probe in [orca-probe.md](orca-probe.md) (Orca 2.5.3, Flatpak
 | `POST /api/slicing/presets/import` | Copy the owner's Orca user presets (read only) |
 | `POST /api/slicing/presets/upload?name=` | A `.orca_printer` / `.orca_filament` / `.zip` / `.json` bundle (raw body) |
 | `GET /api/slicing/printers` | Every printer's mapping |
-| `GET`/`PUT`/`DELETE /api/slicing/printers/{id}` | The printer's mapping, Foreman's suggestion, the processes that fit |
+| `GET`/`PUT`/`DELETE /api/slicing/printers/{id}` | Per nozzle size: the mapping, Foreman's suggestion, the processes that fit; the fitted and current nozzle. `PUT` saves one nozzle (`nozzle`, else read from the preset name); `DELETE ?nozzle=0.6` removes one size, without it all |
+| `GET /api/slicing/printers/{id}/processes?nozzle=` | The qualities offered at a nozzle (default: the current one) |
 | `POST /api/slicing/inspect` | `{library_id}` → Orca's `--inspect-mesh` (size, flat faces) |
 | `POST /api/slicing/settings` | Merged settings for printer / presets / filaments / overrides |
 | `GET /api/slicing/schema` | Every setting: label, tooltip, type, limits, choices, owning preset |

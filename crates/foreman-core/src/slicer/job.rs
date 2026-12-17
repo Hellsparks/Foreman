@@ -53,6 +53,9 @@ pub struct SliceJobInfo {
     pub machine: String,
     pub process: String,
     pub filaments: Vec<String>,
+    /// Nozzle size (mm) sliced for.
+    #[serde(default)]
+    pub nozzle: Option<f64>,
     /// A filament preset was guessed (no exact match for the spool).
     pub guessed: Vec<String>,
     #[ts(type = "number | null")]

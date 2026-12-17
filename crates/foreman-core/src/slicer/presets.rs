@@ -619,6 +619,47 @@ pub fn nozzle_of(machine: &str) -> Option<f64> {
         .and_then(|i| w[i].parse().ok())
 }
 
+/// A machine preset's name without its nozzle ("Bambu Lab A1 0.4 nozzle" → "bambu lab a1").
+fn without_nozzle(machine: &str) -> Option<Vec<String>> {
+    let mut w = words(machine);
+    let i = w.iter().position(|x| x == "nozzle")?;
+    let n = i.checked_sub(1)?;
+    w[n].parse::<f64>().ok()?;
+    w.drain(n..=i);
+    Some(w)
+}
+
+/// The same machine for another nozzle ("Bambu Lab A1 0.4 nozzle" at 0.6 →
+/// "Bambu Lab A1 0.6 nozzle"), when the preset list has it.
+pub fn nozzle_sibling(machine: &str, nozzle: f64, machines: &[PresetEntry]) -> Option<String> {
+    if nozzle_of(machine).is_some_and(|n| (n - nozzle).abs() < 0.01) {
+        return Some(machine.to_owned());
+    }
+    let base = without_nozzle(machine)?;
+    machines
+        .iter()
+        .find(|m| {
+            nozzle_of(&m.name).is_some_and(|n| (n - nozzle).abs() < 0.01)
+                && without_nozzle(&m.name).as_ref() == Some(&base)
+        })
+        .map(|m| m.name.clone())
+}
+
+/// Every nozzle size the preset list has for this machine, smallest first.
+pub fn nozzle_family(machine: &str, machines: &[PresetEntry]) -> Vec<f64> {
+    let mut out: Vec<f64> = match without_nozzle(machine) {
+        Some(base) => machines
+            .iter()
+            .filter(|m| without_nozzle(&m.name).as_ref() == Some(&base))
+            .filter_map(|m| nozzle_of(&m.name))
+            .collect(),
+        None => nozzle_of(machine).into_iter().collect(),
+    };
+    out.sort_by(f64::total_cmp);
+    out.dedup_by(|a, b| (*a - *b).abs() < 0.01);
+    out
+}
+
 /// What is known about a printer when suggesting its machine preset.
 #[derive(Debug, Clone, Default)]
 pub struct PrinterHints {
