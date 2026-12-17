@@ -1206,7 +1206,7 @@ impl PrinterDriver for MoonrakerDriver {
                 // Relative extrude: switch to relative E, extrude, switch back.
                 format!("M83\nG1 E{length:.1} F{speed:.0}\nM82")
             }
-            PrinterCommand::SetLight { brightness } => {
+            PrinterCommand::SetLight { brightness, .. } => {
                 let value = brightness.clamp(0.0, 1.0);
                 format!("SET_PIN PIN=light VALUE={value:.2}")
             }

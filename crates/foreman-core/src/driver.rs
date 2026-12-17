@@ -129,7 +129,13 @@ pub enum PrinterCommand {
     /// Extrude or retract filament (relative E move).
     Extrude { length: f64, speed: f64 },
     /// Toggle light (output_pin or LED named "light").
-    SetLight { brightness: f64 },
+    SetLight {
+        brightness: f64,
+        /// Which light, where a printer has several (Bambu `chamber_light`,
+        /// `work_light`). None: the printer's main one.
+        #[serde(default)]
+        node: Option<String>,
+    },
     /// Execute a named macro.
     Macro { name: String },
     /// Send raw G-code.

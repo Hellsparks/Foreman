@@ -240,6 +240,19 @@ pub struct MachineReadings {
     /// External spool holders the printer lists, loaded or not (Bambu `vir_slot`:
     /// 255 the right nozzle's, 254 the left's).
     pub external_slots: Vec<u32>,
+    /// The printer's lights (Bambu `lights_report`).
+    pub lights: Vec<LightReading>,
+}
+
+/// One light on the printer.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct LightReading {
+    /// What `set_light` takes as `node` (`chamber_light`, `work_light`).
+    pub node: String,
+    pub label: String,
+    /// `on`, `off` or `flashing`, as the printer says.
+    pub mode: String,
 }
 
 /// One nozzle of a multi-nozzle printer.

@@ -41,6 +41,8 @@ pub struct CommandBody {
     pub target: Option<f64>,
     // SetToolTemp: which nozzle
     pub tool: Option<u32>,
+    // SetLight: which light (Bambu `chamber_light` / `work_light`)
+    pub node: Option<String>,
     // Home
     pub axes: Option<Vec<String>>,
     // Jog
@@ -111,6 +113,7 @@ pub async fn send_command(
         },
         "set_light" => PrinterCommand::SetLight {
             brightness: body.brightness.unwrap_or(1.0),
+            node: body.node.clone(),
         },
         "set_speed_level" => PrinterCommand::SetSpeedLevel {
             level: body.level.unwrap_or(2),

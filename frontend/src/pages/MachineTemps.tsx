@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { MachineReadings } from "../api/types/MachineReadings";
+import { SectionLabel } from "../ui";
 import type { TempReading } from "../api/types/TempReading";
 
 function Row({ name, t, note }: { name: string; t: TempReading; note?: string }) {
@@ -101,6 +102,34 @@ export function ExtraHeaterControls({ machine, cmd }: { machine: MachineReadings
         <SetRow name="Chamber" t={machine.chamber} max={65} onSet={(target) => cmd("set_chamber_temp", { target })} />
       )}
     </>
+  );
+}
+
+/** The printer's lights, each with an on/off switch (Bambu `lights_report`). */
+export function LightControls({ machine, cmd }: { machine: MachineReadings | undefined; cmd: (kind: string, body: Record<string, unknown>) => void }) {
+  const lights = machine?.lights ?? [];
+  if (lights.length === 0) return null;
+  return (
+    <section className="live-panel" aria-label="Lights">
+      <SectionLabel as="h2">Lights</SectionLabel>
+      {lights.map((l) => {
+        const on = l.mode !== "off";
+        return (
+          <div className="heater-row" key={l.node}>
+            <span className="heater-row__name">{l.label}</span>
+            <span className="heater-row__now" style={{ fontSize: 13 }}>{l.mode}</span>
+            <button
+              className="heater-row__off"
+              aria-pressed={on}
+              onClick={() => cmd("set_light", { node: l.node, brightness: on ? 0 : 1 })}
+              aria-label={`Turn ${l.label.toLowerCase()} ${on ? "off" : "on"}`}
+            >
+              {on ? "Off" : "On"}
+            </button>
+          </div>
+        );
+      })}
+    </section>
   );
 }
 

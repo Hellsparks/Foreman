@@ -24,7 +24,7 @@ import { useSwipeBack } from "../ui/useSheetDismiss";
 import "./Printer.css";
 import { liveSections, noCameraText } from "./liveSections";
 import LiveWatch from "./LiveWatch";
-import { AmsClimate, ExtraHeaterControls, ExtraHeaterRows } from "./MachineTemps";
+import { AmsClimate, ExtraHeaterControls, ExtraHeaterRows, LightControls } from "./MachineTemps";
 import ResonanceCard from "../calibration/ResonanceCard";
 import { homeButton, moveButton, PositionReadout } from "./motion";
 import { nativeUiTarget, useOpenNativeUi } from "../nativeUi/NativeUiHost";
@@ -755,6 +755,9 @@ export default function Printer() {
               <AmsClimate machine={liveStatus?.machine} />
             </section>
             )}
+
+            {/* Lights (Bambu): one switch per light the printer reports */}
+            {can?.printControl && <LightControls machine={liveStatus?.machine} cmd={cmd} />}
 
             {/* Toolhead */}
             {can?.toolhead && (

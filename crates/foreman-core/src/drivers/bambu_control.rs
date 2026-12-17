@@ -287,7 +287,10 @@ pub fn payloads_for(
             range("extrude speed", *speed, 30.0, 600.0)?;
             g(format!("M83\nG1 E{length:.1} F{speed:.0}\nM82"))
         }
-        PrinterCommand::SetLight { brightness } => one(led(light_node, *brightness > 0.0)?),
+        PrinterCommand::SetLight { brightness, node } => one(led(
+            node.as_deref().unwrap_or(light_node),
+            *brightness > 0.0,
+        )?),
         PrinterCommand::Gcode { command } => g(command.clone()),
         PrinterCommand::SetSpeedLevel { level } => one(print_speed(*level)?),
         PrinterCommand::SetFan { fan, percent } => {
@@ -1120,9 +1123,35 @@ mod tests {
             "M106 P2 S255\n"
         );
         // The light goes through ledctrl, on the node the printer reports.
-        let l = payloads_for(&PrinterCommand::SetLight { brightness: 1.0 }, "work_light").unwrap();
+        let l = payloads_for(
+            &PrinterCommand::SetLight {
+                brightness: 1.0,
+                node: None,
+            },
+            "work_light",
+        )
+        .unwrap();
         assert_eq!(l[0].0["system"]["led_node"], "work_light");
         assert_eq!(l[0].0["system"]["led_mode"], "on");
+        // A named light wins over the printer's main one (X2D: two lights).
+        let l = payloads_for(
+            &PrinterCommand::SetLight {
+                brightness: 0.0,
+                node: Some("chamber_light".into()),
+            },
+            "work_light",
+        )
+        .unwrap();
+        assert_eq!(l[0].0["system"]["led_node"], "chamber_light");
+        assert_eq!(l[0].0["system"]["led_mode"], "off");
+        assert!(payloads_for(
+            &PrinterCommand::SetLight {
+                brightness: 1.0,
+                node: Some("laser".into()),
+            },
+            "work_light",
+        )
+        .is_err());
         // Nonsense is refused before it reaches the printer.
         for bad in [
             PrinterCommand::SetNozzleTemp { target: 900.0 },

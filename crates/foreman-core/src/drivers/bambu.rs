@@ -38,8 +38,8 @@ use crate::drivers::bambu_control as ctl;
 use crate::error::AppError;
 use crate::events::{
     AmsTray, AmsUnitReading, ConnectionEvent, ConnectionEventKind, FanSpeeds, HmsCode,
-    MachineReadings, Motion, NozzleReading, PrintEnd, PrinterState, PrinterStatus, ServerEvent,
-    TempReading, TrayIdentity,
+    LightReading, MachineReadings, Motion, NozzleReading, PrintEnd, PrinterState, PrinterStatus,
+    ServerEvent, TempReading, TrayIdentity,
 };
 
 // ---------------------------------------------------------------------------
@@ -274,6 +274,8 @@ pub(crate) struct CachedStatus {
     ams_climate: BTreeMap<u32, AmsUnitReading>,
     /// External spool holders the printer listed in `vir_slot` (254, 255).
     external_slots: std::collections::BTreeSet<u32>,
+    /// `lights_report`: node → mode.
+    lights: BTreeMap<String, String>,
 }
 
 /// Bambu's packed temperature: low 16 bits now, high 16 bits target.
@@ -379,6 +381,19 @@ impl CachedStatus {
             chamber: self.chamber.clone(),
             ams_units: self.ams_climate.values().cloned().collect(),
             external_slots: self.external_slots.iter().copied().collect(),
+            lights: self
+                .lights
+                .iter()
+                .map(|(node, mode)| LightReading {
+                    label: match node.as_str() {
+                        "chamber_light" => "Chamber light".to_owned(),
+                        "work_light" => "Work light".to_owned(),
+                        other => other.replace('_', " "),
+                    },
+                    node: node.clone(),
+                    mode: mode.clone(),
+                })
+                .collect(),
         };
         (m != MachineReadings::default()).then_some(m)
     }
@@ -660,6 +675,16 @@ impl CachedStatus {
                 .iter()
                 .find_map(|x| x.get("node").and_then(|n| n.as_str()))
                 .map(str::to_owned);
+            // Every light and its mode (`on`, `off`, `flashing`), for the UI.
+            for x in l {
+                let (Some(node), Some(mode)) = (
+                    x.get("node").and_then(Value::as_str),
+                    x.get("mode").and_then(Value::as_str),
+                ) else {
+                    continue;
+                };
+                self.lights.insert(node.to_owned(), mode.to_owned());
+            }
         }
 
         // (HMS error codes are parsed at the top of merge_report.)
