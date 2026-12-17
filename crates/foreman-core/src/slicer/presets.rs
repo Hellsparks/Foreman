@@ -118,6 +118,21 @@ pub fn safe_name(s: &str) -> String {
     }
 }
 
+/// Keys that say what a preset is, not how it slices.
+const IDENTITY_KEYS: &[&str] = &[
+    "type",
+    "from",
+    "name",
+    "inherits",
+    "version",
+    "filament_settings_id",
+    "print_settings_id",
+    "printer_settings_id",
+    "setting_id",
+    "instantiation",
+    "is_custom_defined",
+];
+
 impl Overlay {
     pub fn new(kind: PresetKind, name: &str, inherits: &str) -> Self {
         Self {
@@ -126,6 +141,40 @@ impl Overlay {
             inherits: inherits.to_owned(),
             values: Map::new(),
         }
+    }
+
+    /// An overlay on `base`. Orca resolves `inherits` of a user preset only to a
+    /// system preset, so when `base` is a user preset (imported or Foreman's) its
+    /// values are copied in and the overlay inherits its system parent instead.
+    pub fn on(dd: &DataDir, kind: PresetKind, name: &str, base: &str) -> Self {
+        let mut chain: Vec<Map<String, Value>> = Vec::new();
+        let mut parent = base.to_owned();
+        // A user preset may inherit another user preset; follow a few levels.
+        for _ in 0..8 {
+            let Some(o) = read_user(dd, kind, &parent) else {
+                break;
+            };
+            let next = o
+                .get("inherits")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            chain.push(o);
+            parent = next;
+            if parent.is_empty() {
+                break;
+            }
+        }
+        let mut overlay = Self::new(kind, name, &parent);
+        // Oldest first, so the nearer preset's values win.
+        for o in chain.into_iter().rev() {
+            for (k, v) in o {
+                if !IDENTITY_KEYS.contains(&k.as_str()) {
+                    overlay.values.insert(k, v);
+                }
+            }
+        }
+        overlay
     }
 
     /// The preset JSON Orca loads.
@@ -159,6 +208,22 @@ impl Overlay {
         fs::write(&path, text).map_err(|e| AppError::Internal(e.to_string()))?;
         Ok(path)
     }
+}
+
+/// A user preset in the datadir, by name.
+fn read_user(dd: &DataDir, kind: PresetKind, name: &str) -> Option<Map<String, Value>> {
+    if name.is_empty() {
+        return None;
+    }
+    let mut files = Vec::new();
+    json_files(&dd.user_dir(FOREMAN_USER, kind), &mut files);
+    files.into_iter().find_map(|f| {
+        let o = match serde_json::from_str::<Value>(&fs::read_to_string(&f).ok()?).ok()? {
+            Value::Object(o) => o,
+            _ => return None,
+        };
+        (o.get("name").and_then(Value::as_str) == Some(name)).then_some(o)
+    })
 }
 
 /// Orca's own per-variant / per-extruder values are lists of strings; a plain
@@ -313,6 +378,37 @@ fn kind_of(o: &Map<String, Value>, hint: Option<PresetKind>) -> Option<PresetKin
         .and_then(Value::as_str)
         .and_then(PresetKind::parse)
         .or(hint)
+        .or_else(|| kind_from_keys(o))
+}
+
+/// The kind most of a preset's settings belong to (Orca's own exports carry
+/// `type`; hand-made files often don't).
+fn kind_from_keys(o: &Map<String, Value>) -> Option<PresetKind> {
+    for key in [
+        "filament_settings_id",
+        "print_settings_id",
+        "printer_settings_id",
+    ] {
+        if o.contains_key(key) {
+            return PresetKind::ALL
+                .into_iter()
+                .find(|k| k.settings_id_key() == key);
+        }
+    }
+    let mut counts = [0usize; 3];
+    for k in o.keys() {
+        if let Some(d) = super::settings::def(k) {
+            if let Some(i) = PresetKind::ALL.iter().position(|x| *x == d.preset) {
+                counts[i] += 1;
+            }
+        }
+    }
+    let (i, n) = counts
+        .iter()
+        .enumerate()
+        .max_by_key(|(_, n)| **n)
+        .map(|(i, n)| (i, *n))?;
+    (n > 0).then(|| PresetKind::ALL[i])
 }
 
 fn kind_from_path(p: &str) -> Option<PresetKind> {

@@ -11,6 +11,7 @@
 
 pub mod datadir;
 pub mod discover;
+pub mod job;
 pub mod mesh;
 pub mod output;
 pub mod presets;

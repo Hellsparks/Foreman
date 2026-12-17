@@ -16,6 +16,7 @@ pub mod queue;
 pub mod setting;
 pub mod shaketune;
 pub mod shell_macro;
+pub mod slicer;
 pub mod temp_preset;
 pub mod tracked_filament;
 pub mod usage_ledger;

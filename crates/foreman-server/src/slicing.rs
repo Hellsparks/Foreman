@@ -1,0 +1,1449 @@
+//! Slicing with OrcaSlicer (docs/slicer.md): the backend found at startup, the
+//! preset list, one-at-a-time slice jobs and their pending results.
+//!
+//! A job copies its models into its own folder (a Flatpak Orca is granted that
+//! folder and Foreman's Orca datadir only), writes `slice-<job>-…` overlay presets
+//! (the printer's machine/process, one per filament, with the overrides), runs Orca
+//! and keeps the `.gcode.3mf` until Save (Library folder "Sliced") or Discard.
+//! Pending results don't survive a restart: the work folder is emptied at startup.
+
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+
+use foreman_core::{
+    domain::FirmwareKind,
+    error::AppError,
+    events::ServerEvent,
+    exports::orca_profile,
+    repo::{self, slicer::PrinterMapping},
+    slicer::{
+        datadir::{owner_orca_dirs, DataDir, FOREMAN_USER},
+        discover::{discover, Env},
+        job::{SliceJobInfo, SliceState},
+        mesh::{bed_centre, Mesh},
+        presets::{
+            self, process_fits, suggest_machine, Overlay, PresetEntry, PresetKind, PrinterHints,
+        },
+        settings::{self, SettingValue},
+        Ground, LocalCli, OrcaStatus, SliceOutcome, SliceSpec, SlicerBackend,
+    },
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+use tokio::sync::{broadcast, Mutex, RwLock, Semaphore};
+use tokio_util::sync::CancellationToken;
+use tracing::{info, warn};
+use ts_rs::TS;
+
+use crate::{exports, spools, state::AppState};
+
+/// Setting key: an Orca binary to use before searching.
+pub const ORCA_PATH_KEY: &str = "slicer.orca_path";
+/// Library folder for saved slices.
+pub const SLICED_FOLDER: &str = "Sliced";
+const SWATCH_FOLDER: &str = "Sliced/Swatches";
+/// Longest a slice may run.
+const SLICE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+/// Filament used when nothing better is known.
+const FALLBACK_FILAMENT: &str = "Generic PLA @System";
+
+fn io(e: std::io::Error) -> AppError {
+    AppError::Internal(format!("slicer files: {e}"))
+}
+
+// ---------------------------------------------------------------------------
+// Requests
+// ---------------------------------------------------------------------------
+
+/// Which filament a slice uses, most specific first.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct FilamentPick {
+    /// The spool in this tool / AMS slot of the slice's printer (0-based).
+    pub slot: Option<u32>,
+    #[ts(type = "number | null")]
+    pub spool_id: Option<i64>,
+    #[ts(type = "number | null")]
+    pub filament_id: Option<i64>,
+    /// An Orca filament preset by name.
+    pub preset: Option<String>,
+}
+
+/// One model in a slice.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SlicePart {
+    /// A Library file (STL or 3MF).
+    #[ts(type = "number")]
+    pub library_id: i64,
+    /// Copies of this part (at least 1).
+    #[serde(default = "one")]
+    pub copies: u32,
+    /// 1-based index into the request's `filaments`.
+    #[serde(default = "one")]
+    pub filament: u32,
+    /// The face that lies on the bed. `normal` works per part (STL only);
+    /// `point` and `largest` only when the slice has one part.
+    pub ground: Option<Ground>,
+}
+
+fn one() -> u32 {
+    1
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SliceRequest {
+    /// The printer whose mapping supplies machine / process presets and slots.
+    #[ts(type = "number | null")]
+    pub printer_id: Option<i64>,
+    /// Machine preset; default: the printer's mapping.
+    pub machine: Option<String>,
+    /// Process preset; default: the mapping's default process.
+    pub process: Option<String>,
+    pub parts: Vec<SlicePart>,
+    /// Filaments; empty = the printer's first slot, else Generic PLA.
+    #[serde(default)]
+    pub filaments: Vec<FilamentPick>,
+    #[serde(default = "yes")]
+    pub arrange: bool,
+    #[serde(default)]
+    pub orient: bool,
+    /// Setting overrides (keys from `GET /api/slicing/schema`); written into the
+    /// slice's own presets, never into the base presets.
+    #[serde(default)]
+    #[ts(type = "Record<string, unknown>")]
+    pub overrides: Map<String, Value>,
+    /// Name for the result (without extension); default: the first part's name.
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SaveRequest {
+    /// `3mf` (the `.gcode.3mf`, Bambu's format) or `gcode` (one file per plate);
+    /// default: 3mf for Bambu printers, gcode otherwise.
+    pub format: Option<String>,
+    /// Library folder; default "Sliced".
+    pub folder: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SwatchRequest {
+    #[ts(type = "number")]
+    pub printer_id: i64,
+    /// The swatch's filament: a spool, a filament or a slot of the printer.
+    #[serde(default)]
+    pub filament: FilamentPick,
+    /// Text; default: "Vendor Material" / name of the filament.
+    pub line1: Option<String>,
+    pub line2: Option<String>,
+    /// Wait for the slice and save it before answering (default true).
+    #[serde(default = "yes")]
+    pub wait: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SettingsRequest {
+    #[ts(type = "number | null")]
+    pub printer_id: Option<i64>,
+    pub machine: Option<String>,
+    pub process: Option<String>,
+    #[serde(default)]
+    pub filaments: Vec<FilamentPick>,
+    #[serde(default)]
+    #[ts(type = "Record<string, unknown>")]
+    pub overrides: Map<String, Value>,
+}
+
+/// The slicer's state for the API.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct SlicingStatus {
+    pub orca: OrcaStatus,
+    /// The Orca binary set in Settings (searched first).
+    pub orca_path: Option<String>,
+    /// Orca version whose profiles are in Foreman's datadir.
+    pub profiles_version: Option<String>,
+    pub preset_count: usize,
+    pub queued: usize,
+    pub running: bool,
+}
+
+/// A printer's mapping and what Foreman would pick.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct MappingView {
+    #[ts(type = "number")]
+    pub printer_id: i64,
+    pub mapping: Option<PrinterMapping>,
+    pub suggestion: Option<PrinterMapping>,
+    /// Processes that fit the mapping's (or suggestion's) machine.
+    pub processes: Vec<String>,
+}
+
+// ---------------------------------------------------------------------------
+// Service
+// ---------------------------------------------------------------------------
+
+struct Job {
+    info: SliceJobInfo,
+    cancel: CancellationToken,
+    dir: PathBuf,
+    /// The pending `.gcode.3mf` and plate G-code.
+    outcome: Option<SliceOutcome>,
+    /// What it was made from (stored with a saved file).
+    sources: Value,
+    settings: Value,
+    firmware: Option<FirmwareKind>,
+}
+
+pub struct Slicing {
+    backend: RwLock<Option<Arc<dyn SlicerBackend>>>,
+    status: RwLock<OrcaStatus>,
+    presets: RwLock<Vec<PresetEntry>>,
+    datadir: DataDir,
+    work: PathBuf,
+    jobs: Mutex<HashMap<String, Job>>,
+    slot: Semaphore,
+    bus: Arc<broadcast::Sender<ServerEvent>>,
+}
+
+impl Slicing {
+    pub fn new(data_dir: &Path, bus: Arc<broadcast::Sender<ServerEvent>>) -> Self {
+        let work = data_dir.join("slicing");
+        // Pending results of a previous run are gone with their jobs.
+        if work.exists() {
+            if let Err(e) = std::fs::remove_dir_all(&work) {
+                warn!("slicer: could not empty {}: {e}", work.display());
+            }
+        }
+        Self {
+            backend: RwLock::new(None),
+            status: RwLock::new(OrcaStatus::not_found("not searched yet", Vec::new())),
+            presets: RwLock::new(Vec::new()),
+            datadir: DataDir::new(data_dir.join("orca")),
+            work,
+            jobs: Mutex::new(HashMap::new()),
+            slot: Semaphore::new(1),
+            bus,
+        }
+    }
+
+    /// For tests: use this backend instead of searching.
+    #[cfg(test)]
+    pub async fn set_backend(&self, b: Arc<dyn SlicerBackend>, presets: Vec<PresetEntry>) {
+        *self.status.write().await = b.info();
+        *self.presets.write().await = presets;
+        *self.backend.write().await = Some(b);
+    }
+
+    pub fn datadir(&self) -> &DataDir {
+        &self.datadir
+    }
+
+    async fn backend(&self) -> Result<Arc<dyn SlicerBackend>, AppError> {
+        self.backend.read().await.clone().ok_or_else(|| {
+            AppError::InvalidInput(
+                "OrcaSlicer was not found. Install OrcaSlicer 2.5 or newer (any way: Flatpak, AppImage, package) and re-scan.".into(),
+            )
+        })
+    }
+
+    /// Find Orca, refresh the profile copy and the preset list.
+    pub async fn rescan(&self, pool: &sqlx::SqlitePool) -> OrcaStatus {
+        let override_path = repo::setting::get(pool, ORCA_PATH_KEY)
+            .await
+            .ok()
+            .flatten()
+            .filter(|p| !p.trim().is_empty())
+            .map(PathBuf::from);
+        let (found, mut status) = discover(&Env::system(override_path)).await;
+        let Some((launcher, probe)) = found else {
+            info!(reason = ?status.reason, "slicer: no usable OrcaSlicer");
+            *self.backend.write().await = None;
+            self.presets.write().await.clear();
+            *self.status.write().await = status.clone();
+            return status;
+        };
+        let mut sources = launcher.profile_dirs();
+        let home = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(PathBuf::from);
+        // The owner's Orca keeps a copy of the bundles it was last run with.
+        sources.extend(
+            owner_orca_dirs(home.as_deref())
+                .into_iter()
+                .map(|d| d.join("system")),
+        );
+        let dd = self.datadir.clone();
+        let version = probe.version.to_string();
+        let prepared = tokio::task::spawn_blocking(move || dd.prepare(&version, &sources))
+            .await
+            .map_err(|e| AppError::Internal(e.to_string()))
+            .and_then(|r| r);
+        if let Err(e) = prepared {
+            warn!("slicer: profiles: {e}");
+            status.found = false;
+            status.reason = Some(format!("Orca's printer profiles could not be copied: {e}"));
+            *self.backend.write().await = None;
+            *self.status.write().await = status.clone();
+            return status;
+        }
+        let cli: Arc<dyn SlicerBackend> = Arc::new(LocalCli::new(
+            launcher,
+            status.clone(),
+            self.datadir.clone(),
+        ));
+        let scan_dir = self.work.join("preset-scan");
+        let list = match std::fs::create_dir_all(&scan_dir) {
+            Ok(()) => cli.system_presets(&scan_dir).await,
+            Err(e) => Err(io(e)),
+        };
+        let _ = std::fs::remove_dir_all(&scan_dir);
+        match list {
+            Ok(list) => {
+                info!(presets = list.len(), how = ?status.how, "slicer: OrcaSlicer ready");
+                *self.presets.write().await = list;
+            }
+            Err(e) => {
+                warn!("slicer: preset list: {e}");
+                status.found = false;
+                status.reason = Some(format!("Orca's preset list could not be read: {e}"));
+                *self.backend.write().await = None;
+                *self.status.write().await = status.clone();
+                return status;
+            }
+        }
+        *self.backend.write().await = Some(cli);
+        *self.status.write().await = status.clone();
+        status
+    }
+
+    pub async fn status(&self, pool: &sqlx::SqlitePool) -> SlicingStatus {
+        let jobs = self.jobs.lock().await;
+        SlicingStatus {
+            orca: self.status.read().await.clone(),
+            orca_path: repo::setting::get(pool, ORCA_PATH_KEY).await.ok().flatten(),
+            profiles_version: self.datadir.bundled_version(),
+            preset_count: self.presets.read().await.len() + presets::list_user(&self.datadir).len(),
+            queued: jobs
+                .values()
+                .filter(|j| j.info.state == SliceState::Queued)
+                .count(),
+            running: jobs.values().any(|j| j.info.state == SliceState::Slicing),
+        }
+    }
+
+    /// System presets plus imported and Foreman's own.
+    pub async fn presets(&self) -> Vec<PresetEntry> {
+        let mut all = self.presets.read().await.clone();
+        all.extend(presets::list_user(&self.datadir));
+        all
+    }
+
+    async fn has_preset(&self, kind: PresetKind, name: &str) -> bool {
+        self.presets
+            .read()
+            .await
+            .iter()
+            .any(|p| p.kind == kind && p.name == name)
+            || presets::list_user(&self.datadir)
+                .iter()
+                .any(|p| p.kind == kind && p.name == name)
+    }
+
+    async fn require_preset(&self, kind: PresetKind, name: &str) -> Result<(), AppError> {
+        if self.has_preset(kind, name).await {
+            Ok(())
+        } else {
+            Err(AppError::InvalidInput(format!(
+                "No {} preset named \"{name}\" in OrcaSlicer.",
+                kind.dir()
+            )))
+        }
+    }
+
+    pub async fn jobs(&self) -> Vec<SliceJobInfo> {
+        let mut v: Vec<SliceJobInfo> = self
+            .jobs
+            .lock()
+            .await
+            .values()
+            .map(|j| j.info.clone())
+            .collect();
+        v.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        v
+    }
+
+    pub async fn job(&self, id: &str) -> Result<SliceJobInfo, AppError> {
+        self.jobs
+            .lock()
+            .await
+            .get(id)
+            .map(|j| j.info.clone())
+            .ok_or_else(|| AppError::NotFound(format!("slice job {id}")))
+    }
+
+    async fn update(&self, id: &str, f: impl FnOnce(&mut Job)) -> Option<SliceJobInfo> {
+        let info = {
+            let mut jobs = self.jobs.lock().await;
+            let job = jobs.get_mut(id)?;
+            f(job);
+            job.info.clone()
+        };
+        let _ = self.bus.send(ServerEvent::SliceJob { job: info.clone() });
+        Some(info)
+    }
+
+    pub async fn cancel(&self, id: &str) -> Result<SliceJobInfo, AppError> {
+        let info = self
+            .update(id, |j| {
+                if !j.info.state.finished() {
+                    j.cancel.cancel();
+                    if j.info.state == SliceState::Queued {
+                        j.info.state = SliceState::Cancelled;
+                        j.info.finished_at = Some(now());
+                    }
+                }
+            })
+            .await
+            .ok_or_else(|| AppError::NotFound(format!("slice job {id}")))?;
+        Ok(info)
+    }
+
+    /// Drop a job and its files (a running one is cancelled first).
+    pub async fn discard(&self, id: &str) -> Result<SliceJobInfo, AppError> {
+        let job = self
+            .jobs
+            .lock()
+            .await
+            .remove(id)
+            .ok_or_else(|| AppError::NotFound(format!("slice job {id}")))?;
+        job.cancel.cancel();
+        let dir = job.dir.clone();
+        let _ = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(dir)).await;
+        let mut info = job.info;
+        if info.state != SliceState::Saved {
+            info.state = SliceState::Discarded;
+        }
+        let _ = self.bus.send(ServerEvent::SliceJob { job: info.clone() });
+        Ok(info)
+    }
+
+    /// A plate's G-code of a finished job (1-based plate).
+    pub async fn gcode_path(&self, id: &str, plate: u32) -> Result<PathBuf, AppError> {
+        let jobs = self.jobs.lock().await;
+        let job = jobs
+            .get(id)
+            .ok_or_else(|| AppError::NotFound(format!("slice job {id}")))?;
+        let out = job
+            .outcome
+            .as_ref()
+            .ok_or_else(|| AppError::InvalidInput("This slice has no result yet.".into()))?;
+        let want = format!("plate_{plate}.gcode");
+        out.gcode
+            .iter()
+            .find(|p| p.file_name().is_some_and(|n| n.to_string_lossy() == want))
+            .cloned()
+            .ok_or_else(|| AppError::NotFound(format!("plate {plate}")))
+    }
+
+    /// The pending `.gcode.3mf` of a finished job.
+    pub async fn three_mf_path(&self, id: &str) -> Result<(PathBuf, String), AppError> {
+        let jobs = self.jobs.lock().await;
+        let job = jobs
+            .get(id)
+            .ok_or_else(|| AppError::NotFound(format!("slice job {id}")))?;
+        let out = job
+            .outcome
+            .as_ref()
+            .ok_or_else(|| AppError::InvalidInput("This slice has no result yet.".into()))?;
+        Ok((out.three_mf.clone(), job.info.name.clone()))
+    }
+}
+
+fn now() -> String {
+    chrono::Utc::now().to_rfc3339()
+}
+
+fn new_id() -> String {
+    uuid::Uuid::new_v4().simple().to_string()[..12].to_owned()
+}
+
+// ---------------------------------------------------------------------------
+// Printer mapping
+// ---------------------------------------------------------------------------
+
+async fn hints(s: &AppState, printer_id: i64) -> Result<(PrinterHints, FirmwareKind), AppError> {
+    let printer = repo::printer::get(&s.foreman_db.pool, printer_id).await?;
+    let caps = s.driver_manager.get_capabilities(printer_id).await;
+    let firmware = printer.firmware;
+    Ok((
+        PrinterHints {
+            model: caps.as_ref().and_then(|c| c.printer_model.clone()),
+            bambu: firmware == FirmwareKind::Bambu,
+            klipper: firmware == FirmwareKind::Moonraker,
+            nozzle: caps.as_ref().and_then(|c| c.nozzle_diameter),
+            slicer_profiles: printer.slicer_profiles.clone(),
+        },
+        firmware,
+    ))
+}
+
+fn default_process(machine: &str, processes: &[&PresetEntry]) -> Option<String> {
+    let fits: Vec<&&PresetEntry> = processes
+        .iter()
+        .filter(|p| process_fits(&p.name, machine))
+        .collect();
+    fits.iter()
+        .find(|p| p.name.starts_with("0.20mm Standard"))
+        .or_else(|| fits.first())
+        .map(|p| p.name.clone())
+}
+
+pub async fn mapping_view(s: &AppState, printer_id: i64) -> Result<MappingView, AppError> {
+    let mapping = repo::slicer::get(&s.foreman_db.pool, printer_id).await?;
+    let all = s.slicing.presets().await;
+    let machines: Vec<PresetEntry> = all
+        .iter()
+        .filter(|p| p.kind == PresetKind::Machine)
+        .cloned()
+        .collect();
+    let processes: Vec<&PresetEntry> = all
+        .iter()
+        .filter(|p| p.kind == PresetKind::Process)
+        .collect();
+    let (h, _) = hints(s, printer_id).await?;
+    let suggestion = suggest_machine(&h, &machines).map(|m| PrinterMapping {
+        nozzle: presets::nozzle_of(&m).or(h.nozzle),
+        default_process: default_process(&m, &processes),
+        allowed_processes: Vec::new(),
+        swatch_process: None,
+        machine_preset: m,
+    });
+    let machine = mapping
+        .as_ref()
+        .or(suggestion.as_ref())
+        .map(|m| m.machine_preset.clone())
+        .unwrap_or_default();
+    let fitting = processes
+        .iter()
+        .filter(|p| !machine.is_empty() && process_fits(&p.name, &machine))
+        .map(|p| p.name.clone())
+        .collect();
+    Ok(MappingView {
+        printer_id,
+        mapping,
+        suggestion,
+        processes: fitting,
+    })
+}
+
+pub async fn put_mapping(
+    s: &AppState,
+    printer_id: i64,
+    m: PrinterMapping,
+) -> Result<MappingView, AppError> {
+    repo::printer::get(&s.foreman_db.pool, printer_id).await?;
+    let sl = &s.slicing;
+    sl.require_preset(PresetKind::Machine, &m.machine_preset)
+        .await?;
+    for p in m
+        .default_process
+        .iter()
+        .chain(m.swatch_process.iter())
+        .chain(m.allowed_processes.iter())
+    {
+        sl.require_preset(PresetKind::Process, p).await?;
+    }
+    if let Some(d) = &m.default_process {
+        if !m.allowed_processes.is_empty() && !m.allowed_processes.contains(d) {
+            return Err(AppError::InvalidInput(
+                "The default process must be one of the allowed processes.".into(),
+            ));
+        }
+    }
+    repo::slicer::put(&s.foreman_db.pool, printer_id, &m).await?;
+    mapping_view(s, printer_id).await
+}
+
+// ---------------------------------------------------------------------------
+// Filament resolution
+// ---------------------------------------------------------------------------
+
+/// One filament overlay, ready to write.
+struct ResolvedFilament {
+    overlay: Overlay,
+    /// What it was resolved from, for the job record.
+    label: String,
+    guessed: bool,
+    /// Spoolman filament id (swatch text).
+    filament_id: Option<i64>,
+}
+
+/// Generic Orca presets by base material (OrcaFilamentLibrary).
+fn generic_for(material: Option<&str>) -> String {
+    let m = material.unwrap_or("PLA").to_ascii_uppercase();
+    let base = [
+        "PETG", "PLA", "ABS", "ASA", "TPU", "PC", "PA", "PVA", "HIPS", "PET",
+    ]
+    .into_iter()
+    .find(|b| {
+        m.split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|w| w == *b)
+    })
+    .unwrap_or("PLA");
+    format!("Generic {base} @System")
+}
+
+async fn resolve_filament(
+    s: &AppState,
+    printer_id: Option<i64>,
+    pick: &FilamentPick,
+    name: &str,
+) -> Result<ResolvedFilament, AppError> {
+    // An explicit preset wins.
+    if let Some(p) = pick.preset.as_deref().filter(|p| !p.is_empty()) {
+        s.slicing.require_preset(PresetKind::Filament, p).await?;
+        return Ok(ResolvedFilament {
+            overlay: Overlay::on(s.slicing.datadir(), PresetKind::Filament, name, p),
+            label: p.to_owned(),
+            guessed: false,
+            filament_id: None,
+        });
+    }
+    let sm = s.tracking.store();
+    // Slot → spool (or the tray's own material when no spool is known).
+    let mut spool_id = pick.spool_id;
+    let mut tray_guess: Option<(Option<String>, Option<String>)> = None;
+    if spool_id.is_none() && pick.filament_id.is_none() {
+        let tool = pick.slot.unwrap_or(0);
+        if let Some(pid) = printer_id {
+            let printer = repo::printer::get(&s.foreman_db.pool, pid).await?;
+            let snap = spools::snapshot(&s.driver_manager, &s.tracking, printer).await;
+            if let Some(slot) = snap.loaded.iter().find(|l| l.tool == tool) {
+                spool_id = slot.spool_id;
+                if spool_id.is_none() {
+                    tray_guess = slot
+                        .tray
+                        .as_ref()
+                        .map(|t| (t.material.clone(), t.color.clone()));
+                }
+            } else if pick.slot.is_some() {
+                return Err(AppError::InvalidInput(format!(
+                    "The printer has no slot {tool}."
+                )));
+            }
+        }
+    }
+    let mut colour: Option<String> = None;
+    let mut filament_id = pick.filament_id;
+    if let (Some(id), Some(sm)) = (spool_id, sm) {
+        let spool = spools::spool(sm, id).await?;
+        filament_id = Some(spool.filament_id);
+        colour = spool.color_hex.clone();
+    }
+    if let (Some(fid), Some(sm)) = (filament_id, sm) {
+        let rows = exports::export_filaments(sm, Some(&[fid])).await?;
+        if let Some((row, ex)) = rows.into_iter().next() {
+            let (profile, info) = orca_profile(&ex);
+            let parent = profile
+                .get("inherits")
+                .and_then(Value::as_str)
+                .unwrap_or(FALLBACK_FILAMENT)
+                .to_owned();
+            let guessed = !s.slicing.has_preset(PresetKind::Filament, &parent).await
+                || !info.notes.is_empty();
+            let parent = if s.slicing.has_preset(PresetKind::Filament, &parent).await {
+                parent
+            } else {
+                generic_for(row.material.as_deref())
+            };
+            let mut o = Overlay::new(PresetKind::Filament, name, &parent);
+            if let Value::Object(m) = profile {
+                for (k, v) in m {
+                    if settings::def(&k).is_some() {
+                        o.values.insert(k, v);
+                    }
+                }
+            }
+            if let Some(c) = colour.as_deref().filter(|c| !c.is_empty()) {
+                o.values.insert(
+                    "default_filament_colour".into(),
+                    json!([format!(
+                        "#{}",
+                        c.trim_start_matches('#').to_ascii_uppercase()
+                    )]),
+                );
+            }
+            return Ok(ResolvedFilament {
+                overlay: o,
+                label: format!("{} ({parent})", row.name),
+                guessed,
+                filament_id: Some(fid),
+            });
+        }
+    }
+    // No record: the tray's material, else Generic PLA. Marked guessed.
+    let (material, tray_colour) = tray_guess.unwrap_or((None, None));
+    let parent = generic_for(material.as_deref());
+    let mut o = Overlay::new(PresetKind::Filament, name, &parent);
+    if let Some(c) = tray_colour.filter(|c| c.len() >= 6) {
+        o.values.insert(
+            "default_filament_colour".into(),
+            json!([format!(
+                "#{}",
+                &c.trim_start_matches('#')[..6].to_ascii_uppercase()
+            )]),
+        );
+    }
+    Ok(ResolvedFilament {
+        overlay: o,
+        label: parent,
+        guessed: true,
+        filament_id,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Presets for one run
+// ---------------------------------------------------------------------------
+
+struct RunPresets {
+    machine: PathBuf,
+    process: PathBuf,
+    filaments: Vec<PathBuf>,
+    machine_name: String,
+    process_name: String,
+    filament_labels: Vec<String>,
+    guessed: Vec<String>,
+    filament_ids: Vec<Option<i64>>,
+    firmware: Option<FirmwareKind>,
+    /// Every overlay written (removed after the run).
+    written: Vec<PathBuf>,
+}
+
+impl RunPresets {
+    fn remove(&self) {
+        for p in &self.written {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
+/// Machine and process from the request or the printer's mapping.
+async fn pick_presets(
+    s: &AppState,
+    printer_id: Option<i64>,
+    machine: Option<&str>,
+    process: Option<&str>,
+    swatch: bool,
+) -> Result<(String, String, Option<FirmwareKind>), AppError> {
+    let mapping = match printer_id {
+        Some(id) => repo::slicer::get(&s.foreman_db.pool, id).await?,
+        None => None,
+    };
+    let firmware = match printer_id {
+        Some(id) => Some(repo::printer::get(&s.foreman_db.pool, id).await?.firmware),
+        None => None,
+    };
+    let machine = match (machine, &mapping) {
+        (Some(m), _) => m.to_owned(),
+        (None, Some(m)) => m.machine_preset.clone(),
+        (None, None) => {
+            return Err(AppError::InvalidInput(
+                "Pick a machine preset, or set up slicing for this printer first.".into(),
+            ))
+        }
+    };
+    let from_mapping = mapping.as_ref().and_then(|m| {
+        if swatch {
+            m.swatch_process.clone().or(m.default_process.clone())
+        } else {
+            m.default_process.clone()
+        }
+    });
+    let process = match process.map(str::to_owned).or(from_mapping) {
+        Some(p) => p,
+        None => {
+            let all = s.slicing.presets().await;
+            let procs: Vec<&PresetEntry> = all
+                .iter()
+                .filter(|p| p.kind == PresetKind::Process)
+                .collect();
+            default_process(&machine, &procs).ok_or_else(|| {
+                AppError::InvalidInput(format!("No process preset fits \"{machine}\"."))
+            })?
+        }
+    };
+    if let Some(m) = &mapping {
+        if machine == m.machine_preset
+            && !m.allowed_processes.is_empty()
+            && !m.allowed_processes.contains(&process)
+        {
+            return Err(AppError::InvalidInput(format!(
+                "\"{process}\" is not one of this printer's processes."
+            )));
+        }
+    }
+    s.slicing
+        .require_preset(PresetKind::Machine, &machine)
+        .await?;
+    s.slicing
+        .require_preset(PresetKind::Process, &process)
+        .await?;
+    Ok((machine, process, firmware))
+}
+
+/// Write the run's overlays: base presets are never touched.
+async fn write_presets(
+    s: &AppState,
+    tag: &str,
+    req: &SettingsRequest,
+    swatch: bool,
+) -> Result<RunPresets, AppError> {
+    let printer_id = req.printer_id;
+    let (machine, process) = (req.machine.as_deref(), req.process.as_deref());
+    let picks = &req.filaments[..];
+    let split = settings::split_overrides(&req.overrides)?;
+    let get = |k: PresetKind| {
+        split
+            .iter()
+            .find(|(kind, _)| *kind == k)
+            .map(|(_, m)| m.clone())
+            .unwrap_or_default()
+    };
+    let (machine_name, process_name, firmware) =
+        pick_presets(s, printer_id, machine, process, swatch).await?;
+    let dd = s.slicing.datadir();
+    let mut written = Vec::new();
+    let mut m = Overlay::on(
+        dd,
+        PresetKind::Machine,
+        &format!("slice-{tag}-machine"),
+        &machine_name,
+    );
+    m.values.extend(get(PresetKind::Machine));
+    let mpath = m.write(dd, FOREMAN_USER)?;
+    written.push(mpath.clone());
+    let mut p = Overlay::on(
+        dd,
+        PresetKind::Process,
+        &format!("slice-{tag}-process"),
+        &process_name,
+    );
+    p.values.extend(get(PresetKind::Process));
+    let ppath = p.write(dd, FOREMAN_USER)?;
+    written.push(ppath.clone());
+
+    let default_pick = [FilamentPick::default()];
+    let picks = if picks.is_empty() {
+        &default_pick[..]
+    } else {
+        picks
+    };
+    let mut filaments = Vec::new();
+    let mut labels = Vec::new();
+    let mut guessed = Vec::new();
+    let mut ids = Vec::new();
+    let foverrides = get(PresetKind::Filament);
+    for (i, pick) in picks.iter().enumerate() {
+        let name = format!("slice-{tag}-filament-{}", i + 1);
+        let mut r = match resolve_filament(s, printer_id, pick, &name).await {
+            Ok(r) => r,
+            Err(e) => {
+                for w in &written {
+                    let _ = std::fs::remove_file(w);
+                }
+                return Err(e);
+            }
+        };
+        r.overlay.values.extend(foverrides.clone());
+        let path = r.overlay.write(dd, FOREMAN_USER)?;
+        written.push(path.clone());
+        filaments.push(path);
+        if r.guessed {
+            guessed.push(r.label.clone());
+        }
+        labels.push(r.label);
+        ids.push(r.filament_id);
+    }
+    Ok(RunPresets {
+        machine: mpath,
+        process: ppath,
+        filaments,
+        machine_name,
+        process_name,
+        filament_labels: labels,
+        guessed,
+        filament_ids: ids,
+        firmware,
+        written,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Slicing
+// ---------------------------------------------------------------------------
+
+fn stem(name: &str) -> String {
+    let lower = name.to_ascii_lowercase();
+    for ext in [".gcode.3mf", ".3mf", ".stl", ".obj", ".step", ".stp"] {
+        if lower.ends_with(ext) {
+            return name[..name.len() - ext.len()].to_owned();
+        }
+    }
+    name.to_owned()
+}
+
+/// Copy the parts into the job folder, baking per-part ground faces.
+async fn stage_models(
+    s: &AppState,
+    dir: &Path,
+    parts: &[SlicePart],
+) -> Result<(Vec<PathBuf>, Option<Ground>, Vec<Value>, String), AppError> {
+    if parts.is_empty() {
+        return Err(AppError::InvalidInput("Add at least one part.".into()));
+    }
+    let models = dir.join("models");
+    std::fs::create_dir_all(&models).map_err(io)?;
+    let mut out = Vec::new();
+    let mut sources = Vec::new();
+    let mut orca_ground = None;
+    let mut first_name = String::new();
+    for (i, part) in parts.iter().enumerate() {
+        if part.copies == 0 || part.copies > 500 {
+            return Err(AppError::InvalidInput("Copies must be 1–500.".into()));
+        }
+        let entry = s.library.get(part.library_id).await?;
+        let src = s.library.file_path(part.library_id).await?;
+        if first_name.is_empty() {
+            first_name = stem(&entry.name);
+        }
+        let lower = entry.name.to_ascii_lowercase();
+        if !(lower.ends_with(".stl") || lower.ends_with(".3mf") || lower.ends_with(".obj"))
+            || lower.ends_with(".gcode.3mf")
+        {
+            return Err(AppError::InvalidInput(format!(
+                "\"{}\" is not a model (STL, 3MF or OBJ).",
+                entry.name
+            )));
+        }
+        let ext = lower.rsplit('.').next().unwrap_or("stl");
+        let dest = models.join(format!(
+            "{:02}-{}.{ext}",
+            i + 1,
+            presets::safe_name(&stem(&entry.name))
+        ));
+        match &part.ground {
+            Some(Ground::Normal { normal }) => {
+                if ext != "stl" {
+                    return Err(AppError::InvalidInput(format!(
+                        "Picking the bed face works on STL files; \"{}\" is not one.",
+                        entry.name
+                    )));
+                }
+                let (src2, dest2, n) = (src.clone(), dest.clone(), *normal);
+                tokio::task::spawn_blocking(move || {
+                    let mut m = Mesh::read(&src2)?;
+                    m.ground(n)?;
+                    m.write(&dest2)
+                })
+                .await
+                .map_err(|e| AppError::Internal(e.to_string()))??;
+            }
+            Some(g) => {
+                if parts.len() > 1 {
+                    return Err(AppError::InvalidInput(
+                        "With several parts, give each bed face as a normal.".into(),
+                    ));
+                }
+                orca_ground = Some(g.clone());
+                tokio::fs::copy(&src, &dest).await.map_err(io)?;
+            }
+            None => {
+                tokio::fs::copy(&src, &dest).await.map_err(io)?;
+            }
+        }
+        sources.push(json!({
+            "library_id": part.library_id,
+            "name": entry.name,
+            "hash": entry.hash,
+            "copies": part.copies,
+            "filament": part.filament,
+            "ground": part.ground,
+        }));
+        out.push(dest);
+    }
+    Ok((out, orca_ground, sources, first_name))
+}
+
+/// Queue a slice; returns at once with the queued job.
+pub async fn start(s: &AppState, req: SliceRequest) -> Result<SliceJobInfo, AppError> {
+    start_inner(s, req, None).await
+}
+
+async fn start_inner(
+    s: &AppState,
+    req: SliceRequest,
+    auto_save: Option<(String, Option<String>)>,
+) -> Result<SliceJobInfo, AppError> {
+    let backend = s.slicing.backend().await?;
+    let nfil = req.filaments.len().max(1) as u32;
+    if let Some(p) = req
+        .parts
+        .iter()
+        .find(|p| p.filament == 0 || p.filament > nfil)
+    {
+        return Err(AppError::InvalidInput(format!(
+            "Part {} uses filament {}, but the slice has {nfil}.",
+            p.library_id, p.filament
+        )));
+    }
+    let id = new_id();
+    let dir = s.slicing.work.join(&id);
+    std::fs::create_dir_all(&dir).map_err(io)?;
+    let staged = stage_models(s, &dir, &req.parts).await;
+    let (models, ground, sources, first_name) = match staged {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(e);
+        }
+    };
+    let preset_req = SettingsRequest {
+        printer_id: req.printer_id,
+        machine: req.machine.clone(),
+        process: req.process.clone(),
+        filaments: req.filaments.clone(),
+        overrides: req.overrides.clone(),
+    };
+    let presets = match write_presets(s, &id, &preset_req, auto_save.is_some()).await {
+        Ok(p) => p,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(e);
+        }
+    };
+    let base = presets::safe_name(
+        req.name
+            .as_deref()
+            .map(stem)
+            .as_deref()
+            .unwrap_or(&first_name),
+    );
+    let base = if base.is_empty() {
+        "slice".to_owned()
+    } else {
+        base
+    };
+    let baked = req
+        .parts
+        .iter()
+        .any(|p| matches!(p.ground, Some(Ground::Normal { .. })));
+    let spec = SliceSpec {
+        job_dir: dir.clone(),
+        models,
+        machine: presets.machine.clone(),
+        process: presets.process.clone(),
+        filaments: presets.filaments.clone(),
+        filament_of: req.parts.iter().map(|p| p.filament).collect(),
+        copies: req.parts.iter().map(|p| p.copies).collect(),
+        arrange: req.arrange,
+        orient: req.orient && !baked && ground.is_none(),
+        align_to_y: Some(false),
+        ground,
+        output_name: format!("{base}.gcode.3mf"),
+        timeout: SLICE_TIMEOUT,
+    };
+    let info = SliceJobInfo {
+        id: id.clone(),
+        state: SliceState::Queued,
+        printer_id: req.printer_id,
+        name: spec.output_name.clone(),
+        swatch: auto_save.is_some(),
+        progress: None,
+        error: None,
+        plates: Vec::new(),
+        warnings: Vec::new(),
+        machine: presets.machine_name.clone(),
+        process: presets.process_name.clone(),
+        filaments: presets.filament_labels.clone(),
+        guessed: presets.guessed.clone(),
+        saved_entry_id: None,
+        created_at: now(),
+        finished_at: None,
+    };
+    let settings = json!({
+        "machine": presets.machine_name,
+        "process": presets.process_name,
+        "filaments": presets.filament_labels,
+        "filament_ids": presets.filament_ids,
+        "picks": req.filaments,
+        "overrides": req.overrides,
+        "arrange": req.arrange,
+        "orient": req.orient,
+        "orca": s.slicing.status.read().await.version,
+    });
+    let cancel = CancellationToken::new();
+    s.slicing.jobs.lock().await.insert(
+        id.clone(),
+        Job {
+            info: info.clone(),
+            cancel: cancel.clone(),
+            dir,
+            outcome: None,
+            sources: Value::Array(sources),
+            settings,
+            firmware: presets.firmware.clone(),
+        },
+    );
+    let _ = s.bus_tx.send(ServerEvent::SliceJob { job: info.clone() });
+    let state = s.clone();
+    tokio::spawn(async move {
+        run_job(&state, &id, backend, spec, presets, cancel, auto_save).await;
+    });
+    Ok(info)
+}
+
+async fn run_job(
+    s: &AppState,
+    id: &str,
+    backend: Arc<dyn SlicerBackend>,
+    spec: SliceSpec,
+    presets: RunPresets,
+    cancel: CancellationToken,
+    auto_save: Option<(String, Option<String>)>,
+) {
+    let sl = &s.slicing;
+    let permit = tokio::select! {
+        p = sl.slot.acquire() => p.ok(),
+        _ = cancel.cancelled() => None,
+    };
+    let Some(_permit) = permit else {
+        presets.remove();
+        return;
+    };
+    if cancel.is_cancelled() {
+        presets.remove();
+        return;
+    }
+    sl.update(id, |j| j.info.state = SliceState::Slicing).await;
+    // Progress: forward changes only (Orca repeats itself).
+    let (ptx, mut prx) = tokio::sync::mpsc::unbounded_channel();
+    let forward = {
+        let id = id.to_owned();
+        let state = s.clone();
+        tokio::spawn(async move {
+            let mut last: Option<(u32, String)> = None;
+            while let Some(p) = prx.recv().await {
+                let p: foreman_core::slicer::SliceProgress = p;
+                let key = (p.percent, p.message.clone());
+                if last.as_ref() == Some(&key) {
+                    continue;
+                }
+                last = Some(key);
+                state
+                    .slicing
+                    .update(&id, |j| j.info.progress = Some(p))
+                    .await;
+            }
+        })
+    };
+    let cb = move |p| {
+        let _ = ptx.send(p);
+    };
+    let result = backend.slice(&spec, &cb, cancel.clone()).await;
+    drop(cb);
+    let _ = forward.await;
+    presets.remove();
+    match result {
+        Ok(outcome) => {
+            let plates = outcome.plates.clone();
+            let warnings = outcome.result.warnings.clone();
+            sl.update(id, |j| {
+                j.info.state = SliceState::Done;
+                j.info.plates = plates;
+                j.info.warnings = warnings;
+                j.info.finished_at = Some(now());
+                j.outcome = Some(outcome);
+            })
+            .await;
+            if let Some((folder, format)) = auto_save {
+                let req = SaveRequest {
+                    format,
+                    folder: Some(folder),
+                };
+                if let Err(e) = save(s, id, req).await {
+                    warn!("slicer: saving swatch {id}: {e}");
+                    sl.update(id, |j| j.info.error = Some(format!("Not saved: {e}")))
+                        .await;
+                }
+            }
+        }
+        Err(e) => {
+            let cancelled = cancel.is_cancelled();
+            let msg = e.to_string();
+            info!(
+                job = id,
+                cancelled, "slicer: slice ended without a result: {msg}"
+            );
+            sl.update(id, |j| {
+                j.info.state = if cancelled {
+                    SliceState::Cancelled
+                } else {
+                    SliceState::Failed
+                };
+                j.info.error = (!cancelled).then_some(msg);
+                j.info.finished_at = Some(now());
+            })
+            .await;
+        }
+    }
+}
+
+/// Save a finished slice to the Library and link it to its sources and settings.
+pub async fn save(s: &AppState, id: &str, req: SaveRequest) -> Result<SliceJobInfo, AppError> {
+    let (outcome, info, sources, settings, firmware, dir) = {
+        let jobs = s.slicing.jobs.lock().await;
+        let j = jobs
+            .get(id)
+            .ok_or_else(|| AppError::NotFound(format!("slice job {id}")))?;
+        if j.info.state == SliceState::Saved {
+            return Ok(j.info.clone());
+        }
+        let out = j
+            .outcome
+            .clone()
+            .filter(|_| j.info.state == SliceState::Done)
+            .ok_or_else(|| AppError::InvalidInput("Only a finished slice can be saved.".into()))?;
+        (
+            out,
+            j.info.clone(),
+            j.sources.clone(),
+            j.settings.clone(),
+            j.firmware.clone(),
+            j.dir.clone(),
+        )
+    };
+    let format = match req.format.as_deref() {
+        Some("3mf") => "3mf",
+        Some("gcode") => "gcode",
+        Some(other) => {
+            return Err(AppError::InvalidInput(format!(
+                "Unknown format \"{other}\" (3mf or gcode)."
+            )))
+        }
+        None if firmware == Some(FirmwareKind::Bambu) || firmware.is_none() => "3mf",
+        None => "gcode",
+    };
+    let folder = req.folder.unwrap_or_else(|| SLICED_FOLDER.to_owned());
+    let base = stem(&info.name);
+    // Library moves files in: hand it copies so the pending result stays whole.
+    let stage = dir.join("save");
+    std::fs::create_dir_all(&stage).map_err(io)?;
+    let mut files: Vec<(PathBuf, String)> = Vec::new();
+    if format == "3mf" {
+        let p = stage.join(&info.name);
+        tokio::fs::copy(&outcome.three_mf, &p).await.map_err(io)?;
+        files.push((p, info.name.clone()));
+    } else {
+        let many = outcome.gcode.len() > 1;
+        for (i, g) in outcome.gcode.iter().enumerate() {
+            let name = if many {
+                format!("{base}-plate{}.gcode", i + 1)
+            } else {
+                format!("{base}.gcode")
+            };
+            let p = stage.join(&name);
+            tokio::fs::copy(g, &p).await.map_err(io)?;
+            files.push((p, name));
+        }
+    }
+    let mut first = None;
+    for (p, name) in files {
+        let entry = s.library.add_file(&folder, &name, &p).await?;
+        repo::slicer::record_output(
+            &s.foreman_db.pool,
+            entry.id,
+            info.printer_id,
+            &sources,
+            &settings,
+        )
+        .await?;
+        first.get_or_insert(entry.id);
+    }
+    let _ = std::fs::remove_dir_all(&stage);
+    s.slicing
+        .update(id, |j| {
+            j.info.state = SliceState::Saved;
+            j.info.saved_entry_id = first;
+        })
+        .await
+        .ok_or_else(|| AppError::NotFound(format!("slice job {id}")))
+}
+
+// ---------------------------------------------------------------------------
+// Settings, inspect, swatch
+// ---------------------------------------------------------------------------
+
+/// The merged settings a slice would use, as key/value rows.
+pub async fn settings_for(
+    s: &AppState,
+    req: SettingsRequest,
+) -> Result<Vec<SettingValue>, AppError> {
+    let backend = s.slicing.backend().await?;
+    let tag = format!("settings-{}", new_id());
+    let dir = s.slicing.work.join(&tag);
+    std::fs::create_dir_all(&dir).map_err(io)?;
+    let presets = match write_presets(s, &tag, &req, false).await {
+        Ok(p) => p,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(e);
+        }
+    };
+    let r = backend
+        .export_settings(&dir, &presets.machine, &presets.process, &presets.filaments)
+        .await;
+    presets.remove();
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(settings::values_list(&r?))
+}
+
+/// Orca's view of a model: size, and the flat faces it could lie on.
+pub async fn inspect(s: &AppState, library_id: i64) -> Result<Value, AppError> {
+    let backend = s.slicing.backend().await?;
+    let dir = s.slicing.work.join(format!("inspect-{}", new_id()));
+    std::fs::create_dir_all(&dir).map_err(io)?;
+    let r = async {
+        let entry = s.library.get(library_id).await?;
+        let src = s.library.file_path(library_id).await?;
+        let dest = dir.join(presets::safe_name(&entry.name));
+        tokio::fs::copy(&src, &dest).await.map_err(io)?;
+        backend.inspect_mesh(&dir, &dest).await
+    }
+    .await;
+    let _ = std::fs::remove_dir_all(&dir);
+    r
+}
+
+/// A swatch for one filament, centred on the printer's bed with its swatch process,
+/// sliced and saved to "Sliced/Swatches" (Send-ready).
+pub async fn swatch(s: &AppState, req: SwatchRequest) -> Result<SliceJobInfo, AppError> {
+    let backend = s.slicing.backend().await?;
+    // Which filament, for the text and the preset.
+    let tag = format!("swatch-{}", new_id());
+    let probe_req = SettingsRequest {
+        printer_id: Some(req.printer_id),
+        machine: None,
+        process: None,
+        filaments: vec![req.filament.clone()],
+        overrides: Map::new(),
+    };
+    let probe = write_presets(s, &tag, &probe_req, true).await?;
+    let dir = s.slicing.work.join(&tag);
+    std::fs::create_dir_all(&dir).map_err(io)?;
+    let bed = backend
+        .export_settings(&dir, &probe.machine, &probe.process, &[])
+        .await;
+    let filament_id = probe.filament_ids.first().copied().flatten();
+    probe.remove();
+    let _ = std::fs::remove_dir_all(&dir);
+    let bed = bed?;
+    let (cx, cy) = bed
+        .get("printable_area")
+        .and_then(bed_centre)
+        .ok_or_else(|| AppError::Internal("The machine preset has no bed size.".into()))?;
+
+    // Text: the request's, else the filament's default lines.
+    let (mut l1, mut l2) = (String::new(), String::new());
+    if let (Some(fid), Some(sm)) = (filament_id, s.tracking.store()) {
+        if let Some((row, _)) = exports::export_filaments(sm, Some(&[fid]))
+            .await?
+            .into_iter()
+            .next()
+        {
+            (l1, l2) = exports::swatch_lines(&row);
+        }
+    }
+    let lines = exports::SwatchLines {
+        line1: req.line1.unwrap_or(l1),
+        line2: req.line2.unwrap_or(l2),
+    };
+    let stl = exports::swatch_stl(lines.clone()).await?;
+    let mut mesh = {
+        let tmp = s.library.tmp_dir().join(format!("{tag}.stl"));
+        std::fs::write(&tmp, &stl).map_err(io)?;
+        let m = Mesh::read(&tmp);
+        let _ = std::fs::remove_file(&tmp);
+        m?
+    };
+    mesh.centre_on(cx, cy);
+    let name = exports::swatch_file_name(filament_id, &lines);
+    // The centred STL goes into the Library's temp folder; the job copies it.
+    let staged = s.library.tmp_dir().join(&name);
+    mesh.write(&staged)?;
+    let entry = s.library.add_file("Swatches/STL", &name, &staged).await;
+    let entry = match entry {
+        Ok(e) => e,
+        Err(e) => {
+            let _ = std::fs::remove_file(&staged);
+            return Err(e);
+        }
+    };
+    let job = start_inner(
+        s,
+        SliceRequest {
+            printer_id: Some(req.printer_id),
+            machine: None,
+            process: None,
+            parts: vec![SlicePart {
+                library_id: entry.id,
+                copies: 1,
+                filament: 1,
+                ground: None,
+            }],
+            filaments: vec![req.filament],
+            arrange: false,
+            orient: false,
+            overrides: Map::new(),
+            name: Some(stem(&name)),
+        },
+        Some((SWATCH_FOLDER.to_owned(), None)),
+    )
+    .await?;
+    if !req.wait {
+        return Ok(job);
+    }
+    let mut rx = s.bus_tx.subscribe();
+    loop {
+        let cur = s.slicing.job(&job.id).await?;
+        if cur.state.finished() && (cur.state != SliceState::Done || cur.error.is_some()) {
+            return Ok(cur);
+        }
+        match tokio::time::timeout(Duration::from_secs(5), rx.recv()).await {
+            Ok(Err(broadcast::error::RecvError::Closed)) => return Ok(cur),
+            _ => continue,
+        }
+    }
+}
+
+/// Startup: search for Orca in the background.
+pub fn spawn_scan(s: &AppState) {
+    let state = s.clone();
+    tokio::spawn(async move {
+        state.slicing.rescan(&state.foreman_db.pool).await;
+    });
+}

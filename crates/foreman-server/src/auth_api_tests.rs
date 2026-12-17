@@ -71,7 +71,9 @@ pub(crate) async fn app(dir: &tempfile::TempDir, with_admin: bool) -> (Router, A
         Arc::new(SecretBox::from_key([2; 32])),
         None,
     ));
+    let slicing = Arc::new(crate::slicing::Slicing::new(dir.path(), Arc::clone(&tx)));
     let state = AppState {
+        slicing,
         tracking,
         scheduler,
         driver_manager,

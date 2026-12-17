@@ -361,6 +361,14 @@ fn imports_complete_presets_and_sort_by_kind() {
     assert_eq!(r.imported.len(), 1);
     assert_eq!(r.imported[0].kind, PresetKind::Process);
     assert!(presets::import_bundle(&dd, "x.json", b"nope").is_err());
+    // No `type`, no folder: the kind comes from the settings it holds.
+    let r = presets::import_bundle(
+        &dd,
+        "pla.json",
+        br#"{"name":"Check PLA","inherits":"Generic PLA @System","nozzle_temperature":["212"]}"#,
+    )
+    .expect("json");
+    assert_eq!(r.imported[0].kind, PresetKind::Filament);
 }
 
 #[test]
@@ -384,4 +392,35 @@ fn datadir_copies_bundles_once_per_version_and_never_the_owner_conf() {
     assert_eq!(dd.prepare("2.5.4", one).expect("prep"), Some(src));
     let conf = std::fs::read_to_string(dd.root().join("OrcaSlicer.conf")).expect("conf");
     assert!(!conf.contains("access_code"));
+}
+
+#[test]
+fn overlay_on_a_user_preset_inherits_its_system_parent() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let dd = super::datadir::DataDir::new(dir.path().join("orca"));
+    for (file, body) in [
+        (
+            "a.json",
+            r#"{"name":"Base Mine","inherits":"Generic PLA @System","nozzle_temperature":["210"],"filament_flow_ratio":["0.95"]}"#,
+        ),
+        (
+            "b.json",
+            r#"{"name":"Child Mine","inherits":"Base Mine","nozzle_temperature":["220"]}"#,
+        ),
+    ] {
+        presets::import_bundle(&dd, file, body.as_bytes()).expect("import");
+    }
+    let o = Overlay::on(&dd, PresetKind::Filament, "slice-x", "Child Mine");
+    assert_eq!(o.inherits, "Generic PLA @System");
+    assert_eq!(o.values["nozzle_temperature"], json!(["220"]));
+    assert_eq!(o.values["filament_flow_ratio"], json!(["0.95"]));
+    assert!(!o.values.contains_key("name"));
+    let sys = Overlay::on(
+        &dd,
+        PresetKind::Filament,
+        "slice-y",
+        "Bambu PLA Basic @BBL A1",
+    );
+    assert_eq!(sys.inherits, "Bambu PLA Basic @BBL A1");
+    assert!(sys.values.is_empty());
 }

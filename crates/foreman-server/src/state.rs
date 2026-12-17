@@ -53,4 +53,6 @@ pub struct AppState {
     pub(crate) ofd: Arc<crate::ofd::Ofd>,
     /// Web Push keys and sender.
     pub(crate) push: Arc<crate::push::Push>,
+    /// OrcaSlicer: the backend, presets and slice jobs.
+    pub slicing: Arc<crate::slicing::Slicing>,
 }

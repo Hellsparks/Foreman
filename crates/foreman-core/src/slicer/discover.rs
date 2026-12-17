@@ -270,14 +270,24 @@ fn appimages_in(dir: &Path) -> Vec<PathBuf> {
 
 /// Run a short command, stdout + stderr, with a timeout.
 async fn output_of(program: &Path, args: &[OsString]) -> Option<(bool, String)> {
+    // Orca writes result.json / 00000.log into its working directory even for
+    // `--help`: run it in a throwaway one, not wherever Foreman was started.
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    let cwd =
+        std::env::temp_dir().join(format!("foreman-orca-probe-{}-{nanos}", std::process::id()));
     let mut cmd = tokio::process::Command::new(program);
     cmd.args(args)
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true);
-    let out = tokio::time::timeout(PROBE_TIMEOUT, cmd.output())
-        .await
-        .ok()?
-        .ok()?;
+    if std::fs::create_dir_all(&cwd).is_ok() {
+        cmd.current_dir(&cwd);
+    }
+    let out = tokio::time::timeout(PROBE_TIMEOUT, cmd.output()).await;
+    let _ = std::fs::remove_dir_all(&cwd);
+    let out = out.ok()?.ok()?;
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
     text.push('\n');
     text.push_str(&String::from_utf8_lossy(&out.stderr));
