@@ -128,6 +128,27 @@ pub async fn presets_upload(
     Ok(Json(r))
 }
 
+/// One printer's mapping, as the list gives it.
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+#[ts(export)]
+pub struct MappedPrinter {
+    #[ts(type = "number")]
+    pub printer_id: i64,
+    pub mapping: PrinterMapping,
+}
+
+pub async fn list_printers(State(s): State<AppState>) -> ApiResult<Json<Vec<MappedPrinter>>> {
+    let all = repo::slicer::list(&s.foreman_db.pool).await?;
+    Ok(Json(
+        all.into_iter()
+            .map(|(printer_id, mapping)| MappedPrinter {
+                printer_id,
+                mapping,
+            })
+            .collect(),
+    ))
+}
+
 pub async fn get_printer(
     State(s): State<AppState>,
     Path(id): Path<i64>,

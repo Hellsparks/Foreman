@@ -131,3 +131,19 @@ pub async fn output(
         )
     }))
 }
+
+/// Every printer's mapping: (printer id, mapping).
+pub async fn list(pool: &SqlitePool) -> Result<Vec<(i64, PrinterMapping)>, AppError> {
+    let ids: Vec<i64> =
+        sqlx::query_scalar("SELECT printer_id FROM slicer_printer ORDER BY printer_id")
+            .fetch_all(pool)
+            .await
+            .map_err(db)?;
+    let mut out = Vec::with_capacity(ids.len());
+    for id in ids {
+        if let Some(m) = get(pool, id).await? {
+            out.push((id, m));
+        }
+    }
+    Ok(out)
+}

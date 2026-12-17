@@ -101,8 +101,10 @@ Facts come from the probe in [orca-probe.md](orca-probe.md) (Orca 2.5.3, Flatpak
      `Sliced`, recording its sources and settings in `slice_output`. Bambu printers
      get the `.gcode.3mf`; others get `.gcode` (one file per plate); `format` picks
      either. **Discard** removes it. Send uses the existing Send flow on the saved
-     file. Pending results don't survive a server restart: the work folder
-     (`<data_dir>/slicing/`) is emptied at startup.
+     file. A finished job is written to `job.json` in its folder
+     (`<data_dir>/slicing/<id>/`), so pending results survive a server restart.
+     Finished jobs and their files expire 24 h after they finish (checked at startup
+     and hourly); unfinished ones are dropped at startup.
    - An inspect endpoint runs `--inspect-mesh` for the face picker.
 8. **Settings list.**
    - `--export-settings` (a separate call) for a printer/process/filament combination,
@@ -136,6 +138,7 @@ Facts come from the probe in [orca-probe.md](orca-probe.md) (Orca 2.5.3, Flatpak
 | `GET /api/slicing/presets` | Machine / process / filament presets (system, imported, Foreman) |
 | `POST /api/slicing/presets/import` | Copy the owner's Orca user presets (read only) |
 | `POST /api/slicing/presets/upload?name=` | A `.orca_printer` / `.orca_filament` / `.zip` / `.json` bundle (raw body) |
+| `GET /api/slicing/printers` | Every printer's mapping |
 | `GET`/`PUT`/`DELETE /api/slicing/printers/{id}` | The printer's mapping, Foreman's suggestion, the processes that fit |
 | `POST /api/slicing/inspect` | `{library_id}` → Orca's `--inspect-mesh` (size, flat faces) |
 | `POST /api/slicing/settings` | Merged settings for printer / presets / filaments / overrides |

@@ -473,3 +473,42 @@ async fn raw(api: &Api, uri: &str) -> (StatusCode, String) {
         .expect("body");
     (st, String::from_utf8_lossy(&bytes).into_owned())
 }
+
+#[tokio::test]
+async fn pending_results_survive_a_restart_and_expire_after_a_day() {
+    let stub = Arc::new(Stub::default());
+    let (dir, api, state, printer, cube) = setup(Arc::clone(&stub)).await;
+    api.send(
+        "PUT",
+        &format!("/api/slicing/printers/{printer}"),
+        Some(json!({"machine_preset": "Bambu Lab A1 0.4 nozzle",
+                    "default_process": "0.20mm Standard @BBL A1", "allowed_processes": []})),
+    )
+    .await;
+    let (_, j) = api
+        .send(
+            "POST",
+            "/api/slicing/jobs",
+            Some(json!({"printer_id": printer, "parts": [{"library_id": cube}]})),
+        )
+        .await;
+    let id = j["id"].as_str().expect("id").to_owned();
+    assert_eq!(api.wait(&id).await["state"], "done");
+
+    // A new server on the same data folder still has the result.
+    let again = crate::slicing::Slicing::new(dir.path(), Arc::clone(&state.bus_tx));
+    let kept = again.job(&id).await.expect("kept");
+    assert_eq!(kept.state, foreman_core::slicer::job::SliceState::Done);
+    assert!(again.three_mf_path(&id).await.expect("file").0.is_file());
+
+    // A day later it is gone, files and all.
+    let file = dir.path().join("slicing").join(&id).join("job.json");
+    let mut v: Value =
+        serde_json::from_slice(&std::fs::read(&file).expect("job.json")).expect("json");
+    let old = (chrono::Utc::now() - chrono::Duration::hours(25)).to_rfc3339();
+    v["info"]["finished_at"] = json!(old);
+    std::fs::write(&file, v.to_string()).expect("write");
+    let later = crate::slicing::Slicing::new(dir.path(), Arc::clone(&state.bus_tx));
+    assert!(later.job(&id).await.is_err());
+    assert!(!dir.path().join("slicing").join(&id).exists());
+}

@@ -5,7 +5,8 @@
 //! folder and Foreman's Orca datadir only), writes `slice-<job>-…` overlay presets
 //! (the printer's machine/process, one per filament, with the overrides), runs Orca
 //! and keeps the `.gcode.3mf` until Save (Library folder "Sliced") or Discard.
-//! Pending results don't survive a restart: the work folder is emptied at startup.
+//! A finished job is written to `job.json` in its folder, so pending results survive
+//! a restart; finished jobs expire after [`KEEP_FINISHED`].
 
 use std::{
     collections::HashMap,
@@ -50,6 +51,9 @@ const SWATCH_FOLDER: &str = "Sliced/Swatches";
 const SLICE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 /// Filament used when nothing better is known.
 const FALLBACK_FILAMENT: &str = "Generic PLA @System";
+/// How long a finished job (and its pending file) is kept.
+pub const KEEP_FINISHED: Duration = Duration::from_secs(24 * 3600);
+const JOB_FILE: &str = "job.json";
 
 fn io(e: std::io::Error) -> AppError {
     AppError::Internal(format!("slicer files: {e}"))
@@ -196,9 +200,12 @@ pub struct MappingView {
 // Service
 // ---------------------------------------------------------------------------
 
+#[derive(Serialize, Deserialize)]
 struct Job {
     info: SliceJobInfo,
+    #[serde(skip)]
     cancel: CancellationToken,
+    #[serde(skip)]
     dir: PathBuf,
     /// The pending `.gcode.3mf` and plate G-code.
     outcome: Option<SliceOutcome>,
@@ -206,6 +213,77 @@ struct Job {
     sources: Value,
     settings: Value,
     firmware: Option<FirmwareKind>,
+}
+
+impl Job {
+    /// Finished jobs are written down so they outlive a restart.
+    fn persist(&self) {
+        if !self.info.state.finished() || !self.dir.is_dir() {
+            return;
+        }
+        match serde_json::to_vec(self) {
+            Ok(b) => {
+                if let Err(e) = std::fs::write(self.dir.join(JOB_FILE), b) {
+                    warn!("slicer: could not keep job {}: {e}", self.info.id);
+                }
+            }
+            Err(e) => warn!("slicer: could not keep job {}: {e}", self.info.id),
+        }
+    }
+
+    /// Finished more than [`KEEP_FINISHED`] ago.
+    fn expired(&self, now: chrono::DateTime<chrono::Utc>) -> bool {
+        self.info.state.finished()
+            && self
+                .info
+                .finished_at
+                .as_deref()
+                .or(Some(self.info.created_at.as_str()))
+                .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+                .is_none_or(|t| {
+                    now.signed_duration_since(t)
+                        .to_std()
+                        .is_ok_and(|d| d > KEEP_FINISHED)
+                })
+    }
+}
+
+/// Jobs a previous run left: finished ones within [`KEEP_FINISHED`] come back;
+/// everything else in the work folder (unfinished jobs, scratch folders) is removed.
+fn restore(work: &Path) -> HashMap<String, Job> {
+    let mut jobs = HashMap::new();
+    let Ok(rd) = std::fs::read_dir(work) else {
+        return jobs;
+    };
+    let now = chrono::Utc::now();
+    for e in rd.flatten() {
+        let dir = e.path();
+        let job = std::fs::read(dir.join(JOB_FILE))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Job>(&b).ok());
+        match job {
+            Some(mut j) if j.info.state.finished() && !j.expired(now) => {
+                j.dir = dir;
+                // The files must still be there.
+                let whole = j.outcome.as_ref().is_none_or(|o| o.three_mf.is_file());
+                if whole {
+                    jobs.insert(j.info.id.clone(), j);
+                    continue;
+                }
+                let _ = std::fs::remove_dir_all(&j.dir);
+            }
+            _ => {
+                let _ = std::fs::remove_dir_all(&dir);
+            }
+        }
+    }
+    if !jobs.is_empty() {
+        info!(
+            jobs = jobs.len(),
+            "slicer: kept slice results from before the restart"
+        );
+    }
+    jobs
 }
 
 pub struct Slicing {
@@ -222,19 +300,14 @@ pub struct Slicing {
 impl Slicing {
     pub fn new(data_dir: &Path, bus: Arc<broadcast::Sender<ServerEvent>>) -> Self {
         let work = data_dir.join("slicing");
-        // Pending results of a previous run are gone with their jobs.
-        if work.exists() {
-            if let Err(e) = std::fs::remove_dir_all(&work) {
-                warn!("slicer: could not empty {}: {e}", work.display());
-            }
-        }
+        let jobs = restore(&work);
         Self {
             backend: RwLock::new(None),
             status: RwLock::new(OrcaStatus::not_found("not searched yet", Vec::new())),
             presets: RwLock::new(Vec::new()),
             datadir: DataDir::new(data_dir.join("orca")),
             work,
-            jobs: Mutex::new(HashMap::new()),
+            jobs: Mutex::new(jobs),
             slot: Semaphore::new(1),
             bus,
         }
@@ -400,6 +473,7 @@ impl Slicing {
             let mut jobs = self.jobs.lock().await;
             let job = jobs.get_mut(id)?;
             f(job);
+            job.persist();
             job.info.clone()
         };
         let _ = self.bus.send(ServerEvent::SliceJob { job: info.clone() });
@@ -1440,10 +1514,38 @@ pub async fn swatch(s: &AppState, req: SwatchRequest) -> Result<SliceJobInfo, Ap
     }
 }
 
-/// Startup: search for Orca in the background.
+impl Slicing {
+    /// Drop finished jobs older than [`KEEP_FINISHED`] and their files.
+    pub async fn sweep(&self) -> usize {
+        let now = chrono::Utc::now();
+        let gone: Vec<Job> = {
+            let mut jobs = self.jobs.lock().await;
+            let ids: Vec<String> = jobs
+                .values()
+                .filter(|j| j.expired(now))
+                .map(|j| j.info.id.clone())
+                .collect();
+            ids.iter().filter_map(|id| jobs.remove(id)).collect()
+        };
+        for j in &gone {
+            let _ = std::fs::remove_dir_all(&j.dir);
+        }
+        gone.len()
+    }
+}
+
+/// Startup: search for Orca in the background; expire old results hourly.
 pub fn spawn_scan(s: &AppState) {
     let state = s.clone();
     tokio::spawn(async move {
         state.slicing.rescan(&state.foreman_db.pool).await;
+        let mut tick = tokio::time::interval(Duration::from_secs(3600));
+        loop {
+            tick.tick().await;
+            let n = state.slicing.sweep().await;
+            if n > 0 {
+                info!(jobs = n, "slicer: expired old slice results");
+            }
+        }
     });
 }

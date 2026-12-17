@@ -1361,6 +1361,7 @@ fn api_routes() -> Router<AppState> {
             post(api::slicing::presets_upload)
                 .layer(DefaultBodyLimit::max(api::slicing::UPLOAD_LIMIT)),
         )
+        .route("/api/slicing/printers", get(api::slicing::list_printers))
         .route(
             "/api/slicing/printers/{id}",
             get(api::slicing::get_printer)

@@ -114,7 +114,7 @@ pub struct SliceSpec {
 }
 
 /// What a finished slice left behind.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SliceOutcome {
     pub result: output::SliceResult,
     pub plates: Vec<output::PlateStats>,
