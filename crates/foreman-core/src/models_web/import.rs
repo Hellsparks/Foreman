@@ -273,6 +273,8 @@ pub struct MakerworldUsage {
     #[ts(type = "number")]
     pub account_id: i64,
     pub label: String,
+    /// The asking person's own account (else a shared one).
+    pub own: bool,
     /// Distinct models downloaded today (UTC).
     #[ts(type = "number")]
     pub today: i64,
@@ -418,17 +420,26 @@ pub async fn limit_refused(
 }
 
 /// Every account's MakerWorld downloads today.
+/// MakerWorld use of the accounts `user_id` can download with: their own, and the shared
+/// ones when `with_shared`. Other people's accounts are never listed.
 pub async fn usage(
     pool: &SqlitePool,
     now: DateTime<Utc>,
+    user_id: Option<i64>,
+    with_shared: bool,
 ) -> Result<Vec<MakerworldUsage>, AppError> {
     let rows = sqlx::query(
         "SELECT a.id, a.label, a.makerworld_daily_limit, a.makerworld_blocked_until, \
+         (a.user_id IS NOT NULL) AS own, \
          (SELECT COUNT(DISTINCT d.design_id) FROM makerworld_download d \
           WHERE d.account_id = a.id AND d.day = ?) AS today \
-         FROM bambu_account a ORDER BY a.id",
+         FROM bambu_account a \
+         WHERE (?2 IS NOT NULL AND a.user_id = ?2) OR (?3 AND a.user_id IS NULL) \
+         ORDER BY own DESC, a.id",
     )
     .bind(day_of(now))
+    .bind(user_id)
+    .bind(with_shared)
     .fetch_all(pool)
     .await
     .map_err(db)?;
@@ -438,6 +449,7 @@ pub async fn usage(
             Ok(MakerworldUsage {
                 account_id: r.try_get("id").map_err(db)?,
                 label: r.try_get("label").map_err(db)?,
+                own: r.try_get::<i64, _>("own").map_err(db)? != 0,
                 today: r.try_get("today").map_err(db)?,
                 limit: r.try_get("makerworld_daily_limit").map_err(db)?,
                 blocked_until: blocked
@@ -546,15 +558,23 @@ mod tests {
             must_wait(&pool, a.id, "1", now).await.expect("w"),
             Some(until)
         );
-        let u = usage(&pool, now).await.expect("usage");
+        let u = usage(&pool, now, None, true).await.expect("usage");
         assert_eq!((u[0].today, u[0].limit), (3, Some(3)));
+        assert!(!u[0].own);
+        assert!(usage(&pool, now, Some(1), false)
+            .await
+            .expect("own only")
+            .is_empty());
         assert!(u[0].blocked_until.is_some());
         // A second refusal keeps the observed limit.
         record_download(&pool, a.id, "4", now).await.expect("dl");
         let (_, filled, _) = limit_refused(&pool, a.id, now).await.expect("again");
         assert!(!filled);
         let later = at("2026-12-18T00:00:01Z");
-        assert_eq!(usage(&pool, later).await.expect("u")[0].blocked_until, None);
+        assert_eq!(
+            usage(&pool, later, None, true).await.expect("u")[0].blocked_until,
+            None
+        );
     }
 
     #[tokio::test]

@@ -136,6 +136,33 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("GET", "/api/models-web/img", p(LibraryView)),
     ("POST", "/api/models-web/import", p(LibraryUpload)),
     ("GET", "/api/models-web/makerworld/usage", p(LibraryView)),
+    // The caller's own MakerWorld lists: their own token only (checked in the handler).
+    (
+        "GET",
+        "/api/models-web/makerworld/mine/collections",
+        p(LibraryView),
+    ),
+    (
+        "GET",
+        "/api/models-web/makerworld/mine/collections/{id}",
+        p(LibraryView),
+    ),
+    (
+        "GET",
+        "/api/models-web/makerworld/mine/{list}",
+        p(LibraryView),
+    ),
+    ("GET", "/api/settings/models-web", S),
+    ("PUT", "/api/settings/models-web", p(SettingsSystem)),
+    // A person's own Bambu account: anyone signed in, for their own rows only (the
+    // handlers answer 404 for anyone else's; a shared account still needs PrinterManage).
+    ("GET", "/api/me/bambu/accounts", S),
+    ("POST", "/api/me/bambu/accounts", S),
+    ("DELETE", "/api/me/bambu/accounts/{id}", S),
+    ("POST", "/api/me/bambu/accounts/{id}/signin", S),
+    ("POST", "/api/me/bambu/accounts/{id}/code", S),
+    ("POST", "/api/me/bambu/accounts/{id}/token", S),
+    ("PUT", "/api/me/bambu/accounts/{id}/makerworld", S),
     ("GET", "/api/settings/library", p(LibraryView)),
     ("PUT", "/api/settings/library", p(SettingsSystem)),
     // Spools

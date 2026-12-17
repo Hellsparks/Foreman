@@ -403,3 +403,283 @@ async fn links_images_and_settings() {
     );
     assert!(!v.to_string().contains("TEST-TOKEN"));
 }
+
+/// Per-person Bambu accounts: each person's lists and imports use only their own token;
+/// nobody else (the owner included) can see or touch another person's account; people
+/// without one use the shared account only while the fallback setting is on.
+#[tokio::test]
+async fn personal_accounts_and_my_makerworld() {
+    use foreman_core::permissions::Role;
+
+    use crate::route_perms_tests::person;
+
+    let dir = tempfile::TempDir::new().expect("tmp");
+    let (file_base, _) = serve(HashMap::from([(
+        "/file.3mf".to_owned(),
+        (200, b"PK\x03\x04 zip".to_vec()),
+    )]))
+    .await;
+    let link = json!({ "name": "clip.3mf", "url": format!("{file_base}/file.3mf") });
+    let (mw, seen) = serve(HashMap::from([
+        (
+            "/design-service/design/438261".to_owned(),
+            (200, fixture("mw_detail.json")),
+        ),
+        (
+            "/design-service/instance/343656/f3mf".to_owned(),
+            (200, link.to_string().into_bytes()),
+        ),
+        (
+            "/design-service/my/favorites/listlite".to_owned(),
+            (200, fixture("mw_my_collections.json")),
+        ),
+        (
+            "/design-service/favorites/1001/designs".to_owned(),
+            (200, fixture("mw_my_collection_designs.json")),
+        ),
+        (
+            "/design-service/my/design/like".to_owned(),
+            (200, fixture("mw_my_liked.json")),
+        ),
+        (
+            "/design-service/my/favorites/download/designs".to_owned(),
+            (200, fixture("mw_my_downloaded.json")),
+        ),
+    ]))
+    .await;
+    let (app, state) = with_fakes(&dir, &mw).await;
+    let pool = &state.foreman_db.pool;
+    let owner = login(&app).await;
+    let shared = signed_in_account(&state).await;
+    let (_, ann) = person(&state, "ann", Role::Operator).await;
+    let ann = format!("Bearer {ann}");
+    let (_, bob) = person(&state, "bob", Role::Operator).await;
+    let bob = format!("Bearer {bob}");
+    let auth_on = |path: &str| -> Vec<String> {
+        seen.auth
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .filter(|(p, _)| p == path)
+            .map(|(_, a)| a.clone())
+            .collect()
+    };
+
+    // No own account: personal lists never fall back to the shared one.
+    let (s, b) = call(
+        &app,
+        "GET",
+        "/api/models-web/makerworld/mine/liked",
+        &ann,
+        None,
+    )
+    .await;
+    assert_eq!(
+        (s, b["code"].as_str()),
+        (StatusCode::CONFLICT, Some("no_own_account")),
+        "{b}"
+    );
+
+    // Ann adds her own account; it is signed out until she signs in.
+    let (s, b) = call(
+        &app,
+        "POST",
+        "/api/me/bambu/accounts",
+        &ann,
+        Some(json!({ "label": "Ann", "region": "global", "email": "ann@example.com" })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{b}");
+    let mine = b["id"].as_i64().expect("id");
+    let (s, b) = call(
+        &app,
+        "GET",
+        "/api/models-web/makerworld/mine/liked",
+        &ann,
+        None,
+    )
+    .await;
+    assert_eq!(b["code"], "own_account_signed_out", "{s} {b}");
+    let sealed = state.secrets.seal("ANN-TOKEN").expect("seal");
+    bambu_account::set_token(pool, mine, &sealed, None)
+        .await
+        .expect("token");
+
+    // Her lists, with her token only.
+    let (s, b) = call(
+        &app,
+        "GET",
+        "/api/models-web/makerworld/mine/liked",
+        &ann,
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["items"].as_array().map(Vec::len), Some(2));
+    let (s, b) = call(
+        &app,
+        "GET",
+        "/api/models-web/makerworld/mine/downloaded",
+        &ann,
+        None,
+    )
+    .await;
+    assert_eq!(
+        (s, b["items"].as_array().map(Vec::len)),
+        (StatusCode::OK, Some(2))
+    );
+    let (s, b) = call(
+        &app,
+        "GET",
+        "/api/models-web/makerworld/mine/collections",
+        &ann,
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b[0]["is_default"], true);
+    let (s, _) = call(
+        &app,
+        "GET",
+        "/api/models-web/makerworld/mine/collections/1001",
+        &ann,
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _) = call(
+        &app,
+        "GET",
+        "/api/models-web/makerworld/mine/bogus",
+        &ann,
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    for path in [
+        "/design-service/my/design/like",
+        "/design-service/my/favorites/download/designs",
+        "/design-service/my/favorites/listlite",
+        "/design-service/favorites/1001/designs",
+    ] {
+        assert_eq!(auth_on(path), vec!["Bearer ANN-TOKEN".to_owned()], "{path}");
+    }
+
+    // Her account is hers: not in the shared list, and the owner can't touch it.
+    let (_, b) = call(&app, "GET", "/api/bambu/accounts", &owner, None).await;
+    assert_eq!(b.as_array().map(Vec::len), Some(1), "{b}");
+    assert_eq!(b[0]["id"].as_i64(), Some(shared));
+    let (_, b) = call(&app, "GET", "/api/me/bambu/accounts", &ann, None).await;
+    assert_eq!(b.as_array().map(Vec::len), Some(1));
+    assert!(!b.to_string().contains("ANN-TOKEN"));
+    for (m, uri) in [
+        ("DELETE", format!("/api/bambu/accounts/{mine}")),
+        ("DELETE", format!("/api/me/bambu/accounts/{mine}")),
+        ("PUT", format!("/api/me/bambu/accounts/{mine}/makerworld")),
+    ] {
+        let (s, _) = call(&app, m, &uri, &owner, Some(json!({}))).await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "{m} {uri}");
+    }
+    let (s, _) = call(
+        &app,
+        "GET",
+        &format!("/api/bambu/accounts/{mine}/devices"),
+        &owner,
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    // Ann can't use the shared account's admin routes either (no Manage printers).
+    let (s, _) = call(
+        &app,
+        "DELETE",
+        &format!("/api/me/bambu/accounts/{shared}"),
+        &ann,
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = call(
+        &app,
+        "POST",
+        "/api/models-web/import",
+        &ann,
+        Some(json!({ "site": "makerworld", "model_id": "438261", "account_id": shared + 1000 })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    // Ann's import downloads with her own token.
+    let req = json!({ "site": "makerworld", "model_id": "438261" });
+    let (s, b) = call(
+        &app,
+        "POST",
+        "/api/models-web/import",
+        &ann,
+        Some(req.clone()),
+    )
+    .await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{b}");
+    let id = b["transfer"]["id"].as_str().expect("id").to_owned();
+    let t = wait_for(&state, &id, |t| t.state.is_finished()).await;
+    assert_eq!(t.state, TransferState::Done, "{t:?}");
+    assert_eq!(
+        auth_on("/design-service/instance/343656/f3mf"),
+        vec!["Bearer ANN-TOKEN".to_owned()]
+    );
+    let (_, b) = call(&app, "GET", "/api/models-web/makerworld/usage", &ann, None).await;
+    assert_eq!(b[0]["own"], true, "{b}");
+    assert_eq!(b[0]["today"], 1);
+    assert_eq!(b.as_array().map(Vec::len), Some(2), "own + shared: {b}");
+
+    // Bob has none: the shared account while the fallback is on (the default) ...
+    let (_, b) = call(&app, "GET", "/api/settings/models-web", &bob, None).await;
+    assert_eq!(b["makerworld_shared_fallback"], true);
+    let again = json!({ "site": "makerworld", "model_id": "438261", "again": true });
+    let (s, b) = call(
+        &app,
+        "POST",
+        "/api/models-web/import",
+        &bob,
+        Some(again.clone()),
+    )
+    .await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{b}");
+    let id = b["transfer"]["id"].as_str().expect("id").to_owned();
+    wait_for(&state, &id, |t| t.state.is_finished()).await;
+    assert_eq!(
+        auth_on("/design-service/instance/343656/f3mf")
+            .last()
+            .map(String::as_str),
+        Some("Bearer TEST-TOKEN")
+    );
+    let (_, b) = call(&app, "GET", "/api/models-web/makerworld/usage", &bob, None).await;
+    assert_eq!(
+        b.as_array().map(Vec::len),
+        Some(1),
+        "shared only, never Ann's: {b}"
+    );
+    assert_eq!(b[0]["own"], false);
+
+    // ... and not once it is off (only Settings → System may change it).
+    let off = json!({ "makerworld_shared_fallback": false });
+    let (s, _) = call(
+        &app,
+        "PUT",
+        "/api/settings/models-web",
+        &bob,
+        Some(off.clone()),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, b) = call(&app, "PUT", "/api/settings/models-web", &owner, Some(off)).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let (s, b) = call(&app, "POST", "/api/models-web/import", &bob, Some(again)).await;
+    assert_eq!(
+        (s, b["code"].as_str()),
+        (StatusCode::CONFLICT, Some("needs_sign_in")),
+        "{b}"
+    );
+    let (_, b) = call(&app, "GET", "/api/models-web/makerworld/usage", &bob, None).await;
+    assert_eq!(b.as_array().map(Vec::len), Some(0), "{b}");
+}

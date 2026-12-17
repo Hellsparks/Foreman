@@ -36,6 +36,10 @@ pub struct BambuAccount {
     /// MakerWorld's daily download limit as last observed (doc 24 W12), or as set.
     #[ts(type = "number | null")]
     pub makerworld_daily_limit: Option<i64>,
+    /// The person whose own account this is (My account), or `None` for a shared one
+    /// (Settings → Integrations). Only shared accounts serve printers.
+    #[ts(type = "number | null")]
+    pub user_id: Option<i64>,
 }
 
 #[derive(FromRow)]
@@ -53,6 +57,7 @@ struct Row {
     created_at: String,
     makerworld_use: i64,
     makerworld_daily_limit: Option<i64>,
+    user_id: Option<i64>,
 }
 
 fn dt(s: Option<String>) -> Option<DateTime<Utc>> {
@@ -76,6 +81,7 @@ impl Row {
             created_at: dt(Some(self.created_at)).unwrap_or_else(Utc::now),
             makerworld_use: self.makerworld_use != 0,
             makerworld_daily_limit: self.makerworld_daily_limit,
+            user_id: self.user_id,
         })
     }
 }
@@ -84,17 +90,33 @@ const SELECT: &str =
     "SELECT a.id, a.label, a.region, a.email, (a.token IS NOT NULL) AS has_token, \
      a.token_expires_at, a.last_ok_at, a.last_error, a.token_rejected_at, \
      (SELECT COUNT(*) FROM printer p WHERE p.bambu_account_id = a.id) AS printer_count, \
-     a.created_at, a.makerworld_use, a.makerworld_daily_limit FROM bambu_account a";
+     a.created_at, a.makerworld_use, a.makerworld_daily_limit, a.user_id FROM bambu_account a";
 
 fn db(e: sqlx::Error) -> AppError {
     AppError::Database(e.to_string())
 }
 
+/// Every account, shared and personal (internal use; the API lists by owner).
 pub async fn list(pool: &SqlitePool) -> Result<Vec<BambuAccount>, AppError> {
     let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!("{SELECT} ORDER BY a.id")))
         .fetch_all(pool)
         .await
         .map_err(db)?;
+    rows.into_iter().map(Row::into_domain).collect()
+}
+
+/// The shared accounts (`owner` `None`) or one person's own accounts.
+pub async fn list_owned(
+    pool: &SqlitePool,
+    owner: Option<i64>,
+) -> Result<Vec<BambuAccount>, AppError> {
+    let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{SELECT} WHERE a.user_id IS ? ORDER BY a.id"
+    )))
+    .bind(owner)
+    .fetch_all(pool)
+    .await
+    .map_err(db)?;
     rows.into_iter().map(Row::into_domain).collect()
 }
 
@@ -108,8 +130,20 @@ pub async fn get(pool: &SqlitePool, id: i64) -> Result<BambuAccount, AppError> {
         .into_domain()
 }
 
+/// A new shared account (signed out).
 pub async fn create(
     pool: &SqlitePool,
+    label: &str,
+    region: Region,
+    email: &str,
+) -> Result<BambuAccount, AppError> {
+    create_owned(pool, None, label, region, email).await
+}
+
+/// A new account, shared (`owner` `None`) or that person's own (signed out).
+pub async fn create_owned(
+    pool: &SqlitePool,
+    owner: Option<i64>,
     label: &str,
     region: Region,
     email: &str,
@@ -122,14 +156,15 @@ pub async fn create(
     let label = if label.is_empty() { email } else { label };
     let now = Utc::now().to_rfc3339();
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO bambu_account (label, region, email, created_at, updated_at) \
-         VALUES (?, ?, ?, ?, ?) RETURNING id",
+        "INSERT INTO bambu_account (label, region, email, created_at, updated_at, user_id) \
+         VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
     )
     .bind(label)
     .bind(region.as_str())
     .bind(email)
     .bind(&now)
     .bind(&now)
+    .bind(owner)
     .fetch_one(pool)
     .await
     .map_err(db)?;
@@ -230,13 +265,14 @@ pub async fn mark_error(pool: &SqlitePool, id: i64, error: &str) -> Result<(), A
 }
 
 /// Make `id` the account MakerWorld downloads use (`on`), or stop using it. Turning one
-/// on turns the others off.
+/// on turns the others of the same owner off (the shared ones, or that person's own).
 pub async fn set_makerworld_use(pool: &SqlitePool, id: i64, on: bool) -> Result<(), AppError> {
-    get(pool, id).await?;
+    let a = get(pool, id).await?;
     let mut tx = pool.begin().await.map_err(db)?;
     if on {
-        sqlx::query("UPDATE bambu_account SET makerworld_use = 0 WHERE id != ?")
+        sqlx::query("UPDATE bambu_account SET makerworld_use = 0 WHERE id != ? AND user_id IS ?")
             .bind(id)
+            .bind(a.user_id)
             .execute(&mut *tx)
             .await
             .map_err(db)?;
@@ -274,16 +310,87 @@ pub async fn set_makerworld_limit(
     Ok(())
 }
 
-/// The account MakerWorld downloads use: the one marked, else the first with a token
-/// that Bambu has not rejected.
+/// The shared account MakerWorld downloads use: the one marked, else the first shared
+/// account with a token that Bambu has not rejected.
 pub async fn makerworld_account(pool: &SqlitePool) -> Result<Option<i64>, AppError> {
+    own_makerworld_account(pool, None).await
+}
+
+/// Among the accounts of `owner` (`None` = shared): the one marked for MakerWorld, else
+/// the first with a token Bambu has not rejected.
+pub async fn own_makerworld_account(
+    pool: &SqlitePool,
+    owner: Option<i64>,
+) -> Result<Option<i64>, AppError> {
     sqlx::query_scalar(
-        "SELECT id FROM bambu_account WHERE token IS NOT NULL AND token_rejected_at IS NULL \
-         ORDER BY makerworld_use DESC, id LIMIT 1",
+        "SELECT id FROM bambu_account WHERE user_id IS ? AND token IS NOT NULL \
+         AND token_rejected_at IS NULL ORDER BY makerworld_use DESC, id LIMIT 1",
     )
+    .bind(owner)
     .fetch_optional(pool)
     .await
     .map_err(db)
+}
+
+/// Whether a person's own account exists at all (signed in or not).
+pub async fn has_own_account(pool: &SqlitePool, user_id: i64) -> Result<bool, AppError> {
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM bambu_account WHERE user_id = ?")
+        .bind(user_id)
+        .fetch_one(pool)
+        .await
+        .map_err(db)?;
+    Ok(n > 0)
+}
+
+/// Setting key: people without their own Bambu account may import from MakerWorld with
+/// the shared one. Default on.
+pub const SHARED_FALLBACK_KEY: &str = "models_web.makerworld_shared_fallback";
+
+pub async fn shared_fallback(pool: &SqlitePool) -> Result<bool, AppError> {
+    Ok(crate::repo::setting::get(pool, SHARED_FALLBACK_KEY)
+        .await?
+        .is_none_or(|v| v != "0"))
+}
+
+pub async fn set_shared_fallback(pool: &SqlitePool, on: bool) -> Result<(), AppError> {
+    crate::repo::setting::set(pool, SHARED_FALLBACK_KEY, if on { "1" } else { "0" }).await
+}
+
+/// Which account a person's MakerWorld download uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MakerworldPick {
+    /// Their own account.
+    Own(i64),
+    /// The shared one (they have no own account, and the fallback is on).
+    Shared(i64),
+    /// They have an own account, but it isn't signed in (or Bambu refused it).
+    OwnSignedOut,
+    /// Nothing usable.
+    None,
+}
+
+/// A person's own signed-in account first; with none of their own, the shared one when
+/// the fallback setting allows it. An own account that is signed out does not fall back:
+/// the person signs it in again. `user_id` `None` (desktop app before setup) = shared.
+pub async fn makerworld_account_for(
+    pool: &SqlitePool,
+    user_id: Option<i64>,
+) -> Result<MakerworldPick, AppError> {
+    if let Some(uid) = user_id {
+        if let Some(id) = own_makerworld_account(pool, Some(uid)).await? {
+            return Ok(MakerworldPick::Own(id));
+        }
+        if has_own_account(pool, uid).await? {
+            return Ok(MakerworldPick::OwnSignedOut);
+        }
+        if !shared_fallback(pool).await? {
+            return Ok(MakerworldPick::None);
+        }
+    }
+    Ok(match makerworld_account(pool).await? {
+        Some(id) => MakerworldPick::Shared(id),
+        None => MakerworldPick::None,
+    })
 }
 
 #[cfg(test)]
@@ -325,6 +432,80 @@ mod tests {
         );
         assert!(set_makerworld_limit(&pool, b.id, Some(0)).await.is_err());
         assert!(set_makerworld_use(&pool, 999, true).await.is_err());
+    }
+
+    async fn person(pool: &SqlitePool, name: &str) -> i64 {
+        sqlx::query_scalar(
+            "INSERT INTO user (username, password_hash, role, created_at) \
+             VALUES (?, 'x', 'operator', '2026-12-17T00:00:00Z') RETURNING id",
+        )
+        .bind(name)
+        .fetch_one(pool)
+        .await
+        .expect("user")
+    }
+
+    #[tokio::test]
+    async fn own_account_first_then_shared_when_allowed() {
+        let (_d, pool) = pool().await;
+        let ann = person(&pool, "ann").await;
+        let bob = person(&pool, "bob").await;
+        let shared = create(&pool, "Shop", Region::Global, "shop@example.com")
+            .await
+            .expect("shared");
+        set_token(&pool, shared.id, "enc:v1:s", None)
+            .await
+            .expect("ts");
+        let own = create_owned(&pool, Some(ann), "Ann", Region::Global, "ann@example.com")
+            .await
+            .expect("own");
+        assert_eq!(own.user_id, Some(ann));
+
+        // Ann's account is signed out: she is asked to sign it in, not given the shared one.
+        assert_eq!(
+            makerworld_account_for(&pool, Some(ann)).await.expect("p"),
+            MakerworldPick::OwnSignedOut
+        );
+        set_token(&pool, own.id, "enc:v1:a", None)
+            .await
+            .expect("ta");
+        assert_eq!(
+            makerworld_account_for(&pool, Some(ann)).await.expect("p"),
+            MakerworldPick::Own(own.id)
+        );
+        // Bob has none: the shared one, until the fallback is turned off.
+        assert!(shared_fallback(&pool).await.expect("default on"));
+        assert_eq!(
+            makerworld_account_for(&pool, Some(bob)).await.expect("p"),
+            MakerworldPick::Shared(shared.id)
+        );
+        set_shared_fallback(&pool, false).await.expect("off");
+        assert_eq!(
+            makerworld_account_for(&pool, Some(bob)).await.expect("p"),
+            MakerworldPick::None
+        );
+        // Personal accounts never serve as the shared one, and marking stays per owner.
+        assert_eq!(makerworld_account(&pool).await.expect("s"), Some(shared.id));
+        set_makerworld_use(&pool, own.id, true)
+            .await
+            .expect("ann on");
+        set_makerworld_use(&pool, shared.id, true)
+            .await
+            .expect("shared on");
+        assert!(get(&pool, own.id).await.expect("own").makerworld_use);
+        assert_eq!(list_owned(&pool, None).await.expect("shared").len(), 1);
+        assert_eq!(list_owned(&pool, Some(ann)).await.expect("ann").len(), 1);
+        assert!(list_owned(&pool, Some(bob)).await.expect("bob").is_empty());
+        // Removing the person removes their account.
+        sqlx::query("DELETE FROM user WHERE id = ?")
+            .bind(ann)
+            .execute(&pool)
+            .await
+            .expect("delete ann");
+        assert!(matches!(
+            get(&pool, own.id).await,
+            Err(AppError::NotFound(_))
+        ));
     }
 
     async fn pool() -> (tempfile::TempDir, SqlitePool) {

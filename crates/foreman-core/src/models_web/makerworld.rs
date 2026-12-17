@@ -8,6 +8,8 @@
 use async_trait::async_trait;
 use serde_json::Value;
 
+use crate::bambu_cloud::Token;
+
 use super::{
     count,
     http::{ttl, WebClient},
@@ -744,6 +746,124 @@ impl ModelSource for MakerWorld {
     }
 }
 
+/// A signed-in person's own MakerWorld list (probe 2026-12-17: all need the token).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, rename = "MakerworldList")]
+pub enum MyList {
+    /// Models the account liked (`design-service/my/design/like`).
+    Liked,
+    /// The account's MakerWorld download history (`my/favorites/download/designs`).
+    Downloaded,
+}
+
+/// One of the account's MakerWorld collections ("Saved").
+#[derive(Debug, Clone, PartialEq, serde::Serialize, ts_rs::TS)]
+#[ts(export, rename = "MakerworldCollection")]
+pub struct MyCollection {
+    pub id: String,
+    pub title: String,
+    /// Shown on the person's public profile (MakerWorld status 2).
+    pub public: bool,
+    /// MakerWorld's default collection (where "Save" goes).
+    pub is_default: bool,
+    #[ts(type = "number")]
+    pub count: u64,
+    /// Up to four model images.
+    pub covers: Vec<String>,
+}
+
+impl MakerWorld {
+    /// GET with the account's token, never cached (answers are per account).
+    async fn get_mine(&self, url: &str, token: &Token) -> Result<Value, WebError> {
+        let a = self
+            .web
+            .send(reqwest::Method::GET, url, None, Some(token.expose()))
+            .await?;
+        if a.status == 401 || a.status == 403 {
+            return Err(WebError::TokenRejected(
+                "MakerWorld refused the Bambu account's token; sign in again".into(),
+            ));
+        }
+        super::http::json_or_error(&super::http::host_of(url)?, &a)
+    }
+
+    /// The account's liked models or download history.
+    pub async fn my_list(
+        &self,
+        list: MyList,
+        cursor: Option<&str>,
+        token: &Token,
+    ) -> Result<ModelPage, WebError> {
+        let offset = offset_of(cursor);
+        let path = match list {
+            MyList::Liked => "design-service/my/design/like",
+            MyList::Downloaded => "design-service/my/favorites/download/designs",
+        };
+        let url = self.url(
+            path,
+            &[("limit", PAGE.to_string()), ("offset", offset.to_string())],
+        )?;
+        let v = self.get_mine(&url, token).await?;
+        self.page(&v, offset)
+    }
+
+    /// The account's collections, default first.
+    pub async fn my_collections(&self, token: &Token) -> Result<Vec<MyCollection>, WebError> {
+        let url = self.url(
+            "design-service/my/favorites/listlite",
+            &[("limit", "100".into()), ("offset", "0".into())],
+        )?;
+        let v = self.get_mine(&url, token).await?;
+        let hits = v["hits"]
+            .as_array()
+            .ok_or_else(|| shape("collections answer has no hits"))?;
+        let mut raw: Vec<&Value> = hits.iter().collect();
+        if let Some(d) = v.get("default").filter(|d| d.is_object()) {
+            if !raw.iter().any(|h| h["id"] == d["id"]) {
+                raw.insert(0, d);
+            }
+        }
+        let mut out: Vec<MyCollection> = raw
+            .into_iter()
+            .filter_map(|c| {
+                Some(MyCollection {
+                    id: id_of(&c["id"])?,
+                    title: text(&c["title"]).unwrap_or_default(),
+                    public: c["status"].as_i64() == Some(2),
+                    is_default: c["isDefault"].as_bool().unwrap_or(false),
+                    count: count(&c["designCnt"]).unwrap_or(0),
+                    covers: c["designCover"]
+                        .as_array()
+                        .map(|a| a.iter().filter_map(text).take(4).collect())
+                        .unwrap_or_default(),
+                })
+            })
+            .collect();
+        out.sort_by_key(|c| !c.is_default);
+        Ok(out)
+    }
+
+    /// The models in one of the account's collections.
+    pub async fn collection(
+        &self,
+        id: &str,
+        cursor: Option<&str>,
+        token: &Token,
+    ) -> Result<ModelPage, WebError> {
+        if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
+            return Err(WebError::Invalid(format!("not a collection id: {id}")));
+        }
+        let offset = offset_of(cursor);
+        let url = self.url(
+            &format!("design-service/favorites/{id}/designs"),
+            &[("limit", PAGE.to_string()), ("offset", offset.to_string())],
+        )?;
+        let v = self.get_mine(&url, token).await?;
+        self.page(&v, offset)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -945,5 +1065,79 @@ mod tests {
             .await
             .expect_err("refused");
         assert!(matches!(e, WebError::NeedsSignIn(_)), "{e:?}");
+    }
+
+    #[tokio::test]
+    async fn my_lists_send_the_token_and_are_not_cached() {
+        let site = FakeSite::start(&[
+            (
+                "/design-service/my/favorites/listlite",
+                fixture("mw_my_collections.json"),
+            ),
+            (
+                "/design-service/favorites/1001/designs",
+                fixture("mw_my_collection_designs.json"),
+            ),
+            (
+                "/design-service/my/design/like",
+                fixture("mw_my_liked.json"),
+            ),
+            (
+                "/design-service/my/favorites/download/designs",
+                fixture("mw_my_downloaded.json"),
+            ),
+        ])
+        .await;
+        let m = MakerWorld::with_base(WebClient::new().expect("client").without_gap(), &site.base);
+        let token = Token::new("mine".into());
+
+        let cols = m.my_collections(&token).await.expect("collections");
+        assert_eq!(cols.len(), 2);
+        assert!(cols[0].is_default && !cols[0].public);
+        assert_eq!(cols[0].count, 3);
+        assert!(cols[1].public);
+        assert_eq!(
+            site.last_auth("/design-service/my/favorites/listlite")
+                .as_deref(),
+            Some("Bearer mine")
+        );
+
+        let page = m.collection("1001", None, &token).await.expect("designs");
+        assert_eq!(page.items.len(), 2);
+        assert_eq!(page.next.as_deref(), Some("2"));
+        assert!(m.collection("../1", None, &token).await.is_err());
+
+        let liked = m.my_list(MyList::Liked, None, &token).await.expect("liked");
+        assert_eq!(liked.items.len(), 2);
+        m.my_list(MyList::Liked, None, &token).await.expect("again");
+        assert_eq!(
+            site.hits("/design-service/my/design/like"),
+            2,
+            "never cached"
+        );
+        let dl = m
+            .my_list(MyList::Downloaded, Some("20"), &token)
+            .await
+            .expect("downloaded");
+        assert_eq!(dl.items.len(), 2);
+        assert!(site
+            .last_query("/design-service/my/favorites/download/designs")
+            .contains("offset=20"));
+    }
+
+    #[tokio::test]
+    async fn a_refused_token_on_my_lists_says_sign_in_again() {
+        let site = FakeSite::start_with_status(&[(
+            "/design-service/my/design/like",
+            401,
+            serde_json::json!({"code": 1, "error": "unauthorized"}),
+        )])
+        .await;
+        let m = MakerWorld::with_base(WebClient::new().expect("client").without_gap(), &site.base);
+        let e = m
+            .my_list(MyList::Liked, None, &Token::new("old".into()))
+            .await
+            .expect_err("refused");
+        assert!(matches!(e, WebError::TokenRejected(_)), "{e:?}");
     }
 }
