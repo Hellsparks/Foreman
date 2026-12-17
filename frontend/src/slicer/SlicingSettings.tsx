@@ -177,7 +177,11 @@ export default function SlicingSettings() {
 function PrinterList({ printers, processes }: { printers: PrinterWithStatus[]; processes: string[] }) {
   const [views, setViews] = useState<Record<number, MappingView>>({});
   const [errors, setErrors] = useState<Record<number, string>>({});
-  const [open, setOpen] = useState<number | null>(null);
+  // "?printer=3" (from Send's "Start G-code settings") opens that printer's row.
+  const [open, setOpen] = useState<number | null>(() => {
+    const n = Number(new URLSearchParams(window.location.search).get("printer"));
+    return Number.isFinite(n) && n > 0 ? n : null;
+  });
   useEffect(() => {
     for (const p of printers)
       slicing.mapping(p.id).then(

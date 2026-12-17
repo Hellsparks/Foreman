@@ -7,6 +7,7 @@ import type { LoadCandidate } from "../api/types/LoadCandidate";
 import type { SendFile } from "../api/types/SendFile";
 import type { SendGroup } from "../api/types/SendGroup";
 import type { ToolUsage } from "../api/types/ToolUsage";
+import type { PartBounds } from "../api/types/PartBounds";
 import type { Verdict } from "../api/types/Verdict";
 import type { FilamentOption } from "../ui/FilamentPicker";
 
@@ -75,6 +76,8 @@ export const BADGE: Record<Verdict, { word: string; tone: "ok" | "warn" | "info"
 export function fleetQueue(rows: CompatResult[]): { enabled: boolean; reason: string | null } {
   if (rows.length === 0) return { enabled: false, reason: "No printers in the fleet yet" };
   if (rows.some((r) => r.actions.queue)) return { enabled: true, reason: null };
+  if (rows.some((r) => r.verdict === "gcode" || r.verdict === "macros"))
+    return { enabled: false, reason: "No printer can take this file as it is. Re-slice for one of them." };
   return { enabled: false, reason: "No printer in the fleet can ever take this file" };
 }
 
@@ -173,4 +176,12 @@ export function outcome(mode: SendMode, file: string, printer: { id: number; nam
     text: `Queued ${done > 1 ? `${done} × ` : ""}${file} in ${where}${short}`,
     link: { to: "/jobs", label: "Open queue" },
   };
+}
+
+/** The printed part's footprint from the G-code ("60 × 50 mm"), not the bed the
+ *  slicer profile was made for. */
+export function partSize(meta: { part?: PartBounds | null } | null | undefined): string {
+  const p = meta?.part;
+  if (!p) return "—";
+  return `${Math.round(p.max_x - p.min_x)} × ${Math.round(p.max_y - p.min_y)} mm`;
 }

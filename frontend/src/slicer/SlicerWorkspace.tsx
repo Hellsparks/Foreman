@@ -20,6 +20,7 @@ import { FilamentPicker, FilamentSwatch, ProgressBar, type FilamentOption } from
 import { OverlayPortal } from "../ui/Popover";
 import { parseScene } from "../viewer/scene";
 import { isModelName, isStlName } from "./models";
+import type { SlicerOpen } from "./SlicerProvider";
 import { createPrepareStage, type PrepareStage } from "./prepareStage";
 import {
   arrange,
@@ -82,7 +83,7 @@ interface Part {
 }
 
 interface Props {
-  start: { libraryIds?: number[]; printerId?: number | null };
+  start: SlicerOpen;
   /** Files dropped while open. */
   more: { ids: number[]; n: number } | null;
   statusOf: (id: number) => PrinterStatus | null;
@@ -131,7 +132,7 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
   const [procs, setProcs] = useState<ProcessList | null>(null);
   /** Which printer and nozzle `procs` belongs to: no request mixes one printer with another's quality. */
   const [procsFor, setProcsFor] = useState("");
-  const [process, setProcess] = useState<string | null>(null);
+  const [process, setProcess] = useState<string | null>(start.process ?? null);
   const [base, setBase] = useState<Values>({});
   const [bed, setBed] = useState<Bed | null>(null);
   const [slots, setSlots] = useState<LoadedSlot[]>([]);
@@ -141,7 +142,7 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
   // ── edit state ──
   const [parts, setParts] = useState<Part[]>([]);
   const [sel, setSel] = useState(0);
-  const [overrides, setOverrides] = useState<Values>({});
+  const [overrides, setOverrides] = useState<Values>(start.overrides ?? {});
   const [tab, setTab] = useState<Tab>("support");
   const [allOpen, setAllOpen] = useState(false);
   const [faceTool, setFaceTool] = useState(false);
@@ -174,10 +175,11 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
   }, []);
 
   // Parts from the Library.
-  const addParts = useCallback((ids: number[]) => {
-    for (const id of ids) {
+  const addParts = useCallback((ids: number[], copies: number[] = []) => {
+    for (const [i, id] of ids.entries()) {
       const key = ++partKey;
-      setParts((ps) => [...ps, { key, libraryId: id, name: `#${id}`, stl: true, tri: null, colour: null, rot: IDENTITY, face: "as modelled", copies: 1, fil: { kind: "auto" } }]);
+      const n = Math.max(1, copies[i] ?? 1);
+      setParts((ps) => [...ps, { key, libraryId: id, name: `#${id}`, stl: true, tri: null, colour: null, rot: IDENTITY, face: "as modelled", copies: n, fil: { kind: "auto" } }]);
       lib.details(id).then(
         (d) => setParts((ps) => ps.map((p) => (p.key === key ? { ...p, name: d.entry.name, stl: isStlName(d.entry.name) } : p))),
         () => {},
@@ -194,8 +196,8 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    addParts(start.libraryIds ?? []);
-  }, [addParts, start.libraryIds]);
+    addParts(start.libraryIds ?? [], start.copies);
+  }, [addParts, start.libraryIds, start.copies]);
   useEffect(() => {
     if (more) addParts(more.ids);
   }, [more, addParts]);

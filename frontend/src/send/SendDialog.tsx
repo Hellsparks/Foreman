@@ -34,6 +34,7 @@ import {
   duration,
   grams,
   materials,
+  partSize,
   type SendMode,
 } from "./sendLogic";
 import { isModelName } from "../slicer/models";
@@ -209,6 +210,7 @@ function PrinterStep({
   onClose: () => void;
   onDone: (t: SendToast) => void;
 }) {
+  const navigate = useNavigate();
   const [details, setDetails] = useState<LibraryFileDetails | null>(null);
   const [rows, setRows] = useState<CompatResult[] | null>(null);
   const [error, setError] = useState("");
@@ -308,8 +310,16 @@ function PrinterStep({
           <dd>{g != null ? `${Math.round(g)} g` : "—"}</dd>
           <dt>Time</dt>
           <dd>{duration(meta?.print_time_secs ?? details?.entry.print_time_secs) ?? "—"}</dd>
-          <dt>Size</dt>
-          <dd>{meta?.bed_width && meta?.bed_depth ? `${Math.round(meta.bed_width)} × ${Math.round(meta.bed_depth)} mm` : "—"}</dd>
+          <dt>Part</dt>
+          <dd>{partSize(meta)}</dd>
+          {meta?.bed_width && meta?.bed_depth ? (
+            <>
+              <dt>Made for</dt>
+              <dd>
+                a {Math.round(meta.bed_width)} × {Math.round(meta.bed_depth)} mm bed
+              </dd>
+            </>
+          ) : null}
           <dt>Sliced for</dt>
           <dd>
             {meta?.sliced_for
@@ -417,10 +427,23 @@ function PrinterStep({
                     onPlate={(v) => setPlateOk((p) => ({ ...p, [pid(r)]: v }))}
                     onSend={(mode) => void go(mode, r)}
                     onUntracked={() => void go("print_now", r, false, true)}
+                    onSettings={() => {
+                      navigate(`/settings/slicing?printer=${pid(r)}`);
+                      onClose();
+                    }}
                     onReslice={
                       meta?.sliced_for?.sources.length
                         ? () => {
-                            requestSlicer({ libraryIds: meta.sliced_for!.sources.map(Number), printerId: pid(r) });
+                            {
+                              const sf = meta.sliced_for!;
+                              requestSlicer({
+                                libraryIds: sf.sources.map(Number),
+                                copies: sf.copies,
+                                process: sf.process,
+                                overrides: sf.overrides,
+                                printerId: pid(r),
+                              });
+                            }
                             onClose();
                           }
                         : null
@@ -480,6 +503,7 @@ function PrinterRow({
   onSend,
   onUntracked,
   onReslice,
+  onSettings,
   fixOpen,
   onFix,
   fix,
@@ -495,6 +519,8 @@ function PrinterRow({
   onUntracked: () => void;
   /** "Re-slice for …": the parts this slice was made from, in the Slicer. */
   onReslice: (() => void) | null;
+  /** Opens this printer's row in Settings › Slicing (start/end G-code). */
+  onSettings?: () => void;
   fixOpen: boolean;
   onFix: () => void;
   fix: React.ReactNode;
@@ -508,7 +534,7 @@ function PrinterRow({
     <li className={`sd-row${focus ? " sd-row--focus" : ""}`} data-verdict={r.verdict}>
       <div className="sd-row__head">
         <span className="sd-row__name">{r.printer_name}</span>
-        {focus && <span className="sd-row__state">Sliced for this printer</span>}
+        {focus && r.group !== "cannot" && <span className="sd-row__state">Sliced for this printer</span>}
         <StatusChip tone={b.tone} symbol={b.tone === "ok" ? "●" : b.tone === "bad" ? "✖" : "○"} word={b.word} />
         {state && <span className="sd-row__state">{STATE_WORD[state] ?? state}</span>}
       </div>
@@ -519,11 +545,16 @@ function PrinterRow({
           Plate is clear: I removed the last print
         </Checkbox>
       )}
-      {(fixText || buttons.length > 0 || r.without_spool || reslice) && (
+      {(fixText || buttons.length > 0 || r.without_spool || reslice || (r.verdict === "macros" && onSettings)) && (
         <div className="sd-row__actions">
           {reslice && (
             <button type="button" className="ui-btn ui-btn--primary sd-btn" disabled={busy} onClick={reslice}>
               Re-slice for {r.printer_name}
+            </button>
+          )}
+          {r.verdict === "macros" && onSettings && (
+            <button type="button" className="ui-btn sd-btn" onClick={onSettings}>
+              Start G-code settings
             </button>
           )}
           {fixText && (

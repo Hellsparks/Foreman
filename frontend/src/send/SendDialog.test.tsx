@@ -215,7 +215,7 @@ describe("printer step", () => {
       unsupported: [],
       cloud_only: [],
       gcode: [],
-      macros: [],
+      macros: ["Start G-code settings"],
       not_enough: ["Swap spool…", "Queue on P13"],
     };
     VERDICTS.forEach((v, i) => expect(buttonsOf(rowOf(`P${i + 1}`)), v).toEqual(by[v]));
@@ -288,6 +288,16 @@ describe("printer step", () => {
     await openOnPrinterStep([[result(1, "gcode", { reason, quick_fix: "Re-slice for P1" })]]);
     expect(rowOf("P1").querySelector(".sd-row__reason")?.textContent).toBe(reason);
     expect(buttonsOf(rowOf("P1"))).toEqual([]);
+  });
+
+  it("a start G-code mismatch says so, without 'Sliced for this printer'", async () => {
+    const reason = "Its start/end G-code calls PRINT_START, but P1 names them START_PRINT. Re-slice: Foreman now uses P1's own macros.";
+    await openOnPrinterStep([[result(1, "macros", { reason, quick_fix: "Re-slice for P1" })]]);
+    const row = rowOf("P1");
+    expect(row.textContent).toContain("Start G-code doesn't match");
+    expect(row.textContent).not.toContain("Sliced for this printer");
+    expect(row.querySelector(".sd-row__reason")?.textContent).toBe(reason);
+    expect(byText("button", "Start G-code settings", row)).toBeTruthy();
   });
 
   it("sends N copies as N jobs, closes and toasts with a link", async () => {

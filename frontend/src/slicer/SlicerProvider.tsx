@@ -16,6 +16,11 @@ export interface SlicerOpen {
   /** Library STL / 3MF files to start with. */
   libraryIds?: number[];
   printerId?: number | null;
+  /** "Re-slice": copies of each part (same order), and the earlier slice's
+   *  print profile and changed settings, kept where the new printer has them. */
+  copies?: number[];
+  process?: string | null;
+  overrides?: Record<string, unknown>;
 }
 
 interface SlicerApi {
