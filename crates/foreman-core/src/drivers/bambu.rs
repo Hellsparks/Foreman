@@ -73,6 +73,9 @@ type Pending = Arc<Mutex<HashMap<String, oneshot::Sender<ctl::CmdReply>>>>;
 /// How long a published command waits for the printer's echo.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(8);
 
+/// Largest MQTT packet accepted (same as the cloud path).
+const MAX_PACKET: usize = 512 * 1024;
+
 /// How long a start with no echo waits for the printer to leave IDLE.
 const JOB_START_TIMEOUT: Duration = Duration::from_secs(90);
 
@@ -1181,6 +1184,9 @@ impl BambuDriver {
         let mut opts = MqttOptions::new(&client_id, mqtt_host, mqtt_port);
         opts.set_credentials("bblp", access_code);
         opts.set_keep_alive(Duration::from_secs(30));
+        // A full report from newer printers (X2D: ~14 kB) is above rumqttc's 10 kB
+        // default; a larger packet drops the connection.
+        opts.set_max_packet_size(MAX_PACKET, MAX_PACKET);
 
         let (tls_config, captured_fp) = build_tls_config();
         opts.set_transport(Transport::tls_with_config(tls_config));
