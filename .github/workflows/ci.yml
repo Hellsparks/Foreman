@@ -13,20 +13,39 @@ env:
 
 jobs:
   rust:
-    name: Rust (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    name: Rust (${{ matrix.name }})
+    runs-on: ${{ fromJSON(matrix.runner) }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        include:
+          # Linux runs on the owner's own machine (self-hosted, label foreman-local, warm
+          # cargo cache) only for the owner's own runs: a push, a manual run, or a pull
+          # request from a branch of this repo, started by Hellsparks, while that machine
+          # is up (it sets the repo variable LOCAL_CI to "on"). Everything else, fork pull
+          # requests above all, runs on GitHub's ubuntu-latest. The runner's job-started
+          # hook checks the same rules again, so editing this file can't get past it.
+          # Never use pull_request_target with that runner. See scripts/ci-runner/.
+          - name: Linux
+            runner: >-
+              ${{ (vars.LOCAL_CI == 'on'
+                   && github.actor == 'Hellsparks'
+                   && github.triggering_actor == 'Hellsparks'
+                   && (github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+                       || (github.event_name == 'pull_request'
+                           && github.event.pull_request.head.repo.full_name == github.repository)))
+                  && '["self-hosted","foreman-local"]' || '"ubuntu-latest"' }}
+          - name: Windows
+            runner: '"windows-latest"'
 
     steps:
       - uses: actions/checkout@v4
 
       # foreman-desktop (Tauri) links WebKitGTK + the tray's appindicator on Linux.
       # Windows needs nothing extra. Retries ride out flaky Ubuntu mirrors.
+      # The self-hosted machine already has them (and has no apt or sudo).
       - name: Install Tauri system libraries (Linux)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
         timeout-minutes: 10
         shell: bash
         run: |
@@ -46,7 +65,10 @@ jobs:
         with:
           components: rustfmt, clippy
 
+      # The self-hosted runner keeps its own target dir between runs (CARGO_TARGET_DIR
+      # outside the checkout), so it skips the upload/download of GitHub's cache.
       - name: Cache cargo
+        if: runner.environment == 'github-hosted'
         uses: Swatinem/rust-cache@v2
 
       - name: fmt check
