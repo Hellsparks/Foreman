@@ -3,6 +3,7 @@ pub mod bambu_camera;
 pub mod bambu_cloud;
 pub mod bambu_control;
 pub mod bambu_files;
+pub mod bambu_rtsp;
 pub mod klipper_lights;
 pub mod marlin;
 pub mod marlin_files;

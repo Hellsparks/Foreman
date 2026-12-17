@@ -455,6 +455,8 @@ export const api = {
   /** Camera snapshot path — turn into an <img src> with `useSignedUrl`; `t` busts the cache. */
   /** Live camera (MJPEG, Bambu over LAN): the server proxies it, the access code stays there. */
   streamPath: (id: number) => `/api/printers/${id}/stream`,
+  /** Live camera as H.264 (X1 / X2D / H2D), for `H264View`. */
+  videoPath: (id: number) => `/api/printers/${id}/video`,
   snapshotPath: (id: number, t?: number) => `/api/printers/${id}/snapshot${t ? `?t=${t}` : ""}`,
   /** List active (uncleared) attention items. */
   listAttention: () => get<AttentionItem[]>("/api/attention"),

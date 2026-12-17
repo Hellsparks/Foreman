@@ -101,7 +101,10 @@ impl CameraHub {
 }
 
 /// Host and access code of a Bambu printer reached over LAN, or why not.
-async fn lan_login(state: &AppState, id: i64) -> Result<(String, String), Box<Response>> {
+pub(crate) async fn lan_login(
+    state: &AppState,
+    id: i64,
+) -> Result<(String, String), Box<Response>> {
     let fail = |code: StatusCode, msg: &str| {
         Box::new((code, Json(serde_json::json!({ "error": msg }))).into_response())
     };

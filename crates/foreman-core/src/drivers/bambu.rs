@@ -264,6 +264,8 @@ pub(crate) struct CachedStatus {
     ams_count: u32,
     // Camera info extracted from ipcam report.
     camera_resolution: Option<String>,
+    /// The camera is an RTSPS H.264 stream (`ipcam.rtsp_url`), not JPEG on 6000.
+    rtsp: bool,
     /// Per-nozzle readings from `device.extruder` / `device.nozzle` (X2D, H2D), by index.
     nozzles: BTreeMap<u32, NozzleReading>,
     /// Chamber: `device.ctc` (packed) or `chamber_temper` (X1).
@@ -527,7 +529,16 @@ impl CachedStatus {
             c.ams_slot_count = Some(self.ams_count * 4);
         }
         if self.has_camera == Some(true) {
-            c.camera_type = Some(if self.has_xcam { "ai" } else { "basic" }.to_owned());
+            c.camera_type = Some(
+                if self.rtsp {
+                    "rtsp"
+                } else if self.has_xcam {
+                    "ai"
+                } else {
+                    "basic"
+                }
+                .to_owned(),
+            );
         }
     }
 
@@ -704,6 +715,10 @@ impl CachedStatus {
             }
             if let Some(res) = ipcam.get("resolution").and_then(|v| v.as_str()) {
                 self.camera_resolution = Some(res.to_owned());
+            }
+            // X1 / X2D / H2D: H.264 over RTSPS on 322 ("disable" when LAN live view is off).
+            if let Some(url) = ipcam.get("rtsp_url").and_then(Value::as_str) {
+                self.rtsp = url.starts_with("rtsps://");
             }
         }
         if let Some(xcam) = print.get("xcam") {
@@ -1637,11 +1652,22 @@ impl BambuDriver {
                                     s.update_caps(caps);
                                     // The chamber camera is proxied by Foreman (JPEG on TCP 6000):
                                     // the paths below answer from the printer's own address.
-                                    if s.has_camera == Some(true) && caps.webcams.is_empty() {
+                                    // X1 / X2D / H2D: H.264 over RTSPS, decoded by the browser.
+                                    let video = s.rtsp;
+                                    if s.has_camera == Some(true)
+                                        && (caps.webcams.is_empty()
+                                            || caps.webcams[0].snapshot_url.is_some() == video)
+                                    {
                                         caps.webcams = vec![crate::driver::WebcamInfo {
                                             name: "Chamber camera".into(),
-                                            stream_url: Some(format!("/api/printers/{printer_id}/stream")),
-                                            snapshot_url: Some(format!("/api/printers/{printer_id}/snapshot")),
+                                            stream_url: Some(if video {
+                                                format!("/api/printers/{printer_id}/video")
+                                            } else {
+                                                format!("/api/printers/{printer_id}/stream")
+                                            }),
+                                            snapshot_url: (!video).then(|| {
+                                                format!("/api/printers/{printer_id}/snapshot")
+                                            }),
                                         }];
                                     }
                                     drop(caps_guard);

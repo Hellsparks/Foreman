@@ -30,6 +30,7 @@ import { homeButton, moveButton, PositionReadout } from "./motion";
 import { nativeUiTarget, useOpenNativeUi } from "../nativeUi/NativeUiHost";
 import { chipState, statusSymbol, statusTone, statusWord, streamedNote } from "../fleet/cardParts";
 import PrinterDialogBanner from "./PrinterDialogBanner";
+import H264View from "./H264View";
 import { LockIcon, useLock } from "../auth/Locked";
 import { needsText, usePerms } from "../auth/permissions";
 
@@ -175,9 +176,13 @@ export default function Printer() {
   const [camTs, setCamTs] = useState(Date.now());
   // A Bambu over LAN streams (the server holds the one camera session); others refresh a snapshot.
   const liveCam = printer?.firmware === "bambu" && printer.reach === "lan";
+  // X1 / X2D / H2D: H.264 over RTSPS, decoded in the browser.
+  const videoCam = liveCam && caps?.camera_type === "rtsp";
   const camSrc = useSignedUrl(
     printerId && printer?.capabilities.webcam
-      ? liveCam
+      ? videoCam
+        ? api.videoPath(printerId)
+        : liveCam
         ? api.streamPath(printerId)
         : api.snapshotPath(printerId, camTs)
       : null,
@@ -498,7 +503,9 @@ export default function Printer() {
                 )}
               </div>
               <div className="webcam-view">
-                {can?.webcam && webcams.length > 0 ? (
+                {can?.webcam && webcams.length > 0 && videoCam ? (
+                  <H264View src={camSrc} label={`${webcams[activeCam]?.name ?? "Webcam"} live view`} />
+                ) : can?.webcam && webcams.length > 0 ? (
                   <img
                     src={camSrc ?? undefined}
                     alt={`${webcams[activeCam]?.name ?? "Webcam"} live view`}

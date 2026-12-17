@@ -448,6 +448,7 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("DELETE", "/api/printers/{id}", p(PrinterManage)),
     ("GET", "/api/printers/{id}/snapshot", p(CameraView)),
     ("GET", "/api/printers/{id}/stream", p(CameraView)),
+    ("GET", "/api/printers/{id}/video", p(CameraView)),
     (
         "POST",
         "/api/printers/{id}/trust-new-cert",
