@@ -289,11 +289,16 @@ impl LibraryStore {
         let plates: String = r.try_get("plates_json").map_err(db)?;
         let format: String = r.try_get("format").map_err(db)?;
         // A plain G-code's macro calls and flavour are read from the file itself.
-        let (commands, gcode_flavor) = if format == "gcode" {
+        let ((commands, gcode_flavor), part) = if format == "gcode" {
             match self.file_path(id).await {
-                Ok(p) => tokio::task::spawn_blocking(move || super::parse::gcode_commands(&p))
-                    .await
-                    .unwrap_or_default(),
+                Ok(p) => tokio::task::spawn_blocking(move || {
+                    (
+                        super::parse::gcode_commands(&p),
+                        super::parse::part_bounds(&p),
+                    )
+                })
+                .await
+                .unwrap_or_default(),
                 Err(_) => Default::default(),
             }
         } else {
@@ -304,6 +309,7 @@ impl LibraryStore {
             commands,
             gcode_flavor,
             sliced_for,
+            part,
             format: r.try_get("format").map_err(db)?,
             parse_status: r.try_get("parse_status").map_err(db)?,
             parse_error: r.try_get("parse_error").map_err(db)?,
@@ -354,19 +360,30 @@ impl LibraryStore {
         let printer_id: i64 = row.try_get("printer_id").ok()?;
         let printer_name: String = row.try_get("name").ok()?;
         let settings: String = row.try_get("settings_json").ok()?;
-        let sources: Vec<i64> = row
+        let parts: Vec<(i64, u32)> = row
             .try_get::<String, _>("sources_json")
             .ok()
             .and_then(|s| serde_json::from_str::<Vec<serde_json::Value>>(&s).ok())
             .unwrap_or_default()
             .iter()
-            .filter_map(|v| v.get("library_id").and_then(|i| i.as_i64()))
+            .filter_map(|v| {
+                let id = v.get("library_id").and_then(|i| i.as_i64())?;
+                let copies = v.get("copies").and_then(|c| c.as_u64()).unwrap_or(1);
+                Some((id, u32::try_from(copies).unwrap_or(1).max(1)))
+            })
             .collect();
-        let machine = serde_json::from_str::<serde_json::Value>(&settings)
-            .ok()?
-            .get("machine")?
-            .as_str()?
-            .to_owned();
+        let (sources, copies) = parts.into_iter().unzip();
+        let settings = serde_json::from_str::<serde_json::Value>(&settings).ok()?;
+        let machine = settings.get("machine")?.as_str()?.to_owned();
+        let process = settings
+            .get("process")
+            .and_then(|p| p.as_str())
+            .map(str::to_owned);
+        let overrides = settings
+            .get("overrides")
+            .and_then(|o| o.as_object())
+            .cloned()
+            .unwrap_or_default();
         let also_fits: Vec<i64> = sqlx::query_scalar(
             "SELECT DISTINCT printer_id FROM slicer_printer WHERE machine_preset = ? AND printer_id != ?",
         )
@@ -382,6 +399,9 @@ impl LibraryStore {
             machine,
             also_fits,
             sources,
+            copies,
+            process,
+            overrides,
         })
     }
 

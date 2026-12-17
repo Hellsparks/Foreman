@@ -196,7 +196,7 @@ describe("printer step", () => {
     const names = (g: string) => [...document.querySelectorAll(`.sd-group[data-group="${g}"] .sd-row`)].map((r) => r.getAttribute("data-verdict"));
     expect(names("now")).toEqual(["ready", "plate", "busy"]);
     expect(names("fix")).toEqual(["material", "no_spool", "offline", "not_enough"]);
-    expect(names("cannot")).toEqual(["too_big", "nozzle", "unsupported", "cloud_only", "gcode"]);
+    expect(names("cannot")).toEqual(["too_big", "nozzle", "unsupported", "cloud_only", "gcode", "macros"]);
     expect(rowOf("P6").querySelector(".sd-row__reason")?.textContent).toBe(long);
     expect(document.querySelector('.sd-group[data-group="now"] h3')?.textContent).toBe("Can print now · 3");
   });
@@ -215,7 +215,8 @@ describe("printer step", () => {
       unsupported: [],
       cloud_only: [],
       gcode: [],
-      not_enough: ["Swap spool…", "Queue on P12"],
+      macros: [],
+      not_enough: ["Swap spool…", "Queue on P13"],
     };
     VERDICTS.forEach((v, i) => expect(buttonsOf(rowOf(`P${i + 1}`)), v).toEqual(by[v]));
     // Plate: Print now waits for the plate confirmation.

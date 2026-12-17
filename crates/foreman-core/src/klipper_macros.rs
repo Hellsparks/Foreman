@@ -132,20 +132,40 @@ pub fn counterpart(missing: &str, macros: &[String]) -> Option<String> {
 
 /// The plain reason Send shows for a file that calls macros the printer lacks.
 pub fn reason(missing: &[String], printer: &str, macros: &[String]) -> String {
-    let first = &missing[0];
-    let calls = if missing.len() == 1 {
-        first.clone()
-    } else {
-        missing.join(", ")
+    let and = |v: &[String]| match v {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     };
-    match counterpart(first, macros) {
-        Some(own) => format!(
-            "This file calls {calls}, but {printer} has {own}. Fix the start G-code in Settings › Slicing and slice again."
-        ),
-        None => format!(
-            "This file calls {calls}, which {printer} doesn't have. Fix the start/end G-code in Settings › Slicing and slice again."
-        ),
+    let (renamed, absent): (Vec<&String>, Vec<&String>) = missing
+        .iter()
+        .partition(|m| counterpart(m, macros).is_some());
+    let mut out = Vec::new();
+    if !renamed.is_empty() {
+        let calls: Vec<String> = renamed.iter().map(|m| (*m).clone()).collect();
+        let own: Vec<String> = renamed
+            .iter()
+            .filter_map(|m| counterpart(m, macros))
+            .collect();
+        out.push(format!(
+            "Its start/end G-code calls {}, but {printer} names them {}.",
+            and(&calls),
+            and(&own)
+        ));
     }
+    if !absent.is_empty() {
+        let calls: Vec<String> = absent.iter().map(|m| (*m).clone()).collect();
+        out.push(format!(
+            "It calls {}, which {printer} doesn't have.",
+            and(&calls)
+        ));
+    }
+    out.push(if absent.is_empty() {
+        format!("Re-slice: Foreman now uses {printer}'s own macros.")
+    } else {
+        "Fix the start/end G-code in Settings › Slicing, then re-slice.".to_owned()
+    });
+    out.join(" ")
 }
 
 /// `gcode` with every call of a start/end macro the printer lacks renamed to the
@@ -230,10 +250,13 @@ mod tests {
     fn reason_names_the_printers_own_macro() {
         let sim = m(&["START_PRINT", "END_PRINT"]);
         assert_eq!(
-            reason(&m(&["PRINT_START"]), "Sim", &sim),
-            "This file calls PRINT_START, but Sim has START_PRINT. Fix the start G-code in Settings › Slicing and slice again."
+            reason(&m(&["PRINT_START", "PRINT_END"]), "Sim", &sim),
+            "Its start/end G-code calls PRINT_START and PRINT_END, but Sim names them START_PRINT and END_PRINT. Re-slice: Foreman now uses Sim's own macros."
         );
-        assert!(reason(&m(&["NOZZLE_WIPE"]), "Sim", &sim).contains("doesn't have"));
+        assert_eq!(
+            reason(&m(&["NOZZLE_WIPE"]), "Sim", &sim),
+            "It calls NOZZLE_WIPE, which Sim doesn't have. Fix the start/end G-code in Settings › Slicing, then re-slice."
+        );
     }
 
     #[test]

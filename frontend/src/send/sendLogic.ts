@@ -67,6 +67,7 @@ export const BADGE: Record<Verdict, { word: string; tone: "ok" | "warn" | "info"
   unsupported: { word: "Watch-only", tone: "off" },
   cloud_only: { word: "Watch-only", tone: "off" },
   gcode: { word: "Needs re-slice", tone: "bad" },
+  macros: { word: "Start G-code doesn't match", tone: "bad" },
 };
 
 /** Fleet queue: on when some printer could ever take the file (its actions allow a

@@ -642,6 +642,9 @@ async fn fleet_queue_skips_printers_a_slice_was_not_made_for() {
             nozzle: Some(0.4),
             also_fits: vec![],
             sources: vec![],
+            copies: vec![],
+            process: None,
+            overrides: Default::default(),
         }),
         ..file("PLA", "#FFFFFF")
     };

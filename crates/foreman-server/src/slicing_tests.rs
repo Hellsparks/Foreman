@@ -394,6 +394,9 @@ async fn mapping_settings_and_a_saved_slice() {
         ("A1", "Bambu Lab A1 0.4 nozzle")
     );
     assert_eq!(sf.sources, vec![cube]);
+    // "Re-slice" gets the parts, copies, profile and changed settings back.
+    assert_eq!(sf.copies, vec![4]);
+    assert_eq!(sf.process.as_deref(), Some("0.20mm Standard @BBL A1"));
     let (_, sources, settings) = foreman_core::repo::slicer::output(&state.foreman_db.pool, entry)
         .await
         .expect("output")
@@ -716,4 +719,26 @@ async fn suggestions_for_printers_not_set_up() {
         assert_eq!(n["suggestion"]["machine_preset"], machine, "{v}");
         assert_eq!(n["suggested_by"], by, "{v}");
     }
+}
+
+/// A stock profile's PRINT_START in a slice for a printer whose macro is
+/// START_PRINT is renamed in the G-code itself; parameters and comments stay.
+#[test]
+fn a_slice_uses_the_printers_own_start_macro() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let g = dir.path().join("plate_1.gcode");
+    std::fs::write(
+        &g,
+        "; machine_start_gcode = PRINT_START EXTRUDER=[t]\nM190 S60\nPRINT_START EXTRUDER=220 BED=60\nG1 X1 E1\nPRINT_END\n",
+    )
+    .expect("write");
+    let sim = vec!["START_PRINT".to_owned(), "END_PRINT".to_owned()];
+    crate::slicing::rename_macros_in(&g, &sim).expect("rename");
+    let out = std::fs::read_to_string(&g).expect("read");
+    assert_eq!(
+        out,
+        "; machine_start_gcode = PRINT_START EXTRUDER=[t]\nM190 S60\nSTART_PRINT EXTRUDER=220 BED=60\nG1 X1 E1\nEND_PRINT\n"
+    );
+    let (calls, _) = foreman_core::library::parse::gcode_commands(&g);
+    assert!(foreman_core::klipper_macros::missing(&calls, &sim).is_empty());
 }

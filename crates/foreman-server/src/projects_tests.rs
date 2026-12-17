@@ -935,7 +935,8 @@ async fn tracking_off_releases_reservations_and_clears_project_spools() {
             "offline",
             "unsupported",
             "cloud_only",
-            "gcode"
+            "gcode",
+            "macros"
         ])
     );
     let v = w.get(id).await;

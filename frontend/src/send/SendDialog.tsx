@@ -503,7 +503,7 @@ function PrinterRow({
   const buttons = rowButtons(r);
   const fixText = r.group === "fix" ? fixLabel(r.verdict) : null;
   const [askUntracked, setAskUntracked] = useState(false);
-  const reslice = r.verdict === "gcode" && onReslice;
+  const reslice = (r.verdict === "gcode" || r.verdict === "macros") && onReslice;
   return (
     <li className={`sd-row${focus ? " sd-row--focus" : ""}`} data-verdict={r.verdict}>
       <div className="sd-row__head">

@@ -306,7 +306,7 @@ pub async fn start_transfer(
             let Some(snap) = crate::api::send::build_snapshot_for(&state, *printer_id).await else {
                 continue;
             };
-            if let Some(reason) = foreman_core::compat::gcode_refusal(&meta, &snap) {
+            if let Some((_, reason)) = foreman_core::compat::gcode_refusal(&meta, &snap) {
                 return Err(ApiError(
                     StatusCode::CONFLICT,
                     format!("{}: {reason}", entry.name),

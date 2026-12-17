@@ -1043,8 +1043,11 @@ pub async fn gcode_view(
     })
 }
 
-/// A finished slice that calls macros its printer lacks: a warning before Send.
-async fn macro_warning(
+/// A finished slice for a Klipper printer: calls of a start/end macro the printer
+/// names differently (`PRINT_START` on a printer with `START_PRINT`) are renamed
+/// to the printer's own in the G-code, parameters kept, so a stock Orca profile
+/// prints. Whatever is still missing after that is a warning before Send.
+async fn adapt_macros(
     s: &AppState,
     printer_id: Option<i64>,
     gcode: &[PathBuf],
@@ -1055,10 +1058,16 @@ async fn macro_warning(
         return None;
     }
     let files = gcode.to_vec();
+    let own = macros.clone();
     let called: Vec<String> = tokio::task::spawn_blocking(move || {
         files
             .iter()
-            .flat_map(|f| foreman_core::library::parse::gcode_commands(f).0)
+            .flat_map(|f| {
+                if let Err(e) = rename_macros_in(f, &own) {
+                    warn!("slicer: using the printer's macros in {}: {e}", f.display());
+                }
+                foreman_core::library::parse::gcode_commands(f).0
+            })
             .collect()
     })
     .await
@@ -1072,6 +1081,26 @@ async fn macro_warning(
             reason,
         }
     })
+}
+
+/// The Library's picture of the first part a slice was made from.
+fn source_picture(s: &AppState, sources: &Value) -> Option<Vec<u8>> {
+    sources
+        .as_array()?
+        .iter()
+        .filter_map(|v| v.get("library_id").and_then(Value::as_i64))
+        .find_map(|id| std::fs::read(s.library.thumb_path(id)).ok())
+}
+
+/// Rewrites `path` in place with [`foreman_core::klipper_macros::use_printer_macros`].
+pub(crate) fn rename_macros_in(path: &std::path::Path, macros: &[String]) -> std::io::Result<()> {
+    let text = std::fs::read_to_string(path)?;
+    if let Some(fixed) = foreman_core::klipper_macros::use_printer_macros(&text, macros) {
+        let tmp = path.with_extension("gcode.tmp");
+        std::fs::write(&tmp, fixed)?;
+        std::fs::rename(&tmp, path)?;
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -1767,7 +1796,7 @@ async fn run_job(
             let plates = outcome.plates.clone();
             let mut warnings = outcome.result.warnings.clone();
             let printer_id = sl.job(id).await.ok().and_then(|j| j.printer_id);
-            if let Some(w) = macro_warning(s, printer_id, &outcome.gcode).await {
+            if let Some(w) = adapt_macros(s, printer_id, &outcome.gcode).await {
                 warnings.push(w);
             }
             sl.update(id, |j| {
@@ -1897,6 +1926,24 @@ pub async fn save(s: &AppState, id: &str, req: SaveRequest) -> Result<SliceJobIn
             let p = stage.join(&name);
             tokio::fs::copy(g, &p).await.map_err(io)?;
             files.push((p, name));
+        }
+    }
+    // Orca's command line renders no preview: the first part's picture goes in.
+    if let Some(png) = source_picture(s, &sources) {
+        for (p, _) in &files {
+            let (p, png) = (p.clone(), png.clone());
+            let done = tokio::task::spawn_blocking(move || {
+                if format == "3mf" {
+                    foreman_core::library::embed::add_3mf_thumbnail(&p, &png)
+                } else {
+                    foreman_core::library::embed::add_gcode_thumbnail(&p, &png)
+                        .map_err(|e| e.to_string())
+                }
+            })
+            .await;
+            if let Ok(Err(e)) = done {
+                warn!("slicer: adding a preview to {id}: {e}");
+            }
         }
     }
     let mut first = None;

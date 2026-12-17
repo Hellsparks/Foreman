@@ -12,4 +12,12 @@ also_fits: number[],
 /**
  * Library ids of the parts it was sliced from ("Re-slice for …" opens them).
  */
-sources: number[], };
+sources: number[], 
+/**
+ * Copies of each source part, in the same order.
+ */
+copies: Array<number>, 
+/**
+ * The print profile and the settings changed from it, for "Re-slice".
+ */
+process: string | null, overrides: Record<string, unknown>, };

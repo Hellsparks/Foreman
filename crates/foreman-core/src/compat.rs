@@ -50,9 +50,11 @@ pub enum Verdict {
     Unsupported,
     /// Foreman reaches this printer only over Bambu Cloud: it can be watched, not sent to.
     CloudOnly,
-    /// The file was made for another printer, or calls macros this printer lacks
-    /// (`PRINT_START` on a printer with `START_PRINT`): slice it again for this one.
+    /// The file was made for another printer (or a Bambu one): slice it again for this one.
     Gcode,
+    /// Made for this printer, but its start/end G-code calls a macro the printer
+    /// lacks (`PRINT_START` on a printer with `START_PRINT`).
+    Macros,
 }
 
 /// What Send may offer for one printer, decided from its verdict alone
@@ -85,6 +87,7 @@ impl Verdict {
                     | Verdict::Unsupported
                     | Verdict::CloudOnly
                     | Verdict::Gcode
+                    | Verdict::Macros
             ),
         }
     }
@@ -101,7 +104,8 @@ impl Verdict {
             | Verdict::Nozzle
             | Verdict::Unsupported
             | Verdict::CloudOnly
-            | Verdict::Gcode => SendGroup::Cannot,
+            | Verdict::Gcode
+            | Verdict::Macros => SendGroup::Cannot,
         }
     }
 }
@@ -763,11 +767,11 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
     }
     // G-code made for another printer, or calling macros this one lacks: never
     // printed or queued here, online or not.
-    if let Some(reason) = gcode_refusal(file, snap) {
+    if let Some((verdict, reason)) = gcode_refusal(file, snap) {
         return CompatResult {
             printer_id: id,
             printer_name: name,
-            verdict: Verdict::Gcode,
+            verdict,
             reason,
             quick_fix: Some(format!("Re-slice for {}", p.name)),
             filament: fil,
@@ -792,26 +796,37 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
         };
     }
 
-    // 2. Bed size check.
-    if let (Some(fw), Some(fd)) = (file.bed_width, file.bed_depth) {
-        if let Some(caps) = &snap.caps {
-            if let Some((bw, bd)) = caps.bed_size {
-                if fw > bw || fd > bd {
-                    return CompatResult {
-                        printer_id: id,
-                        printer_name: name,
-                        verdict: Verdict::TooBig,
-                        reason: format!("file needs {fw:.0}×{fd:.0} mm, bed is {bw:.0}×{bd:.0} mm"),
-                        quick_fix: None,
-                        filament: fil,
-                        actions: SendActions::default(),
-                        group: SendGroup::Cannot,
-                        unconfirmed: false,
-                        without_spool: false,
-                    };
-                }
-            }
-        }
+    // 2. Bed size check: where the part really is when the file says, else the
+    //    bed the slicer profile was made for.
+    let too_big = match (file.part, snap.caps.as_ref().and_then(|c| c.bed_size)) {
+        (Some(part), Some((bw, bd))) => (!part.fits(bw, bd)).then(|| {
+            format!(
+                "The part spans X{:.0}–{:.0} Y{:.0}–{:.0}; {}'s bed is {bw:.0} × {bd:.0} mm",
+                part.min_x, part.max_x, part.min_y, part.max_y, p.name
+            )
+        }),
+        (None, Some((bw, bd))) => match (file.bed_width, file.bed_depth) {
+            (Some(fw), Some(fd)) if fw > bw || fd > bd => Some(format!(
+                "Made for a {fw:.0} × {fd:.0} mm bed; {}'s bed is {bw:.0} × {bd:.0} mm",
+                p.name
+            )),
+            _ => None,
+        },
+        _ => None,
+    };
+    if let Some(reason) = too_big {
+        return CompatResult {
+            printer_id: id,
+            printer_name: name,
+            verdict: Verdict::TooBig,
+            reason,
+            quick_fix: None,
+            filament: fil,
+            actions: SendActions::default(),
+            group: SendGroup::Cannot,
+            unconfirmed: false,
+            without_spool: false,
+        };
     }
 
     // 3. Nozzle: abrasive filament needs a hardened nozzle. The loaded spool's
@@ -1149,14 +1164,35 @@ pub fn wrong_filament_context(
 /// - a Bambu printer's 3MF on a printer that isn't a Bambu (the reverse is
 ///   `bambu_control::file_refusal`);
 /// - a Klipper printer whose macros don't include one the file calls.
-pub fn gcode_refusal(file: &FileMeta, snap: &PrinterSnapshot) -> Option<String> {
+pub fn gcode_refusal(file: &FileMeta, snap: &PrinterSnapshot) -> Option<(Verdict, String)> {
     let p = &snap.printer;
+    let bed = snap.caps.as_ref().and_then(|c| c.bed_size);
     if let Some(sf) = &file.sliced_for {
         if sf.printer_id != p.id && !sf.also_fits.contains(&p.id) {
-            return Some(format!(
-                "Sliced for {} ({}). {} doesn't slice with that profile: slice it again for {}.",
-                sf.printer_name, sf.machine, p.name, p.name
-            ));
+            let made = match (file.bed_width, file.bed_depth) {
+                (Some(w), Some(d)) => format!(
+                    "Made for {} on a {w:.0} × {d:.0} bed with the {} profile.",
+                    sf.printer_name, sf.machine
+                ),
+                _ => format!(
+                    "Made for {} with the {} profile.",
+                    sf.printer_name, sf.machine
+                ),
+            };
+            let why = match (file.part, bed) {
+                (Some(part), Some((bw, bd))) if !part.fits(bw, bd) => {
+                    let (cx, cy) = part.center();
+                    format!(
+                        " The part is placed around X{cx:.0} Y{cy:.0}, which is off {}'s {bw:.0} × {bd:.0} bed.",
+                        p.name
+                    )
+                }
+                _ => format!(
+                    " {} has its own profile (bed, speeds, start G-code), so it needs its own slice.",
+                    p.name
+                ),
+            };
+            return Some((Verdict::Gcode, format!("{made}{why}")));
         }
     }
     let bambu_file = file.format == "3mf"
@@ -1167,9 +1203,12 @@ pub fn gcode_refusal(file: &FileMeta, snap: &PrinterSnapshot) -> Option<String> 
                 .is_some_and(|s| s.to_ascii_lowercase().contains("bambu")))
         && !file.plates.is_empty();
     if bambu_file && p.firmware != FirmwareKind::Bambu {
-        return Some(format!(
-            "This file was sliced for a Bambu Lab printer; {} can't run it.",
-            p.name
+        return Some((
+            Verdict::Gcode,
+            format!(
+                "This file was sliced for a Bambu Lab printer; {} can't run it.",
+                p.name
+            ),
         ));
     }
     if p.firmware == FirmwareKind::Moonraker && file.format == "gcode" {
@@ -1178,7 +1217,10 @@ pub fn gcode_refusal(file: &FileMeta, snap: &PrinterSnapshot) -> Option<String> 
         if !macros.is_empty() {
             let missing = crate::klipper_macros::missing(&file.commands, macros);
             if !missing.is_empty() {
-                return Some(crate::klipper_macros::reason(&missing, &p.name, macros));
+                return Some((
+                    Verdict::Macros,
+                    crate::klipper_macros::reason(&missing, &p.name, macros),
+                ));
             }
         }
     }
@@ -1221,6 +1263,7 @@ fn verdict_order(v: &Verdict) -> u8 {
         Verdict::Unsupported => 9,
         Verdict::CloudOnly => 10,
         Verdict::Gcode => 11,
+        Verdict::Macros => 12,
     }
 }
 
@@ -2114,6 +2157,9 @@ mod tests {
                 nozzle: Some(0.4),
                 also_fits,
                 sources: vec![],
+                copies: vec![],
+                process: None,
+                overrides: Default::default(),
             }),
             ..make_meta()
         }
@@ -2132,13 +2178,31 @@ mod tests {
         assert_eq!(r.verdict, Verdict::Gcode);
         assert_eq!(r.group, SendGroup::Cannot);
         assert!(!r.actions.queue && !r.actions.print_now);
-        assert!(
-            r.reason
-                .starts_with("Sliced for HellV0 (Voron 0.1 0.4 nozzle)"),
-            "{}",
-            r.reason
+        assert_eq!(
+            r.reason,
+            "Made for HellV0 with the Voron 0.1 0.4 nozzle profile. V0 has its own profile (bed, speeds, start G-code), so it needs its own slice."
         );
         assert_eq!(r.quick_fix.as_deref(), Some("Re-slice for V0"));
+        // The Sim's 250 × 250 slice on a 120 × 120 bed: the reason says where the
+        // part is and why that doesn't fit.
+        let mut big = sliced_for(2, vec![]);
+        big.bed_width = Some(250.0);
+        big.bed_depth = Some(250.0);
+        big.part = Some(crate::domain::PartBounds {
+            min_x: 95.0,
+            min_y: 100.0,
+            max_x: 155.0,
+            max_y: 150.0,
+        });
+        let mut small = idle_klipper(ok.clone());
+        if let Some(c) = small.caps.as_mut() {
+            c.bed_size = Some((120.0, 120.0));
+        }
+        let r = check(&big, &small);
+        assert_eq!(
+            r.reason,
+            "Made for HellV0 on a 250 × 250 bed with the Voron 0.1 0.4 nozzle profile. The part is placed around X125 Y125, which is off V0's 120 × 120 bed."
+        );
         // Offline B: still blocked, never queued to wait for it.
         let mut off = idle_klipper(ok.clone());
         off.status = Some(make_status(PrinterState::Offline));
@@ -2191,11 +2255,9 @@ mod tests {
             c.macros = vec!["START_PRINT".into(), "END_PRINT".into(), "M600".into()];
         }
         let r = check(&file, &sim);
-        assert_eq!(r.verdict, Verdict::Gcode);
-        assert_eq!(
-            r.reason,
-            "This file calls PRINT_START, PRINT_END, but 6dab73578040 has START_PRINT. Fix the start G-code in Settings › Slicing and slice again."
-        );
+        assert_eq!(r.verdict, Verdict::Macros);
+        assert_eq!((r.group, r.actions.queue), (SendGroup::Cannot, false));
+        assert!(r.reason.starts_with("Its start/end G-code calls PRINT_START and PRINT_END, but 6dab73578040 names them START_PRINT and END_PRINT."), "{}", r.reason);
         // HellV0's macros: PRINT_START / PRINT_END.
         let mut v0 = idle_klipper(ok.clone());
         if let Some(c) = v0.caps.as_mut() {

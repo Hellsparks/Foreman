@@ -141,6 +141,99 @@ pub fn gcode_commands(path: &Path) -> (Vec<String>, Option<String>) {
     (out, flavor)
 }
 
+/// Where a plain G-code's part sits on the bed: the `EXCLUDE_OBJECT_DEFINE`
+/// polygons when the slicer labelled its objects, else the extents of every
+/// extruding move. `None` when nothing is printed.
+pub fn part_bounds(path: &Path) -> Option<crate::domain::PartBounds> {
+    let f = File::open(path).ok()?;
+    part_bounds_from(io::BufReader::new(f))
+}
+
+pub fn part_bounds_from<R: io::BufRead>(r: R) -> Option<crate::domain::PartBounds> {
+    let mut objects = Bounds::default();
+    let mut moves = Bounds::default();
+    let (mut x, mut y, mut e) = (0.0f64, 0.0f64, 0.0f64);
+    let (mut rel_xy, mut rel_e) = (false, false);
+    for line in r.lines() {
+        let Ok(line) = line else { break };
+        let code = line.split(';').next().unwrap_or("").trim();
+        if code.is_empty() {
+            continue;
+        }
+        let mut words = code.split_whitespace();
+        let Some(cmd) = words.next() else { continue };
+        let cmd = cmd.to_ascii_uppercase();
+        match cmd.as_str() {
+            "EXCLUDE_OBJECT_DEFINE" => {
+                if let Some(poly) = code.split("POLYGON=").nth(1) {
+                    let nums: Vec<f64> = poly
+                        .split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
+                        .filter_map(|n| n.parse().ok())
+                        .collect();
+                    for [x, y] in nums.as_chunks::<2>().0 {
+                        objects.add(*x, *y);
+                    }
+                }
+            }
+            "G90" => rel_xy = false,
+            "G91" => rel_xy = true,
+            "M82" => rel_e = false,
+            "M83" => rel_e = true,
+            "G92" => {
+                for w in words {
+                    if let Some(v) = w.strip_prefix(['E', 'e']).and_then(|v| v.parse().ok()) {
+                        e = v;
+                    }
+                }
+            }
+            "G0" | "G1" | "G2" | "G3" => {
+                let (mut nx, mut ny, mut de) = (x, y, 0.0);
+                for w in words {
+                    let (k, v) = w.split_at(1);
+                    let Ok(v) = v.parse::<f64>() else { continue };
+                    match k {
+                        "X" | "x" => nx = if rel_xy { x + v } else { v },
+                        "Y" | "y" => ny = if rel_xy { y + v } else { v },
+                        "E" | "e" => {
+                            de = if rel_e { v } else { v - e };
+                            e = if rel_e { e + v } else { v };
+                        }
+                        _ => {}
+                    }
+                }
+                if de > 0.0 && cmd != "G0" {
+                    moves.add(x, y);
+                    moves.add(nx, ny);
+                }
+                (x, y) = (nx, ny);
+            }
+            _ => {}
+        }
+    }
+    objects.get().or_else(|| moves.get())
+}
+
+#[derive(Default)]
+struct Bounds(Option<(f64, f64, f64, f64)>);
+
+impl Bounds {
+    fn add(&mut self, x: f64, y: f64) {
+        self.0 = Some(match self.0 {
+            None => (x, y, x, y),
+            Some((a, b, c, d)) => (a.min(x), b.min(y), c.max(x), d.max(y)),
+        });
+    }
+    fn get(&self) -> Option<crate::domain::PartBounds> {
+        self.0
+            .map(|(min_x, min_y, max_x, max_y)| crate::domain::PartBounds {
+                min_x,
+                min_y,
+                max_x,
+                max_y,
+            })
+    }
+}
+
 fn parse_gcode_file(path: &Path) -> Result<Parsed, String> {
     let mut f = File::open(path).map_err(|e| e.to_string())?;
     let scan = scan_head_tail(&mut f)?;
@@ -1058,5 +1151,37 @@ mod tests {
         assert_eq!(colour("\"\""), None);
         assert_eq!(split_list("\"A\";\"B\""), vec!["A", "B"]);
         assert_eq!(split_list("1.2, 3.4"), vec!["1.2", "3.4"]);
+    }
+}
+
+#[cfg(test)]
+mod part_tests {
+    use super::part_bounds_from;
+
+    #[test]
+    fn the_part_comes_from_its_labelled_objects() {
+        let g = "EXCLUDE_OBJECT_DEFINE NAME=a CENTER=125,125 POLYGON=[[100,110],[150,110],[150,140],[100,140]]\n\
+                 G1 X0 Y0 E5\n";
+        let b = part_bounds_from(g.as_bytes()).unwrap();
+        assert_eq!(
+            (b.min_x, b.min_y, b.max_x, b.max_y),
+            (100.0, 110.0, 150.0, 140.0)
+        );
+        assert_eq!(b.center(), (125.0, 125.0));
+        assert!(!b.fits(120.0, 120.0));
+        assert!(b.fits(250.0, 250.0));
+    }
+
+    #[test]
+    fn without_labels_the_extruding_moves_count_travel_does_not() {
+        let g = "G90\nM83\nG0 X5 Y5\nG1 X200 Y200 F9000\nG1 X20 Y30\nG1 X40 Y30 E1.2 ; wall\n\
+                 G1 X40 Y60 E0.8\nG1 E-0.8\nG1 X100 Y100\n";
+        let b = part_bounds_from(g.as_bytes()).unwrap();
+        assert_eq!(
+            (b.min_x, b.min_y, b.max_x, b.max_y),
+            (20.0, 30.0, 40.0, 60.0)
+        );
+        assert_eq!((b.width(), b.depth()), (20.0, 30.0));
+        assert!(part_bounds_from("G28\nG1 X10 Y10\n".as_bytes()).is_none());
     }
 }

@@ -8,7 +8,7 @@ describe("groupRows", () => {
     const g = groupRows(ALL.map((v, i) => result(i + 1, v)));
     expect(g.now.map((r) => r.verdict)).toEqual(["ready", "plate", "busy"]);
     expect(g.fix.map((r) => r.verdict)).toEqual(["material", "no_spool", "offline", "not_enough"]);
-    expect(g.cannot.map((r) => r.verdict)).toEqual(["too_big", "nozzle", "unsupported", "cloud_only", "gcode"]);
+    expect(g.cannot.map((r) => r.verdict)).toEqual(["too_big", "nozzle", "unsupported", "cloud_only", "gcode", "macros"]);
   });
 
   it("reads result.group, not the verdict", () => {

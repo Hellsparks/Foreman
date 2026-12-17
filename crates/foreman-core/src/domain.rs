@@ -828,6 +828,39 @@ pub struct FileMeta {
     /// Sliced by Foreman: the printer, machine preset and nozzle it was made for.
     #[serde(default)]
     pub sliced_for: Option<SlicedFor>,
+    /// Where the printed part sits on the bed (plain G-code), as opposed to
+    /// `bed_width`/`bed_depth`, which are the bed the slicer profile was made for.
+    #[serde(default)]
+    pub part: Option<PartBounds>,
+}
+
+/// The printed part's extents on the bed, in mm (machine coordinates).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PartBounds {
+    pub min_x: f64,
+    pub min_y: f64,
+    pub max_x: f64,
+    pub max_y: f64,
+}
+
+impl PartBounds {
+    pub fn width(&self) -> f64 {
+        self.max_x - self.min_x
+    }
+    pub fn depth(&self) -> f64 {
+        self.max_y - self.min_y
+    }
+    pub fn center(&self) -> (f64, f64) {
+        (
+            (self.min_x + self.max_x) / 2.0,
+            (self.min_y + self.max_y) / 2.0,
+        )
+    }
+    /// Inside a `w`×`d` bed whose corner is at 0,0 (half a millimetre of slack).
+    pub fn fits(&self, w: f64, d: f64) -> bool {
+        self.min_x >= -0.5 && self.min_y >= -0.5 && self.max_x <= w + 0.5 && self.max_y <= d + 0.5
+    }
 }
 
 /// The printer a Foreman slice was made for. Other printers may print it only when
@@ -847,6 +880,15 @@ pub struct SlicedFor {
     #[serde(default)]
     #[ts(type = "number[]")]
     pub sources: Vec<i64>,
+    /// Copies of each source part, in the same order.
+    #[serde(default)]
+    pub copies: Vec<u32>,
+    /// The print profile and the settings changed from it, for "Re-slice".
+    #[serde(default)]
+    pub process: Option<String>,
+    #[serde(default)]
+    #[ts(type = "Record<string, unknown>")]
+    pub overrides: serde_json::Map<String, serde_json::Value>,
 }
 
 impl FileMeta {

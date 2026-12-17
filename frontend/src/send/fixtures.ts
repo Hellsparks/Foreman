@@ -16,6 +16,7 @@ export const ACTIONS: Record<Verdict, SendActions> = {
   unsupported: { print_now: false, needs_plate_confirm: false, queue: false },
   cloud_only: { print_now: false, needs_plate_confirm: false, queue: false },
   gcode: { print_now: false, needs_plate_confirm: false, queue: false },
+  macros: { print_now: false, needs_plate_confirm: false, queue: false },
   not_enough: { print_now: false, needs_plate_confirm: false, queue: true },
 };
 
@@ -31,6 +32,7 @@ export const GROUP: Record<Verdict, SendGroup> = {
   unsupported: "cannot",
   cloud_only: "cannot",
   gcode: "cannot",
+  macros: "cannot",
   not_enough: "fix",
 };
 

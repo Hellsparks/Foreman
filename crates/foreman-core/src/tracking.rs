@@ -43,6 +43,7 @@ const ALL_VERDICTS: &[Verdict] = &[
     Verdict::Unsupported,
     Verdict::CloudOnly,
     Verdict::Gcode,
+    Verdict::Macros,
 ];
 
 /// What a mode allows, sent to the UI as-is so it never re-derives it.
