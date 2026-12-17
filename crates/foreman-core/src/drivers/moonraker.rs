@@ -311,6 +311,7 @@ impl CachedStatus {
             dialog: None,
             printer_material: None,
             gcode: self.gcode_progress(),
+            machine: None,
             motion: self.motion(),
         }
     }

@@ -24,6 +24,7 @@ import { useSwipeBack } from "../ui/useSheetDismiss";
 import "./Printer.css";
 import { liveSections, noCameraText } from "./liveSections";
 import LiveWatch from "./LiveWatch";
+import { AmsClimate, ExtraHeaterRows } from "./MachineTemps";
 import ResonanceCard from "../calibration/ResonanceCard";
 import { homeButton, moveButton, PositionReadout } from "./motion";
 import { nativeUiTarget, useOpenNativeUi } from "../nativeUi/NativeUiHost";
@@ -630,16 +631,20 @@ export default function Printer() {
             {!can?.setTemps ? (
               <section className="live-panel" aria-label="Temperatures">
                 <SectionLabel as="h2">Temps</SectionLabel>
+                {!liveStatus?.machine?.nozzles.length && (
                 <div className="heater-row">
                   <span className="heater-row__name">Nozzle</span>
                   <span className="heater-row__now">{nozzleActual.toFixed(0)}°</span>
                   {nozzleTarget > 0 && <span className="heater-row__target">→ {nozzleTarget.toFixed(0)}°</span>}
                 </div>
+                )}
                 <div className="heater-row">
                   <span className="heater-row__name">Bed</span>
                   <span className="heater-row__now">{bedActual.toFixed(0)}°</span>
                   {bedTarget > 0 && <span className="heater-row__target">→ {bedTarget.toFixed(0)}°</span>}
                 </div>
+                <ExtraHeaterRows machine={liveStatus?.machine} />
+                <AmsClimate machine={liveStatus?.machine} />
               </section>
             ) : (
             <section className="live-panel" aria-label="Temperatures">
@@ -660,9 +665,11 @@ export default function Printer() {
                 ))}
               </div>
 
-              {/* Nozzle */}
+              {/* Nozzle (on a multi-nozzle printer: the active one) */}
               <div className="heater-row">
-                <span className="heater-row__name">Nozzle</span>
+                <span className="heater-row__name">
+                  {liveStatus?.machine?.nozzles.find((n) => n.active)?.label ?? ""} Nozzle
+                </span>
                 <span
                   className="heater-row__now"
                   style={{ color: nozzleActual > 50 ? "var(--fw-danger)" : undefined }}
@@ -743,6 +750,9 @@ export default function Printer() {
                   Off
                 </button>
               </div>
+              {/* The nozzle row above sets the active nozzle; the others are read-outs. */}
+              <ExtraHeaterRows machine={liveStatus?.machine} idleOnly />
+              <AmsClimate machine={liveStatus?.machine} />
             </section>
             )}
 

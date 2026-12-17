@@ -456,6 +456,7 @@ impl PrusaState {
             printer_material: self.material.clone(),
             gcode: None,
             // PrusaLink doesn't say what is homed.
+            machine: None,
             motion: (self.synced && self.axis.iter().any(Option::is_some)).then(|| {
                 Box::new(Motion {
                     position: self.axis,

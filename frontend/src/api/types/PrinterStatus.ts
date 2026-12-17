@@ -3,6 +3,7 @@ import type { AmsTray } from "./AmsTray";
 import type { FanSpeeds } from "./FanSpeeds";
 import type { GcodeProgress } from "./GcodeProgress";
 import type { HmsCode } from "./HmsCode";
+import type { MachineReadings } from "./MachineReadings";
 import type { Motion } from "./Motion";
 import type { PrintEnd } from "./PrintEnd";
 import type { PrinterDialog } from "./PrinterDialog";
@@ -130,4 +131,9 @@ gcode?: GcodeProgress,
 /**
  * Toolhead position and homed axes, where the printer reports either.
  */
-motion?: Motion, };
+motion?: Motion, 
+/**
+ * What a printer reports beyond one nozzle and a bed: each nozzle of a
+ * multi-nozzle printer, the chamber, AMS units (Bambu X2D / H2D / X1).
+ */
+machine?: MachineReadings, };

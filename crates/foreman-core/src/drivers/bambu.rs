@@ -37,8 +37,9 @@ use crate::driver::{
 use crate::drivers::bambu_control as ctl;
 use crate::error::AppError;
 use crate::events::{
-    AmsTray, ConnectionEvent, ConnectionEventKind, FanSpeeds, HmsCode, Motion, PrintEnd,
-    PrinterState, PrinterStatus, ServerEvent, TempReading, TrayIdentity,
+    AmsTray, AmsUnitReading, ConnectionEvent, ConnectionEventKind, FanSpeeds, HmsCode,
+    MachineReadings, Motion, NozzleReading, PrintEnd, PrinterState, PrinterStatus, ServerEvent,
+    TempReading, TrayIdentity,
 };
 
 // ---------------------------------------------------------------------------
@@ -158,6 +159,8 @@ pub fn model_from_serial(serial: &str) -> Option<&'static str> {
         "01P" => Some("P1S"),
         "030" => Some("A1 Mini"),
         "039" => Some("A1"),
+        // Seen on the owner's X2D (get_version: "Bambu Lab X2D"), 2026-12-17.
+        "20P" => Some("X2D"),
         _ => None,
     }
 }
@@ -175,7 +178,7 @@ fn bed_size_from_model(model: &str) -> Option<(f64, f64)> {
 /// Is the model's build chamber enclosed? (A1 / A1 Mini / P1P are open-frame.)
 fn enclosed_from_model(model: &str) -> Option<bool> {
     match model {
-        "X1 Carbon" | "X1" | "X1E" | "P1S" => Some(true),
+        "X1 Carbon" | "X1" | "X1E" | "P1S" | "X2D" => Some(true),
         "A1" | "A1 Mini" | "P1P" => Some(false),
         _ => None,
     }
@@ -261,16 +264,51 @@ pub(crate) struct CachedStatus {
     ams_count: u32,
     // Camera info extracted from ipcam report.
     camera_resolution: Option<String>,
+    /// Per-nozzle readings from `device.extruder` / `device.nozzle` (X2D, H2D), by index.
+    nozzles: BTreeMap<u32, NozzleReading>,
+    /// Chamber: `device.ctc` (packed) or `chamber_temper` (X1).
+    chamber: Option<TempReading>,
+    /// An X1: its top-level `chamber_temper` is a real sensor.
+    chamber_sensor: bool,
+    /// AMS climate, by unit.
+    ams_climate: BTreeMap<u32, AmsUnitReading>,
+}
+
+/// Bambu's packed temperature: low 16 bits now, high 16 bits target.
+fn unpack_temp(v: &Value) -> Option<TempReading> {
+    let n = v.as_u64()?;
+    Some(TempReading {
+        actual: (n & 0xFFFF) as f64,
+        target: ((n >> 16) & 0xFFFF) as f64,
+    })
+}
+
+/// A number that may come as a JSON number or a string.
+fn num(v: Option<&Value>) -> Option<f64> {
+    let v = v?;
+    v.as_f64()
+        .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
 }
 
 impl CachedStatus {
     pub(crate) fn to_printer_status(&self) -> PrinterStatus {
         PrinterStatus {
             state: self.state.clone(),
-            nozzle: Some(TempReading {
-                actual: self.nozzle_actual,
-                target: self.nozzle_target,
-            }),
+            // A multi-nozzle printer's top-level nozzle fields follow the active nozzle,
+            // so read it from its own entry.
+            nozzle: Some(
+                self.nozzles
+                    .values()
+                    .find(|n| n.active)
+                    .map(|n| TempReading {
+                        actual: n.actual,
+                        target: n.target,
+                    })
+                    .unwrap_or(TempReading {
+                        actual: self.nozzle_actual,
+                        target: self.nozzle_target,
+                    }),
+            ),
             bed: Some(TempReading {
                 actual: self.bed_actual,
                 target: self.bed_target,
@@ -324,12 +362,123 @@ impl CachedStatus {
                         homed: Some(homed),
                     })
                 }),
+            machine: self.machine_readings().map(Box::new),
+        }
+    }
+
+    /// Nozzles (when more than one), chamber and AMS climate; None if none reported.
+    fn machine_readings(&self) -> Option<MachineReadings> {
+        let m = MachineReadings {
+            nozzles: if self.nozzles.len() > 1 {
+                self.nozzles.values().cloned().collect()
+            } else {
+                Vec::new()
+            },
+            chamber: self.chamber.clone(),
+            ams_units: self.ams_climate.values().cloned().collect(),
+        };
+        (m != MachineReadings::default()).then_some(m)
+    }
+
+    /// The `device` block of newer firmware (X2D, H2D): per-nozzle and chamber
+    /// temperatures, packed, and each nozzle's size and type. ha-bambulab
+    /// `pybambu/models.py` reads it the same way.
+    fn merge_device(&mut self, device: &Value) {
+        if let Some(t) = device.pointer("/bed/info/temp").and_then(unpack_temp) {
+            self.bed_actual = t.actual;
+            self.bed_target = t.target;
+        }
+        if let Some(t) = device.pointer("/ctc/info/temp").and_then(unpack_temp) {
+            self.chamber = Some(t);
+        }
+        let extruder = device.get("extruder");
+        // `extruder.state`: low 4 bits the nozzle count, the next 4 the active one.
+        let active = extruder
+            .and_then(|e| e.get("state"))
+            .and_then(Value::as_u64)
+            .map(|s| ((s >> 4) & 0xF) as u32);
+        for e in extruder
+            .and_then(|e| e.get("info"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let Some(index) = e.get("id").and_then(Value::as_u64).map(|i| i as u32) else {
+                continue;
+            };
+            let n = self.nozzles.entry(index).or_insert_with(|| NozzleReading {
+                index,
+                label: match index {
+                    0 => "Right".to_owned(),
+                    1 => "Left".to_owned(),
+                    i => format!("Nozzle {}", i + 1),
+                },
+                ..Default::default()
+            });
+            if let Some(t) = e.get("temp").and_then(unpack_temp) {
+                n.actual = t.actual;
+                n.target = t.target;
+            }
+        }
+        if let Some(a) = active {
+            for n in self.nozzles.values_mut() {
+                n.active = n.index == a;
+            }
+        }
+        for info in device
+            .pointer("/nozzle/info")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let Some(index) = info.get("id").and_then(Value::as_u64).map(|i| i as u32) else {
+                continue;
+            };
+            if let Some(n) = self.nozzles.get_mut(&index) {
+                n.diameter = num(info.get("diameter")).or(n.diameter);
+                if let Some(k) = info.get("type").and_then(Value::as_str) {
+                    n.kind = Some(k.to_owned()).filter(|k| !k.is_empty());
+                }
+            }
+        }
+    }
+
+    /// An AMS unit's climate: `humidity_raw` (%), `humidity` (level), `temp`,
+    /// `dry_time` (minutes left). Fields absent from a delta stay as they were.
+    fn merge_ams_climate(&mut self, unit_id: u32, unit: &Value) {
+        let c = self
+            .ams_climate
+            .entry(unit_id)
+            .or_insert_with(|| AmsUnitReading {
+                unit: unit_id,
+                ..Default::default()
+            });
+        if let Some(h) = num(unit.get("humidity_raw")).filter(|h| (1.0..=100.0).contains(h)) {
+            c.humidity = Some(h as u8);
+        }
+        if let Some(h) = num(unit.get("humidity")).filter(|h| (1.0..=5.0).contains(h)) {
+            c.humidity_level = Some(h as u8);
+        }
+        if let Some(t) = num(unit.get("temp")).filter(|t| (0.0..=100.0).contains(t)) {
+            c.temp = Some(t);
+        }
+        if let Some(d) = num(unit.get("dry_time")).filter(|d| *d >= 0.0) {
+            c.drying_minutes_left = Some(d as u32);
+        }
+        if *c
+            == (AmsUnitReading {
+                unit: unit_id,
+                ..Default::default()
+            })
+        {
+            self.ams_climate.remove(&unit_id);
         }
     }
 
     /// Which printer this is: decides what its AMS can tell.
     pub(crate) fn set_serial(&mut self, serial: &str) {
         self.ams_lite = matches!(model_from_serial(serial), Some("A1" | "A1 Mini"));
+        self.chamber_sensor = matches!(model_from_serial(serial), Some("X1 Carbon" | "X1" | "X1E"));
     }
 
     /// Take the print state from a status another path reported (the printer's
@@ -428,6 +577,21 @@ impl CachedStatus {
         }
         if let Some(t) = print.get("bed_target_temper").and_then(|v| v.as_f64()) {
             self.bed_target = t;
+        }
+        // X1: the chamber at the top level (no target). Newer firmware: `device.ctc`.
+        // P1 / A1 send the field too, but have no chamber sensor.
+        if let Some(t) = print
+            .get("chamber_temper")
+            .and_then(Value::as_f64)
+            .filter(|_| self.chamber_sensor)
+        {
+            self.chamber = Some(TempReading {
+                actual: t,
+                target: 0.0,
+            });
+        }
+        if let Some(device) = print.get("device") {
+            self.merge_device(device);
         }
 
         // Progress.
@@ -538,6 +702,7 @@ impl CachedStatus {
         {
             let unit_id = id_of(unit);
             unit_count = unit_count.max(unit_id + 1);
+            self.merge_ams_climate(unit_id, unit);
             for tray in unit
                 .get("tray")
                 .and_then(Value::as_array)
@@ -1685,6 +1850,100 @@ mod end_state_tests {
         assert_eq!(m.homed, Some([true, true, false]));
         c.merge_report(&json!({"home_flag": 0}));
         assert_eq!(c.to_printer_status().motion, None);
+    }
+
+    #[test]
+    fn x2d_device_block_gives_both_nozzles_chamber_and_bed() {
+        let mut c = CachedStatus::default();
+        c.set_serial("20P00000000000");
+        // Shape of the owner's X2D report (2026-12-17), with heaters set: packed
+        // temps are target << 16 | now. `extruder.state` 0x12: 2 nozzles, left active.
+        c.merge_report(&json!({
+            "nozzle_temper": 999.0, "nozzle_target_temper": 999.0,
+            "device": {
+                "bed": {"info": {"temp": (60 << 16) | 41}},
+                "ctc": {"info": {"temp": (45 << 16) | 33}},
+                "extruder": {"state": 0x12, "info": [
+                    {"id": 0, "temp": 28},
+                    {"id": 1, "temp": (220 << 16) | 180}
+                ]},
+                "nozzle": {"info": [
+                    {"id": 0, "diameter": 0.4, "type": "HS01"},
+                    {"id": 1, "diameter": 0.6, "type": "HH01"}
+                ]}
+            }
+        }));
+        let s = c.to_printer_status();
+        assert_eq!(
+            s.nozzle,
+            Some(TempReading {
+                actual: 180.0,
+                target: 220.0
+            })
+        );
+        assert_eq!(
+            s.bed,
+            Some(TempReading {
+                actual: 41.0,
+                target: 60.0
+            })
+        );
+        let m = s.machine.expect("machine readings");
+        assert_eq!(
+            m.chamber,
+            Some(TempReading {
+                actual: 33.0,
+                target: 45.0
+            })
+        );
+        assert_eq!(m.nozzles.len(), 2);
+        assert_eq!(
+            (m.nozzles[0].label.as_str(), m.nozzles[0].active),
+            ("Right", false)
+        );
+        assert_eq!(m.nozzles[0].actual, 28.0);
+        assert_eq!(m.nozzles[0].kind.as_deref(), Some("HS01"));
+        assert_eq!(
+            (m.nozzles[1].label.as_str(), m.nozzles[1].active),
+            ("Left", true)
+        );
+        assert_eq!(m.nozzles[1].diameter, Some(0.6));
+        assert_eq!(model_from_serial("20P00000000000"), Some("X2D"));
+    }
+
+    #[test]
+    fn chamber_temper_counts_on_an_x1_only_and_ams_climate_merges() {
+        let mut p1s = CachedStatus::default();
+        p1s.set_serial("01P00000000000");
+        p1s.merge_report(&json!({"chamber_temper": 5.0}));
+        assert_eq!(p1s.to_printer_status().machine, None);
+
+        let mut x1 = CachedStatus::default();
+        x1.set_serial("00M00000000000");
+        x1.merge_report(&json!({"chamber_temper": 31.0, "ams": {"ams": [
+            {"id": "0", "humidity": "4", "humidity_raw": "23", "temp": "26.5", "dry_time": 0, "tray": []}
+        ]}}));
+        // A delta without climate keeps it.
+        x1.merge_report(&json!({"ams": {"ams": [{"id": "0", "tray": []}]}}));
+        let m = x1.to_printer_status().machine.expect("machine readings");
+        assert_eq!(
+            m.chamber,
+            Some(TempReading {
+                actual: 31.0,
+                target: 0.0
+            })
+        );
+        assert!(m.nozzles.is_empty());
+        assert_eq!(
+            m.ams_units,
+            vec![AmsUnitReading {
+                unit: 0,
+                humidity: Some(23),
+                humidity_level: Some(4),
+                temp: Some(26.5),
+                drying_minutes_left: Some(0),
+            }]
+        );
     }
 
     #[test]
