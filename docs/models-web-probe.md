@@ -54,6 +54,25 @@ Daily download limit (W12): no response header or field carries a count or a lim
 unknown; forum reports say HTTP 418 or a captcha page. The importer treats 418, 429, and a 403
 whose body mentions captcha/limit as "limit reached".
 
+### The account's own lists (probe 2, 2026-12-17)
+
+`cargo run -p foreman-core --example models_web_probe_mine -- <data_dir> <account_id>`: GETs
+only, one a second, page size 5, on `api.bambulab.com/v1/design-service/` (endpoints from
+orca-makerworld-tab). Every one needs the token:
+
+| List | Path | Signed out | With the token |
+|---|---|---|---|
+| Collections ("Saved") | `my/favorites/listlite?limit&offset` | 401 | 200 `{total, default, hits[{id, title, status 1 private / 2 public, isDefault, designCnt, designCover[4]}], download, printLater}` |
+| One collection's models | `favorites/<id>/designs?limit&offset` | 403 (private collection) | 200 `{total, hits[design]}` |
+| Liked | `my/design/like?limit&offset` | 401 | 200 `{total, hiddenCnt, hits[design]}` |
+| Downloaded (history) | `my/favorites/download/designs?limit&offset` | 401 | 200 `{total, hits[design]}` |
+
+`design` hits have the same shape as search hits (the card parser reads them as is), plus
+`hasLike` / `hasCollect`. They also carry `preset.file.url`; Foreman never uses it (downloads
+go through shape A, counted against the daily limit). Fixtures `mw_my_*.json` keep 2 public
+models each and no personal ids, collection titles or links. Writes (save to a collection,
+like) were not tried.
+
 ### Images
 
 `makerworld.bblmw.com` covers are full-size (3.1 MB, `application/octet-stream`). The CDN takes

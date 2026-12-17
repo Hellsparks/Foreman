@@ -1,0 +1,37 @@
+{
+  "total": 2,
+  "default": {
+    "id": 1001,
+    "title": "Default",
+    "titleTranslated": "",
+    "status": 1,
+    "isDefault": true,
+    "designCnt": 3,
+    "cover": "",
+    "designCover": []
+  },
+  "hits": [
+    {
+      "id": 1001,
+      "title": "Default",
+      "titleTranslated": "",
+      "status": 1,
+      "isDefault": true,
+      "designCnt": 3,
+      "cover": "",
+      "designCover": []
+    },
+    {
+      "id": 1002,
+      "title": "Collection B",
+      "titleTranslated": "",
+      "status": 2,
+      "isDefault": false,
+      "designCnt": 0,
+      "cover": "",
+      "designCover": []
+    }
+  ],
+  "download": null,
+  "printLater": null
+}
