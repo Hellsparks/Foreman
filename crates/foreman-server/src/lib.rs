@@ -1345,6 +1345,47 @@ fn api_routes() -> Router<AppState> {
             get(api::models_web::makerworld_usage),
         )
         .route(
+            "/api/models-web/makerworld/mine/collections",
+            get(api::models_web::my_collections),
+        )
+        .route(
+            "/api/models-web/makerworld/mine/collections/{id}",
+            get(api::models_web::my_collection),
+        )
+        .route(
+            "/api/models-web/makerworld/mine/{list}",
+            get(api::models_web::my_list),
+        )
+        .route(
+            "/api/settings/models-web",
+            get(api::models_web::get_settings).put(api::models_web::put_settings),
+        )
+        // A person's own Bambu account (My account): the same handlers check the owner.
+        .route(
+            "/api/me/bambu/accounts",
+            get(api::bambu_accounts::list_mine).post(api::bambu_accounts::create_mine),
+        )
+        .route(
+            "/api/me/bambu/accounts/{id}",
+            delete(api::bambu_accounts::remove),
+        )
+        .route(
+            "/api/me/bambu/accounts/{id}/signin",
+            post(api::bambu_accounts::signin),
+        )
+        .route(
+            "/api/me/bambu/accounts/{id}/code",
+            post(api::bambu_accounts::code),
+        )
+        .route(
+            "/api/me/bambu/accounts/{id}/token",
+            post(api::bambu_accounts::paste_token),
+        )
+        .route(
+            "/api/me/bambu/accounts/{id}/makerworld",
+            put(api::bambu_accounts::set_makerworld),
+        )
+        .route(
             "/api/library/files/{id}/source",
             get(api::models_web::library_source),
         )

@@ -24,4 +24,9 @@ makerworld_use: boolean,
 /**
  * MakerWorld's daily download limit as last observed (doc 24 W12), or as set.
  */
-makerworld_daily_limit: number | null, };
+makerworld_daily_limit: number | null, 
+/**
+ * The person whose own account this is (My account), or `None` for a shared one
+ * (Settings → Integrations). Only shared accounts serve printers.
+ */
+user_id: number | null, };

@@ -1,0 +1,47 @@
+{
+  "total": 42,
+  "hits": [
+    {
+      "id": 763231,
+      "slug": "cyberpunk-2077-company-keycaps",
+      "title": "赛博朋克2077公司键帽 Cyberpunk keycap",
+      "cover": "https://makerworld.bblmw.com/makerworld/model/USa1da4212273e99/design/0c154e35-9546-4dc2-bc14-cafbd3e19e35.webp",
+      "license": null,
+      "downloadCount": 746,
+      "likeCount": 562,
+      "printCount": 390,
+      "createTime": "2024-11-06T15:05:10Z",
+      "nsfw": false,
+      "isPointRedeemable": false,
+      "hasLike": true,
+      "hasCollect": true,
+      "designCreator": {
+        "name": "Lyuxxx",
+        "uid": 2954125143,
+        "handle": "Lyux_en",
+        "avatar": "https://public-cdn.bblmw.com/avatar/2954125143/2024-11-12_81ad1f25dcf05.jpg"
+      }
+    },
+    {
+      "id": 3570455,
+      "slug": "cyberpunk-2077-trauma-medkit",
+      "title": "Cyberpunk 2077 Trauma Medkit",
+      "cover": "https://makerworld.bblmw.com/makerworld/model/USb7813088c0de9b/design/fcffb785bc43358c.png",
+      "license": null,
+      "downloadCount": 166,
+      "likeCount": 315,
+      "printCount": 15,
+      "createTime": "2026-11-08T14:10:59Z",
+      "nsfw": false,
+      "isPointRedeemable": false,
+      "hasLike": true,
+      "hasCollect": true,
+      "designCreator": {
+        "name": "future_vizion",
+        "uid": 978317475,
+        "handle": "future_vizion",
+        "avatar": "https://public-cdn.bblmw.com/avatar/978317475/2025-05-15_0b51615216d2c.jpg"
+      }
+    }
+  ]
+}

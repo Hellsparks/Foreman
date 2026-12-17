@@ -1,0 +1,47 @@
+{
+  "total": 42,
+  "hits": [
+    {
+      "id": 438261,
+      "slug": "cable-clips-a1-a1-mini-without-ams",
+      "title": "Cable clips (A1, A1 mini without AMS)",
+      "cover": "https://makerworld.bblmw.com/makerworld/model/US5ed3a82d150149/design/2024-06-12_a63e539ce0baf.jpg",
+      "license": null,
+      "downloadCount": 51539,
+      "likeCount": 11097,
+      "printCount": 22333,
+      "createTime": "2024-04-21T17:55:15Z",
+      "nsfw": false,
+      "isPointRedeemable": false,
+      "hasLike": false,
+      "hasCollect": false,
+      "designCreator": {
+        "name": "Michal",
+        "uid": 1377378321,
+        "handle": "PrintUser_",
+        "avatar": "https://public-cdn.bblmw.com/avatar/1377378321/2024-05-07_b4268517df59a.jpg"
+      }
+    },
+    {
+      "id": 3512578,
+      "slug": "delta-action-tablet-case-password-room-scanning-te",
+      "title": "三角洲行动-平板电脑保护壳（密码房扫描终端）",
+      "cover": "https://makerworld.bblmw.com/makerworld/model/US61613cb99e5df2/design/c5eff2b1efc6eda7.png",
+      "license": null,
+      "downloadCount": 31,
+      "likeCount": 63,
+      "printCount": 0,
+      "createTime": "2026-10-29T08:57:17Z",
+      "nsfw": false,
+      "isPointRedeemable": false,
+      "hasLike": false,
+      "hasCollect": false,
+      "designCreator": {
+        "name": "TOP的遥控玩具（全球号）",
+        "uid": 2740629824,
+        "handle": "user_2740629824",
+        "avatar": "https://public-cdn.bblmw.com/default/avatar.png"
+      }
+    }
+  ]
+}

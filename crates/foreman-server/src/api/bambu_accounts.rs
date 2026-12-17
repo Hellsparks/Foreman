@@ -13,6 +13,13 @@
 //! - `DELETE /api/bambu/accounts/{id}/devices/{serial}/link` — drop the cloud path
 //! - `GET    /api/printers/{id}/cloud-history` — the printer's cloud print history
 //!
+//! - `GET|POST /api/me/bambu/accounts`, `DELETE /api/me/bambu/accounts/{id}`,
+//!   `POST …/{id}/signin|code|token`, `PUT …/{id}/makerworld` — the caller's own accounts
+//!   (doc 24, per-user MakerWorld)
+//!
+//! Shared accounts (Settings → Integrations, Manage printers) serve printers and are the
+//! MakerWorld fallback. A personal account belongs to one person: only they can see or act
+//! on it (404 for everyone else, owner included), and it never links printers.
 //! Many accounts by design: every call names one account and only touches that one.
 //! A sign-in that needs a second factor is held here, per account, in memory (never the
 //! password: the code step does not need it). Nothing retries, nothing re-logs-in in the
@@ -27,7 +34,7 @@ use std::{
 use axum::{
     extract::{Path, State},
     http::StatusCode,
-    Json,
+    Extension, Json,
 };
 use chrono::{DateTime, Utc};
 use foreman_core::{
@@ -37,6 +44,7 @@ use foreman_core::{
     },
     domain::{CreatePrinter, FirmwareKind, Printer},
     error::AppError,
+    permissions::Permission,
     repo::bambu_account::{self, BambuAccount},
 };
 use serde::{Deserialize, Serialize};
@@ -45,7 +53,34 @@ use tracing::{info, warn};
 use ts_rs::TS;
 
 use super::ssh::{ApiError, ApiResult};
-use crate::state::AppState;
+use crate::{auth::AuthCtx, state::AppState};
+
+/// The account, if this request may act on it: a personal account only by its owner
+/// (nobody else, admins included); a shared one with Manage printers. Anything else
+/// answers 404, so other people's accounts don't show.
+async fn guard(s: &AppState, ctx: &AuthCtx, id: i64) -> ApiResult<BambuAccount> {
+    let a = bambu_account::get(&s.foreman_db.pool, id).await?;
+    let allowed = match a.user_id {
+        Some(owner) => ctx.user_id == Some(owner),
+        None => ctx.can(Permission::PrinterManage),
+    };
+    if !allowed {
+        return Err(AppError::NotFound(format!("Bambu account {id}")).into());
+    }
+    Ok(a)
+}
+
+/// Printers use shared accounts only; a personal account is for its owner's MakerWorld.
+fn shared_only(a: &BambuAccount) -> ApiResult<()> {
+    if a.user_id.is_some() {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "a personal Bambu account is for MakerWorld only; printers use the shared accounts \
+             in Settings → Integrations",
+        ));
+    }
+    Ok(())
+}
 
 /// A held sign-in expires if the code does not arrive in time.
 const HOLD_FOR: Duration = Duration::from_secs(15 * 60);
@@ -377,27 +412,75 @@ async fn relink(s: &AppState, printer_id: i64) -> Result<(), AppError> {
 // Handlers
 // ---------------------------------------------------------------------------
 
-pub async fn list(State(s): State<AppState>) -> ApiResult<Json<Vec<BambuAccountView>>> {
+async fn list_of(s: &AppState, owner: Option<i64>) -> ApiResult<Json<Vec<BambuAccountView>>> {
     let now = Utc::now();
     let mut out = Vec::new();
-    for a in bambu_account::list(&s.foreman_db.pool).await? {
+    for a in bambu_account::list_owned(&s.foreman_db.pool, owner).await? {
         let ch = s.bambu.pending(a.id).await;
         out.push(view(a, ch, now));
     }
     Ok(Json(out))
 }
 
+/// `GET /api/bambu/accounts`: the shared accounts (personal ones never show here).
+pub async fn list(State(s): State<AppState>) -> ApiResult<Json<Vec<BambuAccountView>>> {
+    list_of(&s, None).await
+}
+
+/// `GET /api/me/bambu/accounts`: the caller's own accounts.
+pub async fn list_mine(
+    State(s): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
+) -> ApiResult<Json<Vec<BambuAccountView>>> {
+    match ctx.user_id {
+        Some(uid) => list_of(&s, Some(uid)).await,
+        None => Ok(Json(Vec::new())),
+    }
+}
+
+async fn create_for(
+    s: &AppState,
+    owner: Option<i64>,
+    req: CreateBambuAccount,
+) -> ApiResult<(StatusCode, Json<BambuAccountView>)> {
+    let a = bambu_account::create_owned(
+        &s.foreman_db.pool,
+        owner,
+        &req.label,
+        req.region,
+        &req.email,
+    )
+    .await?;
+    info!(
+        account_id = a.id,
+        region = a.region.as_str(),
+        personal = owner.is_some(),
+        "bambu: account added"
+    );
+    Ok((StatusCode::CREATED, Json(view(a, None, Utc::now()))))
+}
+
+/// `POST /api/bambu/accounts`: a new shared account.
 pub async fn create(
     State(s): State<AppState>,
     Json(req): Json<CreateBambuAccount>,
 ) -> ApiResult<(StatusCode, Json<BambuAccountView>)> {
-    let a = bambu_account::create(&s.foreman_db.pool, &req.label, req.region, &req.email).await?;
-    info!(
-        account_id = a.id,
-        region = a.region.as_str(),
-        "bambu: account added"
-    );
-    Ok((StatusCode::CREATED, Json(view(a, None, Utc::now()))))
+    create_for(&s, None, req).await
+}
+
+/// `POST /api/me/bambu/accounts`: a new account of the caller's own.
+pub async fn create_mine(
+    State(s): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
+    Json(req): Json<CreateBambuAccount>,
+) -> ApiResult<(StatusCode, Json<BambuAccountView>)> {
+    let uid = ctx.user_id.ok_or_else(|| {
+        ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "sign in as a person to add your own account",
+        )
+    })?;
+    create_for(&s, Some(uid), req).await
 }
 
 /// `PUT /api/bambu/accounts/{id}/makerworld` body: both fields optional.
@@ -427,9 +510,11 @@ mod double_option {
 /// `PUT /api/bambu/accounts/{id}/makerworld`: the account's MakerWorld settings (doc 24 W6, W12).
 pub async fn set_makerworld(
     State(s): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
     Path(id): Path<i64>,
     Json(req): Json<MakerworldSettings>,
 ) -> ApiResult<Json<BambuAccountView>> {
+    guard(&s, &ctx, id).await?;
     let pool = &s.foreman_db.pool;
     if let Some(on) = req.use_for_makerworld {
         bambu_account::set_makerworld_use(pool, id, on).await?;
@@ -441,7 +526,12 @@ pub async fn set_makerworld(
     Ok(Json(load_view(&s, id).await?))
 }
 
-pub async fn remove(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
+pub async fn remove(
+    State(s): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
+    Path(id): Path<i64>,
+) -> ApiResult<StatusCode> {
+    guard(&s, &ctx, id).await?;
     let linked: Vec<i64> = printers_by_serial(&s)
         .await?
         .into_iter()
@@ -468,9 +558,11 @@ pub async fn remove(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult
 
 pub async fn signin(
     State(s): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
     Path(id): Path<i64>,
     Json(body): Json<SigninBody>,
 ) -> ApiResult<Json<BambuAccountView>> {
+    guard(&s, &ctx, id).await?;
     if body.password.is_empty() {
         return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
@@ -517,9 +609,11 @@ pub async fn signin(
 
 pub async fn code(
     State(s): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
     Path(id): Path<i64>,
     Json(body): Json<CodeBody>,
 ) -> ApiResult<Json<BambuAccountView>> {
+    guard(&s, &ctx, id).await?;
     let code = body.code.trim();
     if code.len() != 6 || !code.chars().all(|c| c.is_ascii_digit()) {
         return Err(ApiError::new(
@@ -559,9 +653,11 @@ pub async fn code(
 
 pub async fn paste_token(
     State(s): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
     Path(id): Path<i64>,
     Json(body): Json<TokenBody>,
 ) -> ApiResult<Json<BambuAccountView>> {
+    guard(&s, &ctx, id).await?;
     if body.token.is_empty() {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "token is required"));
     }
@@ -596,8 +692,10 @@ pub async fn paste_token(
 
 pub async fn devices(
     State(s): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<DeviceList>> {
+    shared_only(&guard(&s, &ctx, id).await?)?;
     let pool = &s.foreman_db.pool;
     let (a, token) = account_token(&s, id).await?;
     match s.bambu.cloud.devices(a.region, &token).await {
@@ -636,8 +734,10 @@ pub async fn devices(
 /// Bambu printer for the device when none has its serial.
 pub async fn link(
     State(s): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
     Path((id, serial)): Path<(i64, String)>,
 ) -> ApiResult<Json<LinkResult>> {
+    shared_only(&guard(&s, &ctx, id).await?)?;
     let pool = &s.foreman_db.pool;
     let existing = printers_by_serial(&s)
         .await?
@@ -722,8 +822,10 @@ pub async fn link(
 /// Remove the printer's Bambu Cloud path (the printer stays).
 pub async fn unlink(
     State(s): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
     Path((id, serial)): Path<(i64, String)>,
 ) -> ApiResult<StatusCode> {
+    guard(&s, &ctx, id).await?;
     let p = printers_by_serial(&s)
         .await?
         .into_iter()
@@ -802,6 +904,7 @@ mod tests {
             created_at: now,
             makerworld_use: false,
             makerworld_daily_limit: None,
+            user_id: None,
         }
     }
 
