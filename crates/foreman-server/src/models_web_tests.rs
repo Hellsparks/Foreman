@@ -317,6 +317,108 @@ async fn a_limit_refusal_waits_and_raises_attention() {
     assert!(lib_models.is_empty(), "{lib_models:?}");
 }
 
+/// An Attention item about a personal account (here its MakerWorld limit) is seen only by
+/// its owner: list, count and dismiss. Shared-account items stay visible to everyone.
+#[tokio::test]
+async fn a_personal_accounts_item_is_for_its_owner_only() {
+    use foreman_core::{permissions::Role, repo::attention};
+
+    use crate::route_perms_tests::person;
+
+    let dir = tempfile::TempDir::new().expect("tmp");
+    let (mw, _) = fake_makerworld(418).await;
+    let (app, state) = with_fakes(&dir, &mw).await;
+    let pool = &state.foreman_db.pool;
+    let owner = login(&app).await;
+    let (ann_id, ann) = person(&state, "ann", Role::Operator).await;
+    let ann = format!("Bearer {ann}");
+    let (_, bob) = person(&state, "bob", Role::Operator).await;
+    let bob = format!("Bearer {bob}");
+    let mine = bambu_account::create_owned(
+        pool,
+        Some(ann_id),
+        "Ann",
+        foreman_core::bambu_cloud::Region::Global,
+        "ann@example.com",
+    )
+    .await
+    .expect("account");
+    let sealed = state.secrets.seal("ANN-TOKEN").expect("seal");
+    bambu_account::set_token(pool, mine.id, &sealed, None)
+        .await
+        .expect("token");
+    // A shared-account item, as today: everyone sees it.
+    attention::raise(pool, None, "bambu_auth:999", "Shared account", None)
+        .await
+        .expect("raise")
+        .expect("raised");
+
+    let (s, b) = call(
+        &app,
+        "POST",
+        "/api/models-web/import",
+        &ann,
+        Some(json!({ "site": "makerworld", "model_id": "438261" })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{b}");
+    let id = b["transfer"]["id"].as_str().expect("id").to_owned();
+    wait_for(&state, &id, |t| {
+        t.note
+            .as_deref()
+            .is_some_and(|n| n.starts_with("Waiting for MakerWorld limit"))
+    })
+    .await;
+    let kind = format!("makerworld_limit:{}", mine.id);
+
+    let kinds = |v: &Value| -> Vec<String> {
+        v.as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|i| i["kind"].as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let (_, b) = call(&app, "GET", "/api/attention", &ann, None).await;
+    assert!(kinds(&b).contains(&kind), "{b}");
+    assert!(kinds(&b).contains(&"bambu_auth:999".to_owned()), "{b}");
+    let item = b
+        .as_array()
+        .and_then(|a| a.iter().find(|i| i["kind"] == kind.as_str()))
+        .expect("ann's item");
+    assert_eq!(item["user_id"].as_i64(), Some(ann_id));
+    let item_id = item["id"].as_i64().expect("id");
+    for other in [&bob, &owner] {
+        let (_, b) = call(&app, "GET", "/api/attention", other, None).await;
+        assert!(!kinds(&b).contains(&kind), "{b}");
+        assert!(kinds(&b).contains(&"bambu_auth:999".to_owned()), "{b}");
+        let (_, c) = call(&app, "GET", "/api/attention/count", other, None).await;
+        assert_eq!(c["count"], 1, "{c}");
+        let (s, _) = call(
+            &app,
+            "POST",
+            &format!("/api/attention/{item_id}/dismiss"),
+            other,
+            None,
+        )
+        .await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+    }
+    let (_, c) = call(&app, "GET", "/api/attention/count", &ann, None).await;
+    assert_eq!(c["count"], 2, "{c}");
+    let (s, _) = call(
+        &app,
+        "POST",
+        &format!("/api/attention/{item_id}/dismiss"),
+        &ann,
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    state.transfers.cancel(&id).expect("cancel");
+}
+
 #[tokio::test]
 async fn links_images_and_settings() {
     let dir = tempfile::TempDir::new().expect("tmp");

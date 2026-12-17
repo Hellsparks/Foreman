@@ -630,6 +630,9 @@ pub struct AttentionItem {
     #[ts(type = "number | null")]
     pub job_id: Option<i64>,
     pub created_at: DateTime<Utc>,
+    /// Only this person sees the item (about their own Bambu account); `None` = everyone.
+    #[ts(type = "number | null")]
+    pub user_id: Option<i64>,
 }
 
 // ---------------------------------------------------------------------------

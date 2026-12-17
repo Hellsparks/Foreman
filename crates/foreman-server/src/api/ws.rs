@@ -16,21 +16,50 @@ use axum::{
         State, WebSocketUpgrade,
     },
     response::IntoResponse,
+    Extension,
 };
 use foreman_core::events::{ServerEvent, SubscriptionFilter};
 use futures_util::{SinkExt, StreamExt};
+use sqlx::SqlitePool;
 use std::sync::Arc;
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tracing::{debug, info, warn};
 
-use crate::state::AppState;
+use crate::{auth::AuthCtx, state::AppState};
 
 /// `GET /ws/events`
-pub async fn ws_handler(ws: WebSocketUpgrade, State(state): State<AppState>) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| handle_socket(socket, state.bus_tx))
+pub async fn ws_handler(
+    ws: WebSocketUpgrade,
+    State(state): State<AppState>,
+    ctx: Option<Extension<AuthCtx>>,
+) -> impl IntoResponse {
+    let user_id = ctx.and_then(|Extension(c)| c.user_id);
+    let pool = state.foreman_db.pool.clone();
+    ws.on_upgrade(move |socket| handle_socket(socket, state.bus_tx, pool, user_id))
 }
 
-async fn handle_socket(socket: WebSocket, bus_tx: Arc<broadcast::Sender<ServerEvent>>) {
+/// Attention events about one person's own Bambu account go to that person only.
+async fn audience_ok(pool: &SqlitePool, user_id: Option<i64>, ev: &ServerEvent) -> bool {
+    let id = match ev {
+        ServerEvent::AttentionAdded { item } | ServerEvent::AttentionUpdated { item } => item.id,
+        ServerEvent::AttentionCleared { item_id, .. } => *item_id,
+        _ => return true,
+    };
+    match foreman_core::repo::attention::visible_to(pool, id, user_id).await {
+        Ok(v) => v,
+        Err(e) => {
+            warn!("ws/events: attention audience: {e}");
+            false
+        }
+    }
+}
+
+async fn handle_socket(
+    socket: WebSocket,
+    bus_tx: Arc<broadcast::Sender<ServerEvent>>,
+    pool: SqlitePool,
+    user_id: Option<i64>,
+) {
     let mut rx = bus_tx.subscribe();
     let (mut sender, mut receiver) = socket.split();
 
@@ -74,7 +103,7 @@ async fn handle_socket(socket: WebSocket, bus_tx: Arc<broadcast::Sender<ServerEv
             event = rx.recv() => {
                 match event {
                     Ok(ev) => {
-                        if filter.matches(&ev) {
+                        if filter.matches(&ev) && audience_ok(&pool, user_id, &ev).await {
                             match serde_json::to_string(&ev) {
                                 Ok(json) => {
                                     if sender.send(Message::Text(json.into())).await.is_err() {
@@ -107,4 +136,59 @@ async fn handle_socket(socket: WebSocket, bus_tx: Arc<broadcast::Sender<ServerEv
     }
 
     info!("ws/events: client disconnected");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use foreman_core::{db::ForemanDb, events::AttentionItemEvent, repo::attention};
+
+    #[tokio::test]
+    async fn a_personal_attention_event_reaches_its_owner_only() {
+        let dir = tempfile::TempDir::new().expect("tmp");
+        let db = ForemanDb::connect(&dir.path().join("f.db"))
+            .await
+            .expect("db");
+        let pool = db.pool;
+        let ann: i64 = sqlx::query_scalar(
+            "INSERT INTO user (username, password_hash, role, created_at) \
+             VALUES ('ann', 'x', 'operator', 'x') RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("ann");
+        let event = |r: attention::Raised| ServerEvent::AttentionAdded {
+            item: AttentionItemEvent {
+                id: r.item.id,
+                printer_id: None,
+                kind: r.item.kind,
+                title: r.item.title,
+                body: r.item.body,
+            },
+        };
+        let mine = attention::raise_for(&pool, None, "bambu_auth:1", "Sign in", None, Some(ann))
+            .await
+            .expect("raise")
+            .expect("raised");
+        let mine_id = mine.item.id;
+        let mine = event(mine);
+        let shared = event(
+            attention::raise(&pool, None, "bambu_auth:2", "Shared", None)
+                .await
+                .expect("raise")
+                .expect("raised"),
+        );
+
+        assert!(audience_ok(&pool, Some(ann), &mine).await);
+        assert!(!audience_ok(&pool, Some(ann + 1), &mine).await);
+        assert!(!audience_ok(&pool, None, &mine).await);
+        assert!(audience_ok(&pool, Some(ann + 1), &shared).await);
+        let cleared = ServerEvent::AttentionCleared {
+            item_id: mine_id,
+            printer_id: None,
+        };
+        assert!(!audience_ok(&pool, Some(ann + 1), &cleared).await);
+        assert!(audience_ok(&pool, Some(ann), &cleared).await);
+        assert!(audience_ok(&pool, None, &ServerEvent::heartbeat()).await);
+    }
 }

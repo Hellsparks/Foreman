@@ -611,6 +611,7 @@ pub(crate) async fn reset_to_pre_tracking(pool: &SqlitePool, version: u32) {
         ("bambu_account", "makerworld_blocked_until"),
         // 0037_bambu_account_owner
         ("bambu_account", "user_id"),
+        ("attention_item", "user_id"),
     ];
     for (table, column) in UNDO_COLUMNS {
         let present: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(

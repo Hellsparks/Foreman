@@ -204,10 +204,11 @@ pub(crate) async fn check_refused_token(s: &AppState, account_id: i64, token: &T
 }
 
 async fn raise_limit_item(s: &AppState, account_id: i64, today: i64, filled: bool, until: &str) {
-    let (label, personal) = bambu_account::get(&s.foreman_db.pool, account_id)
+    let (label, owner) = bambu_account::get(&s.foreman_db.pool, account_id)
         .await
-        .map(|a| (a.label, a.user_id.is_some()))
-        .unwrap_or_else(|_| (format!("#{account_id}"), false));
+        .map(|a| (a.label, a.user_id))
+        .unwrap_or_else(|_| (format!("#{account_id}"), None));
+    let personal = owner.is_some();
     let title = format!("MakerWorld download limit reached (\u{201c}{label}\u{201d})");
     let mut body = format!(
         "MakerWorld refused a download after {today} models today. Imports wait and go on after {until}."
@@ -223,7 +224,8 @@ async fn raise_limit_item(s: &AppState, account_id: i64, today: i64, filled: boo
         ));
     }
     let kind = format!("makerworld_limit:{account_id}");
-    match attention::raise(&s.foreman_db.pool, None, &kind, &title, Some(&body)).await {
+    // A personal account's limit is its owner's business only.
+    match attention::raise_for(&s.foreman_db.pool, None, &kind, &title, Some(&body), owner).await {
         Ok(Some(r)) => {
             let item = foreman_core::events::AttentionItemEvent {
                 id: r.item.id,

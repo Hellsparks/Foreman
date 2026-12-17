@@ -11,4 +11,8 @@ kind: string, title: string, body: string | null,
 /**
  * The job a "print finished" item is about (rate it Good / Failed).
  */
-job_id: number | null, created_at: string, };
+job_id: number | null, created_at: string, 
+/**
+ * Only this person sees the item (about their own Bambu account); `None` = everyone.
+ */
+user_id: number | null, };

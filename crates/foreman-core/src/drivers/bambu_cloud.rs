@@ -693,10 +693,10 @@ impl CloudHub {
         if let Err(e) = bambu_account::mark_error(&self.pool, account_id, &r.to_string()).await {
             warn!(account_id, "bambu cloud: record refusal: {e}");
         }
-        let label = bambu_account::get(&self.pool, account_id)
+        let (label, owner) = bambu_account::get(&self.pool, account_id)
             .await
-            .map(|a| a.label)
-            .unwrap_or_else(|_| format!("#{account_id}"));
+            .map(|a| (a.label, a.user_id))
+            .unwrap_or_else(|_| (format!("#{account_id}"), None));
         let kind = refused_attention_kind(account_id);
         let title = format!(
             "Bambu Cloud refused a {} for account \u{201c}{label}\u{201d}: {}",
@@ -710,7 +710,10 @@ impl CloudHub {
             r.summary(),
             r.body
         );
-        match crate::repo::attention::raise(&self.pool, None, &kind, &title, Some(&body)).await {
+        // A personal account's item is for its owner only.
+        match crate::repo::attention::raise_for(&self.pool, None, &kind, &title, Some(&body), owner)
+            .await
+        {
             Ok(None) => {}
             Ok(Some(raised)) => {
                 let _ = self.bus_tx.send(ServerEvent::attention_raised(
@@ -759,11 +762,25 @@ impl CloudHub {
         }
         let kind = auth_attention_kind(acct);
         let title = format!("Bambu Cloud: re-authenticate account \u{201c}{label}\u{201d}");
-        let body = format!(
-            "{reason}. Its printers can't be watched over the cloud until you sign in again \
-             (Settings \u{2192} Integrations \u{2192} Bambu Cloud)."
-        );
-        match crate::repo::attention::raise(&self.pool, None, &kind, &title, Some(&body)).await {
+        // A personal account (My account): only its owner sees the item.
+        let owner = bambu_account::get(&self.pool, acct)
+            .await
+            .ok()
+            .and_then(|a| a.user_id);
+        let body = if owner.is_some() {
+            format!(
+                "{reason}. MakerWorld downloads with your account stop until you sign in again \
+                 (My account \u{2192} Bambu account)."
+            )
+        } else {
+            format!(
+                "{reason}. Its printers can't be watched over the cloud until you sign in again \
+                 (Settings \u{2192} Integrations \u{2192} Bambu Cloud)."
+            )
+        };
+        match crate::repo::attention::raise_for(&self.pool, None, &kind, &title, Some(&body), owner)
+            .await
+        {
             Ok(None) => {}
             Ok(Some(raised)) => {
                 let _ = self.bus_tx.send(ServerEvent::attention_raised(
