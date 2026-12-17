@@ -23,6 +23,8 @@ import { IS_TAURI } from "../shell/window";
 import { usePhone } from "../hooks/useMediaQuery";
 import { useSwipeBack } from "../ui/useSheetDismiss";
 import { BackButton, PageHeader } from "../ui";
+import PeopleSection from "../settings/PeopleSection";
+import { SETTINGS_NEEDS, usePerms } from "../auth/permissions";
 import "../settings/settings.css";
 
 export interface SettingsSection {
@@ -60,6 +62,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       </section>
     ),
   },
+  // Who can use Foreman and what they may do (doc 22).
+  { id: "people", label: "People", render: () => <PeopleSection /> },
   // Sign-in, API keys and MCP (SecuritySettings includes McpSettings).
   { id: "security", label: "Security & access", render: () => <SecuritySettings /> },
   { id: "remote", label: "Remote access", render: () => <RemoteAccess /> },
@@ -84,15 +88,18 @@ export default function Settings() {
   const phone = usePhone();
   const swipeBack = useSwipeBack("/settings");
   const nav = useNavigate();
+  const perms = usePerms();
   const id = (useParams()["*"] ?? "").split("/")[0];
-  const current = SETTINGS_SECTIONS.find((s) => s.id === id) ?? null;
+  // Sections the person can't use are left out (doc 22 W2).
+  const sections = SETTINGS_SECTIONS.filter((s) => perms.canAny(SETTINGS_NEEDS[s.id] ?? []));
+  const current = sections.find((s) => s.id === id) ?? null;
 
   // Desktop always shows a section; an unknown one falls back to the first.
   if (!current && (!phone || id !== "")) return <Navigate to={`/settings/${phone ? "" : DEFAULT_SECTION}`} replace />;
 
   const list = (
     <nav className="set-nav" aria-label="Settings sections">
-      {SETTINGS_SECTIONS.map((s) => (
+      {sections.map((s) => (
         <NavLink key={s.id} to={`/settings/${s.id}`} className="set-nav__link">
           {s.label}
           {phone && (

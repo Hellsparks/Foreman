@@ -27,6 +27,7 @@ import type { MenuItem } from "../ui/Popover";
 import { useSend } from "../send/SendProvider";
 import ModelViewer from "../viewer/lazy";
 import { LazyLibraryGcode } from "../viewer/gcode/lazy";
+import { useLock } from "../auth/Locked";
 import "./Library.css";
 
 /** What a printer's browsable storage is called. */
@@ -227,6 +228,9 @@ const SFTP_POLL_MS = 15_000;
 
 export default function Library() {
   const phone = usePhone();
+  // Doc 22 W2: Upload stays visible but locked without `library.upload`.
+  const uploadLock = useLock()("library.upload");
+  const mayUpload = uploadLock["data-locked"] == null;
   const { statuses } = useOutletContext<ShellContext>();
   const [trail, setTrail] = useState<Where[]>([ROOT]);
   const [cursor, setCursor] = useState(0);
@@ -928,7 +932,7 @@ export default function Library() {
           <div className="fw-browser-actions" role="group" aria-label="File actions">
             {phone ? (
               <>
-                <button type="button" className="fb-button fb-primary" onClick={() => fileInput.current?.click()} disabled={isTrash}>
+                <button type="button" className="fb-button fb-primary" onClick={() => fileInput.current?.click()} disabled={isTrash} {...uploadLock}>
                   Upload
                 </button>
                 <OverflowMenu
@@ -978,7 +982,7 @@ export default function Library() {
             >
               + Folder
             </button>
-            <button type="button" className="fb-button fb-primary" onClick={() => fileInput.current?.click()} disabled={isTrash}>
+            <button type="button" className="fb-button fb-primary" onClick={() => fileInput.current?.click()} disabled={isTrash} {...uploadLock}>
               Upload
             </button>
               </>
@@ -1025,7 +1029,7 @@ export default function Library() {
             <OverflowMenu
               label="Library actions"
               items={[
-                { label: "Upload", onSelect: () => fileInput.current?.click(), disabled: isTrash },
+                { label: mayUpload ? "Upload" : "Upload (needs upload rights)", onSelect: () => fileInput.current?.click(), disabled: isTrash || !mayUpload },
                 { label: "New folder", onSelect: () => { setCreating(!creating); setFname(""); setFerr(""); }, disabled: isTrash },
                 { label: pasteLabel, onSelect: paste, disabled: !clip || isTrash },
               ]}
@@ -1313,7 +1317,7 @@ export default function Library() {
                     Clear search
                   </button>
                 ) : !isTrash ? (
-                  <button type="button" className="fb-button" onClick={() => fileInput.current?.click()}>
+                  <button type="button" className="fb-button" onClick={() => fileInput.current?.click()} {...uploadLock}>
                     Upload
                   </button>
                 ) : null}

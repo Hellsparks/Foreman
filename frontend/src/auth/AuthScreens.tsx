@@ -279,7 +279,8 @@ export function LoginView({ info, addr, returnToken, onDone, onChange }: ViewPro
             {busy ? "Signing in…" : "Sign in"}
           </button>
           <span className="auth__hint">
-            Forgot it? On the server run <span className="auth__mono">foreman-server reset-admin</span>
+            Forgot it? Ask an admin for a reset link. Owner: on the server run{" "}
+            <span className="auth__mono">foreman-server reset-admin</span>
           </span>
         </div>
       </form>

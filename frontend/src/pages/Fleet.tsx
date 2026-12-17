@@ -38,6 +38,7 @@ import {
 import FleetCockpit from "../fleet/FleetCockpit";
 import { nativeUiTarget, useOpenNativeUi } from "../nativeUi/NativeUiHost";
 import FleetCockpitPhone from "../fleet/FleetCockpitPhone";
+import { needsText, usePerms } from "../auth/permissions";
 import "./Fleet.css";
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -236,9 +237,12 @@ export default function Fleet() {
 
   const selectedPrinter = printers.find((p) => p.id === selectedId) ?? null;
 
+  const perms = usePerms();
+  const mayAdd = perms.can("printer.manage");
   const addAction = {
     label: showAddPanel ? "Cancel adding a printer" : "Add printer",
-    onClick: () => setShowAddPanel((v) => !v),
+    onClick: () => mayAdd && setShowAddPanel((v) => !v),
+    locked: mayAdd ? undefined : needsText(perms.label("printer.manage")),
   };
   const addPanel = showAddPanel && (
     <div className="fleet__add-panel">
@@ -388,7 +392,8 @@ export function PrinterCard({
   const hasProgress = pct > 0 && pct < 100;
   const chips = amsChips(status, printer.firmware, slots);
   const openNativeUi = useOpenNativeUi();
-  const menuItems = printerMenuItems(printer, state, slots, onOpenPage, onLoadSpool, openNativeUi);
+  const mayControl = usePerms().can("print.control_own");
+  const menuItems = printerMenuItems(printer, state, slots, onOpenPage, onLoadSpool, openNativeUi, mayControl);
   const jobName = status?.filename ?? (!status ? "No report yet" : state === "offline" ? "Not reachable" : "Ready for next job");
   const sub = jobSubLine(status);
   const isOffline = state === "offline";

@@ -29,6 +29,8 @@ import { homeButton, moveButton, PositionReadout } from "./motion";
 import { nativeUiTarget, useOpenNativeUi } from "../nativeUi/NativeUiHost";
 import { chipState, statusSymbol, statusTone, statusWord, streamedNote } from "../fleet/cardParts";
 import PrinterDialogBanner from "./PrinterDialogBanner";
+import { LockIcon, useLock } from "../auth/Locked";
+import { needsText, usePerms } from "../auth/permissions";
 
 // ---------------------------------------------------------------------------
 // Constants from the design spec
@@ -144,6 +146,10 @@ export default function Printer() {
   // The printer's own web UI (Mainsail / Fluidd), only where the server offers one.
   const webUi = printer ? nativeUiTarget(printer) : null;
   const openNativeUi = useOpenNativeUi();
+  // Doc 22 W2: actions the person may not take stay visible, locked.
+  const lock = useLock();
+  const perms = usePerms();
+  const mayControl = perms.can("print.control_own");
 
   // Temp input draft state (avoids WS overwriting while typing)
   const [nozzleDraft, setNozzleDraft] = useState("");
@@ -378,8 +384,13 @@ export default function Printer() {
               items={[
                 ...(isPrinting && can?.printControl
                   ? [
-                      { label: state === "paused" ? "Resume" : "Pause", onSelect: () => cmd(state === "paused" ? "resume" : "pause") },
-                      { label: "Cancel print…", danger: true, onSelect: () => setCancelOpen(true) },
+                      {
+                        label: state === "paused" ? "Resume" : "Pause",
+                        disabled: !mayControl,
+                        onSelect: () => cmd(state === "paused" ? "resume" : "pause"),
+                      },
+                      { label: "Cancel print…", danger: true, disabled: !mayControl, onSelect: () => setCancelOpen(true) },
+                      ...(!mayControl ? [{ label: needsText(perms.label("print.control_own")), heading: true }] : []),
                     ]
                   : []),
                 ...(webUi ? [{ label: `Open ${webUi.kind}`, onSelect: () => openNativeUi(webUi) }] : []),
@@ -403,14 +414,18 @@ export default function Printer() {
                   onClick={() =>
                     cmd(state === "paused" ? "resume" : "pause")
                   }
+                  {...lock("print.control_own")}
                 >
+                  {!mayControl && <LockIcon />}
                   {state === "paused" ? "Resume" : "Pause"}
                 </Button>
                 <Button
                   variant="secondary"
                   onClick={() => setCancelOpen(true)}
                   style={{ borderColor: "var(--fw-danger)", color: "var(--fw-danger)" }}
+                  {...lock("print.control_own")}
                 >
+                  {!mayControl && <LockIcon />}
                   Cancel print...
                 </Button>
               </>

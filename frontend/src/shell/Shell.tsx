@@ -14,6 +14,8 @@ import { useScrollMemory } from "./useScrollMemory";
 import SendProvider from "../send/SendProvider";
 import { useEventStream } from "../hooks/useEventStream";
 import type { PrinterStatus } from "../api/types/PrinterStatus";
+import { needsText, pageNeeds, usePerms } from "../auth/permissions";
+import { PageHeader } from "../ui";
 import "./Shell.css";
 
 /** Live printer statuses keyed by printer_id. */
@@ -44,8 +46,10 @@ function useSetupRedirect() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const checked = useRef(false);
+  // Only someone who can run the wizard gets sent there.
+  const admin = usePerms().can("settings.system");
   useEffect(() => {
-    if (checked.current) return;
+    if (checked.current || !admin) return;
     checked.current = true;
     setupApi
       .get()
@@ -55,11 +59,26 @@ function useSetupRedirect() {
       .catch(() => {
         /* setup state unavailable: stay where we are */
       });
-  }, [navigate, pathname]);
+  }, [navigate, pathname, admin]);
+}
+
+/** A page the person can't open (typed URL or an old link): what it needs. */
+function NoAccess({ needs }: { needs: readonly string[] }) {
+  const perms = usePerms();
+  return (
+    <div>
+      <PageHeader title="Not available" />
+      <p className="page-placeholder">{needsText(needs.map(perms.label).join(" or "))}</p>
+    </div>
+  );
 }
 
 export default function Shell() {
   useSetupRedirect();
+  const perms = usePerms();
+  const { pathname } = useLocation();
+  const needs = pageNeeds(pathname);
+  const allowed = perms.canAny(needs);
   useScrollMemory("main-content");
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
@@ -124,7 +143,7 @@ export default function Shell() {
 
         <div className="shell__content">
           <main className="shell__work" id="main-content">
-            <Outlet context={context} />
+            {allowed ? <Outlet context={context} /> : <NoAccess needs={needs} />}
           </main>
 
           <Inspector

@@ -31,6 +31,7 @@ import { useOpenNativeUi } from "../nativeUi/NativeUiHost";
 import { progressLine, type CardActionKind, type CardVerdict, type FleetFilter } from "./cockpitLogic";
 import { Camera, JustFinished, UpNext } from "./cockpitParts";
 import { useCockpit } from "./useCockpit";
+import { usePerms } from "../auth/permissions";
 import "./FleetCockpit.css";
 
 export interface CockpitProps {
@@ -212,7 +213,8 @@ function CockpitCard({
   const active = state === "printing" || state === "paused";
   const chips = amsChips(status, printer.firmware, slots);
   const openNativeUi = useOpenNativeUi();
-  const menuItems = printerMenuItems(printer, state, slots, onOpenPage, onLoadSpool, openNativeUi);
+  const mayControl = usePerms().can("print.control_own");
+  const menuItems = printerMenuItems(printer, state, slots, onOpenPage, onLoadSpool, openNativeUi, mayControl);
   const snapshotUrl = useSignedUrl(offline || !f.webcam ? null : api.snapshotPath(Number(printer.id), snapshotTs));
   const noCamera = printer.reach === "cloud" ? "No camera over Bambu Cloud" : "No camera";
   const via = viaPath(printer);
