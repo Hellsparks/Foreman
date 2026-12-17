@@ -161,6 +161,10 @@ New builds: `bash scripts/update-arch.sh` pulls, builds the committed `HEAD` of 
 checkout (uncommitted changes are not included), installs it and restarts the service.
 The package version is `<version>.r<commit count>.<hash>`, so every new commit is an
 upgrade. Remote access with Tailscale is unchanged: `tailscale serve --bg 9090`.
+It then runs `bash scripts/prune-builds.sh`, which keeps only the 5 newest builds
+(packages, and the old crate builds cargo leaves in `target/` of this checkout and its
+worktrees); `cargo check-all` runs it too. `--dry-run` shows what would go,
+`--keep N` changes the count.
 
 ### Debian / Ubuntu / Raspberry Pi OS (.deb)
 

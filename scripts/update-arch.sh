@@ -41,3 +41,6 @@ if systemctl is-enabled --quiet foreman 2>/dev/null; then
 else
   echo "==> The foreman service is not enabled yet: sudo systemctl enable --now foreman"
 fi
+
+# Keep build output capped at the 5 newest builds (packages, cargo targets).
+bash "$ROOT/scripts/prune-builds.sh" || echo "==> prune-builds failed (the install itself is done)"

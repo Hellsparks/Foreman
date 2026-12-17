@@ -349,6 +349,9 @@ if [ -n "$SERVER_PID" ]; then
   fi
 fi
 
+# Cargo never deletes old crate builds; keep the 5 newest of each (scripts/prune-builds.sh).
+step prune-builds bash "$ROOT/scripts/prune-builds.sh"
+
 if [ $FAILED -ne 0 ]; then
   echo "dev-check: FAILED — read .dev-logs/<step>.log for the failed steps"
   exit 1
