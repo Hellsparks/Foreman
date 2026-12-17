@@ -58,6 +58,9 @@ if [[ ! -x "$ROOT/config.sh" ]]; then
   rm -f "$ROOT/$file"
 fi
 
+# The service entry point; the runner's own svc.sh copies it the same way.
+install -m 755 "$ROOT/bin/runsvc.sh" "$ROOT/runsvc.sh"
+
 # 2. Hooks: copied out of the checkout so a pull request can't change them.
 install -m 755 "$HERE/job-started.sh" "$ROOT/hooks/job-started.sh"
 install -m 755 "$HERE/job-completed.sh" "$ROOT/hooks/job-completed.sh"
