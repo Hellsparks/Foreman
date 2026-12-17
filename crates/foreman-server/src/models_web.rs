@@ -42,7 +42,8 @@ const SIGNIN_WAIT_MAX: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub struct ModelsWeb {
     pub web: WebClient,
-    makerworld: Arc<dyn ModelSource>,
+    /// Also the signed-in lists (collections, liked, downloaded), which only MakerWorld has.
+    pub makerworld: Arc<MakerWorld>,
     printables: Arc<dyn ModelSource>,
     pub images: ImageProxy,
 }
@@ -65,7 +66,7 @@ impl ModelsWeb {
     /// Given adapters (fake sites in tests).
     pub fn with_sources(
         web: WebClient,
-        makerworld: Arc<dyn ModelSource>,
+        makerworld: Arc<MakerWorld>,
         printables: Arc<dyn ModelSource>,
         images: ImageProxy,
     ) -> Self {
@@ -79,7 +80,7 @@ impl ModelsWeb {
 
     pub fn source(&self, site: Site) -> Arc<dyn ModelSource> {
         match site {
-            Site::Makerworld => Arc::clone(&self.makerworld),
+            Site::Makerworld => Arc::clone(&self.makerworld) as Arc<dyn ModelSource>,
             Site::Printables => Arc::clone(&self.printables),
         }
     }
@@ -188,7 +189,7 @@ async fn token_for(s: &AppState, job: &str, account_id: i64) -> Result<Token, St
 /// MakerWorld said "log in" although a token was sent. Only a 401 from Bambu's own
 /// profile call marks the token dead (that stops the account's cloud connection and
 /// raises its Attention item); otherwise the import just fails.
-async fn check_refused_token(s: &AppState, account_id: i64, token: &Token) -> String {
+pub(crate) async fn check_refused_token(s: &AppState, account_id: i64, token: &Token) -> String {
     let region = match bambu_account::get(&s.foreman_db.pool, account_id).await {
         Ok(a) => a.region,
         Err(e) => return e.to_string(),
@@ -203,19 +204,28 @@ async fn check_refused_token(s: &AppState, account_id: i64, token: &Token) -> St
 }
 
 async fn raise_limit_item(s: &AppState, account_id: i64, today: i64, filled: bool, until: &str) {
-    let label = bambu_account::get(&s.foreman_db.pool, account_id)
+    let (label, owner) = bambu_account::get(&s.foreman_db.pool, account_id)
         .await
-        .map(|a| a.label)
-        .unwrap_or_else(|_| format!("#{account_id}"));
+        .map(|a| (a.label, a.user_id))
+        .unwrap_or_else(|_| (format!("#{account_id}"), None));
+    let personal = owner.is_some();
     let title = format!("MakerWorld download limit reached (\u{201c}{label}\u{201d})");
     let mut body = format!(
         "MakerWorld refused a download after {today} models today. Imports wait and go on after {until}."
     );
     if filled {
-        body.push_str(&format!(" Foreman now keeps this account to {today} a day (Settings → Integrations → Bambu Cloud)."));
+        let place = if personal {
+            "My account → Bambu account"
+        } else {
+            "Settings → Integrations → Bambu Cloud"
+        };
+        body.push_str(&format!(
+            " Foreman now keeps this account to {today} a day ({place})."
+        ));
     }
     let kind = format!("makerworld_limit:{account_id}");
-    match attention::raise(&s.foreman_db.pool, None, &kind, &title, Some(&body)).await {
+    // A personal account's limit is its owner's business only.
+    match attention::raise_for(&s.foreman_db.pool, None, &kind, &title, Some(&body), owner).await {
         Ok(Some(r)) => {
             let item = foreman_core::events::AttentionItemEvent {
                 id: r.item.id,

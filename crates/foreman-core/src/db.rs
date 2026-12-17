@@ -319,6 +319,10 @@ pub const MIGRATIONS: &[Migration] = &[
         id: "0036_models_web",
         sql: include_str!("../migrations/0036_models_web.sql"),
     },
+    Migration {
+        id: "0037_bambu_account_owner",
+        sql: include_str!("../migrations/0037_bambu_account_owner.sql"),
+    },
 ];
 
 /// `(old id, new id)`: migrations renumbered after they had already run somewhere.
@@ -556,6 +560,11 @@ pub(crate) async fn reset_to_pre_tracking(pool: &SqlitePool, version: u32) {
         .execute(pool)
         .await
         .expect("undo 0027 index");
+    // 0037_bambu_account_owner: its index (the column is in UNDO_COLUMNS)
+    sqlx::query("DROP INDEX IF EXISTS bambu_account_user")
+        .execute(pool)
+        .await
+        .expect("undo 0037 index");
     // 0035_users (tables; the user_id columns are in UNDO_COLUMNS)
     for table in ["audit_event", "user_link"] {
         sqlx::query(sqlx::AssertSqlSafe(format!("DROP TABLE IF EXISTS {table}")))
@@ -600,6 +609,9 @@ pub(crate) async fn reset_to_pre_tracking(pool: &SqlitePool, version: u32) {
         ("bambu_account", "makerworld_use"),
         ("bambu_account", "makerworld_daily_limit"),
         ("bambu_account", "makerworld_blocked_until"),
+        // 0037_bambu_account_owner
+        ("bambu_account", "user_id"),
+        ("attention_item", "user_id"),
     ];
     for (table, column) in UNDO_COLUMNS {
         let present: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(

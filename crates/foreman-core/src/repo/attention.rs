@@ -23,6 +23,7 @@ struct AttentionRow {
     body: Option<String>,
     job_id: Option<i64>,
     created_at: String,
+    user_id: Option<i64>,
 }
 
 impl AttentionRow {
@@ -35,6 +36,7 @@ impl AttentionRow {
             body: self.body,
             job_id: self.job_id,
             created_at: self.created_at.parse().unwrap_or_else(|_| Utc::now()),
+            user_id: self.user_id,
         }
     }
 }
@@ -43,10 +45,11 @@ impl AttentionRow {
 // CRUD
 // ---------------------------------------------------------------------------
 
-/// List all active (not-yet-cleared) attention items, newest first.
+/// List all active (not-yet-cleared) attention items, newest first, whoever they are
+/// for (internal use; what a person sees is [`list_active_for`]).
 pub async fn list_active(pool: &SqlitePool) -> Result<Vec<AttentionItem>, AppError> {
     let rows: Vec<AttentionRow> = sqlx::query_as(
-        "SELECT id, printer_id, kind, title, body, job_id, created_at \
+        "SELECT id, printer_id, kind, title, body, job_id, created_at, user_id \
          FROM attention_item \
          WHERE cleared_at IS NULL \
          ORDER BY id DESC",
@@ -58,6 +61,56 @@ pub async fn list_active(pool: &SqlitePool) -> Result<Vec<AttentionItem>, AppErr
     Ok(rows.into_iter().map(|r| r.into_domain()).collect())
 }
 
+/// The active items `user_id` may see: everyone's, plus their own personal ones.
+pub async fn list_active_for(
+    pool: &SqlitePool,
+    user_id: Option<i64>,
+) -> Result<Vec<AttentionItem>, AppError> {
+    let rows: Vec<AttentionRow> = sqlx::query_as(
+        "SELECT id, printer_id, kind, title, body, job_id, created_at, user_id \
+         FROM attention_item \
+         WHERE cleared_at IS NULL AND (user_id IS NULL OR user_id IS ?) \
+         ORDER BY id DESC",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| AppError::Database(e.to_string()))?;
+    Ok(rows.into_iter().map(|r| r.into_domain()).collect())
+}
+
+/// The person item `id` is meant for, if it is a personal item (`None` for everyone's
+/// items and for unknown ids).
+pub async fn owner_of(pool: &SqlitePool, id: i64) -> Result<Option<i64>, AppError> {
+    let owner: Option<Option<i64>> =
+        sqlx::query_scalar("SELECT user_id FROM attention_item WHERE id = ?")
+            .bind(id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| AppError::Database(e.to_string()))?;
+    Ok(owner.flatten())
+}
+
+/// Whether `user_id` may see item `id` (open or cleared): `false` for another person's
+/// item and for an unknown id.
+pub async fn visible_to(
+    pool: &SqlitePool,
+    id: i64,
+    user_id: Option<i64>,
+) -> Result<bool, AppError> {
+    let owner: Option<Option<i64>> =
+        sqlx::query_scalar("SELECT user_id FROM attention_item WHERE id = ?")
+            .bind(id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| AppError::Database(e.to_string()))?;
+    Ok(match owner {
+        None => false,
+        Some(None) => true,
+        Some(Some(o)) => user_id == Some(o),
+    })
+}
+
 /// Return the first active item for (printer_id, kind), if any.
 pub async fn get_active_by_printer_kind(
     pool: &SqlitePool,
@@ -65,7 +118,7 @@ pub async fn get_active_by_printer_kind(
     kind: &str,
 ) -> Result<Option<AttentionItem>, AppError> {
     let row: Option<AttentionRow> = sqlx::query_as(
-        "SELECT id, printer_id, kind, title, body, job_id, created_at \
+        "SELECT id, printer_id, kind, title, body, job_id, created_at, user_id \
          FROM attention_item \
          WHERE printer_id = ? AND kind = ? AND cleared_at IS NULL \
          LIMIT 1",
@@ -117,10 +170,22 @@ pub async fn raise(
     title: &str,
     body: Option<&str>,
 ) -> Result<Option<Raised>, AppError> {
+    raise_for(pool, printer_id, kind, title, body, None).await
+}
+
+/// [`raise`], seen only by `user_id` when set (an item about their own Bambu account).
+pub async fn raise_for(
+    pool: &SqlitePool,
+    printer_id: Option<i64>,
+    kind: &str,
+    title: &str,
+    body: Option<&str>,
+    user_id: Option<i64>,
+) -> Result<Option<Raised>, AppError> {
     if crate::notify::level(pool, printer_id, kind).await? == crate::notify::Level::Off {
         return Ok(None);
     }
-    raise_unchecked(pool, printer_id, kind, title, body)
+    raise_unchecked(pool, printer_id, kind, title, body, user_id)
         .await
         .map(Some)
 }
@@ -131,11 +196,13 @@ async fn raise_unchecked(
     kind: &str,
     title: &str,
     body: Option<&str>,
+    user_id: Option<i64>,
 ) -> Result<Raised, AppError> {
     if let Some(existing) = find_open(pool, printer_id, kind).await? {
-        sqlx::query("UPDATE attention_item SET title = ?, body = ? WHERE id = ?")
+        sqlx::query("UPDATE attention_item SET title = ?, body = ?, user_id = ? WHERE id = ?")
             .bind(title)
             .bind(body)
+            .bind(user_id)
             .bind(existing)
             .execute(pool)
             .await
@@ -147,14 +214,15 @@ async fn raise_unchecked(
     }
     let now = Utc::now().to_rfc3339();
     let inserted = sqlx::query(
-        "INSERT INTO attention_item (printer_id, kind, title, body, actions, created_at) \
-         VALUES (?, ?, ?, ?, '[]', ?)",
+        "INSERT INTO attention_item (printer_id, kind, title, body, actions, created_at, user_id) \
+         VALUES (?, ?, ?, ?, '[]', ?, ?)",
     )
     .bind(printer_id)
     .bind(kind)
     .bind(title)
     .bind(body)
     .bind(&now)
+    .bind(user_id)
     .execute(pool)
     .await;
     match inserted {
@@ -195,7 +263,7 @@ async fn find_open(
 
 async fn get(pool: &SqlitePool, id: i64) -> Result<AttentionItem, AppError> {
     let row: AttentionRow = sqlx::query_as(
-        "SELECT id, printer_id, kind, title, body, job_id, created_at \
+        "SELECT id, printer_id, kind, title, body, job_id, created_at, user_id \
          FROM attention_item WHERE id = ?",
     )
     .bind(id)
@@ -288,6 +356,56 @@ mod tests {
         .await
         .unwrap();
         db
+    }
+
+    #[tokio::test]
+    async fn a_personal_item_is_seen_only_by_its_person() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = setup(&dir.path().join("p.db")).await;
+        let mut people = Vec::new();
+        for name in ["ann", "bob"] {
+            let id: i64 = sqlx::query_scalar(
+                "INSERT INTO user (username, password_hash, role, created_at) \
+                 VALUES (?, 'x', 'operator', 'x') RETURNING id",
+            )
+            .bind(name)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+            people.push(id);
+        }
+        let (ann, bob) = (people[0], people[1]);
+        let everyone = raise(&db.pool, Some(1), "offline", "HellV0: offline", None)
+            .await
+            .unwrap()
+            .unwrap();
+        let mine = raise_for(
+            &db.pool,
+            None,
+            "bambu_auth:7",
+            "Sign in again",
+            None,
+            Some(ann),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(mine.item.user_id, Some(ann));
+
+        let ids = |v: Vec<AttentionItem>| v.into_iter().map(|i| i.id).collect::<Vec<_>>();
+        let for_ann = ids(list_active_for(&db.pool, Some(ann)).await.unwrap());
+        assert_eq!(for_ann, vec![mine.item.id, everyone.item.id]);
+        let for_bob = ids(list_active_for(&db.pool, Some(bob)).await.unwrap());
+        assert_eq!(for_bob, vec![everyone.item.id]);
+        assert_eq!(ids(list_active_for(&db.pool, None).await.unwrap()), for_bob);
+        assert_eq!(list_active(&db.pool).await.unwrap().len(), 2);
+
+        assert!(visible_to(&db.pool, mine.item.id, Some(ann)).await.unwrap());
+        assert!(!visible_to(&db.pool, mine.item.id, Some(bob)).await.unwrap());
+        assert!(visible_to(&db.pool, everyone.item.id, Some(bob))
+            .await
+            .unwrap());
+        assert!(!visible_to(&db.pool, 9999, Some(ann)).await.unwrap());
     }
 
     #[tokio::test]

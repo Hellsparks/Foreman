@@ -12,34 +12,45 @@
 //! - `GET  /api/models-web/img?u=&w=` — image proxy, site CDNs only, disk cache
 //! - `POST /api/models-web/import` — `{site, model_id, variant_ids, account_id?, again?}`
 //!   → a transfer (progress over `/ws/events` transfer events) or "already in the Library"
-//! - `GET  /api/models-web/makerworld/usage` — per account `{today, limit, blocked_until}`
+//! - `GET  /api/models-web/makerworld/usage` — `{own, today, limit, blocked_until}` for the
+//!   caller's own accounts, and the shared ones when they may use them
+//! - `GET  /api/models-web/makerworld/mine/collections` — the caller's MakerWorld collections
+//! - `GET  /api/models-web/makerworld/mine/collections/{id}?cursor=` — one collection's models
+//! - `GET  /api/models-web/makerworld/mine/{liked|downloaded}?cursor=`
+//! - `GET|PUT /api/settings/models-web` — `{makerworld_shared_fallback}`
 //! - `GET  /api/library/files/{id}/source` — where an imported file came from (W8)
 //!
-//! Image URLs in answers are rewritten to the proxy; the MakerWorld token never leaves
-//! the server.
+//! Which Bambu account a MakerWorld download uses: the caller's own (My account), else the
+//! shared one while `makerworld_shared_fallback` is on (people who manage printers always
+//! may). The `mine` lists use the caller's own account only, never a shared one.
+//! Image URLs in answers are rewritten to the proxy; tokens never leave the server.
 
 use axum::{
     extract::{Path, Query, State},
     http::{header, StatusCode},
     response::{IntoResponse, Response},
-    Json,
+    Extension, Json,
 };
 use chrono::Utc;
 use foreman_core::{
+    bambu_cloud::Token,
+    error::AppError,
     events::TransferInfo,
     models_web::{
         http::HostHealth,
         import::{self, LibrarySource, MakerworldUsage},
+        makerworld::{MyCollection, MyList},
         Category, FeedRow, ModelCard, ModelDetail, ModelPage, ParsedModelUrl, ReviewPage,
         SearchQuery, Site, SiteInfo, Variant, WebError,
     },
-    repo::bambu_account,
+    permissions::Permission,
+    repo::bambu_account::{self, MakerworldPick},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::ssh::{ApiError, ApiResult};
-use crate::{models_web::ImportPlan, state::AppState};
+use crate::{auth::AuthCtx, models_web::ImportPlan, state::AppState};
 
 fn web_err(e: WebError) -> ApiError {
     let (status, code) = match &e {
@@ -327,8 +338,63 @@ pub enum ImportOutcome {
     AlreadyInLibrary { entries: Vec<AlreadyImported> },
 }
 
+fn conflict(message: &str, code: &'static str) -> ApiError {
+    ApiError {
+        status: StatusCode::CONFLICT,
+        message: message.into(),
+        code: Some(code),
+    }
+}
+
+/// May the shared accounts download for this caller: the fallback setting is on, or they
+/// manage printers (and so the shared accounts).
+async fn shared_allowed(s: &AppState, ctx: &AuthCtx) -> ApiResult<bool> {
+    Ok(ctx.user_id.is_none()
+        || ctx.can(Permission::PrinterManage)
+        || bambu_account::shared_fallback(&s.foreman_db.pool).await?)
+}
+
+/// The account a MakerWorld download uses for this caller (doc 24, per-user): their own,
+/// else the shared one when allowed.
+async fn pick_account(s: &AppState, ctx: &AuthCtx) -> ApiResult<i64> {
+    let pool = &s.foreman_db.pool;
+    match bambu_account::makerworld_account_for(pool, ctx.user_id).await? {
+        MakerworldPick::Own(id) | MakerworldPick::Shared(id) => Ok(id),
+        MakerworldPick::OwnSignedOut => Err(conflict(
+            "Your Bambu account needs signing in again (My account).",
+            "own_account_signed_out",
+        )),
+        MakerworldPick::None => {
+            // A printer manager may still use the shared account with the fallback off.
+            if ctx.can(Permission::PrinterManage) {
+                if let Some(id) = bambu_account::makerworld_account(pool).await? {
+                    return Ok(id);
+                }
+            }
+            Err(conflict(
+                "MakerWorld needs a Bambu account to download: add yours under My account.",
+                "needs_sign_in",
+            ))
+        }
+    }
+}
+
+/// An account the caller named: their own, or a shared one they may use.
+async fn usable_account(s: &AppState, ctx: &AuthCtx, id: i64) -> ApiResult<i64> {
+    let a = bambu_account::get(&s.foreman_db.pool, id).await?;
+    let ok = match a.user_id {
+        Some(owner) => ctx.user_id == Some(owner),
+        None => shared_allowed(s, ctx).await?,
+    };
+    if !ok {
+        return Err(AppError::NotFound(format!("Bambu account {id}")).into());
+    }
+    Ok(id)
+}
+
 pub async fn start_import(
     State(s): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
     Json(req): Json<ImportRequest>,
 ) -> ApiResult<(StatusCode, Json<ImportOutcome>)> {
     let source = s.models_web.source(req.site);
@@ -375,23 +441,10 @@ pub async fn start_import(
         }
     }
     let account_id = match req.site {
-        Site::Makerworld => {
-            let id = match req.account_id {
-                Some(id) => {
-                    bambu_account::get(&s.foreman_db.pool, id).await?;
-                    Some(id)
-                }
-                None => bambu_account::makerworld_account(&s.foreman_db.pool).await?,
-            };
-            if id.is_none() {
-                return Err(ApiError {
-                    status: StatusCode::CONFLICT,
-                    message: "MakerWorld needs your Bambu account to download.".into(),
-                    code: Some("needs_sign_in"),
-                });
-            }
-            id
-        }
+        Site::Makerworld => Some(match req.account_id {
+            Some(id) => usable_account(&s, &ctx, id).await?,
+            None => pick_account(&s, &ctx).await?,
+        }),
         Site::Printables => None,
     };
     let transfer = crate::models_web::spawn_import(
@@ -411,8 +464,148 @@ pub async fn start_import(
     ))
 }
 
-pub async fn makerworld_usage(State(s): State<AppState>) -> ApiResult<Json<Vec<MakerworldUsage>>> {
-    Ok(Json(import::usage(&s.foreman_db.pool, Utc::now()).await?))
+/// `GET /api/models-web/makerworld/usage`: the caller's own accounts, and the shared ones
+/// when they may use them. Other people's accounts never show.
+pub async fn makerworld_usage(
+    State(s): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
+) -> ApiResult<Json<Vec<MakerworldUsage>>> {
+    let with_shared = shared_allowed(&s, &ctx).await?;
+    Ok(Json(
+        import::usage(&s.foreman_db.pool, Utc::now(), ctx.user_id, with_shared).await?,
+    ))
+}
+
+/// Models tab settings (`/api/settings/models-web`).
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ModelsWebSettings {
+    /// People without their own Bambu account may import from MakerWorld with the shared
+    /// one (default on).
+    pub makerworld_shared_fallback: bool,
+}
+
+pub async fn get_settings(State(s): State<AppState>) -> ApiResult<Json<ModelsWebSettings>> {
+    Ok(Json(ModelsWebSettings {
+        makerworld_shared_fallback: bambu_account::shared_fallback(&s.foreman_db.pool).await?,
+    }))
+}
+
+pub async fn put_settings(
+    State(s): State<AppState>,
+    Json(req): Json<ModelsWebSettings>,
+) -> ApiResult<Json<ModelsWebSettings>> {
+    bambu_account::set_shared_fallback(&s.foreman_db.pool, req.makerworld_shared_fallback).await?;
+    tracing::info!(
+        on = req.makerworld_shared_fallback,
+        "models web: shared MakerWorld account fallback changed"
+    );
+    get_settings(State(s)).await
+}
+
+/// The caller's own signed-in account and its token, for their own MakerWorld lists.
+/// Never a shared account: these lists are personal.
+async fn own_token(s: &AppState, ctx: &AuthCtx) -> ApiResult<(i64, Token)> {
+    let pool = &s.foreman_db.pool;
+    let Some(uid) = ctx.user_id else {
+        return Err(conflict(
+            "Sign in as a person to see your MakerWorld lists.",
+            "no_own_account",
+        ));
+    };
+    let Some(id) = bambu_account::own_makerworld_account(pool, Some(uid)).await? else {
+        return Err(if bambu_account::has_own_account(pool, uid).await? {
+            conflict(
+                "Your Bambu account needs signing in again (My account).",
+                "own_account_signed_out",
+            )
+        } else {
+            conflict(
+                "Add your own Bambu account under My account to see your MakerWorld lists.",
+                "no_own_account",
+            )
+        });
+    };
+    let (_, token) = crate::api::bambu_accounts::account_token(s, id).await?;
+    Ok((id, token))
+}
+
+/// A MakerWorld refusal on the caller's own token: check it with Bambu (a dead token is
+/// marked so My account shows "sign in again"), then answer.
+async fn mine_err(s: &AppState, id: i64, token: &Token, e: WebError) -> ApiError {
+    if matches!(e, WebError::TokenRejected(_)) {
+        let msg = crate::models_web::check_refused_token(s, id, token).await;
+        return conflict(&msg, "token_rejected");
+    }
+    web_err(e)
+}
+
+/// `GET /api/models-web/makerworld/mine/collections`: the caller's MakerWorld collections.
+pub async fn my_collections(
+    State(s): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
+) -> ApiResult<Json<Vec<MyCollection>>> {
+    let (id, token) = own_token(&s, &ctx).await?;
+    let mut cols = match s.models_web.makerworld.my_collections(&token).await {
+        Ok(c) => c,
+        Err(e) => return Err(mine_err(&s, id, &token, e).await),
+    };
+    for c in &mut cols {
+        for u in &mut c.covers {
+            *u = proxied(u, 240);
+        }
+    }
+    Ok(Json(cols))
+}
+
+/// `GET /api/models-web/makerworld/mine/collections/{id}?cursor=`: one collection's models.
+pub async fn my_collection(
+    State(s): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
+    Path(collection): Path<String>,
+    Query(q): Query<CursorQuery>,
+) -> ApiResult<Json<ModelPage>> {
+    let (id, token) = own_token(&s, &ctx).await?;
+    let page = match s
+        .models_web
+        .makerworld
+        .collection(&collection, q.cursor.as_deref(), &token)
+        .await
+    {
+        Ok(p) => p,
+        Err(e) => return Err(mine_err(&s, id, &token, e).await),
+    };
+    Ok(Json(mark_page(&s, Site::Makerworld, page).await?))
+}
+
+/// `GET /api/models-web/makerworld/mine/{list}?cursor=`: `liked` or `downloaded`.
+pub async fn my_list(
+    State(s): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
+    Path(list): Path<String>,
+    Query(q): Query<CursorQuery>,
+) -> ApiResult<Json<ModelPage>> {
+    let list = match list.as_str() {
+        "liked" => MyList::Liked,
+        "downloaded" => MyList::Downloaded,
+        other => {
+            return Err(ApiError::new(
+                StatusCode::NOT_FOUND,
+                format!("no MakerWorld list {other:?} (liked, downloaded, collections)"),
+            ))
+        }
+    };
+    let (id, token) = own_token(&s, &ctx).await?;
+    let page = match s
+        .models_web
+        .makerworld
+        .my_list(list, q.cursor.as_deref(), &token)
+        .await
+    {
+        Ok(p) => p,
+        Err(e) => return Err(mine_err(&s, id, &token, e).await),
+    };
+    Ok(Json(mark_page(&s, Site::Makerworld, page).await?))
 }
 
 pub async fn library_source(

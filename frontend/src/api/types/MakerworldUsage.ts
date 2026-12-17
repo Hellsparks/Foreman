@@ -5,6 +5,10 @@
  */
 export type MakerworldUsage = { account_id: number, label: string, 
 /**
+ * The asking person's own account (else a shared one).
+ */
+own: boolean, 
+/**
  * Distinct models downloaded today (UTC).
  */
 today: number, limit: number | null, 

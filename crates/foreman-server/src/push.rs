@@ -315,6 +315,13 @@ impl Push {
         let Some(event) = event_of(&item.kind) else {
             return;
         };
+        // Push devices have no owner yet: an item meant for one person (their own Bambu
+        // account) goes to nobody's phone rather than to everyone's.
+        match repo::attention::owner_of(&self.pool, item.id).await {
+            Ok(None) => {}
+            Ok(Some(_)) => return,
+            Err(e) => return warn!("push: item audience: {e}"),
+        }
         // The printer's own rules: "inbox" keeps it off every phone.
         match foreman_core::notify::level(&self.pool, item.printer_id, &item.kind).await {
             Ok(foreman_core::notify::Level::Push) => {}

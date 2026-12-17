@@ -115,7 +115,7 @@ fn open_routes_match_the_auth_layer() {
 // Roles against routes
 // ---------------------------------------------------------------------------
 
-async fn person(state: &AppState, username: &str, role: Role) -> (i64, String) {
+pub(crate) async fn person(state: &AppState, username: &str, role: Role) -> (i64, String) {
     let pool = &state.foreman_db.pool;
     let owner = users::owner(pool).await.expect("q").expect("owner");
     let u = users::create(
