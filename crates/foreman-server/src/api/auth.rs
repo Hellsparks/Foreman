@@ -8,7 +8,13 @@ use axum::{
     response::{IntoResponse, Response},
     Extension, Json,
 };
-use foreman_core::{auth, error::AppError, repo};
+use foreman_core::{
+    auth,
+    error::AppError,
+    permissions::{Permission, Role},
+    repo,
+    users::{self, User},
+};
 use serde::Deserialize;
 use serde_json::json;
 use tracing::{info, warn};
@@ -25,7 +31,7 @@ pub const SETTING_ALLOW_LAN: &str = "network.allow_lan";
 pub const SETTING_SERVER_NAME: &str = "server.name";
 const MAX_NAME_LEN: usize = 64;
 
-fn err(status: StatusCode, code: &str, message: impl Into<String>) -> Response {
+pub(crate) fn err(status: StatusCode, code: &str, message: impl Into<String>) -> Response {
     let mut r = (
         status,
         Json(json!({ "error": message.into(), "code": code })),
@@ -38,7 +44,7 @@ fn err(status: StatusCode, code: &str, message: impl Into<String>) -> Response {
     r
 }
 
-fn internal(e: impl std::fmt::Display) -> Response {
+pub(crate) fn internal(e: impl std::fmt::Display) -> Response {
     warn!("auth: {e}");
     err(StatusCode::INTERNAL_SERVER_ERROR, "internal", e.to_string())
 }
@@ -109,12 +115,13 @@ pub async fn info(State(state): State<AppState>) -> Response {
     .into_response()
 }
 
-/// Create a session and build the response (cookie for browsers, token for other clients).
-async fn start_session(
+/// Create a session for `user` and build the response (cookie for browsers, token for
+/// other clients).
+pub(crate) async fn start_session(
     state: &AppState,
     ip: &ClientIp,
     headers: &HeaderMap,
-    username: &str,
+    user: &User,
     remember: bool,
     return_token: bool,
 ) -> Response {
@@ -126,18 +133,37 @@ async fn start_session(
     let ua = headers
         .get(header::USER_AGENT)
         .and_then(|v| v.to_str().ok());
-    match auth::create_session(&state.foreman_db.pool, ttl, Some(&ip.0.to_string()), ua).await {
+    let username = &user.username;
+    let must = user.must_change_password;
+    match auth::create_user_session(
+        &state.foreman_db.pool,
+        Some(user.id),
+        ttl,
+        Some(&ip.0.to_string()),
+        ua,
+    )
+    .await
+    {
         Ok((token, expires_at)) => {
             if return_token {
-                Json(json!({ "username": username, "expires_at": expires_at, "token": token }))
-                    .into_response()
+                Json(json!({
+                    "username": username,
+                    "expires_at": expires_at,
+                    "token": token,
+                    "must_change_password": must,
+                }))
+                .into_response()
             } else {
                 (
                     [(
                         header::SET_COOKIE,
                         session_cookie(&token, remember, is_https(headers)),
                     )],
-                    Json(json!({ "username": username, "expires_at": expires_at })),
+                    Json(json!({
+                        "username": username,
+                        "expires_at": expires_at,
+                        "must_change_password": must,
+                    })),
                 )
                     .into_response()
             }
@@ -231,8 +257,12 @@ pub async fn setup(
     if let Ok(mut l) = state.auth.limiter.lock() {
         l.success(ip.0);
     }
-    let username = body.username.trim().to_owned();
-    info!(%username, "admin account created");
+    let owner = match users::owner(pool).await {
+        Ok(Some(o)) => o,
+        Ok(None) => return internal("owner missing right after setup"),
+        Err(e) => return internal(e),
+    };
+    info!(username = %owner.username, "owner account created");
     if let Err(e) = apply_bind_rule(&state).await {
         warn!("bind rule after setup: {e}");
     }
@@ -242,7 +272,7 @@ pub async fn setup(
         &state,
         &ip,
         &headers,
-        &username,
+        &owner,
         body.remember,
         body.return_token,
     )
@@ -274,27 +304,36 @@ pub async fn login(
         },
         Err(_) => return internal("login limiter lock poisoned"),
     };
-    let ok = match auth::check_login(&state.foreman_db.pool, &body.username, &body.password).await {
-        Ok(ok) => ok,
+    let user = match auth::login(&state.foreman_db.pool, &body.username, &body.password).await {
+        Ok(auth::Login::Ok(u)) => u,
+        Ok(auth::Login::Inactive) => {
+            if let Ok(mut l) = state.auth.limiter.lock() {
+                l.success(ip.0);
+            }
+            return err(
+                StatusCode::FORBIDDEN,
+                "account_disabled",
+                "This account is disabled. Ask an admin.",
+            );
+        }
+        Ok(auth::Login::Bad) => {
+            let msg = if left == 0 {
+                "Too many tries. Wait 60 s before trying again.".to_owned()
+            } else {
+                format!("Wrong username or password. {left} tries left before a 60 s pause.")
+            };
+            return err(StatusCode::UNAUTHORIZED, "bad_credentials", msg);
+        }
         Err(e) => return internal(e),
     };
-    if !ok {
-        let msg = if left == 0 {
-            "Too many tries. Wait 60 s before trying again.".to_owned()
-        } else {
-            format!("Wrong username or password. {left} tries left before a 60 s pause.")
-        };
-        return err(StatusCode::UNAUTHORIZED, "bad_credentials", msg);
-    }
     if let Ok(mut l) = state.auth.limiter.lock() {
         l.success(ip.0);
     }
-    let username = body.username.trim().to_owned();
     start_session(
         &state,
         &ip,
         &headers,
-        &username,
+        &user,
         body.remember,
         body.return_token,
     )
@@ -319,14 +358,34 @@ pub async fn logout(
         .into_response()
 }
 
-/// `GET /api/auth/me`
-pub async fn me(Extension(ctx): Extension<AuthCtx>) -> Json<serde_json::Value> {
-    match ctx.kind {
-        AuthKind::Session { .. } => Json(json!({ "username": ctx.username, "kind": "session" })),
-        AuthKind::ApiKey { id, .. } => {
-            Json(json!({ "username": ctx.username, "kind": "api_key", "api_key_id": id }))
-        }
+/// `GET /api/auth/me` — who is signed in and what they may do. The frontend hides pages
+/// and locks buttons from this; the server still checks every request.
+pub async fn me(State(state): State<AppState>, Extension(ctx): Extension<AuthCtx>) -> Response {
+    let person = match ctx.user_id {
+        Some(id) => match users::get(&state.foreman_db.pool, id).await {
+            Ok(u) => u,
+            Err(e) => return internal(e),
+        },
+        None => None,
+    };
+    let mut body = json!({
+        "username": ctx.username,
+        "kind": match ctx.kind { AuthKind::Session { .. } => "session", AuthKind::ApiKey { .. } => "api_key" },
+        "user_id": ctx.user_id,
+        "display_name": person.as_ref().map(|u| u.name().to_owned()).unwrap_or_else(|| ctx.username.clone()),
+        "role": ctx.role,
+        "role_label": ctx.role.label(),
+        "permissions": ctx.perms.ids(),
+        // Per-printer scope is phase 2: everyone sees every printer for now.
+        "all_printers": person.as_ref().map(|u| u.all_printers).unwrap_or(true),
+        "printer_ids": [],
+        "expires_at": person.as_ref().and_then(|u| u.expires_at.clone()),
+        "must_change_password": ctx.must_change_password,
+    });
+    if let AuthKind::ApiKey { id, .. } = ctx.kind {
+        body["api_key_id"] = json!(id);
     }
+    Json(body).into_response()
 }
 
 #[derive(Deserialize)]
@@ -384,7 +443,15 @@ pub async fn list_keys(
     if let Some(r) = forbid_api_key(&ctx) {
         return r;
     }
-    match auth::list_api_keys(&state.foreman_db.pool).await {
+    let pool = &state.foreman_db.pool;
+    // Own keys; someone who manages people sees everyone's (to revoke them).
+    let keys = match ctx.user_id {
+        Some(id) if !ctx.can(Permission::UsersManage) => {
+            auth::list_user_api_keys(pool, id, ctx.role == Role::Owner).await
+        }
+        _ => auth::list_api_keys(pool).await,
+    };
+    match keys {
         Ok(keys) => Json(keys).into_response(),
         Err(e) => internal(e),
     }
@@ -404,7 +471,7 @@ pub async fn create_key(
     if let Some(r) = forbid_api_key(&ctx) {
         return r;
     }
-    match auth::create_api_key(&state.foreman_db.pool, &body.name).await {
+    match auth::create_user_api_key(&state.foreman_db.pool, &body.name, ctx.user_id).await {
         Ok((key, plain)) => {
             info!(name = %key.name, "API key created");
             (
@@ -426,7 +493,19 @@ pub async fn revoke_key(
     if let Some(r) = forbid_api_key(&ctx) {
         return r;
     }
-    match auth::revoke_api_key(&state.foreman_db.pool, id).await {
+    let pool = &state.foreman_db.pool;
+    if !ctx.can(Permission::UsersManage) {
+        // Only your own keys (keys with no person are the owner's).
+        let mine = match auth::api_key_user(pool, id).await {
+            Ok(Some(owner)) => owner == ctx.user_id || (owner.is_none() && ctx.role == Role::Owner),
+            Ok(None) => false,
+            Err(e) => return internal(e),
+        };
+        if !mine {
+            return err(StatusCode::NOT_FOUND, "not_found", format!("api key {id}"));
+        }
+    }
+    match auth::revoke_api_key(pool, id).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => err(StatusCode::NOT_FOUND, "not_found", e.to_string()),
     }

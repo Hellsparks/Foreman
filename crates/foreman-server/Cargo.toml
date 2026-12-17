@@ -17,6 +17,8 @@ spoolman-rs = { path = "../spoolman-rs" }
 # The bundled Open Filament Database snapshot.
 flate2 = "1"
 foreman-swatch = { path = "../foreman-swatch" }
+# QR codes for invite links (doc 22 W1), rendered as SVG.
+qrcode = { version = "0.15", default-features = false, features = ["std", "svg"] }
 
 # Async runtime
 tokio = { workspace = true }
