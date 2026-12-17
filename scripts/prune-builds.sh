@@ -10,7 +10,8 @@
 #    profile (debug, release, <triple>/<profile>) every crate keeps its N newest
 #    variants in deps/, .fingerprint/, build/ and incremental/ (cargo never deletes
 #    the old hashes itself, so each code or feature change leaves one behind);
-#  - whole target dirs of worktrees beyond the N most recently built
+#  - whole target dirs of worktrees whose branch is already merged into
+#    origin/main, and of worktrees beyond the N most recently built
 #    (this checkout's own target is never removed);
 #  - the Arch package cache (~/.cache/foreman-arch-build): N newest packages,
 #    and the same per-crate pruning in makepkg's cargo target.
@@ -132,8 +133,37 @@ while IFS= read -r wt; do
   [ -d "$wt/target" ] && TARGETS+=("$wt/target")
 done < <(git -C "$ROOT" worktree list --porcelain | awk '/^worktree /{ sub(/^worktree /, ""); print }')
 
-# Worktree targets beyond the KEEP most recently built go entirely.
 OWN="$ROOT/target"
+
+# Worktrees whose HEAD is already in origin/main (merged work) and that nothing
+# built in the last day: their target goes. (The day spares a fresh worktree that
+# starts at main and has no commit of its own yet.) Uses the last fetched
+# origin/main; no network.
+DAY_AGO=$(( $(date +%s) - 86400 ))
+if git -C "$ROOT" rev-parse -q --verify origin/main >/dev/null; then
+  LEFT=()
+  for t in "${TARGETS[@]}"; do
+    wt="$(dirname "$t")"
+    head="$(git -C "$wt" rev-parse -q --verify HEAD 2>/dev/null || true)"
+    lb="$(last_build "$t")"
+    if [ "$t" != "$OWN" ] && [ -n "$head" ] && [ "${lb:-0}" -lt "$DAY_AGO" ] \
+      && git -C "$ROOT" merge-base --is-ancestor "$head" origin/main 2>/dev/null; then
+      if target_busy "$t"; then
+        echo "  skip $t (cargo is building there)"
+        LEFT+=("$t")
+        continue
+      fi
+      before=$FREED
+      remove "$wt" target
+      echo "  removed $t ($(human $((FREED - before))), branch already merged)"
+    else
+      LEFT+=("$t")
+    fi
+  done
+  TARGETS=("${LEFT[@]}")
+fi
+
+# Worktree targets beyond the KEEP most recently built go entirely.
 mapfile -t ORDERED < <(for t in "${TARGETS[@]}"; do lb="$(last_build "$t")"; printf '%s\t%s\n' "${lb:-0}" "$t"; done | sort -rn | cut -f2)
 rank=0
 KEPT=()
