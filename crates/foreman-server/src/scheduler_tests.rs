@@ -645,6 +645,7 @@ async fn fleet_queue_skips_printers_a_slice_was_not_made_for() {
             copies: vec![],
             process: None,
             overrides: Default::default(),
+            swatch_spool: None,
         }),
         ..file("PLA", "#FFFFFF")
     };

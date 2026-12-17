@@ -12,6 +12,8 @@ import { useNavigate } from "react-router-dom";
 import { isManualSwaps } from "../api/projects";
 import { lib, send, type CompatResult, type LibraryFileDetails, type SendFile } from "../api/library";
 import { spools as spoolsApi } from "../api/spools";
+import type { LoadedSlot } from "../api/types/LoadedSlot";
+import type { SwatchSpool } from "../api/types/SwatchSpool";
 import type { PrinterState } from "../api/types/PrinterState";
 import { usePhone } from "../hooks/useMediaQuery";
 import { useSignedUrl } from "../hooks/useSignedUrl";
@@ -450,15 +452,27 @@ function PrinterStep({
                     }
                     fixOpen={fixFor === pid(r)}
                     onFix={() => setFixFor(fixFor === pid(r) ? null : pid(r))}
+                    swatch={!!meta?.sliced_for?.swatch_spool}
                     fix={
-                      <SpoolFix
-                        printerId={pid(r)}
-                        {...fixTool(tools)}
-                        onLoaded={async () => {
-                          setFixFor(null);
-                          await recheck();
-                        }}
-                      />
+                      meta?.sliced_for?.swatch_spool ? (
+                        <SwatchSpoolFix
+                          printerId={pid(r)}
+                          spool={meta.sliced_for.swatch_spool}
+                          onLoaded={async () => {
+                            setFixFor(null);
+                            await recheck();
+                          }}
+                        />
+                      ) : (
+                        <SpoolFix
+                          printerId={pid(r)}
+                          {...fixTool(tools)}
+                          onLoaded={async () => {
+                            setFixFor(null);
+                            await recheck();
+                          }}
+                        />
+                      )
                     }
                   />
                 ))}
@@ -504,6 +518,7 @@ function PrinterRow({
   onUntracked,
   onReslice,
   onSettings,
+  swatch,
   fixOpen,
   onFix,
   fix,
@@ -521,13 +536,16 @@ function PrinterRow({
   onReslice: (() => void) | null;
   /** Opens this printer's row in Settings › Slicing (start/end G-code). */
   onSettings?: () => void;
+  /** The swatch's own spool: the fix names it. */
+  swatch?: boolean;
   fixOpen: boolean;
   onFix: () => void;
   fix: React.ReactNode;
 }) {
   const b = BADGE[r.verdict];
   const buttons = rowButtons(r);
-  const fixText = r.group === "fix" ? fixLabel(r.verdict) : null;
+  // A swatch names its spool ("Load #5 PLA Basic White").
+  const fixText = r.group === "fix" ? (swatch && r.quick_fix ? `${r.quick_fix}…` : fixLabel(r.verdict)) : null;
   const [askUntracked, setAskUntracked] = useState(false);
   const reslice = (r.verdict === "gcode" || r.verdict === "macros") && onReslice;
   return (
@@ -656,6 +674,81 @@ function SpoolFix({ printerId, tool, material, onLoaded }: { printerId: number; 
           </button>
         </div>
       )}
+      {error && (
+        <p className="sd-error" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** A swatch's own spool: the owner says which slot (AMS) or toolhead it is in,
+ *  confirms it is physically there, and Foreman assigns it; the card then re-checks. */
+function SwatchSpoolFix({ printerId, spool, onLoaded }: { printerId: number; spool: SwatchSpool; onLoaded: () => Promise<void> }) {
+  const [slots, setSlots] = useState<LoadedSlot[] | null>(null);
+  const [slot, setSlot] = useState<number | null>(null);
+  const [there, setThere] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let live = true;
+    spoolsApi.loaded().then(
+      (all) => {
+        if (!live) return;
+        const mine = all.filter((s) => s.printer_id === printerId);
+        setSlots(mine);
+        setSlot(mine.length === 1 ? mine[0].tool : null);
+      },
+      (e) => live && setError(errText(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [printerId]);
+
+  const chosen = slots?.find((s) => s.tool === slot) ?? null;
+  const assign = async () => {
+    if (slot == null) return;
+    setBusy(true);
+    setError("");
+    try {
+      await spoolsApi.load(printerId, slot, spool.id);
+      await onLoaded();
+    } catch (e) {
+      setError(errText(e));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="sd-fix">
+      <span className="sd-label">Put {spool.name} in the printer</span>
+      {slots == null && !error && <p className="sd-note">Loading slots…</p>}
+      {slots && slots.length > 1 && (
+        <div className="sd-fix__row">
+          <select className="sd-select" aria-label="Slot" value={slot ?? ""} onChange={(e) => setSlot(e.target.value === "" ? null : Number(e.target.value))}>
+            <option value="">Which slot?</option>
+            {slots.map((s) => (
+              <option key={s.tool} value={s.tool}>
+                {s.label}
+                {s.spool ? ` (now ${s.spool.name})` : ""}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {chosen && (
+        <Checkbox checked={there} onChange={setThere}>
+          {spool.name} is in {chosen.label}
+        </Checkbox>
+      )}
+      <div className="sd-fix__row">
+        <button type="button" className="ui-btn ui-btn--primary sd-btn" disabled={busy || slot == null || !there} onClick={() => void assign()}>
+          {busy ? "Assigning…" : "Assign"}
+        </button>
+      </div>
       {error && (
         <p className="sd-error" role="alert">
           {error}

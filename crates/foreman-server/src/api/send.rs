@@ -356,12 +356,15 @@ async fn print_now(
     // is uploaded; a filament nothing loaded can feed stops here, with the reason.
     // Without a spool the slots are the ones the AMS reports, matched as usual, or
     // else the file's own order (filament 1 → slot 1).
-    let resolved = crate::bambu_send::resolve(
-        &snap.printer,
-        &file_meta,
-        snap.status.as_ref(),
-        req.start_options(),
-    );
+    // A file that names its spool (a swatch) prints from the slot that spool is in.
+    let mut opts = req.start_options();
+    for (tool, slot) in compat::pinned_slots(&file_meta, &snap.loaded) {
+        if !opts.slots.iter().any(|(t, _)| *t == tool) {
+            opts.slots.push((tool, slot));
+        }
+    }
+    let resolved =
+        crate::bambu_send::resolve(&snap.printer, &file_meta, snap.status.as_ref(), opts);
     let resolved = match resolved {
         Err(_) if untracked => crate::bambu_send::resolve_in_file_order(
             &snap.printer,

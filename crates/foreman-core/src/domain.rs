@@ -889,6 +889,19 @@ pub struct SlicedFor {
     #[serde(default)]
     #[ts(type = "Record<string, unknown>")]
     pub overrides: serde_json::Map<String, serde_json::Value>,
+    /// A swatch made with one spool is for that spool (Send asks for it by name).
+    #[serde(default)]
+    pub swatch_spool: Option<SwatchSpool>,
+}
+
+/// The spool a swatch was made for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SwatchSpool {
+    #[ts(type = "number")]
+    pub id: i64,
+    /// "#12 PolyLite PLA Grey".
+    pub name: String,
 }
 
 impl FileMeta {

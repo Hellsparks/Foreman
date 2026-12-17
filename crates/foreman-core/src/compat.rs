@@ -550,10 +550,11 @@ impl PrinterSnapshot {
         } else {
             // All together so tools spread over the slots; if one can't be fed, the
             // others still get theirs.
-            match_slots(&file.tools, trays, &[]).unwrap_or_else(|_| {
+            let pinned = pinned_slots(file, &self.loaded);
+            match_slots(&file.tools, trays, &pinned).unwrap_or_else(|_| {
                 file.tools
                     .iter()
-                    .filter_map(|t| match_slots(std::slice::from_ref(t), trays, &[]).ok())
+                    .filter_map(|t| match_slots(std::slice::from_ref(t), trays, &pinned).ok())
                     .flatten()
                     .collect()
             })
@@ -946,6 +947,22 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
         };
     }
 
+    // 7a. A swatch is for one spool: that spool, loaded here, or nothing.
+    if let Some((verdict, reason, fix)) = swatch_spool_check(file, snap) {
+        return CompatResult {
+            printer_id: id,
+            printer_name: name,
+            verdict,
+            reason,
+            quick_fix: Some(fix),
+            filament: fil,
+            actions: SendActions::default(),
+            group: SendGroup::Cannot,
+            unconfirmed: false,
+            without_spool: false,
+        };
+    }
+
     // 7. Material / spool match: loaded spool (Klipper), AMS trays (Bambu).
     let wanted = || {
         file.tools
@@ -1227,10 +1244,110 @@ pub fn gcode_refusal(file: &FileMeta, snap: &PrinterSnapshot) -> Option<(Verdict
     None
 }
 
+/// Slots of the spools a file names (`tool → slot`): a swatch's spool, or a tool's
+/// own spool, wherever it is assigned on this printer. Send's AMS mapping and
+/// [`PrinterSnapshot::feeds`] use these before matching by material.
+pub fn pinned_slots(file: &FileMeta, loaded: &[LoadedSlot]) -> Vec<(u32, u32)> {
+    let swatch = file
+        .sliced_for
+        .as_ref()
+        .and_then(|s| s.swatch_spool.as_ref())
+        .map(|s| s.id);
+    file.tools
+        .iter()
+        .filter_map(|t| {
+            let want = swatch.or(t.spool_id)?;
+            let slot = loaded.iter().find(|l| l.spool_id == Some(want))?;
+            Some((t.index, slot.tool))
+        })
+        .collect()
+}
+
+/// A swatch made with one spool prints only with that spool: (verdict, reason, fix)
+/// when it isn't what this printer would print from.
+fn swatch_spool_check(
+    file: &FileMeta,
+    snap: &PrinterSnapshot,
+) -> Option<(Verdict, String, String)> {
+    let sw = file.sliced_for.as_ref()?.swatch_spool.as_ref()?;
+    if !snap.mode.tracks_spools() {
+        return None;
+    }
+    let tool = file.tools.first().map_or(0, |t| t.index);
+    let feeds = snap.feeds(file);
+    let feed = feeds.get(&tool);
+    match feed.and_then(|f| f.spool) {
+        Some(sp) if sp.id == sw.id => {
+            // Bambu: the AMS's own report for that slot should agree with the spool.
+            let tray = feed.and_then(|f| f.tray)?;
+            let have = tray.material.as_deref().unwrap_or("");
+            let want = sp.material.as_deref().unwrap_or("");
+            let colour_off = match (tray.color.as_deref(), sp.colours().first()) {
+                (Some(c), Some(h)) => filament::hex_distance(c, h)
+                    .is_some_and(|d| d > filament::COLOUR_MATCH_DISTANCE),
+                _ => false,
+            };
+            if !have.is_empty() && !want.is_empty() && !filament::materials_match(want, have) {
+                return Some((
+                    Verdict::Material,
+                    format!(
+                        "{} is assigned to {}, but the AMS reports {have} there. Check the slot, then set it again.",
+                        sw.name,
+                        slot_name(tray.slot)
+                    ),
+                    format!("Load {}", sw.name),
+                ));
+            }
+            if colour_off {
+                return Some((
+                    Verdict::Material,
+                    format!(
+                        "{} is assigned to {}, but the AMS reports another colour there. Check the slot, then set it again.",
+                        sw.name,
+                        slot_name(tray.slot)
+                    ),
+                    format!("Load {}", sw.name),
+                ));
+            }
+            None
+        }
+        Some(other) => Some((
+            Verdict::Material,
+            format!(
+                "Wrong spool: the swatch is for {}, {} is loaded.",
+                sw.name,
+                other.label()
+            ),
+            format!("Load {}", sw.name),
+        )),
+        None => Some((
+            Verdict::NoSpool,
+            format!("Load {}: this swatch is for that spool.", sw.name),
+            format!("Load {}", sw.name),
+        )),
+    }
+}
+
+fn slot_name(slot: u32) -> String {
+    if slot == EXTERNAL_SLOT {
+        "the external holder".into()
+    } else {
+        format!("AMS {} slot {}", slot / 4 + 1, slot % 4 + 1)
+    }
+}
+
 /// Spool assignment is the only blocker: the same check with spools left out (as
 /// with tracking Off) says Ready. Never with a hard blocker (offline, busy, plate not
 /// cleared, too big, nozzle, unsupported): those stay in the spool-blind check too.
 pub fn without_spool_ok(file: &FileMeta, snap: &PrinterSnapshot, verdict: &Verdict) -> bool {
+    // A swatch is for its spool: never printed without it.
+    if file
+        .sliced_for
+        .as_ref()
+        .is_some_and(|s| s.swatch_spool.is_some())
+    {
+        return false;
+    }
     if !matches!(verdict, Verdict::NoSpool | Verdict::Material) {
         return false;
     }
@@ -1506,6 +1623,131 @@ mod tests {
         };
         let r = check(&meta, &snap);
         assert_eq!(r.verdict, Verdict::Ready);
+    }
+
+    fn swatch_for(spool: i64) -> FileMeta {
+        let mut m = make_meta(); // PLA
+        m.sliced_for = Some(crate::domain::SlicedFor {
+            printer_id: 1,
+            printer_name: "V0".into(),
+            machine: "Voron 0.1 0.4 nozzle".into(),
+            nozzle: Some(0.4),
+            also_fits: vec![],
+            sources: vec![],
+            copies: vec![],
+            process: None,
+            overrides: Default::default(),
+            swatch_spool: Some(crate::domain::SwatchSpool {
+                id: spool,
+                name: format!("#{spool} PLA Basic White"),
+            }),
+        });
+        m
+    }
+
+    /// A swatch is for one spool: Ready only with that spool, "Load …" when it
+    /// isn't loaded, "Wrong spool" for another spool of the same material, and
+    /// never "Print without a spool".
+    #[test]
+    fn a_swatch_asks_for_its_own_spool() {
+        let file = swatch_for(5);
+        // Loaded.
+        let r = check(
+            &file,
+            &idle_klipper(vec![klipper_slot(Some(pla_white(5, 800.0)))]),
+        );
+        assert_eq!(r.verdict, Verdict::Ready, "{}", r.reason);
+        // Nothing loaded.
+        let r = check(&file, &idle_klipper(vec![klipper_slot(None)]));
+        assert_eq!(r.verdict, Verdict::NoSpool);
+        assert_eq!(
+            r.reason,
+            "Load #5 PLA Basic White: this swatch is for that spool."
+        );
+        assert_eq!(r.quick_fix.as_deref(), Some("Load #5 PLA Basic White"));
+        assert!(!r.without_spool);
+        // Another PLA White spool: still the wrong one.
+        let r = check(
+            &file,
+            &idle_klipper(vec![klipper_slot(Some(pla_white(6, 800.0)))]),
+        );
+        assert_eq!(r.verdict, Verdict::Material);
+        assert_eq!(
+            r.reason,
+            "Wrong spool: the swatch is for #5 PLA Basic White, #6 PLA Basic White is loaded."
+        );
+        assert!(!r.without_spool);
+        assert_eq!(r.group, SendGroup::Fix);
+    }
+
+    /// On a Bambu the swatch prints from the slot its spool is assigned to, even when
+    /// another slot reports a closer colour; a slot whose report disagrees warns.
+    #[test]
+    fn a_swatch_on_the_ams_uses_its_spools_slot() {
+        let tray = |slot, material: &str, color: &str| AmsTray {
+            slot,
+            color: Some(color.into()),
+            material: Some(material.into()),
+            remaining: None,
+        };
+        let slot = |tool, spool: Option<SpoolFacts>| LoadedSlot {
+            printer_id: 1,
+            printer_name: "A1".into(),
+            tool,
+            label: String::new(),
+            spool_id: spool.as_ref().map(|s| s.id),
+            spool,
+            tray: None,
+            writable: true,
+            read_only_reason: None,
+            usage: None,
+            usage_label: None,
+            usage_hint: None,
+            printer_write: None,
+            assumed: None,
+        };
+        let mut file = swatch_for(5);
+        file.format = "3mf".into();
+        file.plates = vec![crate::domain::PlateSummary {
+            index: 1,
+            print_time_secs: None,
+            weight_g: None,
+            tools: file.tools.clone(),
+        }];
+        let mut status = make_status(PrinterState::Idle);
+        status.ams_trays = vec![tray(0, "PLA", "FAFAFA"), tray(2, "PLA", "FAFAFA")];
+        let mut printer = make_printer(1, "A1");
+        printer.firmware = FirmwareKind::Bambu;
+        printer.lan_developer_mode = true;
+        let snap = PrinterSnapshot {
+            printer,
+            caps: Some(make_caps(256.0, 256.0)),
+            status: Some(status),
+            loaded: vec![
+                slot(0, Some(pla_white(6, 800.0))),
+                slot(2, Some(pla_white(5, 800.0))),
+            ],
+            mode: FilamentMode::Full,
+            reach: Reach::Lan,
+        };
+        assert_eq!(
+            pinned_slots(&file, &snap.loaded),
+            vec![(file.tools[0].index, 2)]
+        );
+        let r = check(&file, &snap);
+        assert_eq!(r.verdict, Verdict::Ready, "{}", r.reason);
+        // The AMS says slot 3 holds PETG: check the slot.
+        let mut wrong = snap.clone();
+        if let Some(s) = wrong.status.as_mut() {
+            s.ams_trays[1] = tray(2, "PETG", "FAFAFA");
+        }
+        let r = check(&file, &wrong);
+        assert_eq!(r.verdict, Verdict::Material);
+        assert!(
+            r.reason.contains("AMS 1 slot 3, but the AMS reports PETG"),
+            "{}",
+            r.reason
+        );
     }
 
     /// A file's tool 0 is not AMS slot 1: it prints from the slot that has its
@@ -2160,6 +2402,7 @@ mod tests {
                 copies: vec![],
                 process: None,
                 overrides: Default::default(),
+                swatch_spool: None,
             }),
             ..make_meta()
         }

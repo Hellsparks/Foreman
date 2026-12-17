@@ -465,3 +465,15 @@
   border-color: var(--fw-accent);
   box-shadow: inset 3px 0 0 var(--fw-accent);
 }
+
+/* A swatch's spool: which slot it went into. */
+.sd-select {
+  min-height: 36px;
+  min-width: 0;
+  flex: 1;
+  padding: 0 var(--fw-space-2);
+  background: var(--fw-raised);
+  color: var(--fw-text);
+  border: var(--fw-border-width) solid var(--fw-border);
+  font: inherit;
+}

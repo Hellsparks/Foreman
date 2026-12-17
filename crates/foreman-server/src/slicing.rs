@@ -1708,7 +1708,21 @@ async fn start_inner(
         created_at: now(),
         finished_at: None,
     };
+    // A swatch made with one spool is for that spool: Send asks for it by name.
+    let swatch_spool = match (
+        auto_save.as_ref().is_some_and(|(f, _)| f == SWATCH_FOLDER),
+        req.filaments.first().and_then(|p| p.spool_id),
+        s.tracking.store(),
+    ) {
+        (true, Some(id), Some(sm)) => match spools::spool(sm, id).await {
+            Ok(sp) => json!({ "id": id, "name": sp.label() }),
+            Err(_) => json!({ "id": id, "name": format!("spool #{id}") }),
+        },
+        (true, Some(id), None) => json!({ "id": id, "name": format!("spool #{id}") }),
+        _ => Value::Null,
+    };
     let settings = json!({
+        "swatch_spool": swatch_spool,
         "machine": presets.machine_name,
         "process": presets.process_name,
         "filaments": presets.filament_labels,

@@ -57,6 +57,8 @@ let server: {
   checks: CompatResult[][];
   files: SendFile[];
   candidates: unknown[];
+  meta?: unknown;
+  loaded?: unknown[];
 };
 let calls: { method: string; url: string; body?: unknown }[];
 
@@ -70,7 +72,8 @@ function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Respon
   const path = url.split("?")[0];
   if (method === "GET" && path === "/api/send/files") return json(server.files);
   const det = /^\/api\/library\/files\/(\d+)$/.exec(path);
-  if (method === "GET" && det) return json({ entry: entry(Number(det[1]), `file-${det[1]}.gcode`), meta: null });
+  if (method === "GET" && det) return json({ entry: entry(Number(det[1]), `file-${det[1]}.gcode`), meta: server.meta ?? null });
+  if (method === "GET" && path === "/api/spools/loaded") return json(server.loaded ?? []);
   if (method === "GET" && /^\/api\/send\/check\/\d+$/.test(path)) {
     // Each check answers the next prepared list (the last one repeats).
     return json(server.checks.length > 1 ? server.checks.shift() : server.checks[0]);
@@ -288,6 +291,40 @@ describe("printer step", () => {
     await openOnPrinterStep([[result(1, "gcode", { reason, quick_fix: "Re-slice for P1" })]]);
     expect(rowOf("P1").querySelector(".sd-row__reason")?.textContent).toBe(reason);
     expect(buttonsOf(rowOf("P1"))).toEqual([]);
+  });
+
+  it("a swatch asks for its own spool: pick the slot, confirm it's there, assign", async () => {
+    server.meta = {
+      format: "3mf",
+      tools: [{ index: 0, material: "PLA", colour: "#FAFAFA", grams: 3, mm: null, preset: null, spool_id: null }],
+      plates: [],
+      slots: [],
+      sliced_for: { printer_id: 1, printer_name: "P1", machine: "Bambu Lab A1 0.4 nozzle", nozzle: 0.4, also_fits: [], sources: [], copies: [], process: null, overrides: {}, swatch_spool: { id: 5, name: "#5 PLA Basic White" } },
+    };
+    server.loaded = [
+      { printer_id: 1, printer_name: "P1", tool: 0, label: "AMS 1 · slot 1", spool_id: 6, spool: { id: 6, name: "PLA Basic Grey" } },
+      { printer_id: 1, printer_name: "P1", tool: 2, label: "AMS 1 · slot 3", spool_id: null, spool: null },
+    ];
+    const reason = "Load #5 PLA Basic White: this swatch is for that spool.";
+    await openOnPrinterStep([[result(1, "no_spool", { reason, quick_fix: "Load #5 PLA Basic White", without_spool: false })], [result(1, "ready")]]);
+    const row = rowOf("P1");
+    expect(row.querySelector(".sd-row__reason")?.textContent).toBe(reason);
+    expect(buttonsOf(row)).not.toContain("Print without a spool");
+    await click(byText("button", "Load #5 PLA Basic White…", row));
+    const assign = byText("button", "Assign", row) as HTMLButtonElement;
+    expect(assign.disabled).toBe(true);
+    const select = row.querySelector<HTMLSelectElement>('select[aria-label="Slot"]')!;
+    await act(async () => {
+      select.value = "2";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await click(row.querySelector('input[type="checkbox"]'));
+    expect(row.textContent).toContain("#5 PLA Basic White is in AMS 1 · slot 3");
+    await click(byText("button", "Assign", row));
+    const load = calls.find((c) => c.method === "POST" && /spools\/load$/.test(c.url));
+    expect(load?.url).toBe("/api/printers/1/spools/load");
+    expect(load?.body).toMatchObject({ tool: 2, spool_id: 5 });
+    expect(rowOf("P1").getAttribute("data-verdict")).toBe("ready");
   });
 
   it("a start G-code mismatch says so, without 'Sliced for this printer'", async () => {
