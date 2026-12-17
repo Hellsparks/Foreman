@@ -65,6 +65,7 @@ describe("Settings sections", () => {
     expect(SETTINGS_SECTIONS.map((s) => s.label)).toEqual([
       "Appearance",
       "Printers",
+      "Slicing",
       "Slicers",
       "Filament",
       "Integrations",

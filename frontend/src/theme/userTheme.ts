@@ -11,7 +11,12 @@
  *
  * - Only the keys below are accepted; anything else is rejected on import.
  * - Font files live in `<data_dir>/fonts/` and are served at `/theme/fonts/<file>`.
- * - The applied theme is kept in this browser (localStorage), like scheme/mode.
+ * - `light` / `dark`: colour tokens for one mode only, on top of `tokens` (a skin that
+ *   looks right in both modes).
+ * - `css`: the skin's own custom CSS, applied after its tokens. It may not load anything
+ *   from another host (no `@import`, no remote `url()`).
+ * - Saved skins live on the server (api/themes.ts); the applied one is also kept in this
+ *   browser (localStorage), like scheme/mode, so it shows before the server answers.
  *
  * Contrast and tabular-figure problems are warnings, never blocks.
  */
@@ -62,7 +67,10 @@ const COLORS: Record<string, TokenSpec> = Object.fromEntries(
 
 export const TOKENS: Record<string, TokenSpec> = { ...LAYOUT, ...TYPE, ...COLORS };
 
-const TOP_KEYS = new Set(["name", "description", "tokens", "fonts", "modes"]);
+const TOP_KEYS = new Set(["name", "description", "tokens", "fonts", "modes", "light", "dark", "css"]);
+
+/** Largest skin CSS (the server takes the same). */
+export const MAX_CSS_BYTES = 1024 * 1024;
 
 /** The two colour modes. A theme lists the ones it has colours for. */
 export type ThemeMode = "light" | "dark";
@@ -88,6 +96,12 @@ export interface UserTheme {
    * toggle is locked to dark); absent or both = the theme works in either mode.
    */
   modes?: ThemeMode[];
+  /** Colour tokens for light mode only (on top of `tokens`). */
+  light?: Record<string, string>;
+  /** Colour tokens for dark mode only (on top of `tokens`). */
+  dark?: Record<string, string>;
+  /** The skin's own custom CSS. */
+  css?: string;
 }
 
 /** The one mode a theme insists on, or null when the owner may choose. */
@@ -153,7 +167,7 @@ export function parseTheme(text: string): ParseResult {
   const errors: string[] = [];
 
   for (const k of Object.keys(obj)) {
-    if (!TOP_KEYS.has(k)) errors.push(`Unknown key "${k}" (allowed: name, description, tokens, fonts)`);
+    if (!TOP_KEYS.has(k)) errors.push(`Unknown key "${k}" (allowed: ${[...TOP_KEYS].join(", ")})`);
   }
   if (typeof obj.name !== "string" || !obj.name.trim()) errors.push(`"name" must be a non-empty string`);
   else if (obj.name.length > 80) errors.push(`"name" is longer than 80 characters`);
@@ -189,6 +203,37 @@ export function parseTheme(text: string): ParseResult {
       const err = checkValue(k, v);
       if (err) errors.push(err);
       else tokens[k] = (v as string).trim();
+    }
+  }
+
+  const perMode: Partial<Record<ThemeMode, Record<string, string>>> = {};
+  for (const mode of THEME_MODES) {
+    const raw = obj[mode];
+    if (raw === undefined) continue;
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      errors.push(`"${mode}" must be an object of colour token → value`);
+      continue;
+    }
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (TOKENS[k]?.kind !== "color") {
+        errors.push(`"${mode}": "${k}" is not a colour token (only colours change per mode)`);
+        continue;
+      }
+      const err = checkValue(k, v);
+      if (err) errors.push(`${mode}: ${err}`);
+      else out[k] = (v as string).trim();
+    }
+    perMode[mode] = out;
+  }
+
+  let css: string | undefined;
+  if (obj.css !== undefined) {
+    if (typeof obj.css !== "string") errors.push(`"css" must be a string`);
+    else {
+      const err = cssProblem(obj.css);
+      if (err) errors.push(err);
+      else if (obj.css.trim()) css = obj.css;
     }
   }
 
@@ -239,8 +284,34 @@ export function parseTheme(text: string): ParseResult {
       tokens,
       ...(fonts.length ? { fonts } : {}),
       ...(modes ? { modes } : {}),
+      ...(perMode.light ? { light: perMode.light } : {}),
+      ...(perMode.dark ? { dark: perMode.dark } : {}),
+      ...(css ? { css } : {}),
     },
   };
+}
+
+/**
+ * Why a skin's CSS is refused, or null. Mirrors the server (api/themes.rs check_css):
+ * nothing may come from another host.
+ */
+export function cssProblem(css: string): string | null {
+  if (new Blob([css]).size > MAX_CSS_BYTES) return `"css" is larger than 1 MB`;
+  const lower = css.toLowerCase();
+  if (lower.includes("@import")) return `"css" may not use @import`;
+  for (const m of lower.matchAll(/url\(\s*["']?\s*([^)"'\s]*)/g)) {
+    const arg = m[1];
+    const scheme = /^([a-z][a-z0-9+.-]*):/.exec(arg)?.[1];
+    if (arg.startsWith("//") || (scheme && scheme !== "data")) {
+      return `"css" may not load files from other hosts (url() with http:, https: or //)`;
+    }
+  }
+  return null;
+}
+
+/** The tokens a theme sets in one mode: `tokens`, then that mode's colours. */
+export function tokensFor(theme: UserTheme, mode: ThemeMode): Record<string, string> {
+  return { ...theme.tokens, ...(theme[mode] ?? {}) };
 }
 
 // ── Contrast (WCAG 2.x relative luminance) ───────────────────────────────────
@@ -366,8 +437,11 @@ export function hasTabularFigures(family: string): boolean {
 // ── Apply / persist ──────────────────────────────────────────────────────────
 
 const THEME_KEY = "fw-user-theme";
+/** Id of the applied skin (a saved one, or a built-in "builtin:…"); absent for an unsaved theme. */
+const THEME_ID_KEY = "fw-user-theme-id";
 const CUSTOM_CSS_KEY = "fw-custom-css";
 const STYLE_ID = "fw-user-theme";
+const SKIN_CSS_ID = "fw-skin-css";
 const CUSTOM_LINK_ID = "fw-custom-css";
 
 function store(key: string, value: string | null) {
@@ -392,25 +466,38 @@ function read(key: string): string | null {
  * (`:root[data-fw-theme][data-fw-mode]`) and theme.css's `:root`.
  */
 export function themeCss(theme: UserTheme): string {
-  const lines = Object.entries(theme.tokens)
-    .filter(([k]) => k in TOKENS)
-    .map(([k, v]) => `  ${k}: ${v};`);
+  const block = (tokens: Record<string, string>) =>
+    Object.entries(tokens)
+      .filter(([k]) => k in TOKENS)
+      .map(([k, v]) => `  ${k}: ${v};`)
+      .join("\n");
+  // Same specificity as the base rule and later, so a mode's colours win in that mode.
+  const modes = THEME_MODES.filter((m) => theme[m] && Object.keys(theme[m]!).length)
+    .map((m) => `html:root[data-fw-theme][data-fw-mode="${m}"] {\n${block(theme[m]!)}\n}\n`)
+    .join("");
   // Headings carry their own font shorthand inline in places, so the heading font needs
   // !important; it is emitted only for a theme that sets one (the default look is untouched).
   const heading = theme.tokens["--fw-font-heading"]
     ? `html:root[data-fw-theme][data-fw-mode] :is(h1, h2, h3, h4, [role="heading"]) {\n  font-family: var(--fw-font-heading) !important;\n}\n`
     : "";
-  return `html:root[data-fw-theme][data-fw-mode] {\n${lines.join("\n")}\n}\n${heading}`;
+  return `html:root[data-fw-theme][data-fw-mode] {\n${block(theme.tokens)}\n}\n${modes}${heading}`;
 }
 
-/** Apply (or clear, with null) a theme on the page, keeping custom.css last. */
+/** Apply (or clear, with null) a theme on the page: its tokens, then its CSS, keeping custom.css last. */
 export function applyTheme(theme: UserTheme | null): void {
   document.getElementById(STYLE_ID)?.remove();
+  document.getElementById(SKIN_CSS_ID)?.remove();
   if (theme) {
     const el = document.createElement("style");
     el.id = STYLE_ID;
     el.textContent = themeCss(theme);
     document.head.appendChild(el);
+    if (theme.css && !cssProblem(theme.css)) {
+      const css = document.createElement("style");
+      css.id = SKIN_CSS_ID;
+      css.textContent = theme.css;
+      document.head.appendChild(css);
+    }
   }
   // A dark-only (or light-only) theme forces its mode; without one the owner's choice returns.
   const chosen = read("fw-mode") === "light" ? "light" : "dark";
@@ -426,8 +513,15 @@ export function savedTheme(): UserTheme | null {
   return r.ok ? r.theme : null;
 }
 
-export function saveTheme(theme: UserTheme | null): void {
+/** Keep the applied theme (and which skin it is, when it has an id) in this browser. */
+export function saveTheme(theme: UserTheme | null, id: string | null = null): void {
   store(THEME_KEY, theme ? JSON.stringify(theme) : null);
+  store(THEME_ID_KEY, theme && id ? id : null);
+}
+
+/** The id of the applied skin, or null for no skin or an unsaved theme. */
+export function savedThemeId(): string | null {
+  return read(THEME_KEY) ? read(THEME_ID_KEY) : null;
 }
 
 export function customCssEnabled(): boolean {
@@ -476,15 +570,18 @@ export function exportCurrent(name: string): UserTheme {
     tokens,
     ...(saved?.fonts ? { fonts: saved.fonts } : {}),
     ...(saved?.modes ? { modes: saved.modes } : {}),
+    ...(saved?.light ? { light: saved.light } : {}),
+    ...(saved?.dark ? { dark: saved.dark } : {}),
+    ...(saved?.css ? { css: saved.css } : {}),
   };
 }
 
-/** Value of a token without the user theme (for contrast against the scheme). */
+/** Value of a token without the user theme or its CSS (for contrast against the scheme). */
 export function schemeValue(token: string): string {
-  const el = document.getElementById(STYLE_ID) as HTMLStyleElement | null;
-  const prev = el?.disabled;
-  if (el) el.disabled = true;
+  const els = [STYLE_ID, SKIN_CSS_ID].map((id) => document.getElementById(id) as HTMLStyleElement | null);
+  const prev = els.map((el) => el?.disabled ?? false);
+  for (const el of els) if (el) el.disabled = true;
   const v = getComputedStyle(document.documentElement).getPropertyValue(token).trim();
-  if (el) el.disabled = prev ?? false;
+  els.forEach((el, i) => el && (el.disabled = prev[i]));
   return v;
 }

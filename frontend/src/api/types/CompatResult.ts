@@ -32,4 +32,10 @@ group: SendGroup,
  * A slot the file would print from is known only by what the printer says is in
  * it (Bambu AMS): no spool is assigned there.
  */
-unconfirmed: boolean, };
+unconfirmed: boolean, 
+/**
+ * The only thing in the way is spool assignment (no spool, or not a match): with
+ * spools left out it would be Ready. Send may then offer "Print without a spool"
+ * (`without_spool` on `POST /api/send`): untracked, nothing deducted.
+ */
+without_spool: boolean, };

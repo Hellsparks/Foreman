@@ -100,9 +100,8 @@ button.ppl-row__head:hover { background: var(--fw-surface); }
   position: relative; display: flex; flex-direction: column; gap: 2px; padding: var(--fw-space-3);
   border: var(--fw-border-width) solid var(--fw-border); background: var(--fw-background); cursor: pointer; font-size: 13px;
 }
-.ppl-role input { position: absolute; opacity: 0; pointer-events: none; }
+.ppl-role__head { display: flex; align-items: center; gap: var(--fw-space-2); margin-bottom: 2px; }
 .ppl-role[data-on] { border-color: var(--fw-accent); box-shadow: inset 0 0 0 1px var(--fw-accent); }
-.ppl-role:has(input:focus-visible) { outline: 2px solid var(--fw-focus); outline-offset: 2px; }
 .ppl-role__no { color: var(--fw-muted); }
 .ppl-link__qr { width: 180px; max-width: 100%; }
 .ppl-link__qr svg { display: block; width: 100%; height: auto; }

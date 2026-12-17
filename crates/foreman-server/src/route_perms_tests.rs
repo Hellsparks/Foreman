@@ -25,7 +25,8 @@ use crate::{
 
 /// `(METHOD, route)` for every route `api_routes()` registers, read from its source.
 fn registered_routes() -> BTreeSet<(String, String)> {
-    let src = include_str!("lib.rs");
+    // Windows checkouts have CRLF line ends.
+    let src = include_str!("lib.rs").replace("\r\n", "\n");
     let start = src.find("fn api_routes()").expect("api_routes in lib.rs");
     let body = &src[start..];
     let body = &body[..body.find("\n}\n").expect("end of api_routes")];

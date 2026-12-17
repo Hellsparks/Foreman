@@ -73,6 +73,8 @@ export function pageNeeds(path: string): readonly string[] {
 /** Settings sections and what they need (none = everyone). */
 export const SETTINGS_NEEDS: Record<string, readonly string[]> = {
   printers: ["printer.manage"],
+  // OrcaSlicer: find Orca, import presets, set printers up for slicing.
+  slicing: ["slicer.presets", "printer.manage"],
   slicers: ["printer.manage"],
   filament: ["settings.system"],
   integrations: ["printer.manage"],

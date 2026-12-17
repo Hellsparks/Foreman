@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError } from "../api/client";
 import { setupApi, type FoundPrinter, type ProbeResult, type ScanResult } from "../api/setup";
 import type { FirmwareKind } from "../api/types/FirmwareKind";
-import { Button, Checkbox, StatusChip } from "../ui";
+import { Button, Checkbox, Select, StatusChip } from "../ui";
 import { usePhone } from "../hooks/useMediaQuery";
 import {
   addLabel,
@@ -352,19 +352,20 @@ function ManualAdd({ onAdded }: { onAdded: () => void }) {
       <div className="su-row__fields">
         <label className="su-field">
           <span>Type</span>
-          <select
-            className="bk-select"
+          <Select
+            block
             value={firmware}
-            onChange={(e) => {
-              setFirmware(e.target.value as FirmwareKind);
+            onChange={(fw) => {
+              setFirmware(fw);
               setProbe(null);
             }}
-          >
-            <option value="moonraker">Klipper (Moonraker)</option>
-            <option value="prusalink">Prusa (PrusaLink)</option>
-            <option value="marlin_tcp">Marlin (TCP)</option>
-            <option value="bambu">Bambu Lab (LAN)</option>
-          </select>
+            options={[
+              { value: "moonraker" as FirmwareKind, label: "Klipper (Moonraker)" },
+              { value: "prusalink" as FirmwareKind, label: "Prusa (PrusaLink)" },
+              { value: "marlin_tcp" as FirmwareKind, label: "Marlin (TCP)" },
+              { value: "bambu" as FirmwareKind, label: "Bambu Lab (LAN)" },
+            ]}
+          />
         </label>
         <label className="su-field">
           <span>Address</span>

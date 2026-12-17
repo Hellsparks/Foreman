@@ -71,6 +71,11 @@ pub struct SendRequest {
     /// Bambu: record a timelapse (default off).
     #[serde(default)]
     pub timelapse: Option<bool>,
+    /// For `print_now`: start although no spool is assigned (or none matches), when
+    /// that is the only blocker (`CompatResult.without_spool`). The job names no
+    /// spool and nothing is deducted ("untracked filament").
+    #[serde(default)]
+    pub without_spool: bool,
 }
 
 /// One filament of the file assigned to a slot on a Bambu printer.
@@ -325,7 +330,9 @@ async fn print_now(
 
     // Allow Ready, or Plate if the user confirmed.
     let actions = compat_result.verdict.actions();
+    let untracked = req.without_spool && compat_result.without_spool;
     match &compat_result.verdict {
+        _ if untracked => {}
         _ if actions.print_now && !actions.needs_plate_confirm => {}
         _ if actions.print_now && req.plate_confirm && req.dry_run => {}
         _ if actions.print_now && req.plate_confirm => {
@@ -347,13 +354,27 @@ async fn print_now(
 
     // 2b. A Bambu needs its plate's filaments matched to loaded slots before anything
     // is uploaded; a filament nothing loaded can feed stops here, with the reason.
-    let start_opts = crate::bambu_send::resolve(
-        &snap.printer,
-        &file_meta,
-        snap.status.as_ref(),
-        req.start_options(),
-    )
-    .map_err(|e| {
+    // Without a spool the slots are the ones the AMS reports, matched as usual, or
+    // else the file's own order (filament 1 → slot 1).
+    // A file that names its spool (a swatch) prints from the slot that spool is in.
+    let mut opts = req.start_options();
+    for (tool, slot) in compat::pinned_slots(&file_meta, &snap.loaded) {
+        if !opts.slots.iter().any(|(t, _)| *t == tool) {
+            opts.slots.push((tool, slot));
+        }
+    }
+    let resolved =
+        crate::bambu_send::resolve(&snap.printer, &file_meta, snap.status.as_ref(), opts);
+    let resolved = match resolved {
+        Err(_) if untracked => crate::bambu_send::resolve_in_file_order(
+            &snap.printer,
+            &file_meta,
+            snap.status.as_ref(),
+            req.start_options(),
+        ),
+        r => r,
+    };
+    let start_opts = resolved.map_err(|e| {
         (
             StatusCode::CONFLICT,
             Json(json!({ "error": e.to_string(), "reason": e.to_string() })),
@@ -410,7 +431,9 @@ async fn print_now(
             )
         })?;
 
-    let dest_name = entry.name.clone();
+    // On the printer a swatch reads "Swatch SIM test spool PLA"; the job keeps the
+    // Library name (it carries the swatch's filament).
+    let dest_name = crate::exports::printer_file_name(state.tracking.store(), &entry.name).await;
     let progress = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
     // The printer may store it under another name (PrusaLink: 8.3); start by its path,
     // show `dest_name`.
@@ -454,7 +477,7 @@ async fn print_now(
         })?;
     state
         .scheduler
-        .expect_start(printer_id, start_opts.slots.clone())
+        .expect_start(printer_id, start_opts.slots.clone(), untracked)
         .await;
     driver
         .start_print_with(&start_path, &start_opts)
@@ -472,7 +495,7 @@ async fn print_now(
     let _ = repo::printer::set_plate_clear(&state.foreman_db.pool, printer_id, false).await;
     state
         .scheduler
-        .job_sent(printer_id, req.file_id, &dest_name)
+        .job_sent(printer_id, req.file_id, &entry.name)
         .await;
     state.scheduler.queue_changed(Some(printer_id));
 

@@ -5,7 +5,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { api, ApiError } from "../api/client";
 import type { FilesInfo, PrinterSsh, SftpEntry, ShellMacro, TextFile } from "../api/client";
-import { Checkbox, EdgePanel, EmptyState, FilterBar, Menu, ToastStack, useToasts } from "../ui";
+import { Checkbox, EdgePanel, EmptyState, FilterBar, Menu, Radio, Select, ToastStack, useToasts } from "../ui";
 import { usePhone } from "../hooks/useMediaQuery";
 import { useSignedUrl } from "../hooks/useSignedUrl";
 import "./PrinterFiles.css";
@@ -1370,14 +1370,15 @@ function SshTerminal({ printerId }: { printerId: number }) {
           </label>
           <label>
             Show on
-            <select
-              className="pf-input"
+            <Select
+              size="sm"
               value={form.all ? "all" : "this"}
-              onChange={(e) => setForm({ ...form, all: e.target.value === "all" })}
-            >
-              <option value="this">This printer</option>
-              <option value="all">All SSH printers</option>
-            </select>
+              onChange={(v) => setForm({ ...form, all: v === "all" })}
+              options={[
+                { value: "this", label: "This printer" },
+                { value: "all", label: "All SSH printers" },
+              ]}
+            />
           </label>
           <Checkbox
             className="pf-snipform__check"
@@ -1671,29 +1672,17 @@ export function SshSettings({
         </label>
         <label>
           Close idle connections after
-          <select
-            className="pf-ssh__field"
-            value={idle}
-            onChange={(e) => change(setIdle)(Number(e.target.value))}
-          >
-            {IDLE_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
+          <Select size="sm" block value={idle} onChange={(v) => change(setIdle)(v)} options={IDLE_OPTIONS} />
         </label>
       </div>
 
       <div role="radiogroup" aria-label="Authentication" className="pf-ssh__row">
-        <label className="pf-ssh__radio">
-          <input type="radio" checked={auth === "key"} onChange={() => change(setAuth)("key")} />
+        <Radio compact className="pf-ssh__radio" name="pf-ssh-auth" checked={auth === "key"} onChange={() => change(setAuth)("key")}>
           Foreman key (recommended)
-        </label>
-        <label className="pf-ssh__radio">
-          <input type="radio" checked={auth === "password"} onChange={() => change(setAuth)("password")} />
+        </Radio>
+        <Radio compact className="pf-ssh__radio" name="pf-ssh-auth" checked={auth === "password"} onChange={() => change(setAuth)("password")}>
           Password
-        </label>
+        </Radio>
       </div>
 
       {auth === "key" ? (

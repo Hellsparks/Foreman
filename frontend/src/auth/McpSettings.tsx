@@ -8,6 +8,7 @@ import type { McpTool } from "../api/types/McpTool";
 import type { McpToolClass } from "../api/types/McpToolClass";
 import Button from "../ui/Button";
 import Checkbox from "../ui/Checkbox";
+import Select from "../ui/Select";
 import { clientSnippets, effectiveTools, mcpUrl, preferredBase } from "./mcpLogic";
 
 const CLASS_LABEL: Record<McpToolClass, string> = {
@@ -64,18 +65,13 @@ export default function McpSettings({ keysVersion }: { keysVersion: string }) {
         <span className="mcp__label">URL</span>
         <code className="auth__mono mcp__url">{url}</code>
         {bases.length > 1 && (
-          <select
-            className="auth__input mcp__select"
+          <Select
+            className="mcp__select"
             aria-label="Address for the MCP URL"
             value={base || preferred}
-            onChange={(e) => setBase(e.target.value)}
-          >
-            {bases.map((b) => (
-              <option key={b} value={b}>
-                {b.replace(/^https?:\/\//, "")}
-              </option>
-            ))}
-          </select>
+            onChange={setBase}
+            options={bases.map((b) => ({ value: b, label: b.replace(/^https?:\/\//, "") }))}
+          />
         )}
         <CopyButton text={url} />
       </div>

@@ -253,7 +253,9 @@ pub async fn job_started(
         None => Vec::new(),
     };
     let own = env.own_spoolman().await;
-    if env.filament_mode().tracks_spools() {
+    // Sent "without a spool": tracked as if tracking were Off for this one job.
+    let untracked = env.untracked(printer_id);
+    if env.filament_mode().tracks_spools() && !untracked {
         // A single-tool file whose preset names a Spoolman spool.
         if let (Some(m), [t]) = (&meta, tools.as_mut_slice()) {
             if t.spool_id.is_none() {
@@ -359,6 +361,30 @@ pub async fn job_started(
         for t in tools.iter_mut() {
             t.spool_id = None;
         }
+        // Sent "without a spool" to a Moonraker that counts its active spool here:
+        // released, so that spool isn't charged for this job either.
+        let counts_active = snap.as_ref().is_some_and(|s| {
+            let caps = s.caps.as_ref();
+            s.printer.firmware == FirmwareKind::Moonraker
+                && caps.and_then(|c| c.spoolman_spool_id).is_some()
+                && moonraker_link(
+                    caps.and_then(|c| c.spoolman_connected),
+                    caps.and_then(|c| c.spoolman_url.as_deref()),
+                    &own,
+                ) != MoonrakerLink::Off
+        });
+        if untracked && is_new && counts_active {
+            match env.release_active_spool(printer_id).await {
+                Ok(()) => info!(
+                    printer_id,
+                    "printed without a spool: Moonraker active spool released"
+                ),
+                Err(e) => warn!(
+                    printer_id,
+                    "printed without a spool: could not release Moonraker's active spool: {e}"
+                ),
+            }
+        }
     }
     // Files that give only a length: weighed as the filament of the spool each tool
     // draws from (its own density and diameter), as reservations and verdicts do.
@@ -389,7 +415,7 @@ pub async fn job_started(
             let facts = ReporterFacts {
                 firmware: s.printer.firmware.clone(),
                 setting: s.printer.usage_reporter,
-                tracking: env.filament_mode().tracks_spools(),
+                tracking: env.filament_mode().tracks_spools() && !untracked,
                 moonraker: moonraker_link(
                     caps.and_then(|c| c.spoolman_connected),
                     caps.and_then(|c| c.spoolman_url.as_deref()),
@@ -426,7 +452,7 @@ pub async fn job_started(
         // A printer we have no snapshot of: Foreman counts, as it always did.
         None => (
             ReporterDecision {
-                usage: if env.filament_mode().tracks_spools() {
+                usage: if env.filament_mode().tracks_spools() && !untracked {
                     FilamentUsage::ForemanProgress
                 } else {
                     FilamentUsage::None

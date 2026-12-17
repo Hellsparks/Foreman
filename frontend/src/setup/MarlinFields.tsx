@@ -5,6 +5,7 @@ import { setupApi } from "../api/setup";
 import type { MarlinPreset } from "../api/types/MarlinPreset";
 import type { MarlinPrintMode } from "../api/types/MarlinPrintMode";
 import type { MarlinForm } from "./setupLogic";
+import Select from "../ui/Select";
 
 /** The presets, loaded once per form. */
 export function useMarlinPresets(enabled: boolean): MarlinPreset[] {
@@ -18,8 +19,8 @@ export function useMarlinPresets(enabled: boolean): MarlinPreset[] {
 
 /** Field classes of the form it sits in (Fleet's add panel or the setup wizard). */
 const STYLES = {
-  fleet: { field: "fleet__form-field", short: "fleet__form-field fleet__form-field--short", label: "fleet__form-label", input: "fleet__form-input", select: "fleet__form-input" },
-  setup: { field: "su-field", short: "su-field", label: "", input: "auth__input auth__mono", select: "bk-select" },
+  fleet: { field: "fleet__form-field", short: "fleet__form-field fleet__form-field--short", label: "fleet__form-label", input: "fleet__form-input" },
+  setup: { field: "su-field", short: "su-field", label: "", input: "auth__input auth__mono" },
 } as const;
 
 export default function MarlinFields({
@@ -62,14 +63,16 @@ export default function MarlinFields({
     <>
       <Field className={s.field}>
         {label("marlin-model", "Model")}
-        <select id="marlin-model" className={s.select} value={value.model} onChange={(e) => set({ model: e.target.value })}>
-          {presets.map((p) => (
-            <option key={p.key} value={p.key}>
-              {p.name} ({p.bed_x}×{p.bed_y}×{p.bed_z})
-            </option>
-          ))}
-          <option value="custom">Other (enter bed size)</option>
-        </select>
+        <Select
+          id="marlin-model"
+          block
+          value={value.model}
+          onChange={(model) => set({ model })}
+          options={[
+            ...presets.map((p) => ({ value: p.key, label: `${p.name} (${p.bed_x}×${p.bed_y}×${p.bed_z})` })),
+            { value: "custom", label: "Other (enter bed size)" },
+          ]}
+        />
       </Field>
       {custom && (
         <>
@@ -81,16 +84,17 @@ export default function MarlinFields({
       )}
       <Field className={s.short}>
         {label("marlin-mode", "Prints")}
-        <select
+        <Select
           id="marlin-mode"
-          className={s.select}
+          block
           value={value.mode}
           title="Streamed: Foreman sends the file line by line (the server must keep running). SD card: the printer runs a file on its SD card; uploading over TCP is slow."
-          onChange={(e) => set({ mode: e.target.value as MarlinPrintMode })}
-        >
-          <option value="stream">Streamed</option>
-          <option value="sd">From SD card</option>
-        </select>
+          onChange={(mode) => set({ mode })}
+          options={[
+            { value: "stream" as MarlinPrintMode, label: "Streamed" },
+            { value: "sd" as MarlinPrintMode, label: "From SD card" },
+          ]}
+        />
       </Field>
     </>
   );

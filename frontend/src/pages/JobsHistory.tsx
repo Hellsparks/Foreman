@@ -352,6 +352,8 @@ function JobInspector({
       ? "reported by Moonraker"
       : j.usage_reporter === "octoprint"
         ? "reported by OctoPrint-Spoolman"
+        : j.usage_reporter === "none" && j.file_id != null
+        ? "untracked filament (printed without a spool)"
         : j.grams_deducted > 0
         ? `${fmtGrams(j.grams_deducted)} by Foreman`
         : j.end === "running"

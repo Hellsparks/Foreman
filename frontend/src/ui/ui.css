@@ -451,3 +451,72 @@
   .fp-opt { min-height: var(--fw-control-h); }
   .fp-close { width: var(--fw-control-h); height: var(--fw-control-h); }
 }
+
+/* ── Text field (shared look for every text/number input) ──────────────── */
+.ui-input {
+  box-sizing: border-box; width: 100%; min-height: var(--fw-control-h); padding: 0 var(--fw-space-3);
+  border: var(--fw-border-width) solid var(--fw-muted); border-radius: var(--fw-radius-control);
+  background: var(--fw-raised); color: var(--fw-text); font: inherit;
+}
+.ui-input:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: 0; }
+.ui-input[aria-invalid="true"] { border-color: var(--fw-danger); }
+
+/* ui/Range: .fw-range keeps its look; drop its demo-page margin. */
+.ui-range { margin: 0; min-height: 0; }
+
+/* ── Standalone marks ─────────────────────────────────────────────────────
+   The Fieldwork check/radio look for an input that can't sit in ui/Checkbox or
+   ui/Radio (a card that is itself the label, a tick in a list row). Put
+   `className="ui-mark ui-mark--radio"` (or `--check`) on the input. */
+.ui-mark {
+  box-sizing: border-box; flex: none; margin: 0; width: 22px; height: 22px; appearance: none;
+  display: inline-grid; place-content: center; cursor: pointer;
+  background: var(--fw-control-off); border: 1px solid var(--fw-control-boundary);
+}
+.ui-mark--check { border-radius: 2px; }
+.ui-mark--radio { border-radius: 50%; }
+.ui-mark:checked { background: var(--fw-control-active); border-color: var(--fw-control-active); }
+.ui-mark--check:checked::after {
+  content: ""; width: 10px; height: 5px; border: solid var(--fw-control-on); border-width: 0 0 2px 2px;
+  transform: translateY(-1px) rotate(-45deg);
+}
+.ui-mark--radio:checked::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--fw-control-on); }
+.ui-mark:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: 3px; }
+.ui-mark:disabled { cursor: not-allowed; border-style: dashed; background: var(--fw-surface); }
+.ui-mark:disabled::after { background: var(--fw-muted); }
+
+/* ── Select (ui/Select.tsx) ─────────────────────────────────────────────── */
+.ui-select {
+  display: inline-flex; align-items: center; gap: var(--fw-space-2); min-width: 0; max-width: 100%;
+  min-height: var(--fw-control-h); padding: 0 var(--fw-space-2) 0 var(--fw-space-3); box-sizing: border-box;
+  border: var(--fw-border-width) solid var(--fw-muted); border-radius: var(--fw-radius-control);
+  background: var(--fw-raised); color: var(--fw-text); font: inherit; text-align: left; cursor: pointer;
+}
+.ui-select--block { display: flex; width: 100%; }
+.ui-select--sm { min-height: var(--fw-control-h-sm); padding-left: var(--fw-space-2); }
+.ui-select:hover:not(:disabled) { background: var(--fw-surface); }
+.ui-select:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: 2px; }
+.ui-select[aria-expanded="true"] { border-color: var(--fw-focus); }
+.ui-select[aria-invalid="true"] { border-color: var(--fw-danger); }
+.ui-select:disabled { opacity: .5; cursor: not-allowed; }
+.ui-select__value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui-select__value--empty { color: var(--fw-muted); }
+.ui-select__caret { flex: none; color: var(--fw-muted); font-size: 12px; }
+.ui-select__pop { display: flex; flex-direction: column; overflow: hidden; min-width: 0; max-height: min(var(--pop-max, 360px), 360px); }
+.ui-select__search { flex: none; padding: var(--fw-space-2); border-bottom: var(--fw-border-width) solid var(--fw-border); }
+.ui-select__search .ui-input { min-height: var(--fw-control-h-md); }
+.ui-select__list { list-style: none; margin: 0; padding: var(--fw-space-1) 0; overflow-y: auto; overscroll-behavior: contain; flex: 1; min-height: 0; box-sizing: border-box; }
+.ui-select__list:focus { outline: none; }
+.ui-select__opt {
+  display: flex; align-items: center; gap: var(--fw-space-3); min-height: var(--fw-control-h-md);
+  padding: 0 var(--fw-space-3); cursor: pointer; white-space: nowrap;
+}
+.ui-select__opt[data-active] { background: var(--fw-surface); outline: 2px solid var(--fw-focus); outline-offset: -2px; }
+.ui-select__opt[aria-selected="true"] { font-weight: bold; }
+.ui-select__opt[aria-disabled="true"] { color: var(--fw-muted); cursor: not-allowed; }
+.ui-select__label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ui-select__tick { flex: none; width: 14px; color: var(--fw-success); font-size: 13px; }
+.ui-select__empty { padding: var(--fw-space-3); color: var(--fw-muted); font-size: 13px; }
+@media (max-width: 759px) {
+  .ui-select__opt { min-height: var(--fw-control-h); }
+}

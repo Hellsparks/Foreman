@@ -8,6 +8,9 @@ license.workspace = true
 # Not published — dev tool only.
 publish = false
 
+[dependencies]
+serde_json = { workspace = true }
+
 [[bin]]
 name = "xtask"
 path = "src/main.rs"

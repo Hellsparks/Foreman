@@ -8,6 +8,7 @@ import { usersApi, type Catalogue, type Invite, type LinkResult, type PeopleList
 import type { AuditEvent } from "../api/types/AuditEvent";
 import { usePerms } from "../auth/permissions";
 import { Button, EmptyState, StatusChip, relTime, type Tone } from "../ui";
+import Select from "../ui/Select";
 
 const ROLE_LABEL: Record<Role, string> = { owner: "Owner", admin: "Admin", operator: "Operator", viewer: "Viewer" };
 
@@ -112,8 +113,10 @@ function RolePicker({ roles, value, onChange }: { roles: Role[]; value: Role; on
     <div className="ppl-roles" role="radiogroup" aria-label="Role">
       {roles.map((r) => (
         <label key={r} className="ppl-role" data-on={value === r || undefined}>
-          <input type="radio" name="ppl-role" value={r} checked={value === r} onChange={() => onChange(r)} />
-          <b>{ROLE_LABEL[r]}</b>
+          <span className="ppl-role__head">
+            <input className="ui-mark ui-mark--radio" type="radio" name="ppl-role" value={r} checked={value === r} onChange={() => onChange(r)} />
+            <b>{ROLE_LABEL[r]}</b>
+          </span>
           <span>✓ {ROLE_SUMMARY[r][0]}</span>
           <span className="ppl-role__no">✕ {ROLE_SUMMARY[r][1]}</span>
         </label>
@@ -280,22 +283,18 @@ function PersonPanel({
       {canManage && (
         <>
           <div className="ppl-fields">
-            <label className="auth__field">
-              <span>Role</span>
-              <select
-                className="auth__input"
+            <div className="auth__field">
+              <label htmlFor={`ppl-role-${user.id}`}>Role</label>
+              <Select<Role>
+                id={`ppl-role-${user.id}`}
+                block
                 value={user.role}
-                onChange={(e) =>
-                  void run(() => usersApi.update(user.id, { role: e.target.value as Role }), "Role changed; they were signed out.")
+                options={roles.map((r) => ({ value: r, label: ROLE_LABEL[r] }))}
+                onChange={(r) =>
+                  void run(() => usersApi.update(user.id, { role: r }), "Role changed; they were signed out.")
                 }
-              >
-                {roles.map((r) => (
-                  <option key={r} value={r}>
-                    {ROLE_LABEL[r]}
-                  </option>
-                ))}
-              </select>
-            </label>
+              />
+            </div>
             <label className="auth__field">
               <span>Access ends</span>
               <input

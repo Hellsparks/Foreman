@@ -45,6 +45,60 @@
   font-family: var(--fw-font-body);
 }
 
+/* Native-control safety net. Every control should come from ui/ (Select, Checkbox,
+   Radio, .ui-input); these zero-specificity rules make anything that slips through,
+   and the parts no component can reach (scrollbars, autofill, date/number widgets),
+   still follow the theme instead of the browser's light defaults. */
+:where(html) {
+  accent-color: var(--fw-accent-hover);
+  scrollbar-color: var(--fw-muted) transparent;
+}
+/* Plain links in body text: never the browser's blue/purple. */
+:where(a:link, a:visited) {
+  color: var(--fw-info);
+  text-underline-offset: 2px;
+}
+:where(a:hover) {
+  color: var(--fw-text);
+}
+:where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="button"], [type="submit"]), textarea, select) {
+  /* Colours and edges only: sizes stay with the component, so nothing shifts. */
+  border: var(--fw-border-width) solid var(--fw-muted);
+  border-radius: var(--fw-radius-control);
+  background-color: var(--fw-raised);
+  color: var(--fw-text);
+}
+:where(input, textarea, select):focus-visible { outline: 2px solid var(--fw-focus); outline-offset: 0; }
+:where(input, textarea)::placeholder { color: var(--fw-muted); opacity: 1; }
+:where(option, optgroup) { background-color: var(--fw-raised); color: var(--fw-text); }
+:where(input, textarea, select):disabled { opacity: 0.6; cursor: not-allowed; }
+/* Number fields: no OS spinner arrows (they ignore the theme); use ui steppers. */
+:where(input[type="number"]) { appearance: textfield; -moz-appearance: textfield; }
+:where(input[type="number"])::-webkit-inner-spin-button,
+:where(input[type="number"])::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+/* Browser autofill paints its own light fill: keep the theme's. */
+:where(input, textarea, select):-webkit-autofill {
+  -webkit-text-fill-color: var(--fw-text);
+  box-shadow: 0 0 0 1000px var(--fw-raised) inset;
+  caret-color: var(--fw-text);
+}
+/* Native range sliders look like .fw-range. */
+:where(input[type="range"]) { accent-color: var(--fw-control-active); }
+/* Colour inputs: a token-bordered swatch, not the OS button. */
+:where(input[type="color"]) {
+  box-sizing: border-box;
+  inline-size: var(--fw-control-h);
+  block-size: var(--fw-control-h);
+  padding: 2px;
+  border: var(--fw-border-width) solid var(--fw-muted);
+  border-radius: var(--fw-radius-control);
+  background: var(--fw-raised);
+  cursor: pointer;
+}
+:where(input[type="color"])::-webkit-color-swatch-wrapper { padding: 0; }
+:where(input[type="color"])::-webkit-color-swatch { border: 0; border-radius: 0; }
+:where(input[type="color"])::-moz-color-swatch { border: 0; border-radius: 0; }
+
 /* Phone density (34c). Below the 760 px breakpoint the spacing, type and small
    control tokens shrink so every component gets denser without its own CSS.
    --fw-control-h stays 44 px: it is the tap target. --fw-control-h-md (40) and

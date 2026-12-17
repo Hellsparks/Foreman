@@ -5,6 +5,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Checkbox from "../ui/Checkbox";
+import Select from "../ui/Select";
 import {
   leftLabel,
   materialLabel,
@@ -219,18 +220,12 @@ export default function LoadSpoolPanel({
       {printerId == null && printers.length > 1 && (
         <label className="fil-field">
           <span className="fil-field__label">Printer</span>
-          <select
-            className="fil-input"
-            value={pid ?? ""}
-            onChange={(e) => choosePrinter(Number(e.target.value))}
-          >
-            {printers.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-                {p.writable ? "" : " (read-only)"}
-              </option>
-            ))}
-          </select>
+          <Select
+            block
+            value={pid}
+            onChange={choosePrinter}
+            options={printers.map((p) => ({ value: p.id, label: `${p.name}${p.writable ? "" : " (read-only)"}` }))}
+          />
         </label>
       )}
 

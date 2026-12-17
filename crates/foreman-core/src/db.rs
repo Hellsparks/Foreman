@@ -304,6 +304,14 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../migrations/0032_shaketune.sql"),
     },
     Migration {
+        id: "0033_slicer",
+        sql: include_str!("../migrations/0033_slicer.sql"),
+    },
+    Migration {
+        id: "0034_slicer_per_nozzle",
+        sql: include_str!("../migrations/0034_slicer_per_nozzle.sql"),
+    },
+    Migration {
         id: "0035_users",
         sql: include_str!("../migrations/0035_users.sql"),
     },

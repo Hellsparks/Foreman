@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { bambuApi, type BambuAccountView, type DeviceRow, type Region } from "../api/bambu";
-import { Button, StatusChip } from "../ui";
+import { Button, Radio, Select, StatusChip } from "../ui";
 import { canListDevices, codePrompt, deviceAction, isSixDigits, removeWarning, stateChip } from "./bambuLogic";
 import "./BambuCloud.css";
 
@@ -120,10 +120,15 @@ function AddAccount({ onCancel, onAdded }: { onCancel: () => void; onAdded: () =
         </label>
         <label className="auth__field">
           <span>Region</span>
-          <select className="auth__input" value={region} onChange={(e) => setRegion(e.target.value as Region)}>
-            <option value="global">Global (bambulab.com)</option>
-            <option value="china">China (bambulab.cn)</option>
-          </select>
+          <Select
+            block
+            value={region}
+            onChange={setRegion}
+            options={[
+              { value: "global" as Region, label: "Global (bambulab.com)" },
+              { value: "china" as Region, label: "China (bambulab.cn)" },
+            ]}
+          />
         </label>
         <label className="auth__field bc__wide">
           <span>Email</span>
@@ -164,14 +169,12 @@ function SecretFields({
     <>
       <fieldset className="bc__method">
         <legend className="ui-sr">Sign-in method</legend>
-        <label className="auth__check">
-          <input type="radio" checked={method === "password"} onChange={() => { setMethod("password"); setSecret(""); }} />
+        <Radio name="bc-method" checked={method === "password"} onChange={() => { setMethod("password"); setSecret(""); }}>
           <span>Password</span>
-        </label>
-        <label className="auth__check">
-          <input type="radio" checked={method === "token"} onChange={() => { setMethod("token"); setSecret(""); }} />
+        </Radio>
+        <Radio name="bc-method" checked={method === "token"} onChange={() => { setMethod("token"); setSecret(""); }}>
           <span>Paste an access token</span>
-        </label>
+        </Radio>
       </fieldset>
       {method === "password" ? (
         <label className="auth__field">

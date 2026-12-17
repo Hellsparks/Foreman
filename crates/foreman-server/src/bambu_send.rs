@@ -48,6 +48,85 @@ pub fn resolve(
     Ok(opts)
 }
 
+/// "Print without a spool" on a Bambu: no Foreman spool decides anything, so a
+/// filament whose material nothing reports gets a slot by the file's own order.
+/// The user's picks win; then the usual material match; then slot N for filament N
+/// when something is loaded there; then the first loaded slot left; the external
+/// holder last. Fails only when nothing at all is loaded.
+pub fn resolve_in_file_order(
+    printer: &Printer,
+    meta: &FileMeta,
+    status: Option<&PrinterStatus>,
+    opts: StartOptions,
+) -> Result<StartOptions, AppError> {
+    if printer.firmware != FirmwareKind::Bambu {
+        return Ok(opts);
+    }
+    // The plate check and the picks are the same as `resolve`'s.
+    let picked = opts.slots.clone();
+    let checked = resolve(
+        printer,
+        &FileMeta {
+            tools: Vec::new(),
+            plates: meta
+                .plates
+                .iter()
+                .map(|p| foreman_core::domain::PlateSummary {
+                    tools: Vec::new(),
+                    ..p.clone()
+                })
+                .collect(),
+            ..meta.clone()
+        },
+        status,
+        StartOptions {
+            slots: Vec::new(),
+            ..opts
+        },
+    )?;
+    let plate = meta.for_plate(checked.plate.or(Some(1)));
+    let trays = status.map(|s| &s.ams_trays[..]).unwrap_or(&[]);
+    let loaded = |slot: u32| trays.iter().any(|t| t.slot == slot);
+    let mut out: Vec<(u32, u32)> = Vec::new();
+    for t in plate.tools.iter().filter(|t| t.material.is_some()) {
+        let taken = |s: u32, out: &[(u32, u32)]| out.iter().any(|(_, o)| *o == s);
+        let by_pick = picked
+            .iter()
+            .find(|(i, s)| *i == t.index && loaded(*s))
+            .map(|(_, s)| *s);
+        let by_material = || {
+            bambu_control::match_slots(std::slice::from_ref(t), trays, &[])
+                .ok()
+                .and_then(|m| m.first().map(|(_, s)| *s))
+                .filter(|s| !taken(*s, &out))
+        };
+        let by_order = || {
+            Some(t.index)
+                .filter(|s| loaded(*s) && !taken(*s, &out))
+                .or_else(|| {
+                    trays
+                        .iter()
+                        .map(|tr| tr.slot)
+                        .filter(|s| *s != bambu_control::EXTERNAL_SLOT)
+                        .find(|s| !taken(*s, &out))
+                })
+                .or(Some(bambu_control::EXTERNAL_SLOT).filter(|s| loaded(*s)))
+        };
+        match by_pick.or_else(by_material).or_else(by_order) {
+            Some(slot) => out.push((t.index, slot)),
+            None => {
+                return Err(AppError::InvalidInput(
+                    "nothing is loaded in the printer".into(),
+                ))
+            }
+        }
+    }
+    Ok(StartOptions {
+        slots: out,
+        ..checked
+    })
+}
+
 /// `opts` with the MD5 of the library file filled in for a Bambu printer (every
 /// `project_file` carries it); any other printer gets them back unchanged.
 pub async fn with_md5(
@@ -198,6 +277,57 @@ mod tests {
         assert!(e.to_string().contains("no plate 9 (it has 1, 2)"), "{e}");
         // Nothing reported yet: nothing is loaded.
         assert!(resolve(&bambu(), &two_plates(), None, StartOptions::default()).is_err());
+    }
+
+    #[test]
+    fn without_a_spool_the_slots_follow_the_file_or_what_is_loaded() {
+        // PETG in slot 0 only: the material match fails, file order takes slot 0.
+        let st = status(vec![(0, "PETG", "C52C18")]);
+        let o = resolve_in_file_order(&bambu(), &two_plates(), Some(&st), StartOptions::default())
+            .unwrap();
+        assert_eq!(o.slots, vec![(0, 0)]);
+        // Plate 2's filament 4 → slot 3 when loaded, else the first loaded slot.
+        let plate2 = StartOptions {
+            plate: Some(2),
+            ..Default::default()
+        };
+        let st = status(vec![(0, "PETG", "000000"), (3, "ABS", "FFFFFF")]);
+        let o = resolve_in_file_order(&bambu(), &two_plates(), Some(&st), plate2.clone()).unwrap();
+        assert_eq!(o.slots, vec![(3, 3)]);
+        let st = status(vec![(1, "ABS", "FFFFFF")]);
+        let o = resolve_in_file_order(&bambu(), &two_plates(), Some(&st), plate2.clone()).unwrap();
+        assert_eq!(o.slots, vec![(3, 1)]);
+        // A matching material still wins over the order.
+        let st = status(vec![(0, "PETG", "000000"), (2, "PLA", "000000")]);
+        let o = resolve_in_file_order(&bambu(), &two_plates(), Some(&st), StartOptions::default())
+            .unwrap();
+        assert_eq!(o.slots, vec![(0, 2)]);
+        // No AMS, only the external holder.
+        let st = status(vec![(254, "PETG", "000000")]);
+        let o = resolve_in_file_order(&bambu(), &two_plates(), Some(&st), StartOptions::default())
+            .unwrap();
+        assert_eq!(o.slots, vec![(0, 254)]);
+        // The user's pick wins; plate 9 is still refused; nothing loaded fails.
+        let st = status(vec![(0, "PETG", "000000"), (1, "PETG", "000000")]);
+        let o = resolve_in_file_order(
+            &bambu(),
+            &two_plates(),
+            Some(&st),
+            StartOptions {
+                slots: vec![(0, 1)],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(o.slots, vec![(0, 1)]);
+        let bad = StartOptions {
+            plate: Some(9),
+            ..Default::default()
+        };
+        assert!(resolve_in_file_order(&bambu(), &two_plates(), Some(&st), bad).is_err());
+        assert!(
+            resolve_in_file_order(&bambu(), &two_plates(), None, StartOptions::default()).is_err()
+        );
     }
 
     #[test]

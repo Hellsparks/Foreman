@@ -12,10 +12,12 @@ import { useNavigate } from "react-router-dom";
 import { isManualSwaps } from "../api/projects";
 import { lib, send, type CompatResult, type LibraryFileDetails, type SendFile } from "../api/library";
 import { spools as spoolsApi } from "../api/spools";
+import type { LoadedSlot } from "../api/types/LoadedSlot";
+import type { SwatchSpool } from "../api/types/SwatchSpool";
 import type { PrinterState } from "../api/types/PrinterState";
 import { usePhone } from "../hooks/useMediaQuery";
 import { useSignedUrl } from "../hooks/useSignedUrl";
-import { Checkbox, FilamentPicker, StatusChip, type FilamentOption } from "../ui";
+import { Checkbox, FilamentPicker, Select, StatusChip, type FilamentOption } from "../ui";
 import { OverlayPortal } from "../ui/Popover";
 import {
   BADGE,
@@ -25,6 +27,7 @@ import {
   fixTool,
   fleetQueue,
   GROUPS,
+  focusFirst,
   groupRows,
   outcome,
   plan,
@@ -33,8 +36,11 @@ import {
   duration,
   grams,
   materials,
+  partSize,
   type SendMode,
 } from "./sendLogic";
+import { isModelName } from "../slicer/models";
+import { requestSlicer } from "../slicer/SlicerProvider";
 import "./SendDialog.css";
 
 export interface SendToast {
@@ -45,6 +51,8 @@ export interface SendToast {
 interface Props {
   /** Open straight on the printer step for this Library file. */
   fileId: number | null;
+  /** Put this printer first in its group and mark it (from the slicer). */
+  focusPrinter?: number | null;
   /** Live printer state per printer id (Shell's event stream). */
   stateOf: (printerId: number) => PrinterState | null;
   onClose: () => void;
@@ -61,7 +69,7 @@ function Thumb({ url, big }: { url: string | null | undefined; big?: boolean }) 
   return <img className={cls} src={src} alt="" loading="lazy" />;
 }
 
-export default function SendDialog({ fileId: initial, stateOf, onClose, onDone }: Props) {
+export default function SendDialog({ fileId: initial, focusPrinter = null, stateOf, onClose, onDone }: Props) {
   const phone = usePhone();
   const titleId = useId();
   const box = useRef<HTMLDivElement>(null);
@@ -95,7 +103,7 @@ export default function SendDialog({ fileId: initial, stateOf, onClose, onDone }
           {fileId == null ? (
             <FileStep onPick={setFileId} onClose={onClose} />
           ) : (
-            <PrinterStep fileId={fileId} stateOf={stateOf} onChangeFile={() => setFileId(null)} onClose={onClose} onDone={onDone} />
+            <PrinterStep fileId={fileId} focusPrinter={focusPrinter} stateOf={stateOf} onChangeFile={() => setFileId(null)} onClose={onClose} onDone={onDone} />
           )}
         </div>
       </div>
@@ -173,6 +181,16 @@ function FileStep({ onPick, onClose }: { onPick: (id: number) => void; onClose: 
       >
         Browse all folders in Library →
       </button>
+      <button
+        type="button"
+        className="sd-linkbtn"
+        onClick={() => {
+          onClose();
+          requestSlicer();
+        }}
+      >
+        Slice a model (STL / 3MF) →
+      </button>
     </div>
   );
 }
@@ -181,17 +199,20 @@ function FileStep({ onPick, onClose }: { onPick: (id: number) => void; onClose: 
 
 function PrinterStep({
   fileId,
+  focusPrinter,
   stateOf,
   onChangeFile,
   onClose,
   onDone,
 }: {
   fileId: number;
+  focusPrinter: number | null;
   stateOf: (id: number) => PrinterState | null;
   onChangeFile: () => void;
   onClose: () => void;
   onDone: (t: SendToast) => void;
 }) {
+  const navigate = useNavigate();
   const [details, setDetails] = useState<LibraryFileDetails | null>(null);
   const [rows, setRows] = useState<CompatResult[] | null>(null);
   const [error, setError] = useState("");
@@ -237,7 +258,7 @@ function PrinterStep({
   const plateMeta = plates.find((p) => p.index === plate);
   const tools = (plateMeta?.tools?.length ? plateMeta.tools : details?.meta?.tools) ?? details?.entry.tools ?? [];
 
-  const go = async (mode: SendMode, r: CompatResult | null, acceptSwaps = false) => {
+  const go = async (mode: SendMode, r: CompatResult | null, acceptSwaps = false, withoutSpool = false) => {
     if (busy) return;
     setBusy(true);
     setError("");
@@ -251,6 +272,7 @@ function PrinterStep({
           file_id: fileId,
           ...c,
           ...(done === 0 && c.mode === "print_now" ? { plate_confirm: !!(printer && plateOk[printer.id]) } : {}),
+          ...(done === 0 && c.mode === "print_now" && withoutSpool ? { without_spool: true } : {}),
           accept_manual_swaps: acceptSwaps,
           ...(isPlated ? { plate, bed_levelling: levelling, flow_cali: flowCali, timelapse } : {}),
         });
@@ -258,7 +280,7 @@ function PrinterStep({
       }
     } catch (e) {
       if (done === 0) {
-        if (isManualSwaps(e)) setSwapAsk({ msg: e.message, retry: () => void go(mode, r, true) });
+        if (isManualSwaps(e)) setSwapAsk({ msg: e.message, retry: () => void go(mode, r, true, withoutSpool) });
         else setError(errText(e));
         setBusy(false);
         return;
@@ -272,7 +294,7 @@ function PrinterStep({
     onClose();
   };
 
-  const groups = groupRows(rows ?? []);
+  const groups = focusFirst(groupRows(rows ?? []), focusPrinter);
   const fleet = fleetQueue(rows ?? []);
   const meta = details?.meta;
   const g = grams(tools);
@@ -290,10 +312,22 @@ function PrinterStep({
           <dd>{g != null ? `${Math.round(g)} g` : "—"}</dd>
           <dt>Time</dt>
           <dd>{duration(meta?.print_time_secs ?? details?.entry.print_time_secs) ?? "—"}</dd>
-          <dt>Size</dt>
-          <dd>{meta?.bed_width && meta?.bed_depth ? `${Math.round(meta.bed_width)} × ${Math.round(meta.bed_depth)} mm` : "—"}</dd>
+          <dt>Part</dt>
+          <dd>{partSize(meta)}</dd>
+          {meta?.bed_width && meta?.bed_depth ? (
+            <>
+              <dt>Made for</dt>
+              <dd>
+                a {Math.round(meta.bed_width)} × {Math.round(meta.bed_depth)} mm bed
+              </dd>
+            </>
+          ) : null}
           <dt>Sliced for</dt>
-          <dd>{meta?.printer_settings_id ?? meta?.printer_model ?? "—"}</dd>
+          <dd>
+            {meta?.sliced_for
+              ? `${meta.sliced_for.printer_name} · ${meta.sliced_for.machine}`
+              : (meta?.printer_settings_id ?? meta?.printer_model ?? "—")}
+          </dd>
           <dt>Colours</dt>
           <dd>
             {colours.length
@@ -319,14 +353,15 @@ function PrinterStep({
         {plates.length > 1 && (
           <label className="sd-copies">
             <span className="sd-label">Plate</span>
-            <select value={plate} onChange={(e) => setPlate(Number(e.target.value))} aria-label="Plate">
-              {plates.map((p) => (
-                <option key={p.index} value={p.index}>
-                  Plate {p.index}
-                  {p.print_time_secs ? ` · ${duration(p.print_time_secs)}` : ""}
-                </option>
-              ))}
-            </select>
+            <Select
+              aria-label="Plate"
+              value={plate}
+              onChange={setPlate}
+              options={plates.map((p) => ({
+                value: p.index,
+                label: `Plate ${p.index}${p.print_time_secs ? ` · ${duration(p.print_time_secs)}` : ""}`,
+              }))}
+            />
           </label>
         )}
         {isPlated && (
@@ -344,6 +379,21 @@ function PrinterStep({
       </aside>
 
       <div className="sd-printers">
+        {details && isModelName(details.entry.name) && (
+          <div className="sd-warn" role="status">
+            <span>This is a 3D model, not a print file: slice it for a printer first.</span>
+            <button
+              type="button"
+              className="ui-btn ui-btn--primary"
+              onClick={() => {
+                requestSlicer({ libraryIds: [fileId] });
+                onClose();
+              }}
+            >
+              Slice first
+            </button>
+          </div>
+        )}
         {error && (
           <p className="sd-error" role="alert">
             {error}
@@ -373,22 +423,58 @@ function PrinterStep({
                   <PrinterRow
                     key={pid(r)}
                     r={r}
+                    focus={pid(r) === focusPrinter}
                     state={stateOf(pid(r))}
                     busy={busy}
                     plateOk={!!plateOk[pid(r)]}
                     onPlate={(v) => setPlateOk((p) => ({ ...p, [pid(r)]: v }))}
                     onSend={(mode) => void go(mode, r)}
+                    onUntracked={() => void go("print_now", r, false, true)}
+                    onSettings={() => {
+                      navigate(`/settings/slicing?printer=${pid(r)}`);
+                      onClose();
+                    }}
+                    onReslice={
+                      meta?.sliced_for?.sources.length
+                        ? () => {
+                            {
+                              const sf = meta.sliced_for!;
+                              requestSlicer({
+                                libraryIds: sf.sources.map(Number),
+                                copies: sf.copies,
+                                process: sf.process,
+                                overrides: sf.overrides,
+                                spoolId: sf.swatch_spool?.id ?? null,
+                                printerId: pid(r),
+                              });
+                            }
+                            onClose();
+                          }
+                        : null
+                    }
                     fixOpen={fixFor === pid(r)}
                     onFix={() => setFixFor(fixFor === pid(r) ? null : pid(r))}
+                    swatch={!!meta?.sliced_for?.swatch_spool}
                     fix={
-                      <SpoolFix
-                        printerId={pid(r)}
-                        {...fixTool(tools)}
-                        onLoaded={async () => {
-                          setFixFor(null);
-                          await recheck();
-                        }}
-                      />
+                      meta?.sliced_for?.swatch_spool ? (
+                        <SwatchSpoolFix
+                          printerId={pid(r)}
+                          spool={meta.sliced_for.swatch_spool}
+                          onLoaded={async () => {
+                            setFixFor(null);
+                            await recheck();
+                          }}
+                        />
+                      ) : (
+                        <SpoolFix
+                          printerId={pid(r)}
+                          {...fixTool(tools)}
+                          onLoaded={async () => {
+                            setFixFor(null);
+                            await recheck();
+                          }}
+                        />
+                      )
                     }
                   />
                 ))}
@@ -425,32 +511,52 @@ const STATE_WORD: Partial<Record<PrinterState, string>> = {
 
 function PrinterRow({
   r,
+  focus = false,
   state,
   busy,
   plateOk,
   onPlate,
   onSend,
+  onUntracked,
+  onReslice,
+  onSettings,
+  swatch,
   fixOpen,
   onFix,
   fix,
 }: {
   r: CompatResult;
+  focus?: boolean;
   state: PrinterState | null;
   busy: boolean;
   plateOk: boolean;
   onPlate: (v: boolean) => void;
   onSend: (mode: SendMode) => void;
+  /** "Print without a spool", after its confirm. */
+  onUntracked: () => void;
+  /** "Re-slice for …": the parts this slice was made from, in the Slicer. */
+  onReslice: (() => void) | null;
+  /** Opens this printer's row in Settings › Slicing (start/end G-code). */
+  onSettings?: () => void;
+  /** The swatch's own spool: the fix names it. */
+  swatch?: boolean;
   fixOpen: boolean;
   onFix: () => void;
   fix: React.ReactNode;
 }) {
   const b = BADGE[r.verdict];
   const buttons = rowButtons(r);
-  const fixText = r.group === "fix" ? fixLabel(r.verdict) : null;
+  // A swatch names its spool ("Load #5 PLA Basic White").
+  const fixText = r.group === "fix" ? (swatch && r.quick_fix ? `${r.quick_fix}…` : fixLabel(r.verdict)) : null;
+  const [askUntracked, setAskUntracked] = useState(false);
+  // A slice Foreman made can be made again for any printer that can't take it as
+  // it is (another bed, other macros, or a Bambu needing a .gcode.3mf).
+  const reslice = (r.verdict === "gcode" || r.verdict === "macros" || r.verdict === "unsupported") && onReslice;
   return (
-    <li className="sd-row" data-verdict={r.verdict}>
+    <li className={`sd-row${focus ? " sd-row--focus" : ""}`} data-verdict={r.verdict}>
       <div className="sd-row__head">
         <span className="sd-row__name">{r.printer_name}</span>
+        {focus && r.group !== "cannot" && <span className="sd-row__state">Sliced for this printer</span>}
         <StatusChip tone={b.tone} symbol={b.tone === "ok" ? "●" : b.tone === "bad" ? "✖" : "○"} word={b.word} />
         {state && <span className="sd-row__state">{STATE_WORD[state] ?? state}</span>}
       </div>
@@ -461,8 +567,18 @@ function PrinterRow({
           Plate is clear: I removed the last print
         </Checkbox>
       )}
-      {(fixText || buttons.length > 0) && (
+      {(fixText || buttons.length > 0 || r.without_spool || reslice || (r.verdict === "macros" && onSettings)) && (
         <div className="sd-row__actions">
+          {reslice && (
+            <button type="button" className="ui-btn ui-btn--primary sd-btn" disabled={busy} onClick={reslice}>
+              Re-slice for {r.printer_name}
+            </button>
+          )}
+          {r.verdict === "macros" && onSettings && (
+            <button type="button" className="ui-btn sd-btn" onClick={onSettings}>
+              Start G-code settings
+            </button>
+          )}
           {fixText && (
             <button type="button" className="ui-btn ui-btn--primary sd-btn" aria-expanded={fixOpen} disabled={busy} onClick={onFix}>
               {fixText}
@@ -483,6 +599,30 @@ function PrinterRow({
               Queue on {r.printer_name}
             </button>
           )}
+          {r.without_spool && (
+            <button type="button" className="ui-btn sd-btn" aria-expanded={askUntracked} disabled={busy} onClick={() => setAskUntracked(!askUntracked)}>
+              Print without a spool
+            </button>
+          )}
+        </div>
+      )}
+      {askUntracked && r.without_spool && (
+        <div className="sd-warn" role="alert">
+          <span>Filament won't be tracked for this job: no spool is charged, and the job shows "untracked filament".</span>
+          <button
+            type="button"
+            className="ui-btn ui-btn--primary ui-btn--small"
+            disabled={busy}
+            onClick={() => {
+              setAskUntracked(false);
+              onUntracked();
+            }}
+          >
+            Print untracked
+          </button>
+          <button type="button" className="ui-btn ui-btn--small" onClick={() => setAskUntracked(false)}>
+            Cancel
+          </button>
         </div>
       )}
       {fixOpen && fix}
@@ -538,6 +678,80 @@ function SpoolFix({ printerId, tool, material, onLoaded }: { printerId: number; 
           </button>
         </div>
       )}
+      {error && (
+        <p className="sd-error" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** A swatch's own spool: the owner says which slot (AMS) or toolhead it is in,
+ *  confirms it is physically there, and Foreman assigns it; the card then re-checks. */
+function SwatchSpoolFix({ printerId, spool, onLoaded }: { printerId: number; spool: SwatchSpool; onLoaded: () => Promise<void> }) {
+  const [slots, setSlots] = useState<LoadedSlot[] | null>(null);
+  const [slot, setSlot] = useState<number | null>(null);
+  const [there, setThere] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let live = true;
+    spoolsApi.loaded().then(
+      (all) => {
+        if (!live) return;
+        const mine = all.filter((s) => s.printer_id === printerId);
+        setSlots(mine);
+        setSlot(mine.length === 1 ? mine[0].tool : null);
+      },
+      (e) => live && setError(errText(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [printerId]);
+
+  const chosen = slots?.find((s) => s.tool === slot) ?? null;
+  const assign = async () => {
+    if (slot == null) return;
+    setBusy(true);
+    setError("");
+    try {
+      await spoolsApi.load(printerId, slot, spool.id);
+      await onLoaded();
+    } catch (e) {
+      setError(errText(e));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="sd-fix">
+      <span className="sd-label">Put {spool.name} in the printer</span>
+      {slots == null && !error && <p className="sd-note">Loading slots…</p>}
+      {slots && slots.length > 1 && (
+        <div className="sd-fix__row">
+          <Select
+            aria-label="Slot"
+            block
+            placeholder="Which slot?"
+            value={slot}
+            onChange={(v: number) => setSlot(v)}
+            options={slots.map((s) => ({ value: s.tool, label: `${s.label}${s.spool ? ` (now ${s.spool.name})` : ""}` }))}
+          />
+        </div>
+      )}
+      {chosen && (
+        <Checkbox checked={there} onChange={setThere}>
+          {spool.name} is in {chosen.label}
+        </Checkbox>
+      )}
+      <div className="sd-fix__row">
+        <button type="button" className="ui-btn ui-btn--primary sd-btn" disabled={busy || slot == null || !there} onClick={() => void assign()}>
+          {busy ? "Assigning…" : "Assign"}
+        </button>
+      </div>
       {error && (
         <p className="sd-error" role="alert">
           {error}

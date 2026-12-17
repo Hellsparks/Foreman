@@ -154,7 +154,8 @@ const shot = (page, name) => page.screenshot({ path: path.join(OUT, `${name}.png
   // ── W4: role change signs Anna out; disable blocks Victor ────────────────
   await op.goto(`${BASE}/settings/people`);
   await op.locator(".ppl-row__head", { hasText: "@anna" }).click();
-  await op.locator(".ppl-panel select").selectOption("viewer");
+  await op.locator(".ppl-panel .ui-select").click();
+  await op.getByRole("option", { name: "Viewer" }).click();
   await op.getByText("Role changed").waitFor();
   await shot(op, "07-person-panel");
   r = await ap.request.get(`${BASE}/api/auth/me`);
@@ -162,9 +163,9 @@ const shot = (page, name) => page.screenshot({ path: path.join(OUT, `${name}.png
 
   await op.locator(".ppl-row__head", { hasText: "@victor" }).click();
   await op.locator(".ppl-panel").getByRole("button", { name: "Disable" }).click();
-  await op.locator(".ppl-row", { hasText: "@victor" }).getByText("Disabled").waitFor();
+  await op.locator(".ppl-row", { hasText: "@victor" }).locator(".ui-status-chip", { hasText: "Disabled" }).waitFor();
   r = await vp.request.get(`${BASE}/api/auth/me`);
-  ok(r.status() === 401, `Victor's session ends when disabled (${r.status()})`);
+  ok(r.status() === 401, `Victor's session ends when disabled (${r.status()}${r.ok() ? ` as ${(await r.json()).username}` : ""})`);
   r = await vp.request.post(`${BASE}/api/auth/login`, { data: { username: "victor", password: "victor-pass-123" } });
   ok(r.status() === 403, `a disabled person can't sign in (${r.status()})`);
 

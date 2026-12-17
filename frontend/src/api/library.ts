@@ -143,6 +143,8 @@ export const send = {
     bed_levelling?: boolean;
     flow_cali?: boolean;
     timelapse?: boolean;
+    /** Print now without a spool (only when that is the only blocker): untracked, nothing deducted. */
+    without_spool?: boolean;
   }) =>
     request<SendResult>("POST", "/api/send", body),
 };

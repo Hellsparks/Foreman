@@ -5,9 +5,11 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import Checkbox from "../ui/Checkbox";
+import Select from "../ui/Select";
 import { exportsApi, type ExportRow, type SwatchFit } from "../api/exports";
 import { label, matches, plural } from "./exportLogic";
 import SwatchPreview from "./SwatchPreview";
+import MakeSwatch from "../slicer/MakeSwatch";
 
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -102,20 +104,15 @@ export default function Swatches({
           <h2 className="tl-h2">Swatch text</h2>
           <label className="tl-field">
             <span className="tl-label">Filament</span>
-            <select
-              className="tl-input"
-              value={pick ?? ""}
-              onChange={(e) => {
-                const r = rows.find((x) => x.id === Number(e.target.value));
+            <Select
+              block
+              value={pick}
+              onChange={(id) => {
+                const r = rows.find((x) => x.id === id);
                 if (r) choose(r);
               }}
-            >
-              {rows.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {label(r)} · #{r.id}
-                </option>
-              ))}
-            </select>
+              options={rows.map((r) => ({ value: r.id, label: `${label(r)} · #${r.id}` }))}
+            />
           </label>
           <label className="tl-field">
             <span className="tl-label">Line 1 · brand + material</span>
@@ -133,6 +130,7 @@ export default function Swatches({
               Download STL
             </button>
           </div>
+          <MakeSwatch filamentId={pick} line1={l1} line2={l2} blocked={busy || !!fit?.error} onError={onError} />
           {pick !== null && (
             <span className="tl-muted tl-small">
               Keep <span className="tl-mono">swatch-fil{pick}</span> in the file name when you slice: a finished print then marks this filament. For several on one plate, turn on “Label objects” in the slicer.

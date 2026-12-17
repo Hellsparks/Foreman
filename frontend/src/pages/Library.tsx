@@ -25,6 +25,8 @@ import { OVERLAY_INSPECTOR_QUERY, usePhone } from "../hooks/useMediaQuery";
 import FileInspectorPhone, { type InspectorAction } from "../library/FileInspectorPhone";
 import type { MenuItem } from "../ui/Popover";
 import { useSend } from "../send/SendProvider";
+import { isModelName } from "../slicer/models";
+import { useSlicer } from "../slicer/SlicerProvider";
 import ModelViewer from "../viewer/lazy";
 import { LazyLibraryGcode } from "../viewer/gcode/lazy";
 import { useLock } from "../auth/Locked";
@@ -254,6 +256,7 @@ export default function Library() {
   const [xfers, setXfers] = useState<TransferInfo[]>([]);
   const [notice, setNotice] = useState("");
   const { openSend } = useSend();
+  const { openSlicer } = useSlicer();
   /** The file open in the 3D view. */
   const [model3d, setModel3d] = useState<{ id: number; name: string } | null>(null);
   /** The file open in the G-code view. */
@@ -852,6 +855,7 @@ export default function Library() {
       actions.push({ label: "Restore", primary: true, onSelect: () => void restore([s.libId as number]) });
     } else {
       if (selSendable) actions.push({ label: "Send…", primary: true, onSelect: () => openSend(s.libId as number) });
+      if (libFile && isModelName(s.name)) actions.push({ label: "Slice", primary: !selSendable, onSelect: () => openSlicer({ libraryIds: [s.libId as number] }) });
       if (libFile && (s.kind === "STL" || s.kind === "3MF"))
         actions.push({ label: "3D view", onSelect: () => setModel3d({ id: s.libId as number, name: s.name }) });
       if (libFile && (s.kind === "GCODE" || s.kind === "BGCODE" || /\.gcode\.3mf$/i.test(s.name)))
@@ -1370,6 +1374,16 @@ export default function Library() {
                         onClick={() => openSend(sel.libId as number)}
                       >
                         Send…
+                      </button>
+                    )}
+                    {!sel.isDir && sel.libId != null && isModelName(sel.name) && (
+                      <button
+                        type="button"
+                        className={`fb-button${selSendable ? "" : " fb-primary"}`}
+                        aria-haspopup="dialog"
+                        onClick={() => openSlicer({ libraryIds: [sel.libId as number] })}
+                      >
+                        Slice
                       </button>
                     )}
                     {!sel.isDir && sel.libId != null && (sel.kind === "STL" || sel.kind === "3MF") && (
