@@ -21,6 +21,8 @@ export interface SlicerOpen {
   copies?: number[];
   process?: string | null;
   overrides?: Record<string, unknown>;
+  /** A swatch's own spool: every part starts on it (from stock if not loaded). */
+  spoolId?: number | null;
 }
 
 interface SlicerApi {

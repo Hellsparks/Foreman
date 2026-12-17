@@ -443,6 +443,7 @@ function PrinterStep({
                                 copies: sf.copies,
                                 process: sf.process,
                                 overrides: sf.overrides,
+                                spoolId: sf.swatch_spool?.id ?? null,
                                 printerId: pid(r),
                               });
                             }

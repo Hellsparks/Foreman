@@ -177,11 +177,12 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
   }, []);
 
   // Parts from the Library.
-  const addParts = useCallback((ids: number[], copies: number[] = []) => {
+  const addParts = useCallback((ids: number[], copies: number[] = [], spool: number | null = null) => {
     for (const [i, id] of ids.entries()) {
       const key = ++partKey;
       const n = Math.max(1, copies[i] ?? 1);
-      setParts((ps) => [...ps, { key, libraryId: id, name: `#${id}`, stl: true, tri: null, colour: null, rot: IDENTITY, face: "as modelled", copies: n, fil: { kind: "auto" } }]);
+      const fil: FilChoice = spool != null ? { kind: "spool", spoolId: spool } : { kind: "auto" };
+      setParts((ps) => [...ps, { key, libraryId: id, name: `#${id}`, stl: true, tri: null, colour: null, rot: IDENTITY, face: "as modelled", copies: n, fil }]);
       lib.details(id).then(
         (d) => setParts((ps) => ps.map((p) => (p.key === key ? { ...p, name: d.entry.name, stl: isStlName(d.entry.name) } : p))),
         () => {},
@@ -198,8 +199,8 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    addParts(start.libraryIds ?? [], start.copies);
-  }, [addParts, start.libraryIds, start.copies]);
+    addParts(start.libraryIds ?? [], start.copies, start.spoolId ?? null);
+  }, [addParts, start.libraryIds, start.copies, start.spoolId]);
   useEffect(() => {
     if (more) addParts(more.ids);
   }, [more, addParts]);
