@@ -892,6 +892,10 @@ pub struct SlicedFor {
     /// A swatch made with one spool is for that spool (Send asks for it by name).
     #[serde(default)]
     pub swatch_spool: Option<SwatchSpool>,
+    /// The printer slot each filament (in order) was sliced for; Send prints from
+    /// them on that printer.
+    #[serde(default)]
+    pub slots: Vec<Option<u32>>,
 }
 
 /// The spool a swatch was made for.

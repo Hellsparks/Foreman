@@ -302,3 +302,20 @@ fn swatch_file_names_carry_the_filament_and_nothing_else_matches() {
         assert_eq!(swatch_filament_of(name), None, "{name}");
     }
 }
+
+#[test]
+fn a_swatch_goes_to_the_printer_by_name_and_material() {
+    use crate::exports::swatch_print_name;
+    assert_eq!(
+        swatch_print_name("SIM test spool", Some("PLA"), ".gcode"),
+        "Swatch SIM test spool PLA.gcode"
+    );
+    assert_eq!(
+        swatch_print_name("PLA Basic White", Some("PLA"), ".gcode.3mf"),
+        "Swatch PLA Basic White.gcode.3mf"
+    );
+    assert_eq!(
+        swatch_print_name("Galaxy Black", None, ""),
+        "Swatch Galaxy Black"
+    );
+}

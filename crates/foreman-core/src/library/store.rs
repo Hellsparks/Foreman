@@ -429,6 +429,10 @@ impl LibraryStore {
             .get("swatch_spool")
             .and_then(|v| serde_json::from_value(v.clone()).ok())
             .or_else(|| swatch_spool_of(&sources_json, &settings));
+        let slots: Vec<Option<u32>> = settings
+            .get("slots")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default();
         let also_fits: Vec<i64> = sqlx::query_scalar(
             "SELECT DISTINCT printer_id FROM slicer_printer WHERE machine_preset = ? AND printer_id != ?",
         )
@@ -448,6 +452,7 @@ impl LibraryStore {
             process,
             overrides,
             swatch_spool,
+            slots,
         })
     }
 

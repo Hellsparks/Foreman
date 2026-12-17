@@ -49,11 +49,41 @@ pub fn foreman_path(path: &str) -> Result<String, AppError> {
     }
 }
 
-/// The name a file gets on the card: `foreman-<first 12 hex of its MD5>.gcode.3mf`.
-/// The same content always gets the same name, so an identical file is found, not sent again.
-pub fn card_name(md5: &str) -> String {
-    let prefix: String = md5.chars().take(12).collect::<String>().to_lowercase();
-    format!("foreman-{prefix}.gcode.3mf")
+/// The name a file gets on the card: its own name made safe for the printer (ASCII
+/// letters, digits, `-`, `_`, `.`, `(`, `)`; spaces become `_`; at most 60 characters)
+/// as a `.gcode.3mf`: "Swatch SIM test spool PLA" → `Swatch_SIM_test_spool_PLA.gcode.3mf`.
+pub fn card_name(name: &str) -> String {
+    let lower = name.to_ascii_lowercase();
+    let stem = [".gcode.3mf", ".3mf", ".gcode"]
+        .iter()
+        .find(|e| lower.ends_with(*e))
+        .map_or(name, |e| &name[..name.len() - e.len()]);
+    let mut safe = String::new();
+    for c in stem.trim().chars() {
+        let c = match c {
+            'a'..='z' | 'A'..='Z' | '0'..='9' | '-' | '_' | '.' | '(' | ')' => c,
+            _ => '_',
+        };
+        if !(c == '_' && safe.ends_with('_')) {
+            safe.push(c);
+        }
+    }
+    let safe: String = safe.trim_matches('_').chars().take(60).collect();
+    let safe = if safe.is_empty() {
+        "foreman".to_owned()
+    } else {
+        safe
+    };
+    format!("{safe}.gcode.3mf")
+}
+
+/// `card_name` with the first 6 hex of the file's MD5 added, for when another file
+/// already has that name: `Swatch_SIM_test_spool_PLA-af3eeb.gcode.3mf`.
+pub fn card_name_tagged(name: &str, md5: &str) -> String {
+    let base = card_name(name);
+    let stem = &base[..base.len() - ".gcode.3mf".len()];
+    let tag: String = md5.chars().take(6).collect::<String>().to_lowercase();
+    format!("{stem}-{tag}.gcode.3mf")
 }
 
 /// MD5 of a local file, lowercase hex, read in chunks.
@@ -180,31 +210,33 @@ impl PrinterStorage for BambuStorage {
         .await
     }
 
-    /// Stored in `/foreman/` as `foreman-<md5 prefix>.gcode.3mf`; an identical file (same
-    /// name and size) already there is reused, not uploaded again. Returns its path on
-    /// the card (`/foreman/<name>`), which is what the start command needs.
+    /// Stored in `/foreman/` under its own readable name ([`card_name`] of `dest`). A
+    /// file already there is never overwritten (it may be printing): on a clash the name
+    /// gets 6 hex of the MD5, and a file already stored under that tagged name with the
+    /// same size is reused, not uploaded again. Returns its path on the card
+    /// (`/foreman/<name>`), which is what the start command needs.
     async fn upload_to_print(
         &self,
-        _dest: &str,
+        dest: &str,
         src: &Path,
         progress: Arc<AtomicU64>,
     ) -> Result<String, AppError> {
-        let name = card_name(&file_md5(src).await?);
-        let stored = format!("{FOREMAN_DIR}/{name}");
         let size = tokio::fs::metadata(src)
             .await
             .map_err(|e| AppError::Internal(format!("stat {}: {e}", src.display())))?
             .len();
-        if let Ok(entries) = self.list_dir(FOREMAN_DIR).await {
-            if entries
-                .iter()
-                .any(|e| e.name == name && !e.is_dir && e.size == size)
-            {
+        let entries = self.list_dir(FOREMAN_DIR).await.unwrap_or_default();
+        let taken = |n: &str| entries.iter().find(|e| e.name == n && !e.is_dir);
+        let mut name = card_name(dest);
+        if taken(&name).is_some() {
+            name = card_name_tagged(dest, &file_md5(src).await?);
+            if taken(&name).is_some_and(|e| e.size == size) {
                 info!(%name, size, "bambu: identical file already in /foreman/, not uploaded again");
                 progress.store(size, Ordering::Relaxed);
-                return Ok(format!("/{stored}"));
+                return Ok(format!("/{FOREMAN_DIR}/{name}"));
             }
         }
+        let stored = format!("{FOREMAN_DIR}/{name}");
         self.upload(&stored, src, progress).await?;
         Ok(format!("/{stored}"))
     }
@@ -335,14 +367,31 @@ mod tests {
     }
 
     #[test]
-    fn the_card_name_follows_the_content() {
-        let a = card_name("3FF628923E7BC1720A6D328AE39EA122");
-        assert_eq!(a, "foreman-3ff628923e7b.gcode.3mf");
-        assert_eq!(a, card_name("3ff628923e7bc1720a6d328ae39ea122"));
-        assert_ne!(a, card_name("900150983cd24fb0d6963f7d28e17f72"));
-        assert!(a
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)));
+    fn the_card_name_reads_as_the_file() {
+        assert_eq!(
+            card_name("Swatch SIM test spool PLA.gcode"),
+            "Swatch_SIM_test_spool_PLA.gcode.3mf"
+        );
+        assert_eq!(card_name("cube (2).gcode.3mf"), "cube_(2).gcode.3mf");
+        assert_eq!(card_name("Støtte / ø 5mm.3mf"), "St_tte_5mm.gcode.3mf");
+        assert_eq!(card_name("///.gcode"), "foreman.gcode.3mf");
+        let long = card_name(&"x".repeat(200));
+        assert_eq!(long.len(), 60 + ".gcode.3mf".len());
+        // On a clash: 6 hex of the MD5.
+        assert_eq!(
+            card_name_tagged("Swatch SIM test spool PLA.gcode", "AF3EEB2E5431FFFF"),
+            "Swatch_SIM_test_spool_PLA-af3eeb.gcode.3mf"
+        );
+        for n in [
+            card_name("a b/c\\d:e*?.gcode"),
+            card_name_tagged("é", "abcdef12"),
+        ] {
+            assert!(
+                n.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "._-()".contains(c)),
+                "{n}"
+            );
+        }
     }
 
     #[tokio::test]

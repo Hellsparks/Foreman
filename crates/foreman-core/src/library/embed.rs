@@ -98,9 +98,147 @@ pub fn add_3mf_thumbnail(path: &Path, png: &[u8]) -> Result<bool, String> {
     Ok(true)
 }
 
+/// `#0a2989` / `0A2989FF` → `#0A2989`; `None` for anything else.
+fn hex6(c: &str) -> Option<String> {
+    let h = c.trim().trim_start_matches('#');
+    let h = h.get(..6)?;
+    h.chars()
+        .all(|c| c.is_ascii_hexdigit())
+        .then(|| format!("#{}", h.to_ascii_uppercase()))
+}
+
+/// `slice_info.config` with filament `id` (1-based) given `colour`.
+fn recolour_slice_info(xml: &str, id: usize, colour: &str) -> String {
+    let open = format!("<filament id=\"{id}\"");
+    let Some(start) = xml.find(&open) else {
+        return xml.to_owned();
+    };
+    let end = xml[start..].find('>').map_or(xml.len(), |e| start + e);
+    let tag = &xml[start..end];
+    let Some(c) = tag.find("color=\"") else {
+        return xml.to_owned();
+    };
+    let v0 = start + c + "color=\"".len();
+    let Some(v1) = xml[v0..end].find('"').map(|e| v0 + e) else {
+        return xml.to_owned();
+    };
+    format!("{}{colour}{}", &xml[..v0], &xml[v1..])
+}
+
+/// Writes each filament's colour into a sliced `.gcode.3mf` (`filament_colour` in
+/// `Metadata/project_settings.config`, `color` in `Metadata/slice_info.config`): Orca's
+/// command line keeps its default colour there, and a Bambu printer and Send match
+/// slots by it. `None` (or an unreadable colour) leaves that filament as it is.
+/// Returns whether anything changed.
+pub fn set_3mf_filament_colours(path: &Path, colours: &[Option<String>]) -> Result<bool, String> {
+    let colours: Vec<Option<String>> = colours
+        .iter()
+        .map(|c| c.as_deref().and_then(hex6))
+        .collect();
+    if colours.iter().all(Option::is_none) {
+        return Ok(false);
+    }
+    let err = |e: zip::result::ZipError| e.to_string();
+    let mut src =
+        zip::ZipArchive::new(File::open(path).map_err(|e| e.to_string())?).map_err(err)?;
+    let tmp = path.with_extension("recolour.tmp");
+    let mut out = zip::ZipWriter::new(File::create(&tmp).map_err(|e| e.to_string())?);
+    let mut changed = false;
+    for i in 0..src.len() {
+        let mut f = src.by_index(i).map_err(err)?;
+        let name = f.name().map_err(err)?.to_string();
+        if name == "Metadata/project_settings.config" || name == "Metadata/slice_info.config" {
+            let mut text = String::new();
+            f.read_to_string(&mut text).map_err(|e| e.to_string())?;
+            let new = if name.ends_with("project_settings.config") {
+                let mut v: serde_json::Value =
+                    serde_json::from_str(&text).map_err(|e| e.to_string())?;
+                if let Some(arr) = v.get_mut("filament_colour").and_then(|a| a.as_array_mut()) {
+                    for (j, c) in colours.iter().enumerate() {
+                        if let (Some(c), Some(slot)) = (c, arr.get_mut(j)) {
+                            *slot = serde_json::Value::String(c.clone());
+                        }
+                    }
+                }
+                serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?
+            } else {
+                colours
+                    .iter()
+                    .enumerate()
+                    .fold(text.clone(), |x, (j, c)| match c {
+                        Some(c) => recolour_slice_info(&x, j + 1, c),
+                        None => x,
+                    })
+            };
+            changed |= new != text;
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            out.start_file(name.as_str(), opts).map_err(err)?;
+            out.write_all(new.as_bytes()).map_err(|e| e.to_string())?;
+        } else {
+            drop(f);
+            let raw = src.by_index_raw(i).map_err(err)?;
+            out.raw_copy_file(raw).map_err(err)?;
+        }
+    }
+    out.finish().map_err(err)?;
+    if changed {
+        fs::rename(&tmp, path).map_err(|e| e.to_string())?;
+    } else {
+        let _ = fs::remove_file(&tmp);
+    }
+    Ok(changed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_slice_gets_its_spools_colour() {
+        let dir = std::env::temp_dir().join(format!("foreman-recolour-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let p = dir.join("a.gcode.3mf");
+        {
+            let mut z = zip::ZipWriter::new(File::create(&p).unwrap());
+            let o = zip::write::SimpleFileOptions::default();
+            z.start_file("Metadata/project_settings.config", o).unwrap();
+            z.write_all(br##"{"filament_colour":["#F2754E","#F2754E"],"other":1}"##)
+                .unwrap();
+            z.start_file("Metadata/slice_info.config", o).unwrap();
+            z.write_all(br##"<plate><filament id="1" type="PLA" color="#F2754E" used_g="6"/><filament id="2" type="PLA" color="#F2754E"/></plate>"##).unwrap();
+            z.start_file("Metadata/plate_1.gcode", o).unwrap();
+            z.write_all(b"G28\n").unwrap();
+            z.finish().unwrap();
+        }
+        assert!(set_3mf_filament_colours(&p, &[Some("0a2989".into()), None]).unwrap());
+        let mut z = zip::ZipArchive::new(File::open(&p).unwrap()).unwrap();
+        let mut read = |n: &str| {
+            let mut s = String::new();
+            z.by_name(n).unwrap().read_to_string(&mut s).unwrap();
+            s
+        };
+        let ps: serde_json::Value =
+            serde_json::from_str(&read("Metadata/project_settings.config")).unwrap();
+        assert_eq!(
+            ps["filament_colour"],
+            serde_json::json!(["#0A2989", "#F2754E"])
+        );
+        assert_eq!(ps["other"], 1);
+        let si = read("Metadata/slice_info.config");
+        assert!(
+            si.contains(r##"<filament id="1" type="PLA" color="#0A2989" used_g="6"/>"##),
+            "{si}"
+        );
+        assert!(
+            si.contains(r##"<filament id="2" type="PLA" color="#F2754E"/>"##),
+            "{si}"
+        );
+        assert_eq!(read("Metadata/plate_1.gcode"), "G28\n");
+        // Nothing to write: unchanged.
+        assert!(!set_3mf_filament_colours(&p, &[None]).unwrap());
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     fn tiny_png() -> Vec<u8> {
         let mut buf = Vec::new();

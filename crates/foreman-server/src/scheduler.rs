@@ -288,8 +288,9 @@ impl SchedEnv for LiveEnv {
             .await
             .ok_or_else(|| AppError::Driver("printer has no accessible storage".into()))?;
         let progress = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let dest = crate::exports::printer_file_name(self.tracking.store(), &entry.name).await;
         let path = storage
-            .upload_to_print(&entry.name, &abs, progress)
+            .upload_to_print(&dest, &abs, progress)
             .await
             .map_err(|e| AppError::Driver(format!("upload failed: {e}")))?;
         Ok(Uploaded {

@@ -431,7 +431,9 @@ async fn print_now(
             )
         })?;
 
-    let dest_name = entry.name.clone();
+    // On the printer a swatch reads "Swatch SIM test spool PLA"; the job keeps the
+    // Library name (it carries the swatch's filament).
+    let dest_name = crate::exports::printer_file_name(state.tracking.store(), &entry.name).await;
     let progress = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
     // The printer may store it under another name (PrusaLink: 8.3); start by its path,
     // show `dest_name`.
@@ -493,7 +495,7 @@ async fn print_now(
     let _ = repo::printer::set_plate_clear(&state.foreman_db.pool, printer_id, false).await;
     state
         .scheduler
-        .job_sent(printer_id, req.file_id, &dest_name)
+        .job_sent(printer_id, req.file_id, &entry.name)
         .await;
     state.scheduler.queue_changed(Some(printer_id));
 

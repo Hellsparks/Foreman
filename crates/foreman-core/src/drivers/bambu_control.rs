@@ -813,6 +813,14 @@ mod tests {
         // AMS Lite slot 2 is the one the A1 accepted: [2] / {ams_id 0, slot_id 2}.
         let m = build_mapping(&[(0, 2)]);
         assert_eq!((m.array, m.array2), (vec![2], vec![(0, 2)]));
+        // One filament from AMS slot 1..4 (shown 1-based, sent 0-based).
+        for slot in 0..4u32 {
+            let m = build_mapping(&[(0, slot)]);
+            assert_eq!(
+                (m.array, m.array2, m.use_ams),
+                (vec![slot as i32], vec![(0, slot as i32)], true)
+            );
+        }
         // A second AMS: global slot 5 is ams 1, slot 1.
         assert_eq!(build_mapping(&[(0, 5)]).array2, vec![(1, 1)]);
         // External holder only: use_ams false, ha-bambulab's [0], holder = ams_id 255.

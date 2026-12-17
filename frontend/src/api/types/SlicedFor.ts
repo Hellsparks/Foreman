@@ -25,4 +25,9 @@ process: string | null, overrides: Record<string, unknown>,
 /**
  * A swatch made with one spool is for that spool (Send asks for it by name).
  */
-swatch_spool: SwatchSpool | null, };
+swatch_spool: SwatchSpool | null, 
+/**
+ * The printer slot each filament (in order) was sliced for; Send prints from
+ * them on that printer.
+ */
+slots: Array<number | null>, };

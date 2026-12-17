@@ -348,6 +348,53 @@ pub fn file_slug(s: &str) -> String {
 }
 
 /// The STL name of a swatch; with a filament, the name carries its id.
+/// The name a Library file is sent to a printer under. A swatch reads as what it is,
+/// "Swatch SIM test spool PLA.gcode" (filament name and material, no ids); every
+/// other file keeps its Library name. The Library name stays the job's own name.
+pub async fn printer_file_name(sm: Option<&Spoolman>, entry_name: &str) -> String {
+    let Some(id) = swatch_filament_of(entry_name) else {
+        return entry_name.to_owned();
+    };
+    let ext = gcode_ext(entry_name);
+    let row = match sm {
+        Some(sm) => filaments::filaments(sm)
+            .await
+            .ok()
+            .and_then(|rows| rows.into_iter().find(|f| f.id == id)),
+        None => None,
+    };
+    match row {
+        Some(f) => swatch_print_name(&f.name, f.material.as_deref(), ext),
+        None => entry_name.to_owned(),
+    }
+}
+
+/// "Swatch <name> <material><ext>", the material left out when the name has it.
+pub fn swatch_print_name(name: &str, material: Option<&str>, ext: &str) -> String {
+    let name = name.trim();
+    let mut words = vec!["Swatch".to_owned()];
+    if !name.is_empty() {
+        words.push(name.to_owned());
+    }
+    if let Some(m) = material.map(str::trim).filter(|m| !m.is_empty()) {
+        if !name.to_lowercase().contains(&m.to_lowercase()) {
+            words.push(m.to_owned());
+        }
+    }
+    format!("{}{ext}", words.join(" "))
+}
+
+/// ".gcode.3mf", ".gcode", ".bgcode", … of a file name ("" when none).
+fn gcode_ext(name: &str) -> &str {
+    let lower = name.to_ascii_lowercase();
+    for ext in [".gcode.3mf", ".bgcode", ".gcode", ".3mf"] {
+        if lower.ends_with(ext) {
+            return &name[name.len() - ext.len()..];
+        }
+    }
+    ""
+}
+
 pub fn swatch_file_name(filament_id: Option<i64>, l: &SwatchLines) -> String {
     let slug = file_slug(&format!("{} {}", l.line1, l.line2));
     match filament_id {

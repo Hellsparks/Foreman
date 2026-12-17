@@ -1248,17 +1248,26 @@ pub fn gcode_refusal(file: &FileMeta, snap: &PrinterSnapshot) -> Option<(Verdict
 /// own spool, wherever it is assigned on this printer. Send's AMS mapping and
 /// [`PrinterSnapshot::feeds`] use these before matching by material.
 pub fn pinned_slots(file: &FileMeta, loaded: &[LoadedSlot]) -> Vec<(u32, u32)> {
-    let swatch = file
-        .sliced_for
-        .as_ref()
-        .and_then(|s| s.swatch_spool.as_ref())
-        .map(|s| s.id);
+    let sf = file.sliced_for.as_ref();
+    let swatch = sf.and_then(|s| s.swatch_spool.as_ref()).map(|s| s.id);
+    // Sliced in Foreman for this printer: the slots picked in the Slicer.
+    let here = sf.filter(|s| loaded.first().is_some_and(|l| l.printer_id == s.printer_id));
     file.tools
         .iter()
         .filter_map(|t| {
-            let want = swatch.or(t.spool_id)?;
-            let slot = loaded.iter().find(|l| l.spool_id == Some(want))?;
-            Some((t.index, slot.tool))
+            if let Some(want) = swatch.or(t.spool_id) {
+                if let Some(slot) = loaded.iter().find(|l| l.spool_id == Some(want)) {
+                    return Some((t.index, slot.tool));
+                }
+                if swatch.is_some() {
+                    return None;
+                }
+            }
+            let picked = here?.slots.get(t.index as usize).copied().flatten()?;
+            loaded
+                .iter()
+                .any(|l| l.tool == picked)
+                .then_some((t.index, picked))
         })
         .collect()
 }
@@ -1641,6 +1650,7 @@ mod tests {
                 id: spool,
                 name: format!("#{spool} PLA Basic White"),
             }),
+            slots: Vec::new(),
         });
         m
     }
@@ -1682,6 +1692,63 @@ mod tests {
 
     /// On a Bambu the swatch prints from the slot its spool is assigned to, even when
     /// another slot reports a closer colour; a slot whose report disagrees warns.
+    #[test]
+    fn a_slice_prints_from_the_slot_picked_in_the_slicer() {
+        let slot = |tool, colour: &str| LoadedSlot {
+            printer_id: 1,
+            printer_name: "A1".into(),
+            tool,
+            label: format!("AMS 1 · slot {}", tool + 1),
+            spool_id: None,
+            spool: None,
+            tray: None,
+            writable: true,
+            read_only_reason: None,
+            usage: None,
+            usage_label: Some(colour.into()),
+            usage_hint: None,
+            printer_write: None,
+            assumed: None,
+        };
+        let loaded: Vec<LoadedSlot> = ["blue", "white", "brown", "black"]
+            .iter()
+            .enumerate()
+            .map(|(i, c)| slot(i as u32, c))
+            .collect();
+        // One filament, picked from each slot in turn: printed from that slot.
+        for picked in 0..4u32 {
+            let mut file = make_meta();
+            file.sliced_for = swatch_for(5).sliced_for.map(|mut s| {
+                s.swatch_spool = None;
+                s.slots = vec![Some(picked)];
+                s
+            });
+            assert_eq!(
+                pinned_slots(&file, &loaded),
+                vec![(file.tools[0].index, picked)],
+                "slot {}",
+                picked + 1
+            );
+        }
+        // Sliced for another printer: nothing pinned here.
+        let mut file = make_meta();
+        file.sliced_for = swatch_for(5).sliced_for.map(|mut s| {
+            s.swatch_spool = None;
+            s.printer_id = 2;
+            s.slots = vec![Some(0)];
+            s
+        });
+        assert!(pinned_slots(&file, &loaded).is_empty());
+        // A slot that isn't there any more: left to the colour match.
+        let mut file = make_meta();
+        file.sliced_for = swatch_for(5).sliced_for.map(|mut s| {
+            s.swatch_spool = None;
+            s.slots = vec![Some(7)];
+            s
+        });
+        assert!(pinned_slots(&file, &loaded).is_empty());
+    }
+
     #[test]
     fn a_swatch_on_the_ams_uses_its_spools_slot() {
         let tray = |slot, material: &str, color: &str| AmsTray {
@@ -2403,6 +2470,7 @@ mod tests {
                 process: None,
                 overrides: Default::default(),
                 swatch_spool: None,
+                slots: Vec::new(),
             }),
             ..make_meta()
         }

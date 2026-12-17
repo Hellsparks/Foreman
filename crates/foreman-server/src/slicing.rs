@@ -1124,6 +1124,9 @@ struct ResolvedFilament {
     guessed: bool,
     /// Spoolman filament id (swatch text).
     filament_id: Option<i64>,
+    /// The printer slot it was taken from (asked for, or the first slot when the
+    /// pick was left to Foreman): Send prints from that slot.
+    slot: Option<u32>,
 }
 
 /// Generic Orca presets by base material (OrcaFilamentLibrary).
@@ -1155,18 +1158,21 @@ async fn resolve_filament(
             label: p.to_owned(),
             guessed: false,
             filament_id: None,
+            slot: pick.slot,
         });
     }
     let sm = s.tracking.store();
     // Slot → spool (or the tray's own material when no spool is known).
     let mut spool_id = pick.spool_id;
     let mut tray_guess: Option<(Option<String>, Option<String>)> = None;
+    let mut slot_used = pick.slot;
     if spool_id.is_none() && pick.filament_id.is_none() {
         let tool = pick.slot.unwrap_or(0);
         if let Some(pid) = printer_id {
             let printer = repo::printer::get(&s.foreman_db.pool, pid).await?;
             let snap = spools::snapshot(&s.driver_manager, &s.tracking, printer).await;
             if let Some(slot) = snap.loaded.iter().find(|l| l.tool == tool) {
+                slot_used = Some(tool);
                 spool_id = slot.spool_id;
                 if spool_id.is_none() {
                     tray_guess = slot
@@ -1226,6 +1232,7 @@ async fn resolve_filament(
                 label: format!("{} ({parent})", row.name),
                 guessed,
                 filament_id: Some(fid),
+                slot: slot_used,
             });
         }
     }
@@ -1247,6 +1254,7 @@ async fn resolve_filament(
         label: parent,
         guessed: true,
         filament_id,
+        slot: slot_used,
     })
 }
 
@@ -1263,6 +1271,11 @@ struct RunPresets {
     filament_labels: Vec<String>,
     guessed: Vec<String>,
     filament_ids: Vec<Option<i64>>,
+    /// Each filament's colour ("#0A2989"), written into the result (Orca's command
+    /// line keeps its own default colour there).
+    colours: Vec<Option<String>>,
+    /// The printer slot each filament was taken from.
+    slots: Vec<Option<u32>>,
     firmware: Option<FirmwareKind>,
     nozzle: Option<f64>,
     installed: Option<f64>,
@@ -1471,6 +1484,8 @@ async fn write_presets_with(
     let mut labels = Vec::new();
     let mut guessed = Vec::new();
     let mut ids = Vec::new();
+    let mut colours = Vec::new();
+    let mut slots = Vec::new();
     let foverrides = get(PresetKind::Filament);
     for (i, pick) in picks.iter().enumerate() {
         let name = format!("slice-{tag}-filament-{}", i + 1);
@@ -1492,6 +1507,15 @@ async fn write_presets_with(
         }
         labels.push(r.label);
         ids.push(r.filament_id);
+        colours.push(
+            r.overlay
+                .values
+                .get("default_filament_colour")
+                .and_then(|v| v.get(0).or(Some(v)))
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        );
+        slots.push(r.slot);
     }
     Ok(RunPresets {
         machine: mpath,
@@ -1502,6 +1526,8 @@ async fn write_presets_with(
         filament_labels: labels,
         guessed,
         filament_ids: ids,
+        colours,
+        slots,
         firmware,
         nozzle: picked.nozzle,
         installed: picked.installed,
@@ -1748,6 +1774,7 @@ async fn start_inner(
         "process": presets.process_name,
         "filaments": presets.filament_labels,
         "filament_ids": presets.filament_ids,
+        "slots": presets.slots,
         "picks": req.filaments,
         "overrides": req.overrides,
         "arrange": req.arrange,
@@ -1798,6 +1825,7 @@ async fn run_job(
         return;
     }
     sl.update(id, |j| j.info.state = SliceState::Slicing).await;
+    let colours = presets.colours.clone();
     // Progress: forward changes only (Orca repeats itself).
     let (ptx, mut prx) = tokio::sync::mpsc::unbounded_channel();
     let forward = {
@@ -1833,6 +1861,18 @@ async fn run_job(
             let printer_id = sl.job(id).await.ok().and_then(|j| j.printer_id);
             if let Some(w) = adapt_macros(s, printer_id, &outcome.gcode).await {
                 warnings.push(w);
+            }
+            // The spool's colour, not Orca's default: a Bambu (and Send) match on it.
+            let file = outcome.three_mf.clone();
+            let colours = colours.clone();
+            match tokio::task::spawn_blocking(move || {
+                foreman_core::library::embed::set_3mf_filament_colours(&file, &colours)
+            })
+            .await
+            {
+                Ok(Ok(_)) => {}
+                Ok(Err(e)) => warn!(job = id, "slicer: filament colours not written: {e}"),
+                Err(e) => warn!(job = id, "slicer: filament colours not written: {e}"),
             }
             sl.update(id, |j| {
                 j.info.state = SliceState::Done;
