@@ -65,7 +65,7 @@ export const BADGE: Record<Verdict, { word: string; tone: "ok" | "warn" | "info"
   too_big: { word: "Too big", tone: "bad" },
   nozzle: { word: "Profile mismatch", tone: "bad" },
   offline: { word: "Offline", tone: "off" },
-  unsupported: { word: "Watch-only", tone: "off" },
+  unsupported: { word: "Can't take this file", tone: "bad" },
   cloud_only: { word: "Watch-only", tone: "off" },
   gcode: { word: "Needs re-slice", tone: "bad" },
   macros: { word: "Start G-code doesn't match", tone: "bad" },
