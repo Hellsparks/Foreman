@@ -11,6 +11,7 @@ import { api, postBlob, type PrinterWithStatus } from "../api/client";
 import { lib } from "../api/library";
 import { slicing } from "../api/slicing";
 import { useSend } from "../send/SendProvider";
+import Select from "../ui/Select";
 import { useSlicer } from "./SlicerProvider";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -95,13 +96,13 @@ export default function MakeSwatch({
         </span>
       )}
       {!none && (
-      <select className="tl-input" aria-label="Printer for the swatch" value={printerId ?? ""} onChange={(e) => setPrinterId(Number(e.target.value))}>
-        {printers.map((p) => (
-          <option key={p.id} value={p.id}>
-            {p.name}
-          </option>
-        ))}
-      </select>
+      <Select
+        aria-label="Printer for the swatch"
+        size="sm"
+        value={printerId}
+        onChange={(v: number) => setPrinterId(v)}
+        options={printers.map((p) => ({ value: p.id, label: p.name }))}
+      />
       )}
       <button type="button" className="tl-btn sw-grow" disabled={blocked || busy || printerId == null || none} onClick={() => void make()}>
         {busy ? "Slicing…" : "Make swatch"}

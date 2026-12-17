@@ -313,11 +313,8 @@ describe("printer step", () => {
     await click(byText("button", "Load #5 PLA Basic White…", row));
     const assign = byText("button", "Assign", row) as HTMLButtonElement;
     expect(assign.disabled).toBe(true);
-    const select = row.querySelector<HTMLSelectElement>('select[aria-label="Slot"]')!;
-    await act(async () => {
-      select.value = "2";
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    await click(row.querySelector('button[aria-label="Slot"]'));
+    await click([...document.querySelectorAll('[role="option"]')].find((o) => o.textContent?.startsWith("AMS 1 · slot 3")));
     await click(row.querySelector('input[type="checkbox"]'));
     expect(row.textContent).toContain("#5 PLA Basic White is in AMS 1 · slot 3");
     await click(byText("button", "Assign", row));

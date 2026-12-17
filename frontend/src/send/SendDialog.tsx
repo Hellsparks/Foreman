@@ -732,15 +732,14 @@ function SwatchSpoolFix({ printerId, spool, onLoaded }: { printerId: number; spo
       {slots == null && !error && <p className="sd-note">Loading slots…</p>}
       {slots && slots.length > 1 && (
         <div className="sd-fix__row">
-          <select className="sd-select" aria-label="Slot" value={slot ?? ""} onChange={(e) => setSlot(e.target.value === "" ? null : Number(e.target.value))}>
-            <option value="">Which slot?</option>
-            {slots.map((s) => (
-              <option key={s.tool} value={s.tool}>
-                {s.label}
-                {s.spool ? ` (now ${s.spool.name})` : ""}
-              </option>
-            ))}
-          </select>
+          <Select
+            aria-label="Slot"
+            block
+            placeholder="Which slot?"
+            value={slot}
+            onChange={(v: number) => setSlot(v)}
+            options={slots.map((s) => ({ value: s.tool, label: `${s.label}${s.spool ? ` (now ${s.spool.name})` : ""}` }))}
+          />
         </div>
       )}
       {chosen && (

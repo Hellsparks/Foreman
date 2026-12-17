@@ -8,6 +8,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type PrinterWithStatus } from "../api/client";
 import { slicing, type GcodeView, type MappingView, type PresetEntry, type PrinterGcode, type PrinterMapping } from "../api/slicing";
 import StatusChip from "../ui/StatusChip";
+import Select from "../ui/Select";
+import Checkbox from "../ui/Checkbox";
 import { SUGGESTED_BY, suggestionOf } from "./slicerLogic";
 import type { NozzleView } from "../api/types/NozzleView";
 import type { SlicingStatus } from "../api/types/SlicingStatus";
@@ -454,25 +456,23 @@ function NozzleEditor({
       </label>
       <label className="ss-field">
         <span className="slicer-muted">Default quality</span>
-        <select className="ss-input" value={m.default_process ?? ""} onChange={(e) => setM({ ...m, default_process: e.target.value || null })}>
-          <option value="">First that fits</option>
-          {fit.map((p) => (
-            <option key={p} value={p}>
-              {p}
-            </option>
-          ))}
-        </select>
+        <Select
+          aria-label="Default quality"
+          block
+          value={m.default_process ?? ""}
+          onChange={(v: string) => setM({ ...m, default_process: v || null })}
+          options={[{ value: "", label: "First that fits" }, ...fit.map((p) => ({ value: p, label: p }))]}
+        />
       </label>
       <label className="ss-field">
         <span className="slicer-muted">Swatch quality (Make swatch)</span>
-        <select className="ss-input" value={m.swatch_process ?? ""} onChange={(e) => setM({ ...m, swatch_process: e.target.value || null })}>
-          <option value="">Same as default</option>
-          {fit.map((p) => (
-            <option key={p} value={p}>
-              {p}
-            </option>
-          ))}
-        </select>
+        <Select
+          aria-label="Swatch quality"
+          block
+          value={m.swatch_process ?? ""}
+          onChange={(v: string) => setM({ ...m, swatch_process: v || null })}
+          options={[{ value: "", label: "Same as default" }, ...fit.map((p) => ({ value: p, label: p }))]}
+        />
       </label>
       {nv.processes.length > 0 && (
         <details className="slicer-others">
@@ -482,9 +482,9 @@ function NozzleEditor({
           <ul className="ss-list ss-checks">
             {nv.processes.map((p) => (
               <li key={p}>
-                <label>
-                  <input type="checkbox" checked={m.allowed_processes.includes(p)} onChange={() => toggleAllowed(p)} /> {p}
-                </label>
+                <Checkbox compact checked={m.allowed_processes.includes(p)} onChange={() => toggleAllowed(p)}>
+                  {p}
+                </Checkbox>
               </li>
             ))}
           </ul>

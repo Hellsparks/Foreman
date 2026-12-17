@@ -18,6 +18,8 @@ import { usePhone } from "../hooks/useMediaQuery";
 import { useSend } from "../send/SendProvider";
 import { FilamentPicker, FilamentSwatch, ProgressBar, type FilamentOption } from "../ui";
 import { OverlayPortal } from "../ui/Popover";
+import Checkbox from "../ui/Checkbox";
+import Select from "../ui/Select";
 import { parseScene } from "../viewer/scene";
 import { isModelName, isStlName } from "./models";
 import type { SlicerOpen } from "./SlicerProvider";
@@ -617,13 +619,14 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
           </div>
           <label className="slx-field">
             <span className="slx-field__label">Quality</span>
-            <select className="slx-select" value={process ?? ""} onChange={(e) => setProcess(e.target.value)} disabled={!procs?.processes.length}>
-              {(procs?.processes ?? []).map((p) => (
-                <option key={p} value={p}>
-                  {p}
-                </option>
-              ))}
-            </select>
+            <Select
+              aria-label="Quality"
+              block
+              value={process}
+              onChange={(v: string) => setProcess(v)}
+              disabled={!procs?.processes.length}
+              options={(procs?.processes ?? []).map((p) => ({ value: p, label: p }))}
+            />
           </label>
           <p className="slx-summary" aria-live="polite">
             {loadingValues ? "Reading the preset…" : summary(get)}
@@ -678,12 +681,12 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
         </button>
       ))}
       <span className="slx-tools__div" aria-hidden="true" />
-      <label className="slx-check">
-        <input type="checkbox" checked={arrangeOn} onChange={(e) => setArrangeOn(e.target.checked)} /> Auto-arrange
-      </label>
-      <label className="slx-check" title={anyFace ? "off: you picked a face" : undefined}>
-        <input type="checkbox" checked={orient && !anyFace} disabled={anyFace} onChange={(e) => setOrient(e.target.checked)} /> Auto-orient
-      </label>
+      <Checkbox compact className="slx-check" checked={arrangeOn} onChange={setArrangeOn}>
+        Auto-arrange
+      </Checkbox>
+      <Checkbox compact className="slx-check" title={anyFace ? "off: you picked a face" : undefined} checked={orient && !anyFace} disabled={anyFace} onChange={setOrient}>
+        Auto-orient
+      </Checkbox>
       <span className="slx-tools__sel">Selected: {selPart?.name ?? "—"}</span>
     </div>
   );
@@ -1305,14 +1308,16 @@ function CommonRowView({
           </div>
         )}
         {row.kind === "select" && (
-          <select className="slx-select" aria-label={row.label} value={row.read(get)} onChange={(e) => onSet(row.write(e.target.value))}>
-            {!row.options.some((o) => o.value === row.read(get)) && <option value={row.read(get)}>{row.read(get)}</option>}
-            {row.options.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
+          <Select
+            aria-label={row.label}
+            size="sm"
+            value={row.read(get)}
+            onChange={(v: string) => onSet(row.write(v))}
+            options={[
+              ...(row.options.some((o) => o.value === row.read(get)) ? [] : [{ value: row.read(get), label: row.read(get) }]),
+              ...row.options.map((o) => ({ value: o.value, label: o.label })),
+            ]}
+          />
         )}
         {row.kind === "step" && (
           <span className="slx-stepper" role="group" aria-label={row.label}>
@@ -1385,9 +1390,9 @@ function AllSettings({
       </div>
       <div className="slx-all__bar">
         <input className="slx-input" type="search" placeholder="Search every setting" aria-label="Search settings" value={q} onChange={(e) => setQ(e.target.value)} />
-        <label className="slx-check">
-          <input type="checkbox" checked={onlyChanged} onChange={(e) => setOnlyChanged(e.target.checked)} /> Changed only
-        </label>
+        <Checkbox compact className="slx-check" checked={onlyChanged} onChange={setOnlyChanged}>
+          Changed only
+        </Checkbox>
       </div>
       {!words.length && !onlyChanged && (
         <div className="slx-tabs slx-tabs--wrap" role="tablist" aria-label="Categories">
@@ -1420,16 +1425,18 @@ function AllSettings({
               </div>
               <div className="slx-row__ctl">
                 {s.type === "bool" ? (
-                  <input type="checkbox" aria-label={s.label ?? s.key} checked={v === "1"} onChange={(e) => onSet(s.key, e.target.checked ? "1" : "0")} />
+                  <Checkbox compact aria-label={s.label ?? s.key} checked={v === "1"} onChange={(on) => onSet(s.key, on ? "1" : "0")} />
                 ) : s.enum_values.length ? (
-                  <select className="slx-select" aria-label={s.label ?? s.key} value={v} onChange={(e) => onSet(s.key, e.target.value)}>
-                    {!s.enum_values.includes(v) && <option value={v}>{v}</option>}
-                    {s.enum_values.map((ev, i) => (
-                      <option key={ev} value={ev}>
-                        {s.enum_labels[i] || ev}
-                      </option>
-                    ))}
-                  </select>
+                  <Select
+                    aria-label={s.label ?? s.key}
+                    size="sm"
+                    value={v}
+                    onChange={(nv: string) => onSet(s.key, nv)}
+                    options={[
+                      ...(s.enum_values.includes(v) ? [] : [{ value: v, label: v }]),
+                      ...s.enum_values.map((ev, i) => ({ value: ev, label: s.enum_labels[i] || ev })),
+                    ]}
+                  />
                 ) : (
                   <ValueInput value={v} unit={s.sidetext} label={s.label ?? s.key} onCommit={(nv) => onSet(s.key, nv)} />
                 )}
