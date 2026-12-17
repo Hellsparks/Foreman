@@ -123,6 +123,45 @@ the `FOREMAN__HOST` environment variable.
 The desktop app's "This computer" mode is different: it stays on localhost until you
 turn on **Settings → Security → Let other devices connect**.
 
+### Arch Linux (pacman package, desktop app + service)
+
+`packaging/arch/PKGBUILD` builds `foreman-git`: the desktop app (`foreman-desktop`,
+menu entry "Foreman"), the headless `foreman-server`, and the systemd service
+`foreman` (system user `foreman`, data in `/var/lib/foreman`). The desktop app
+connects to that service, so Foreman keeps running when the window is closed and after
+a reboot. In this build the in-app updater is off; pacman does the updating.
+
+Install (run from the Foreman source folder; these work in fish):
+
+```
+bash scripts/update-arch.sh --no-pull
+```
+
+That builds the package (niced), installs it with `sudo pacman -U` and tells you what
+is left. Nothing is started for you. The service starts with:
+
+```
+sudo systemctl enable --now foreman
+```
+
+First install with data from an earlier Foreman (`~/.local/share/foreman`): quit the old
+server and desktop app first, then copy the data once. The script refuses to overwrite
+an existing `/var/lib/foreman/foreman.db`:
+
+```
+sudo bash scripts/arch-migrate-data.sh
+sudo systemctl enable --now foreman
+```
+
+Then open **Foreman** from the menu and pick the server found on this computer (or add
+`127.0.0.1:9090`). Don't use "This computer" in the app: that would start a second
+server on the same port.
+
+New builds: `bash scripts/update-arch.sh` pulls, builds the committed `HEAD` of the
+checkout (uncommitted changes are not included), installs it and restarts the service.
+The package version is `<version>.r<commit count>.<hash>`, so every new commit is an
+upgrade. Remote access with Tailscale is unchanged: `tailscale serve --bg 9090`.
+
 ### Debian / Ubuntu / Raspberry Pi OS (.deb)
 
 ```
