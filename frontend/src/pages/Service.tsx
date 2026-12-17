@@ -27,7 +27,7 @@ import {
   type TaskView,
 } from "../api/maintenance";
 import { useEventStream } from "../hooks/useEventStream";
-import { Checkbox, EmptyState, FilterBar, PageHeader } from "../ui";
+import { Checkbox, EmptyState, FilterBar, PageHeader, Select } from "../ui";
 import type { ShellContext } from "../shell/Shell";
 import { ToastStack, useToasts } from "../ui";
 import "./Service.css";
@@ -547,11 +547,7 @@ function NewTaskPanel({ printers, printerId, onClose, onCreated, onError }: {
       <InspHead type="Service task" title="New task" onClose={onClose} />
       <label className="svc-field">
         <span className="svc-field__label">Printer</span>
-        <select className="svc-input" value={pid ?? ""} onChange={(e) => setPid(e.target.value ? Number(e.target.value) : null)}>
-          {printers.map((p) => (
-            <option key={p.id} value={p.id}>{p.name}</option>
-          ))}
-        </select>
+        <Select block value={pid} onChange={setPid} options={printers.map((p) => ({ value: p.id, label: p.name }))} />
       </label>
       <Checkbox className="svc-check" checked={startNow} onChange={setStartNow}>
         <span>Just serviced — start counting from now (otherwise the printer's whole job history counts)</span>

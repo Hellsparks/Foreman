@@ -65,11 +65,12 @@ const render = () =>
 const button = (name: string) =>
   [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === name) as HTMLButtonElement | undefined;
 const click = (el: Element | undefined | null) => act(() => (el as HTMLElement).click());
-const setSelect = (el: HTMLSelectElement, v: string) =>
-  act(() => {
-    el.value = v;
-    el.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+/** Pick an option of a ui/Select: open its list, click the option with that label. */
+const setSelect = (el: HTMLButtonElement, optionLabel: string) => {
+  click(el);
+  const opt = [...document.querySelectorAll('[role="option"]')].find((o) => o.textContent?.includes(optionLabel));
+  click(opt);
+};
 
 describe("activeFilterCount", () => {
   it("counts only filters away from their default", () => {
@@ -96,7 +97,7 @@ describe("FilterBar on desktop", () => {
     render();
     expect(document.querySelector('input[type="search"][aria-label="Search history"]')).not.toBeNull();
     expect(document.querySelector('[role="group"][aria-label="Outcome"]')).not.toBeNull();
-    expect(document.querySelector('select[aria-label="Printer"]')).not.toBeNull();
+    expect(document.querySelector('button.ui-select[aria-label="Printer"]')).not.toBeNull();
     expect(button("Filter")).toBeUndefined();
     expect(document.querySelector(".phone-sheet")).toBeNull();
   });
@@ -127,7 +128,7 @@ describe("FilterBar on phone", () => {
     click(filter);
     expect(sheet?.dataset.open).toBe("true");
     expect(sheet?.querySelector('[role="group"][aria-label="Outcome"]')).not.toBeNull();
-    expect(sheet?.querySelector('select[aria-label="Printer"]')).not.toBeNull();
+    expect(sheet?.querySelector('button.ui-select[aria-label="Printer"]')).not.toBeNull();
   });
 
   it("shows a badge with the number of active filters", () => {
@@ -138,7 +139,7 @@ describe("FilterBar on phone", () => {
     click(document.querySelector(".ui-filter-chip"));
     click(button("Good"));
     expect(badge()?.textContent).toBe("1");
-    setSelect(document.querySelector('select[aria-label="Printer"]') as HTMLSelectElement, "1");
+    setSelect(document.querySelector('button.ui-select[aria-label="Printer"]') as HTMLButtonElement, "HellV0");
     click(button("Low"));
     expect(badge()?.textContent).toBe("3");
     expect(document.querySelector(".ui-filter-chip")?.getAttribute("data-active")).toBe("true");

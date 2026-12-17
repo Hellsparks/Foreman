@@ -1,6 +1,7 @@
 /** Settings → Printers: connection paths, failover, auth, remove. */
 import { useEffect, useState } from "react";
 import Checkbox from "../ui/Checkbox";
+import Select from "../ui/Select";
 import { api, viaPath } from "../api/client";
 import { setupApi } from "../api/setup";
 import type { PrinterWithStatus, PrinterPath, PathTestResult } from "../api/client";
@@ -556,58 +557,26 @@ function SettingsPrinterConfigForm({ printer }: { printer: PrinterWithStatus }) 
       >
         <label style={{ display: "flex", flexDirection: "column", gap: "var(--fw-space-1)" }}>
           <span style={{ fontSize: 12, fontWeight: "bold" }}>Switch after</span>
-          <select
-            value={failAfter}
-            onChange={(e) => setFailAfter(Number(e.target.value))}
-            style={{
-              minHeight: 32,
-              border: "var(--fw-border-width) solid var(--fw-muted)",
-              background: "var(--fw-raised)",
-              padding: "0 var(--fw-space-2)",
-              borderRadius: "var(--fw-radius)",
-            }}
-          >
-            {FAIL_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>{o.label}</option>
-            ))}
-          </select>
+          <Select size="sm" block value={failAfter} onChange={setFailAfter} options={FAIL_OPTIONS} />
         </label>
         <label style={{ display: "flex", flexDirection: "column", gap: "var(--fw-space-1)" }}>
           <span style={{ fontSize: 12, fontWeight: "bold" }}>Go back up when</span>
-          <select
-            value={returnAfter}
-            onChange={(e) => setReturnAfter(Number(e.target.value))}
-            style={{
-              minHeight: 32,
-              border: "var(--fw-border-width) solid var(--fw-muted)",
-              background: "var(--fw-raised)",
-              padding: "0 var(--fw-space-2)",
-              borderRadius: "var(--fw-radius)",
-            }}
-          >
-            {RETURN_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>{o.label}</option>
-            ))}
-          </select>
+          <Select size="sm" block value={returnAfter} onChange={setReturnAfter} options={RETURN_OPTIONS} />
         </label>
         {spools && (
         <label style={{ display: "flex", flexDirection: "column", gap: "var(--fw-space-1)" }}>
           <span style={{ fontSize: 12, fontWeight: "bold" }}>Filament use reported by</span>
-          <select
+          <Select
+            size="sm"
+            block
             value={reporter}
-            onChange={(e) => setReporter(e.target.value as "auto" | "moonraker" | "foreman")}
-            style={{
-              minHeight: 32,
-              border: "var(--fw-border-width) solid var(--fw-muted)",
-              background: "var(--fw-raised)",
-              padding: "0 var(--fw-space-2)",
-              borderRadius: "var(--fw-radius)",
-            }}
-          >
-            <option value="auto">Auto (Moonraker if linked to Spoolman)</option>
-            <option value="moonraker">Moonraker [spoolman]</option>
-            <option value="foreman">Foreman (from the file)</option>
-          </select>
+            onChange={setReporter}
+            options={[
+              { value: "auto" as const, label: "Auto (Moonraker if linked to Spoolman)" },
+              { value: "moonraker" as const, label: "Moonraker [spoolman]" },
+              { value: "foreman" as const, label: "Foreman (from the file)" },
+            ]}
+          />
         </label>
         )}
       </div>

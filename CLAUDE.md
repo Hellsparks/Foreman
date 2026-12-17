@@ -24,6 +24,7 @@
 ## Stack
 - Backend: Rust only, no Python/Node at runtime. Exception (D11): one C++ glue file in `crates/foreman-bambu-helper/` (via `cc`); see doc 05 Phase 2C.
 - Frontend: Vite + React + TS, styled only from Fieldwork: no Tailwind, no other UI kit, no hardcoded hex.
+- Form controls only from `frontend/src/ui/` (Select, Checkbox, Radio, Range, `.ui-input`); never a raw `<select>`, checkbox, radio or range. `src/ui/controls.guard.test.ts` enforces it.
 - `frontend/src/design/{DESIGN.md,tokens.css,AGENTS.md}`: the design authority, `--fw-*` variables only; never modify (copied from `Hellsparks/Fieldwork-designtemplate`).
 - Support 4 schemes (fieldwork/vector/foundry/olive) × light/dark via `data-fw-theme`/`data-fw-mode` on `<html>`; no per-printer themes.
 - Server code: no `unwrap()`/`expect()`; errors via `thiserror` as `AppError` (foreman-core); logs via `tracing`.

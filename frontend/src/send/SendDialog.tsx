@@ -15,7 +15,7 @@ import { spools as spoolsApi } from "../api/spools";
 import type { PrinterState } from "../api/types/PrinterState";
 import { usePhone } from "../hooks/useMediaQuery";
 import { useSignedUrl } from "../hooks/useSignedUrl";
-import { Checkbox, FilamentPicker, StatusChip, type FilamentOption } from "../ui";
+import { Checkbox, FilamentPicker, Select, StatusChip, type FilamentOption } from "../ui";
 import { OverlayPortal } from "../ui/Popover";
 import {
   BADGE,
@@ -319,14 +319,15 @@ function PrinterStep({
         {plates.length > 1 && (
           <label className="sd-copies">
             <span className="sd-label">Plate</span>
-            <select value={plate} onChange={(e) => setPlate(Number(e.target.value))} aria-label="Plate">
-              {plates.map((p) => (
-                <option key={p.index} value={p.index}>
-                  Plate {p.index}
-                  {p.print_time_secs ? ` · ${duration(p.print_time_secs)}` : ""}
-                </option>
-              ))}
-            </select>
+            <Select
+              aria-label="Plate"
+              value={plate}
+              onChange={setPlate}
+              options={plates.map((p) => ({
+                value: p.index,
+                label: `Plate ${p.index}${p.print_time_secs ? ` · ${duration(p.print_time_secs)}` : ""}`,
+              }))}
+            />
           </label>
         )}
         {isPlated && (

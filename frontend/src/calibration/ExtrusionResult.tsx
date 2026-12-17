@@ -6,6 +6,7 @@
 import { useEffect, useState } from "react";
 import { calibrationApi, type ShrinkFilament, type StarSlice } from "../api/calibration";
 import { suggestedFlow, type Extrusion } from "./calistarMath";
+import Select from "../ui/Select";
 
 /** The sliced copy the estimate reads: the picked one, else the newest that has both values. */
 export function useStarSlices(modelId: string | undefined, onError: (e: string) => void) {
@@ -85,13 +86,13 @@ export function ExtrusionTile({ ex, slices, slice, onPick }: {
       {ex && slice && (slices?.length ?? 0) > 1 ? (
         <label className="tl-small tl-muted cs-slice">
           Settings from
-          <select className="tl-input cs-slice__sel" value={slice.file_id} onChange={(e) => onPick(Number(e.target.value))}>
-            {slices!.map((s) => (
-              <option key={s.file_id} value={s.file_id}>
-                {s.path}
-              </option>
-            ))}
-          </select>
+          <Select
+            block
+            className="cs-slice__sel"
+            value={slice.file_id}
+            onChange={onPick}
+            options={slices!.map((s) => ({ value: s.file_id, label: s.path }))}
+          />
         </label>
       ) : (
         est && "flow" in est && slice && <div className="tl-small tl-muted">from {slice.path}</div>

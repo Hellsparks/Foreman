@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { backupApi, type BackupEntry, type BackupOverview, type BackupSettingsDto, type InspectResult } from "../api/backup";
 import Button from "../ui/Button";
 import Checkbox from "../ui/Checkbox";
+import Select from "../ui/Select";
 import { useFilament } from "../filament/policy";
 import { compareRows, countsLine, fmtBytes, fmtWhen, scheduleText, WEEKDAYS } from "./backupLogic";
 import "./Backup.css";
@@ -134,19 +135,23 @@ export default function BackupSettings() {
           Schedule
         </h3>
         <div className="bk-field">
-          <select className="bk-select" aria-label="Schedule" value={draft.schedule} onChange={(e) => set({ schedule: e.target.value as BackupSettingsDto["schedule"] })}>
-            <option value="off">Off</option>
-            <option value="daily">Daily</option>
-            <option value="weekly">Weekly</option>
-          </select>
+          <Select
+            aria-label="Schedule"
+            value={draft.schedule}
+            onChange={(schedule) => set({ schedule })}
+            options={[
+              { value: "off" as BackupSettingsDto["schedule"], label: "Off" },
+              { value: "daily" as BackupSettingsDto["schedule"], label: "Daily" },
+              { value: "weekly" as BackupSettingsDto["schedule"], label: "Weekly" },
+            ]}
+          />
           {draft.schedule === "weekly" && (
-            <select className="bk-select" aria-label="Weekday" value={draft.weekday} onChange={(e) => set({ weekday: Number(e.target.value) })}>
-              {WEEKDAYS.map((d, i) => (
-                <option key={d} value={i + 1}>
-                  {d}
-                </option>
-              ))}
-            </select>
+            <Select
+              aria-label="Weekday"
+              value={draft.weekday}
+              onChange={(weekday) => set({ weekday })}
+              options={WEEKDAYS.map((d, i) => ({ value: i + 1, label: d }))}
+            />
           )}
           {draft.schedule !== "off" && (
             <input type="time" className="bk-select" aria-label="Time" value={draft.time} onChange={(e) => set({ time: e.target.value })} />

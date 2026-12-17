@@ -5,7 +5,7 @@ import { api, viaPath } from "../api/client";
 import type { PrinterWithStatus, PrinterCapabilities, MacroFavourite, PrinterPath, PathTestResult } from "../api/client";
 import type { PrinterStatus } from "../api/types/PrinterStatus";
 import type { ShellContext } from "../shell/Shell";
-import { StatusChip, SectionLabel, Button, Checkbox, PhoneSheet, EdgePanel, HeaderActions, Menu, ToastStack, useToasts } from "../ui";
+import { StatusChip, SectionLabel, Button, Checkbox, Range, Select, PhoneSheet, EdgePanel, HeaderActions, Menu, ToastStack, useToasts } from "../ui";
 import { createPortal } from "react-dom";
 import { TOPBAR_SLOT_ID } from "../shell/TopBar";
 import { FilesTab, SshSettings, TerminalTab } from "./PrinterFiles";
@@ -1489,45 +1489,13 @@ function PrinterConfigTab({
               <span style={{ fontSize: 12, fontWeight: "bold" }}>
                 Switch to the next path after
               </span>
-              <select
-                value={failAfter}
-                onChange={(e) => setFailAfter(Number(e.target.value))}
-                style={{
-                  minHeight: "var(--fw-control-h-sm)",
-                  border: "var(--fw-border-width) solid var(--fw-muted)",
-                  background: "var(--fw-raised)",
-                  padding: "0 var(--fw-space-2)",
-                  borderRadius: "var(--fw-radius)",
-                }}
-              >
-                {FAIL_OPTIONS.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
-              </select>
+              <Select size="sm" block value={failAfter} onChange={setFailAfter} options={FAIL_OPTIONS} />
             </label>
             <label style={{ display: "flex", flexDirection: "column", gap: "var(--fw-space-1)" }}>
               <span style={{ fontSize: 12, fontWeight: "bold" }}>
                 Go back up when a higher path is
               </span>
-              <select
-                value={returnAfter}
-                onChange={(e) => setReturnAfter(Number(e.target.value))}
-                style={{
-                  minHeight: "var(--fw-control-h-sm)",
-                  border: "var(--fw-border-width) solid var(--fw-muted)",
-                  background: "var(--fw-raised)",
-                  padding: "0 var(--fw-space-2)",
-                  borderRadius: "var(--fw-radius)",
-                }}
-              >
-                {RETURN_OPTIONS.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
-              </select>
+              <Select size="sm" block value={returnAfter} onChange={setReturnAfter} options={RETURN_OPTIONS} />
             </label>
           </div>
 
@@ -1600,15 +1568,7 @@ function PrinterConfigTab({
               {Math.round(overlayAlpha * 100)}%
             </span>
           </span>
-          <input
-            type="range"
-            min={0.2}
-            max={1}
-            step={0.05}
-            value={overlayAlpha}
-            onChange={(e) => onOverlayAlpha(Number(e.target.value))}
-            style={{ accentColor: "var(--fw-accent-hover)" }}
-          />
+          <Range min={0.2} max={1} step={0.05} value={overlayAlpha} onChange={onOverlayAlpha} />
           <span style={{ fontSize: 12, color: "var(--fw-muted)" }}>
             How see-through the Console and Macros panels are over the webcam. Applies immediately and is saved in
             this browser.
