@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SliceJobInfo } from "../api/types/SliceJobInfo";
+import type { SuggestedBy } from "../api/types/SuggestedBy";
 import {
   apply,
   arrange,
@@ -26,6 +27,8 @@ import {
   summary,
   tabChanges,
   turn,
+  suggestionOf,
+  autoMapOf,
   type SegRow,
   type StepRow,
 } from "./slicerLogic";
@@ -223,5 +226,33 @@ describe("models", () => {
     const { tri, colour } = sceneTriangles(scene);
     expect([...tri]).toEqual([10, 20, 0, 11, 20, 0, 10, 21, 0]);
     expect(colour).toBe("FF0000");
+  });
+});
+
+describe("setting a printer up", () => {
+  const map = (machine: string, nozzle: number) => ({ machine_preset: machine, nozzle, default_process: null, allowed_processes: [], swatch_process: null });
+  const view = (by: SuggestedBy, mapped = false) => ({
+    printer_id: 1,
+    installed: 0.4,
+    current: 0.4,
+    nozzles: [0.2, 0.4].map((n) => ({
+      nozzle: n,
+      installed: n === 0.4,
+      mapping: mapped ? map(`M ${n} nozzle`, n) : null,
+      suggestion: mapped ? null : map(`M ${n} nozzle`, n),
+      suggested_by: mapped ? null : by,
+      processes: [],
+    })),
+  });
+  it("suggests the nozzle the printer slices with", () => {
+    expect(suggestionOf(view("name"))).toEqual({ mapping: map("M 0.4 nozzle", 0.4), by: "name", nozzle: 0.4 });
+    expect(suggestionOf(view("name", true))).toBeNull();
+  });
+  it("sets up only a Bambu printer it is sure of", () => {
+    expect(autoMapOf("bambu", view("model"))?.machine_preset).toBe("M 0.4 nozzle");
+    expect(autoMapOf("bambu", view("profile"))).not.toBeNull();
+    expect(autoMapOf("moonraker", view("model"))).toBeNull();
+    expect(autoMapOf("bambu", view("generic"))).toBeNull();
+    expect(autoMapOf("bambu", view("model", true))).toBeNull();
   });
 });

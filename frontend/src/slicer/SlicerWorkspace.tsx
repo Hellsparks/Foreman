@@ -44,6 +44,9 @@ import {
   setValues,
   sizeAfter,
   sortPrinters,
+  suggestionOf,
+  SUGGESTED_BY,
+  autoMapOf,
   stageOf,
   stepValue,
   summary,
@@ -118,12 +121,16 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
   // ── data ──
   const [printers, setPrinters] = useState<PrinterWithStatus[]>([]);
   const [mapped, setMapped] = useState<Set<number>>(new Set());
+  /** Each printer's nozzle sizes and profiles (suggestions for the ones not set up). */
+  const [views, setViews] = useState<Record<number, MappingView>>({});
   const [orca, setOrca] = useState<string>("");
   const [schema, setSchema] = useState<SettingsSchema | null>(null);
   const [printerId, setPrinterId] = useState<number | null>(start.printerId ?? null);
   const [view, setView] = useState<MappingView | null>(null);
   const [nozzle, setNozzle] = useState<number | null>(null);
   const [procs, setProcs] = useState<ProcessList | null>(null);
+  /** Which printer and nozzle `procs` belongs to: no request mixes one printer with another's quality. */
+  const [procsFor, setProcsFor] = useState("");
   const [process, setProcess] = useState<string | null>(null);
   const [base, setBase] = useState<Values>({});
   const [bed, setBed] = useState<Bed | null>(null);
@@ -193,6 +200,46 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
     if (more) addParts(more.ids);
   }, [more, addParts]);
 
+  // Every printer's setup. A Bambu printer whose model names its Orca profile is
+  // set up on the spot; a guess (Klipper) waits for "Use it".
+  const autoTried = useRef(new Set<number>());
+  useEffect(() => {
+    for (const p of printers) {
+      if (autoTried.current.has(p.id)) continue;
+      autoTried.current.add(p.id);
+      slicing.mapping(p.id).then(
+        async (v) => {
+          const auto = mapped.has(p.id) ? null : autoMapOf(p.firmware, v);
+          if (auto) {
+            try {
+              v = await slicing.putMapping(p.id, auto);
+              setMapped((m) => new Set(m).add(p.id));
+              onToast(`Set up ${p.name} for slicing with ${auto.machine_preset} (change it in Settings › Slicing).`);
+            } catch {
+              // Left for "Use it".
+            }
+          }
+          setViews((vs) => ({ ...vs, [p.id]: v }));
+        },
+        () => {},
+      );
+    }
+  }, [printers, mapped, onToast]);
+
+  const setUpPrinter = useCallback(
+    async (id: number) => {
+      const s = suggestionOf(views[id]);
+      if (!s) throw new Error("No suggested profile: pick one in Settings › Slicing.");
+      const v = await slicing.putMapping(id, s.mapping);
+      setViews((vs) => ({ ...vs, [id]: v }));
+      setMapped((m) => new Set(m).add(id));
+      setPrinterId(id);
+      setView(v);
+      setNozzle(v.current);
+    },
+    [views],
+  );
+
   // The printer list, best first.
   const choices: PrinterChoice[] = useMemo(
     () =>
@@ -236,6 +283,7 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
     slicing.processes(printerId, nozzle).then(
       (p) => {
         setProcs(p);
+        setProcsFor(`${printerId}:${nozzle}`);
         setProcess((cur) => (cur && p.processes.includes(cur) ? cur : p.default_process ?? p.processes[0] ?? null));
       },
       (e) => setError(errText(e)),
@@ -246,6 +294,7 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
   const [loadingValues, setLoadingValues] = useState(false);
   useEffect(() => {
     if (printerId == null || nozzle == null || !procs?.mapped || !process) return;
+    if (procsFor !== `${printerId}:${nozzle}` || !procs.processes.includes(process)) return;
     let live = true;
     setLoadingValues(true);
     slicing
@@ -265,7 +314,7 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
     return () => {
       live = false;
     };
-  }, [printerId, nozzle, process, procs?.mapped]);
+  }, [printerId, nozzle, process, procs, procsFor]);
 
   // Slice progress.
   const jobId = job?.id ?? null;
@@ -332,7 +381,9 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
   const block: string | null =
     printerId == null
       ? "Pick a printer."
-      : procs && !procs.mapped
+      : procsFor !== `${printerId}:${nozzle}` || !procs || (procs.mapped && procs.processes.length > 0 && !procs.processes.includes(process ?? ""))
+        ? "Reading the printer's qualities…"
+        : !procs.mapped
         ? `No slicing profile for a ${nozzle} mm nozzle on ${printer?.name ?? "this printer"}.`
         : !parts.length
           ? "Add a part to slice."
@@ -340,7 +391,9 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
             ? `${parts.find((p) => p.error)?.name} could not be read.`
             : parts.some((p) => !p.tri)
               ? "Loading the parts…"
-              : tooBig;
+              : loadingValues
+                ? "Reading the preset…"
+                : tooBig;
 
   // ── 3D view (Prepare) ──
   const host = useRef<HTMLDivElement>(null);
@@ -511,6 +564,8 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
           printers={printers}
           value={printerId}
           onChange={setPrinterId}
+          views={views}
+          onSetUp={setUpPrinter}
           slots={slots}
           bed={bed}
           fit={tooBig}
@@ -559,7 +614,7 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
             </select>
           </label>
           <p className="slx-summary" aria-live="polite">
-            {loadingValues && !Object.keys(base).length ? "Reading the preset…" : summary(get)}
+            {loadingValues ? "Reading the preset…" : summary(get)}
           </p>
           <div className="slx-tabs" role="tablist" aria-label="Setting groups">
             {TABS.map((t) => {
@@ -572,7 +627,8 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
               );
             })}
           </div>
-          <div role="tabpanel" className="slx-rows">
+          {/* Not while the preset is read: a change is kept only if it differs from the preset. */}
+          <fieldset role="tabpanel" className="slx-rows" disabled={loadingValues} aria-busy={loadingValues}>
             {COMMON.filter((r) => r.tab === tab && (!r.visible || r.visible(get))).map((r) => (
               <CommonRowView
                 key={r.id}
@@ -584,7 +640,7 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
                 onReset={() => setOverrides((o) => resetKeys(o, r.keys))}
               />
             ))}
-          </div>
+          </fieldset>
         </section>
       </div>
     );
@@ -802,6 +858,8 @@ function PrinterPicker({
   printers,
   value,
   onChange,
+  views,
+  onSetUp,
   slots,
   bed,
   fit,
@@ -811,14 +869,30 @@ function PrinterPicker({
   printers: PrinterWithStatus[];
   value: number | null;
   onChange: (id: number) => void;
+  views: Record<number, MappingView>;
+  /** Save the suggested profile for this printer, then pick it. */
+  onSetUp: (id: number) => Promise<void>;
   slots: LoadedSlot[];
   bed: Bed | null;
   fit: string | null;
   statusOf: (id: number) => PrinterStatus | null;
 }) {
+  const noneSetUp = choices.length > 0 && !choices.some((c) => c.mapped);
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
+  const [busyId, setBusyId] = useState<number | null>(null);
+  const [err, setErr] = useState("");
   const box = useRef<HTMLDivElement>(null);
+  // Nothing set up yet: show the list (with its "Use it" buttons) straight away.
+  const shownOnce = useRef(false);
+  // Wait for every printer's setup: a Bambu printer may be set up on its own first.
+  const looked = choices.every((c) => views[c.id]);
+  useEffect(() => {
+    if (noneSetUp && looked && !shownOnce.current) {
+      shownOnce.current = true;
+      setOpen(true);
+    }
+  }, [noneSetUp, looked]);
   useEffect(() => {
     if (!open) return;
     const off = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
@@ -827,11 +901,23 @@ function PrinterPicker({
   }, [open]);
   const cur = printers.find((p) => p.id === value) ?? null;
   const shown = choices.filter((c) => c.name.toLowerCase().includes(q.trim().toLowerCase()));
+  const setUp = async (id: number) => {
+    setBusyId(id);
+    setErr("");
+    try {
+      await onSetUp(id);
+      setOpen(false);
+    } catch (e) {
+      setErr(errText(e));
+    } finally {
+      setBusyId(null);
+    }
+  };
   return (
     <section className="slx-sec slx-printer" aria-label="Printer" ref={box}>
       <h3 className="slx-label">Printer</h3>
-      <button type="button" className="slx-printer__btn" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        <span className="slx-printer__name">{cur?.name ?? "Pick a printer"}</span>
+      <button type="button" className="slx-printer__btn" aria-haspopup="true" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        <span className="slx-printer__name">{cur?.name ?? (noneSetUp ? "Set up slicing profiles" : "Pick a printer")}</span>
         {cur && <span className="slx-printer__state">{stateText(cur, statusOf(cur.id))}</span>}
         <span className="slx-printer__slots" aria-label="Loaded filament">
           {slots.slice(0, 8).map((s) => (
@@ -842,22 +928,26 @@ function PrinterPicker({
           {bed ? (fit ? "a part is too big" : `Bed ${Math.round(bed.width)} × ${Math.round(bed.depth)} mm · everything fits`) : ""}
         </span>
         <span aria-hidden="true" className="slx-printer__caret">
-          ▾
+          {open ? "▴" : "▾"}
         </span>
       </button>
       {open && (
         <div className="slx-printer__menu">
+          {noneSetUp && <p className="slx-note-sm">No printer has a slicing profile yet. Use the suggested one, or pick one in Settings.</p>}
           {choices.length > 6 && (
             <input className="slx-input" type="search" placeholder="Search printers" aria-label="Search printers" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
           )}
-          <ul role="listbox" aria-label="Printers" className="slx-printer__list">
+          <ul aria-label="Printers" className="slx-printer__list">
             {shown.map((c) => {
               const p = printers.find((x) => x.id === c.id);
+              const s = c.mapped ? null : suggestionOf(views[c.id]);
               return (
-                <li key={c.id} role="option" aria-selected={c.id === value} aria-disabled={!c.mapped}>
+                <li key={c.id}>
                   <button
                     type="button"
                     className="slx-printer__opt"
+                    aria-current={c.id === value ? "true" : undefined}
+                    title={c.mapped ? undefined : "Set this printer up for slicing first"}
                     disabled={!c.mapped}
                     onClick={() => {
                       onChange(c.id);
@@ -866,14 +956,33 @@ function PrinterPicker({
                   >
                     <span className="slx-printer__name">{c.name}</span>
                     <span className="slx-printer__state">{p ? stateText(p, statusOf(c.id)) : c.state}</span>
-                    {!c.mapped && <span className="slx-printer__why">No Orca profile yet</span>}
                   </button>
+                  {!c.mapped && (
+                    <div className="slx-printer__setup">
+                      {s ? (
+                        <>
+                          <span className="slx-printer__why">
+                            Suggested: <b>{s.mapping.machine_preset}</b> (from {SUGGESTED_BY[s.by]})
+                          </span>
+                          <button type="button" className="ui-btn ui-btn--small ui-btn--primary" disabled={busyId != null} onClick={() => void setUp(c.id)}>
+                            {busyId === c.id ? "Setting up…" : "Use it"}
+                          </button>
+                        </>
+                      ) : (
+                        <span className="slx-printer__why">{views[c.id] ? "No matching Orca profile found." : "Looking for a profile…"}</span>
+                      )}
+                      <Link className="slx-link" to="/settings/slicing">
+                        Choose another…
+                      </Link>
+                    </div>
+                  )}
                 </li>
               );
             })}
           </ul>
+          {err && <p className="slx-warn">{err}</p>}
           <Link className="slx-link" to="/settings/slicing">
-            Map an Orca profile to more printers →
+            All slicing profiles in Settings →
           </Link>
         </div>
       )}

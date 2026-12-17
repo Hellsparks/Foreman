@@ -147,6 +147,8 @@ fn presets() -> Vec<PresetEntry> {
         preset(PresetKind::Process, "0.20mm Standard @BBL A1"),
         preset(PresetKind::Process, "0.16mm Optimal @BBL A1"),
         preset(PresetKind::Process, "0.20mm Standard @BBL X1C"),
+        preset(PresetKind::Machine, "MyKlipper 0.4 nozzle"),
+        preset(PresetKind::Machine, "Voron 0.1 0.4 nozzle"),
         preset(PresetKind::Filament, "Generic PLA @System"),
         preset(PresetKind::Filament, "Generic PETG @System"),
     ]
@@ -624,4 +626,50 @@ fn nozzle_not_fitted_warning() {
     let w = nozzle_warning(Some(0.6), Some(0.4)).expect("warning");
     assert_eq!(w.class.as_deref(), Some("nozzle_not_fitted"));
     assert!(w.reason.contains("0.6 mm") && w.reason.contains("0.4 mm"));
+}
+
+/// A printer nobody set up yet: a Bambu printer is known by its serial number
+/// (even switched off), a Klipper "HellV0" by its name (a V0.2 is Orca's Voron 0.1).
+#[tokio::test]
+async fn suggestions_for_printers_not_set_up() {
+    let stub = Arc::new(Stub::default());
+    let (_dir, api, _state, _printer, _cube) = setup(Arc::clone(&stub)).await;
+    let add = |body: Value| {
+        let api = &api;
+        async move {
+            let (st, v) = api.send("POST", "/api/printers", Some(body)).await;
+            assert_eq!(st, StatusCode::CREATED, "{v}");
+            v["id"].as_i64().expect("id")
+        }
+    };
+    let a1 = add(
+        json!({"name": "Shop A1", "firmware": "bambu", "host": "192.0.2.7",
+                        "serial_number": "03919A000000000"}),
+    )
+    .await;
+    let v0 = add(json!({"name": "HellV0", "firmware": "moonraker", "host": "192.0.2.8"})).await;
+    let other = add(json!({"name": "Shelf", "firmware": "moonraker", "host": "192.0.2.9"})).await;
+    let at_04 = |v: &Value| {
+        v["nozzles"]
+            .as_array()
+            .expect("nozzles")
+            .iter()
+            .find(|n| n["nozzle"].as_f64() == Some(0.4))
+            .cloned()
+            .expect("0.4")
+    };
+    for (id, machine, by) in [
+        (a1, "Bambu Lab A1 0.4 nozzle", "model"),
+        (v0, "Voron 0.1 0.4 nozzle", "name"),
+        (other, "MyKlipper 0.4 nozzle", "generic"),
+    ] {
+        let (st, v) = api
+            .send("GET", &format!("/api/slicing/printers/{id}"), None)
+            .await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        let n = at_04(&v);
+        assert!(n["mapping"].is_null(), "{v}");
+        assert_eq!(n["suggestion"]["machine_preset"], machine, "{v}");
+        assert_eq!(n["suggested_by"], by, "{v}");
+    }
 }

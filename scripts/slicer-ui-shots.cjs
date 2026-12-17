@@ -39,7 +39,8 @@ const check = (name, ok, detail = "") => {
     const page = await c.newPage();
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
-    page.on("console", (m) => m.type() === "error" && !/WebGL|GPU|favicon|401|Missing feature/.test(m.text()) && errors.push(m.text()));
+    page.on("response", (r) => r.status() >= 400 && r.status() !== 401 && errors.push(`${r.status()} ${r.request().method()} ${new URL(r.url()).pathname}`));
+    page.on("console", (m) => m.type() === "error" && !/WebGL|GPU|favicon|401|Missing feature|Failed to load resource/.test(m.text()) && errors.push(m.text()));
     const shot = (name) => page.screenshot({ path: path.join(OUT, `${name}-${size}.png`) });
     const wide = () =>
       page.evaluate(() => [...document.querySelectorAll(".slx *")].filter((e) => !e.closest(".slx-tools") && e.getBoundingClientRect().right > window.innerWidth + 1 && e.offsetParent).length);
@@ -55,6 +56,32 @@ const check = (name, ok, detail = "") => {
       });
       await page.locator(".slx").waitFor({ timeout: 15000 });
       check(`${size} popup opens`, true);
+      // Nobody set a printer up: the A1 is set up from its serial number on its own.
+      const printerName = page.locator(".slx-printer__btn .slx-printer__name");
+      await page.waitForFunction(() => document.querySelector(".slx-printer__btn .slx-printer__name")?.textContent === "A1 (made up)", null, { timeout: 20000 });
+      check(`${size} A1 set up on its own`, true);
+      if (!phone) {
+        // HellV0 (Klipper) gets Voron 0.1 suggested, one click.
+        if (!(await page.locator(".slx-printer__menu").count())) await page.locator(".slx-printer__btn").click();
+        const row = page.locator(".slx-printer__list li", { hasText: "HellV0" });
+        const why = await row.locator(".slx-printer__why").textContent({ timeout: 10000 });
+        check(`${size} HellV0 suggestion`, /Voron 0\.1 0\.4 nozzle.*its name/.test(why ?? ""), why);
+        // The list pushes the parts down: nothing covers "Add from Library".
+        const menu = await page.locator(".slx-printer__menu").boundingBox();
+        const add = await page.locator(".slx-add").boundingBox();
+        check(`${size} list does not cover parts`, !!menu && !!add && add.y >= menu.y + menu.height);
+        await shot("setup");
+        await row.getByRole("button", { name: "Use it" }).click();
+        await page.waitForFunction(() => document.querySelector(".slx-printer__btn .slx-printer__name")?.textContent === "HellV0", null, { timeout: 15000 });
+        check(`${size} HellV0 set up and picked`, (await printerName.textContent()) === "HellV0");
+        // Outside click closes the list; back to the A1 for the slice.
+        await page.locator(".slx-printer__btn").click();
+        await page.locator(".slx-sec__head").first().click();
+        check(`${size} list closes on outside click`, (await page.locator(".slx-printer__menu").count()) === 0);
+        await page.locator(".slx-printer__btn").click();
+        await page.locator(".slx-printer__opt", { hasText: "A1 (made up)" }).click();
+        await page.waitForFunction(() => document.querySelector(".slx-printer__btn .slx-printer__name")?.textContent === "A1 (made up)");
+      }
       // A second part, from the Library list in the panel.
       await page.getByRole("button", { name: "+ Add from Library" }).click();
       await page.locator(".slx-add__list").getByText("Models", { exact: false }).first().click().catch(() => {});

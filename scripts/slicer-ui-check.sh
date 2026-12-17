@@ -51,9 +51,10 @@ for _ in $(seq 1 120); do
 done
 echo "      orca: $(jq -c '{found: .orca.found, version: .orca.version, how: .orca.how}' <<<"$st")"
 
-a1="$(api POST /api/printers '{"name":"A1 (made up)","firmware":"bambu","host":"192.0.2.21"}' | jq -r .id)"
-api POST /api/printers '{"name":"Klipper (made up)","firmware":"moonraker","host":"192.0.2.22"}' >/dev/null
-api PUT "/api/slicing/printers/$a1" '{"machine_preset":"Bambu Lab A1 0.4 nozzle","nozzle":0.4,"default_process":"0.20mm Standard @BBL A1","allowed_processes":[],"swatch_process":null}' >/dev/null
+# Nothing set up for slicing: the popup sets the A1 up on its own (model from its
+# serial number) and offers Voron 0.1 for "HellV0" (one click).
+api POST /api/printers '{"name":"A1 (made up)","firmware":"bambu","host":"192.0.2.21","serial_number":"03919A000000000"}' >/dev/null
+api POST /api/printers '{"name":"HellV0","firmware":"moonraker","host":"192.0.2.22"}' >/dev/null
 box 40 20 10 >"$RUN/bracket.stl"
 box 20 20 30 >"$RUN/cube.stl"
 up() { curl -s -H "Authorization: Bearer $token" -F "file=@$1" "$BASE/api/library/upload?path=Models" | jq -r '.entries[0].id'; }

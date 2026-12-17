@@ -5,7 +5,10 @@
  * No React, no fetches: everything here is unit-tested.
  */
 import type { Ground } from "../api/types/Ground";
+import type { MappingView } from "../api/types/MappingView";
+import type { PrinterMapping } from "../api/types/PrinterMapping";
 import type { SliceJobInfo } from "../api/types/SliceJobInfo";
+import type { SuggestedBy } from "../api/types/SuggestedBy";
 
 // ── stages ──────────────────────────────────────────────────────────────────
 
@@ -583,3 +586,35 @@ export function sceneTriangles(scene: SceneLike): { tri: Float32Array; colour: s
   }
   return { tri: out, colour };
 }
+
+// ── setting a printer up ────────────────────────────────────────────────────
+
+export interface Suggestion {
+  mapping: PrinterMapping;
+  by: SuggestedBy;
+  nozzle: number;
+}
+
+/** What Foreman would set an unmapped printer up with, at the nozzle it slices with. */
+export function suggestionOf(view: MappingView | null | undefined): Suggestion | null {
+  if (!view || view.nozzles.some((n) => n.mapping)) return null;
+  const at = view.nozzles.find((n) => Math.abs(n.nozzle - view.current) < 0.001) ?? view.nozzles.find((n) => n.suggestion);
+  if (!at?.suggestion || !at.suggested_by) return null;
+  return { mapping: { ...at.suggestion, nozzle: at.nozzle }, by: at.suggested_by, nozzle: at.nozzle };
+}
+
+/** Set up without asking: a Bambu printer whose model (or a profile set on it)
+ *  names the machine exactly. Guesses wait for one click. */
+export function autoMapOf(firmware: string, view: MappingView | null | undefined): PrinterMapping | null {
+  const s = suggestionOf(view);
+  return s && firmware === "bambu" && (s.by === "model" || s.by === "profile") ? s.mapping : null;
+}
+
+export const SUGGESTED_BY: Record<SuggestedBy, string> = {
+  profile: "the profile set on the printer",
+  model: "the model it reports",
+  name: "its name",
+  bed: "its bed size and kinematics",
+  generic: "a generic Klipper printer",
+  sibling: "its other nozzle sizes",
+};

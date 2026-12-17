@@ -9,8 +9,8 @@ use super::{
     mesh::{bed_centre, Mesh},
     output,
     presets::{
-        self, nozzle_of, process_fits, suggest_machine, Overlay, PresetEntry, PresetKind,
-        PresetSource, PrinterHints,
+        self, nozzle_of, process_fits, suggest_machine, suggest_machine_by, Overlay, PresetEntry,
+        PresetKind, PresetSource, PrinterHints, SuggestedBy,
     },
     settings, Version, MIN_VERSION,
 };
@@ -92,6 +92,84 @@ fn machine(name: &str, vendor: &str) -> PresetEntry {
         vendor: Some(vendor.into()),
         inherits: None,
     }
+}
+
+#[test]
+fn voron_by_name_alias_and_bed_shape() {
+    let mut ms = vec![
+        machine("MyKlipper 0.4 nozzle", "Custom"),
+        machine("MyKlipper 0.6 nozzle", "Custom"),
+        machine("Voron 0.1 0.2 nozzle", "Voron"),
+        machine("Voron 0.1 0.4 nozzle", "Voron"),
+        machine("Voron 0.1 0.6 nozzle", "Voron"),
+        machine("Voron 2.4 300 0.4 nozzle", "Voron"),
+        machine("Voron 2.4 350 0.4 nozzle", "Voron"),
+    ];
+    // An imported copy is not picked over Orca's own profile.
+    ms.push(PresetEntry {
+        source: PresetSource::Imported,
+        vendor: None,
+        inherits: Some("Voron 0.1 0.4 nozzle".into()),
+        ..machine("Voron 0.1 0.4 nozzle - Copy", "")
+    });
+    let v0 = |name: &str, nozzle: f64| PrinterHints {
+        name: name.into(),
+        klipper: true,
+        nozzle: Some(nozzle),
+        ..Default::default()
+    };
+    // A Voron 0.2 is sliced as a Voron 0.1 (Orca has no 0.2), per nozzle size.
+    for (name, n, want) in [
+        ("HellV0", 0.4, "Voron 0.1 0.4 nozzle"),
+        ("HellV0", 0.6, "Voron 0.1 0.6 nozzle"),
+        ("V0.2 shop", 0.2, "Voron 0.1 0.2 nozzle"),
+        ("my voron 0.2", 0.4, "Voron 0.1 0.4 nozzle"),
+    ] {
+        assert_eq!(
+            suggest_machine_by(&v0(name, n), &ms),
+            Some((want.to_owned(), SuggestedBy::Name)),
+            "{name} {n}"
+        );
+    }
+    // Voron 2.4 by its bed size.
+    let v24 = PrinterHints {
+        bed: Some((300.0, 300.0)),
+        ..v0("Voron2.4", 0.4)
+    };
+    assert_eq!(
+        suggest_machine(&v24, &ms).as_deref(),
+        Some("Voron 2.4 300 0.4 nozzle")
+    );
+    // No name: a 120 × 120 CoreXY bed is a V0.
+    let by_bed = PrinterHints {
+        bed: Some((120.0, 120.0)),
+        kinematics: Some("corexy".into()),
+        ..v0("6dab73578040", 0.4)
+    };
+    assert_eq!(
+        suggest_machine_by(&by_bed, &ms),
+        Some(("Voron 0.1 0.4 nozzle".to_owned(), SuggestedBy::Bed))
+    );
+    // Not a Voron: an Ender 3 V2, a 120 bed that is not CoreXY.
+    assert_eq!(
+        suggest_machine_by(&v0("Ender 3 V2", 0.4), &ms),
+        Some(("MyKlipper 0.4 nozzle".to_owned(), SuggestedBy::Generic))
+    );
+    let cartesian = PrinterHints {
+        kinematics: Some("cartesian".into()),
+        ..by_bed.clone()
+    };
+    assert_eq!(
+        suggest_machine_by(&cartesian, &ms).map(|(_, by)| by),
+        Some(SuggestedBy::Generic)
+    );
+    // A Bambu printer never gets a name guess.
+    let bambu = PrinterHints {
+        bambu: true,
+        klipper: false,
+        ..v0("A1 V0", 0.4)
+    };
+    assert_eq!(suggest_machine(&bambu, &ms), None);
 }
 
 #[test]

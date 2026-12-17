@@ -93,7 +93,10 @@ export default function SlicerProvider({ statusOf, children }: { statusOf: (id: 
           <SlicerWorkspace key={open.n} start={open} more={more} statusOf={statusOf} onClose={close} onToast={(t) => addToast(t)} />
         </Suspense>
       )}
-      <ToastStack toasts={toasts} onDismiss={removeToast} />
+      {/* Above the slicer's bottom bar, never over Slice / Send. */}
+      <div className="slx-toasts">
+        <ToastStack toasts={toasts} onDismiss={removeToast} />
+      </div>
     </Ctx.Provider>
   );
 }

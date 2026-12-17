@@ -672,10 +672,141 @@ pub struct PrinterHints {
     pub nozzle: Option<f64>,
     /// Slicer printer-profile names set on the printer.
     pub slicer_profiles: Vec<String>,
+    /// The printer's name in Foreman ("HellV0").
+    pub name: String,
+    /// Bed size, mm (x, y).
+    pub bed: Option<(f64, f64)>,
+    /// `[printer] kinematics` ("corexy").
+    pub kinematics: Option<String>,
+}
+
+/// Why a machine preset was suggested, surest first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum SuggestedBy {
+    /// A slicer profile name set on the printer.
+    Profile,
+    /// The model the printer reports (Bambu).
+    Model,
+    /// The printer's name ("HellV0" → Voron 0.1).
+    Name,
+    /// Bed size and kinematics.
+    Bed,
+    /// A generic printer for the firmware.
+    Generic,
+    /// Another nozzle size of this printer is set up with the same machine.
+    Sibling,
+}
+
+/// Printer families named in printer names, and the Orca machine family each
+/// maps to. Orca has no Voron 0.2 profile: a V0.2 is sliced as a Voron 0.1.
+/// `{size}` is the bed size class (250 / 300 / 350), taken from the bed.
+const NAME_ALIASES: &[(&[&str], &str)] = &[
+    (
+        &[
+            "v0",
+            "v0.1",
+            "v0.2",
+            "voron0",
+            "voron 0",
+            "voron 0.1",
+            "voron 0.2",
+        ],
+        "Voron 0.1",
+    ),
+    (
+        &["v2.4", "voron2", "voron2.4", "voron 2", "voron 2.4"],
+        "Voron 2.4 {size}",
+    ),
+    (&["trident", "voron trident"], "Voron Trident {size}"),
+    (&["switchwire", "voron switchwire"], "Voron Switchwire"),
+];
+
+/// Bed size (square, mm) and kinematics → machine family, for a printer whose
+/// name says nothing. Only shapes that are one family in practice.
+const BED_SHAPES: &[(f64, &str, &str)] = &[(120.0, "corexy", "Voron 0.1")];
+
+/// A printer name or model in lower case, split on anything but letters, digits and dots.
+fn name_phrase(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' {
+                c.to_ascii_lowercase()
+            } else {
+                ' '
+            }
+        })
+        .collect()
+}
+
+/// The family an alias names, if the printer's name or model carries one.
+fn alias_family(text: &str) -> Option<&'static str> {
+    let phrase = name_phrase(text);
+    let ws: Vec<&str> = phrase.split_whitespace().collect();
+    let joined = ws.join(" ");
+    for (aliases, family) in NAME_ALIASES {
+        for a in *aliases {
+            let hit = if a.contains(' ') {
+                joined.contains(a)
+            } else {
+                // A whole word, or the end of a word ("hellv0", "myv2.4").
+                ws.iter().any(|w| {
+                    *w == *a
+                        || (w.ends_with(a) && a.starts_with('v') && {
+                            let head = &w[..w.len() - a.len()];
+                            head.chars().all(|c| c.is_ascii_alphabetic())
+                        })
+                })
+            };
+            if hit {
+                return Some(family);
+            }
+        }
+    }
+    None
+}
+
+/// The bed size class Orca names Voron 2.4 / Trident profiles by.
+fn size_class(bed: Option<(f64, f64)>) -> Option<&'static str> {
+    let (x, y) = bed?;
+    let side = x.max(y);
+    [("250", 250.0), ("300", 300.0), ("350", 350.0)]
+        .into_iter()
+        .min_by(|a, b| (a.1 - side).abs().total_cmp(&(b.1 - side).abs()))
+        .map(|(s, _)| s)
+}
+
+/// The system machine preset of a family for this nozzle.
+fn family_preset(
+    family: &str,
+    hints: &PrinterHints,
+    nozzle: f64,
+    machines: &[PresetEntry],
+) -> Option<String> {
+    let family = if family.contains("{size}") {
+        family.replace("{size}", size_class(hints.bed)?)
+    } else {
+        family.to_owned()
+    };
+    let want = format!("{family} {} nozzle", fmt_nozzle(nozzle));
+    machines
+        .iter()
+        .filter(|m| m.source == PresetSource::System)
+        .find(|m| m.name.eq_ignore_ascii_case(&want))
+        .map(|m| m.name.clone())
 }
 
 /// The machine preset that best matches a printer, or None.
 pub fn suggest_machine(hints: &PrinterHints, machines: &[PresetEntry]) -> Option<String> {
+    suggest_machine_by(hints, machines).map(|(m, _)| m)
+}
+
+/// The machine preset that best matches a printer, and why.
+pub fn suggest_machine_by(
+    hints: &PrinterHints,
+    machines: &[PresetEntry],
+) -> Option<(String, SuggestedBy)> {
     let nozzle = hints.nozzle.unwrap_or(0.4);
     let fits_nozzle =
         |m: &PresetEntry| nozzle_of(&m.name).is_none_or(|n| (n - nozzle).abs() < 0.01);
@@ -685,7 +816,7 @@ pub fn suggest_machine(hints: &PrinterHints, machines: &[PresetEntry]) -> Option
             .iter()
             .find(|m| m.name.eq_ignore_ascii_case(p.trim()))
         {
-            return Some(m.name.clone());
+            return Some((m.name.clone(), SuggestedBy::Profile));
         }
     }
     // 2. The model's words, all present, fewest extra words (A1 ≠ A1 mini).
@@ -701,14 +832,34 @@ pub fn suggest_machine(hints: &PrinterHints, machines: &[PresetEntry]) -> Option
             })
             .min_by_key(|m| words(&m.name).len());
         if let Some(m) = best {
-            return Some(m.name.clone());
+            return Some((m.name.clone(), SuggestedBy::Model));
         }
     }
-    // 3. A generic printer for the firmware.
+    if !hints.bambu {
+        // 3. A family named in the model or the printer's name ("HellV0").
+        let named = hints
+            .model
+            .as_deref()
+            .and_then(alias_family)
+            .or_else(|| alias_family(&hints.name));
+        if let Some(m) = named.and_then(|f| family_preset(f, hints, nozzle, machines)) {
+            return Some((m, SuggestedBy::Name));
+        }
+        // 4. Bed size and kinematics that only one family has.
+        if let (Some((x, y)), Some(k)) = (hints.bed, hints.kinematics.as_deref()) {
+            let shape = BED_SHAPES.iter().find(|(side, kin, _)| {
+                (x - side).abs() < 1.0 && (y - side).abs() < 1.0 && k.eq_ignore_ascii_case(kin)
+            });
+            if let Some(m) = shape.and_then(|(_, _, f)| family_preset(f, hints, nozzle, machines)) {
+                return Some((m, SuggestedBy::Bed));
+            }
+        }
+    }
+    // 5. A generic printer for the firmware.
     if hints.klipper {
         let generic = format!("MyKlipper {} nozzle", fmt_nozzle(nozzle));
         if let Some(m) = machines.iter().find(|m| m.name == generic) {
-            return Some(m.name.clone());
+            return Some((m.name.clone(), SuggestedBy::Generic));
         }
     }
     None

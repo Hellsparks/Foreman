@@ -31,7 +31,8 @@ use foreman_core::{
         mesh::{bed_centre, Mesh},
         output::SliceWarning,
         presets::{
-            self, process_fits, suggest_machine, Overlay, PresetEntry, PresetKind, PrinterHints,
+            self, process_fits, suggest_machine_by, Overlay, PresetEntry, PresetKind, PrinterHints,
+            SuggestedBy,
         },
         settings::{self, SettingValue},
         Ground, LocalCli, OrcaStatus, SliceOutcome, SliceSpec, SlicerBackend,
@@ -565,11 +566,27 @@ async fn hints(s: &AppState, printer_id: i64) -> Result<(PrinterHints, FirmwareK
     let firmware = printer.firmware;
     Ok((
         PrinterHints {
-            model: caps.as_ref().and_then(|c| c.printer_model.clone()),
+            // A Bambu printer that is off still names its model in its serial number.
+            model: caps
+                .as_ref()
+                .and_then(|c| c.printer_model.clone())
+                .or_else(|| {
+                    printer
+                        .serial_number
+                        .as_deref()
+                        .and_then(foreman_core::drivers::bambu::model_from_serial)
+                        .map(str::to_owned)
+                }),
             bambu: firmware == FirmwareKind::Bambu,
             klipper: firmware == FirmwareKind::Moonraker,
             nozzle: caps.as_ref().and_then(|c| c.nozzle_diameter),
             slicer_profiles: printer.slicer_profiles.clone(),
+            name: printer.name.clone(),
+            bed: caps.as_ref().and_then(|c| c.bed_size),
+            kinematics: caps
+                .as_ref()
+                .and_then(|c| c.shaketune.as_ref())
+                .and_then(|t| t.kinematics.clone()),
         },
         firmware,
     ))
@@ -659,6 +676,9 @@ pub struct NozzleView {
     pub installed: bool,
     pub mapping: Option<PrinterMapping>,
     pub suggestion: Option<PrinterMapping>,
+    /// Why the suggestion was made: `model` and `profile` are sure, `name` and `bed`
+    /// are good guesses, `generic` is a fallback.
+    pub suggested_by: Option<SuggestedBy>,
     /// Processes that fit the mapping's (or suggestion's) machine.
     pub processes: Vec<String>,
 }
@@ -692,28 +712,35 @@ pub async fn mapping_view(s: &AppState, printer_id: i64) -> Result<MappingView, 
     let (h, _) = hints(s, printer_id).await?;
     let facts = nozzle_facts(s, printer_id).await?;
     let suggest_at = |n: f64| {
-        derive_mapping(&mapped, n, &machines, &processes).or_else(|| {
-            let hn = PrinterHints {
-                nozzle: Some(n),
-                ..h.clone()
-            };
-            suggest_machine(&hn, &machines)
-                .filter(|m| presets::nozzle_of(m).is_none_or(|x| (x - n).abs() < 0.01))
-                .map(|m| PrinterMapping {
+        derive_mapping(&mapped, n, &machines, &processes)
+            .map(|m| (m, SuggestedBy::Sibling))
+            .or_else(|| {
+                let hn = PrinterHints {
                     nozzle: Some(n),
-                    default_process: default_process(&m, &processes),
-                    allowed_processes: Vec::new(),
-                    swatch_process: None,
-                    machine_preset: m,
-                })
-        })
+                    ..h.clone()
+                };
+                suggest_machine_by(&hn, &machines)
+                    .filter(|(m, _)| presets::nozzle_of(m).is_none_or(|x| (x - n).abs() < 0.01))
+                    .map(|(m, by)| {
+                        (
+                            PrinterMapping {
+                                nozzle: Some(n),
+                                default_process: default_process(&m, &processes),
+                                allowed_processes: Vec::new(),
+                                swatch_process: None,
+                                machine_preset: m,
+                            },
+                            by,
+                        )
+                    })
+            })
     };
     // Sizes: the ones set up, the machine's other sizes in Orca, the fitted one.
     let mut sizes: Vec<f64> = mapped.iter().filter_map(|m| m.nozzle).collect();
     let family_of = mapped
         .first()
         .map(|m| m.machine_preset.clone())
-        .or_else(|| suggest_at(facts.current).map(|m| m.machine_preset));
+        .or_else(|| suggest_at(facts.current).map(|(m, _)| m.machine_preset));
     if let Some(m) = &family_of {
         sizes.extend(presets::nozzle_family(m, &machines));
     }
@@ -729,10 +756,10 @@ pub async fn mapping_view(s: &AppState, printer_id: i64) -> Result<MappingView, 
                 .iter()
                 .find(|m| m.nozzle.is_some_and(|x| (x - n).abs() < 0.001))
                 .cloned();
-            let suggestion = if mapping.is_some() {
-                None
+            let (suggestion, suggested_by) = if mapping.is_some() {
+                (None, None)
             } else {
-                suggest_at(n)
+                suggest_at(n).map_or((None, None), |(m, by)| (Some(m), Some(by)))
             };
             let machine = mapping
                 .as_ref()
@@ -745,6 +772,7 @@ pub async fn mapping_view(s: &AppState, printer_id: i64) -> Result<MappingView, 
                 processes: fitting(&machine, &processes),
                 mapping,
                 suggestion,
+                suggested_by,
             }
         })
         .collect();

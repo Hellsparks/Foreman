@@ -125,24 +125,29 @@
 .slx-printer__slots { display: flex; gap: 3px; align-items: center; }
 .slx-printer__fit { color: var(--fw-muted); font-size: 12px; text-align: right; }
 .slx-printer__fit--bad { color: var(--fw-warning); }
-.slx-printer__why { grid-column: 1 / -1; color: var(--fw-muted); font-size: 12px; }
+.slx-printer__why { flex: 1 1 100%; color: var(--fw-muted); font-size: 12px; overflow-wrap: anywhere; }
+.slx-printer__why b { color: var(--fw-text); font-weight: 700; }
+.slx-printer__setup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--fw-space-1) var(--fw-space-3);
+  padding: 0 var(--fw-space-2) var(--fw-space-2);
+  border-bottom: var(--fw-border-width) solid var(--fw-border);
+}
+.slx-printer__list li:has(.slx-printer__setup) .slx-printer__opt { border-bottom: 0; }
 .slx-printer__caret { position: absolute; top: 50%; right: var(--fw-space-2); transform: translateY(-50%); color: var(--fw-muted); }
 .slx-printer__menu {
-  position: absolute;
-  top: calc(100% - var(--fw-space-2));
-  left: var(--fw-space-4);
-  right: var(--fw-space-4);
-  z-index: 5;
+  /* In the flow: it pushes the parts list down instead of covering it. */
   display: flex;
   flex-direction: column;
   gap: var(--fw-space-2);
   padding: var(--fw-space-2);
   background: var(--fw-raised);
   border: var(--fw-border-width) solid var(--fw-border);
-  box-shadow: var(--fw-shadow-overlay);
 }
 .slx-printer__list { max-height: 320px; margin: 0; padding: 0; overflow: auto; list-style: none; }
-.slx-printer__list [aria-selected="true"] .slx-printer__opt { box-shadow: inset 3px 0 0 var(--fw-accent); }
+.slx-printer__opt[aria-current="true"] { box-shadow: inset 3px 0 0 var(--fw-accent); }
 
 /* segmented */
 .slx-seg { display: flex; flex-wrap: wrap; align-items: center; gap: 0; }
@@ -235,7 +240,8 @@
   cursor: pointer;
 }
 .slx-tab[aria-selected="true"] { color: var(--fw-text); box-shadow: inset 0 -3px 0 var(--fw-accent); }
-.slx-rows { display: flex; flex-direction: column; }
+.slx-rows { display: flex; flex-direction: column; min-width: 0; margin: 0; padding: 0; border: 0; }
+.slx-rows:disabled { opacity: 0.6; }
 .slx-row {
   display: flex;
   flex-wrap: wrap;
@@ -396,3 +402,9 @@
 .slx--phone .slx-hint { font-size: 11px; }
 .slx--phone .slx-all { position: absolute; inset: 0; z-index: 70; width: auto; border-right: 0; }
 .slx-tools .ui-btn { min-width: 0; }
+
+/* The slicer's toasts sit above its bottom bar (Slice / Send stay clickable). */
+.slx-toasts .ui-toast-stack { bottom: 104px; }
+@media (max-width: 767px) {
+  .slx-toasts .ui-toast-stack { bottom: 150px; }
+}
