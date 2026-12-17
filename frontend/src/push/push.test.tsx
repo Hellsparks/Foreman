@@ -61,27 +61,29 @@ async function show() {
 }
 const button = (name: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === name);
 
-const select = (label: string) => host.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
-const pick = async (el: HTMLSelectElement, value: string) =>
-  act(async () => {
-    el.value = value;
-    el.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+const btn = (label: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === label);
+const group = (label: string) => host.querySelector<HTMLElement>(`[role=group][aria-label="${label}"]`)!;
+const pressed = (g: HTMLElement) => g.querySelector<HTMLButtonElement>("button[aria-pressed=true]")?.textContent?.trim();
 
 describe("per-printer notification rules", () => {
-  it("applies a preset to one printer", async () => {
-    const save = vi.spyOn(notifyApi, "setPreset").mockResolvedValue(rules.printers[0].rules);
+  it("shows the preset and applies another with one click", async () => {
+    const save = vi.spyOn(notifyApi, "setPreset").mockResolvedValue({ ...rules.printers[0].rules, preset: "watch_only" });
     await show();
-    expect(select("P1S left: preset").value).toBe("full");
-    await pick(select("P1S left: preset"), "watch_only");
+    expect(pressed(group("P1S left: preset"))).toBe("Full");
+    const watch = [...group("P1S left: preset").querySelectorAll("button")].find((b) => b.textContent === "Watch only")!;
+    await act(async () => watch.click());
     expect(save).toHaveBeenCalledWith(4, "watch_only");
+    expect(pressed(group("P1S left: preset"))).toBe("Watch only");
   });
 
-  it("changes a single kind", async () => {
+  it("opens a printer's kinds and changes one", async () => {
     const save = vi.spyOn(notifyApi, "setLevel").mockResolvedValue(rules.printers[0].rules);
     await show();
-    expect(select("P1S left: Offline").value).toBe("inbox");
-    await pick(select("P1S left: Offline"), "off");
+    await act(async () => btn("Customize")!.click());
+    const offline = group("P1S left: Offline");
+    expect(pressed(offline)).toContain("Inbox");
+    const off = [...offline.querySelectorAll("button")].find((b) => b.textContent?.includes("Off"))!;
+    await act(async () => off.click());
     expect(save).toHaveBeenCalledWith(4, "offline", "off");
   });
 });
@@ -90,7 +92,7 @@ describe("notification settings", () => {
   it("lists devices with their switches and saves a change", async () => {
     const save = vi.spyOn(pushApi, "setEvents").mockResolvedValue(overview.devices[0]);
     await show();
-    const boxes = [...host.querySelectorAll<HTMLInputElement>("input[type=checkbox]")];
+    const boxes = [...host.querySelectorAll<HTMLInputElement>(".push__events input[type=checkbox]")];
     expect(boxes.map((b) => b.checked)).toEqual([true, true, false, false, false]);
     await act(async () => boxes[4].click());
     expect(save).toHaveBeenCalledWith(7, ["print_done", "error", "offline"]);
