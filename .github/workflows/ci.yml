@@ -19,13 +19,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Linux runs on the owner's own machine (self-hosted, label foreman-local, warm
-          # cargo cache) only for the owner's own runs: a push, a manual run, or a pull
-          # request from a branch of this repo, started by Hellsparks, while that machine
-          # is up (it sets the repo variable LOCAL_CI to "on"). Everything else, fork pull
-          # requests above all, runs on GitHub's ubuntu-latest. The runner's job-started
-          # hook checks the same rules again, so editing this file can't get past it.
-          # Never use pull_request_target with that runner. See scripts/ci-runner/.
+          # Each OS runs on the owner's own machine (self-hosted, labels foreman-local and
+          # foreman-local-win, warm cargo cache) only for the owner's own runs: a push, a
+          # manual run, or a pull request from a branch of this repo, started by
+          # Hellsparks, while that machine is up (it sets the repo variable LOCAL_CI or
+          # LOCAL_CI_WINDOWS to "on"). Everything else, fork pull requests above all, runs
+          # on GitHub's runners. The runners' job-started hooks check the same rules
+          # again, so editing this file can't get past them.
+          # Never use pull_request_target with those runners. See scripts/ci-runner/.
           - name: Linux
             runner: >-
               ${{ (vars.LOCAL_CI == 'on'
@@ -36,7 +37,14 @@ jobs:
                            && github.event.pull_request.head.repo.full_name == github.repository)))
                   && '["self-hosted","foreman-local"]' || '"ubuntu-latest"' }}
           - name: Windows
-            runner: '"windows-latest"'
+            runner: >-
+              ${{ (vars.LOCAL_CI_WINDOWS == 'on'
+                   && github.actor == 'Hellsparks'
+                   && github.triggering_actor == 'Hellsparks'
+                   && (github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+                       || (github.event_name == 'pull_request'
+                           && github.event.pull_request.head.repo.full_name == github.repository)))
+                  && '["self-hosted","foreman-local-win"]' || '"windows-latest"' }}
 
     steps:
       - uses: actions/checkout@v4
