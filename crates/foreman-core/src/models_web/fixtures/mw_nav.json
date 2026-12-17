@@ -1,0 +1,137 @@
+{
+  "navs": [
+    {
+      "name": "Following",
+      "key": "Following",
+      "frontChannel": "",
+      "type": 3,
+      "nameTracking": "Following",
+      "frontCategories": null
+    },
+    {
+      "name": "For You",
+      "key": "Foryou",
+      "frontChannel": "",
+      "type": 1,
+      "nameTracking": "Foryou",
+      "frontCategories": null
+    },
+    {
+      "name": "Trending",
+      "key": "Trending",
+      "frontChannel": "",
+      "type": 2,
+      "nameTracking": "Trending",
+      "frontCategories": null
+    },
+    {
+      "name": "🎄Christmas",
+      "key": "CRT2026113001558:PLM2026113004013",
+      "frontChannel": "",
+      "type": 2,
+      "nameTracking": "CRT2026113001558",
+      "frontCategories": null
+    },
+    {
+      "name": "Household",
+      "key": "category_400",
+      "frontChannel": "",
+      "type": 2,
+      "nameTracking": "household",
+      "frontCategories": null
+    },
+    {
+      "name": "Toys & Games",
+      "key": "category_800",
+      "frontChannel": "",
+      "type": 2,
+      "nameTracking": "toys-and-games",
+      "frontCategories": null
+    },
+    {
+      "name": "Tools",
+      "key": "category_700",
+      "frontChannel": "",
+      "type": 2,
+      "nameTracking": "tools",
+      "frontCategories": null
+    },
+    {
+      "name": "Hobby & DIY",
+      "key": "category_300",
+      "frontChannel": "",
+      "type": 2,
+      "nameTracking": "hobby-and-diy",
+      "frontCategories": null
+    },
+    {
+      "name": "3D Printer",
+      "key": "category_900",
+      "frontChannel": "",
+      "type": 2,
+      "nameTracking": "3d-printer",
+      "frontCategories": null
+    },
+    {
+      "name": "Art",
+      "key": "category_100",
+      "frontChannel": "",
+      "type": 2,
+      "nameTracking": "art",
+      "frontCategories": null
+    },
+    {
+      "name": "Miniatures",
+      "key": "category_600",
+      "frontChannel": "",
+      "type": 2,
+      "nameTracking": "miniatures",
+      "frontCategories": null
+    },
+    {
+      "name": "Props & Cosplays",
+      "key": "category_1000",
+      "frontChannel": "",
+      "type": 2,
+      "nameTracking": "props-and-cosplays",
+      "frontCategories": null
+    },
+    {
+      "name": "Fashion",
+      "key": "category_200",
+      "frontChannel": "",
+      "type": 2,
+      "nameTracking": "fashion",
+      "frontCategories": null
+    },
+    {
+      "name": "Generative 3D Model",
+      "key": "category_2000",
+      "frontChannel": "",
+      "type": 2,
+      "nameTracking": "generative-3d-model",
+      "frontCategories": null
+    },
+    {
+      "name": "Education",
+      "key": "category_500",
+      "frontChannel": "",
+      "type": 2,
+      "nameTracking": "education",
+      "frontCategories": null
+    },
+    {
+      "name": "Laser & Cut",
+      "key": "LaserCut",
+      "frontChannel": "",
+      "type": 2,
+      "nameTracking": "LaserCut",
+      "frontCategories": null
+    }
+  ],
+  "following": {
+    "hasUnread": false,
+    "unreadCreator": null,
+    "unreadCreators": null
+  }
+}

@@ -1,0 +1,181 @@
+{
+  "data": {
+    "print": {
+      "id": "359285",
+      "name": "KLAMMA - Locking Cable Clip",
+      "slug": "klamma-locking-cable-clip",
+      "description": "<h3>Design Update</h3><p>The red clip shown on the right side of the second image is the KLIPPT Locking Cable Clip, which succeeds this earlier KLAMMA model. KLIPPT introduces a separate, versatile base plate that enables multiple mounting options, including screw mounting, adhesive mounting, and compatibility with established mounting systems. Due to its reduced adhesive contact surface, KLIPPT is primarily optimized for mechanically fastened installations. For applications that require adhesive-only mounting using 3M VHB or similar tapes, KLAMMA remains the preferred solution.</p><div data-printables-embed=\"\"><iframe width=\"640\" height=\"190\" src=\"https://www.printables.com/embed/424351?size=wide&amp;scale=true\" scrolling=\"no\" frameborder=\"0\" class=\"printables-embed\"></iframe></div><p>&nbsp;</p><h3>Motivation</h3><p>I recently had to do a bit of cable management and was in need for some simple cable fixtures. The existing models didn't fully satisfy my list of requirements. They are either non-locking C-Style designs, require additional hardware for the joint or are only available as screw on versions. Most of them don't come with *.step or *.f3d files to accommodate for custom dimensions. My approach to this challenge is mainly inspired by <a target=\"_blank\" rel=\"noopener noreferrer nofollow\" class=\"editor-link\" href=\"https://amzn.eu/d/7VJaHXO\">these cable clips on Amazon</a>.</p><h3>Features</h3><p>Over far too many iterations my (for now) final design incorporates the following features:</p><h4>Sturdy structure</h4><p>An embossed middle section stiffens up the lever part and makes the thinner hinge section the definite bending point.</p><img class=\"editor-image-resize\" src=\"https://media.printables.com/media/prints/359285/rich_content/37e677b9-6412-4730-9b23-14ac9e7a8179/structure.png#%7B%22uuid%22%3A%22f46cc0b4-fccf-4217-ad06-a03eab622304%22%2C%22w%22%3A800%2C%22h%22%3A400%7D\" containerstyle=\"position: relative; width: 75%; height: auto; cursor: pointer; margin: 0px auto;\" wrapperstyle=\"display: flex;\"><h4>Locking design</h4><p>In comparison to most other designs this one has a compliant latching lug. Even heavier cables won't force the clip open even with a wall width of only 1.6 mm</p><img class=\"editor-image-resize\" src=\"https://media.printables.com/media/prints/359285/rich_content/fe23ad2e-cb7f-43b3-b047-476ce904535c/locking-mechanism.png#%7B%22uuid%22%3A%22d3c9a89b-ceba-4a66-a707-c79d65444960%22%2C%22w%22%3A800%2C%22h%22%3A479%7D\" containerstyle=\"position: relative; width: 75%; height: auto; cursor: pointer; margin: 0px auto;\" wrapperstyle=\"display: flex;\"><h4>Easy and fast to print</h4><p>A consistent perimeter thickness over the prints z-span assures a smooth overall finish. All layers consist of long print path and only the ribbed version sacrifices a bit of simplicity over visual aesthetics.</p><img class=\"editor-image-resize\" src=\"https://media.printables.com/media/prints/359285/rich_content/be386023-58c1-4c40-8ca7-170fe8a75876/printability.gif#%7B%22uuid%22%3A%223c449167-a074-4be8-87c2-3a6bd1f7eb83%22%2C%22w%22%3A726%2C%22h%22%3A433%7D\" containerstyle=\"position: relative; width: 75%; margin-left: auto; margin-right: auto; display: block; height: auto; cursor: pointer;\" wrapperstyle=\"display: flex\"><h3>Customization</h3><p>Find the attached Fusion 360 file with neatly organized User Parameters to customize e.g. <strong>width</strong> and <strong>length</strong>.&nbsp;</p><h3>Variations</h3><p>The ribbed versions are meant to ease a cable routing process by holding back already placed cables. They are a bit more fiddly when fully loaded.</p><h3>Print Instructions</h3><p>The compliant hinge will work best with <strong>PETG</strong>, but ABS/ASA or even PLA will work as well but may break if open/close cycled too often.</p><p>This model is optimized to be printed with a<strong> 0.4 mm nozzle</strong> using the <strong>Arachne</strong> slicing Engine.</p><h3>Additionally Required Hardware</h3><p>You'll need something to fix these clips to a surface. I like <strong>Tesa Power Strips</strong> because they don't leave any residue upon removal; But other double sided foam tapes will work as well I guess (e.g. <strong>3M VHB</strong> Tapes).</p><h3>Related Models</h3><ul><li><p><a target=\"_blank\" rel=\"noopener noreferrer nofollow\" class=\"editor-link\" href=\"https://www.printables.com/model/439554-parametric-cable-grommet\">Parametric Cable Grommet by Blizzard</a></p></li><li><p><a target=\"_blank\" rel=\"noopener noreferrer nofollow\" class=\"editor-link\" href=\"https://www.printables.com/model/77598-fasta-parametric-mounting-bracket#preview\">FÄSTA - Parametric Mounting Bracket</a></p></li></ul><h3>Similar Solutions</h3><ul><li><p><a target=\"_blank\" rel=\"noopener noreferrer nofollow\" class=\"editor-link\" href=\"https://www.printables.com/model/118825-cable-organizer-routing-hook-various-sizes\">Cable Organizer / Routing Hook - Various Sizes by Lucky Resistor</a></p></li><li><p><a target=\"_blank\" rel=\"noopener noreferrer nofollow\" class=\"editor-link\" href=\"https://www.printables.com/model/227908-locking-cable-mounts\">Locking cable mounts by MTZD</a></p></li></ul><p>&nbsp;</p>",
+      "summary": "Adhesive cable fixture for under desk mounting",
+      "datePublished": "2026-05-23T08:59:42.080950+00:00",
+      "modified": "2026-05-23T08:59:42.095177+00:00",
+      "downloadCount": 43387,
+      "likesCount": 17249,
+      "makesCount": 382,
+      "ratingAvg": "4.9029126214",
+      "ratingCount": 309,
+      "filesType": "GCODE",
+      "printDuration": "2.96",
+      "weight": "29.00",
+      "nozzleDiameters": [
+        "0.40"
+      ],
+      "layerHeights": [
+        "0.20"
+      ],
+      "numPieces": 1,
+      "materials": [
+        {
+          "name": "PET"
+        }
+      ],
+      "printer": {
+        "name": "Prusa MINI / MINI+"
+      },
+      "tags": [
+        {
+          "name": "parametric"
+        },
+        {
+          "name": "cable"
+        },
+        {
+          "name": "desk"
+        },
+        {
+          "name": "cablemanagement"
+        },
+        {
+          "name": "cableholder"
+        },
+        {
+          "name": "cableclip"
+        },
+        {
+          "name": "cableguide"
+        },
+        {
+          "name": "cableorganizer"
+        }
+      ],
+      "image": {
+        "filePath": "media/prints/d8a9826f-5eb8-4f8d-ba42-c4a2dc492bd3/images/12979836_2a48c3c0-f03f-4782-9fe3-7f529a6b15c0_ec5e7689-6c9a-47ef-9cec-129c2e5df5ad/hero.png"
+      },
+      "images": [
+        {
+          "filePath": "media/prints/d8a9826f-5eb8-4f8d-ba42-c4a2dc492bd3/images/12979836_2a48c3c0-f03f-4782-9fe3-7f529a6b15c0_ec5e7689-6c9a-47ef-9cec-129c2e5df5ad/hero.png"
+        },
+        {
+          "filePath": "media/prints/359285/images/3679121_b852ca7e-a8fc-45f6-85f5-44bb8102bbf0/klamma-hero.png"
+        },
+        {
+          "filePath": "media/prints/359285/images/3367173_925777cf-23ed-42b6-9a6e-739e6eb7b114/hero.png"
+        }
+      ],
+      "user": {
+        "id": "143487",
+        "handle": "bequ3",
+        "publicUsername": "FH"
+      },
+      "license": {
+        "id": "2",
+        "name": "Creative Commons — Attribution  — Share Alike",
+        "abbreviation": "CC-BY-SA",
+        "content": "<a rel=\"license\" target=\"_blank\" href=\"http://creativecommons.org/licenses/by-sa/4.0/\"><img alt=\"Creative Commons License\" style=\"border-width:0\" src=\"https://i.creativecommons.org/l/by-sa/4.0/88x31.png\" align=\"right\"/></a>\r\n<br>\r\nThis work is licensed under a \r\n</br>\r\n <a rel=\"license\" target=\"_blank\" href=\"http://creativecommons.org/licenses/by-sa/4.0/\">Creative Commons (4.0 International License)<br><h6>Attribution-ShareAlike</h6></a>\r\n<hr>\r\n<div><span style=\"color:#cb2c2c; font-weight:bold;\">✖ </span> | Sharing without ATTRIBUTION  </div>\r\n<div><span style=\"color:#5daf0b; font-weight:bold;\">✔ </span> | Remix Culture allowed  </div>\r\n<div><span style=\"color:#5daf0b; font-weight:bold;\">✔ </span> | Commercial Use  </div> \r\n<div><span style=\"color:#5daf0b; font-weight:bold;\">✔ </span> | Free Cultural Works  </div>\r\n<div><span style=\"color:#5daf0b; font-weight:bold;\">✔ </span> | Meets Open Definition  </div>",
+        "disallowRemixing": false
+      },
+      "category": {
+        "id": "29",
+        "path": [
+          {
+            "id": "3",
+            "name": "Household"
+          },
+          {
+            "id": "29",
+            "name": "Office"
+          }
+        ]
+      },
+      "stls": [
+        {
+          "id": "1763003",
+          "name": "cable-clip-20230220.f3d",
+          "folder": "outdated",
+          "fileSize": 514690
+        },
+        {
+          "id": "1760366",
+          "name": "klamma-cable-clip-large-ribbed.stl",
+          "folder": "",
+          "fileSize": 652184
+        },
+        {
+          "id": "1760367",
+          "name": "klamma-cable-clip-medium-ribbed.stl",
+          "folder": "",
+          "fileSize": 607884
+        },
+        {
+          "id": "1760371",
+          "name": "klamma-cable-clip-small-ribbed.stl",
+          "folder": "",
+          "fileSize": 497384
+        },
+        {
+          "id": "1760368",
+          "name": "klamma-cable-clip-large.stl",
+          "folder": "",
+          "fileSize": 296984
+        },
+        {
+          "id": "1760369",
+          "name": "klamma-cable-clip-medium.stl",
+          "folder": "",
+          "fileSize": 320984
+        },
+        {
+          "id": "1760370",
+          "name": "klamma-cable-clip-small.stl",
+          "folder": "",
+          "fileSize": 347484
+        },
+        {
+          "id": "1932676",
+          "name": "klamma-cable-clip-20230405.f3d",
+          "folder": "",
+          "fileSize": 516080
+        }
+      ],
+      "gcodes": [
+        {
+          "id": "136357",
+          "name": "cable-clip-rib-starter-pack_0.2mm_PETG_MINI_3h30m.gcode",
+          "folder": "",
+          "fileSize": 9790684
+        }
+      ],
+      "slas": [],
+      "otherFiles": [],
+      "downloadPacks": [
+        {
+          "id": "7351441",
+          "name": "",
+          "fileSize": 2758500,
+          "fileType": "MODEL_FILES"
+        },
+        {
+          "id": "7351442",
+          "name": "",
+          "fileSize": 3403692,
+          "fileType": "PRINT_FILES"
+        },
+        {
+          "id": "7351443",
+          "name": "",
+          "fileSize": 5197592,
+          "fileType": "OTHER_FILES"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,126 @@
+{
+  "data": {
+    "result": {
+      "totalCount": 2955,
+      "items": [
+        {
+          "id": "359285",
+          "name": "KLAMMA - Locking Cable Clip",
+          "slug": "klamma-locking-cable-clip",
+          "ratingAvg": "4.9029126214",
+          "likesCount": 17249,
+          "downloadCount": 43386,
+          "datePublished": "2026-05-23T08:59:42.080950+00:00",
+          "premium": false,
+          "price": null,
+          "nsfw": false,
+          "image": {
+            "filePath": "media/prints/d8a9826f-5eb8-4f8d-ba42-c4a2dc492bd3/images/12979836_2a48c3c0-f03f-4782-9fe3-7f529a6b15c0_ec5e7689-6c9a-47ef-9cec-129c2e5df5ad/hero.png"
+          },
+          "user": {
+            "id": "143487",
+            "handle": "bequ3",
+            "publicUsername": "FH",
+            "avatarFilePath": "media/auth/avatars/71/71b0db63-56bf-4baf-92f3-7d750374890f.jpg"
+          },
+          "license": {
+            "id": "2",
+            "name": "Creative Commons — Attribution  — Share Alike",
+            "abbreviation": "CC-BY-SA"
+          },
+          "category": {
+            "id": "29",
+            "path": [
+              {
+                "id": "3",
+                "name": "Household"
+              },
+              {
+                "id": "29",
+                "name": "Office"
+              }
+            ]
+          }
+        },
+        {
+          "id": "424351",
+          "name": "KLIPPT - Locking Cable Clip",
+          "slug": "klippt-locking-cable-clip",
+          "ratingAvg": "4.9398496241",
+          "likesCount": 3665,
+          "downloadCount": 12215,
+          "datePublished": "2026-05-23T09:06:53.688864+00:00",
+          "premium": false,
+          "price": null,
+          "nsfw": false,
+          "image": {
+            "filePath": "media/prints/cd77a47f-4e20-4b69-9fab-c3b4b6a42b2c/images/12979863_0f3cad37-22cd-4c44-bef0-b34f1dc23590_fd93c028-2c23-421f-94e5-9c025b4d6dcb/hero-ft.png"
+          },
+          "user": {
+            "id": "143487",
+            "handle": "bequ3",
+            "publicUsername": "FH",
+            "avatarFilePath": "media/auth/avatars/71/71b0db63-56bf-4baf-92f3-7d750374890f.jpg"
+          },
+          "license": {
+            "id": "2",
+            "name": "Creative Commons — Attribution  — Share Alike",
+            "abbreviation": "CC-BY-SA"
+          },
+          "category": {
+            "id": "29",
+            "path": [
+              {
+                "id": "3",
+                "name": "Household"
+              },
+              {
+                "id": "29",
+                "name": "Office"
+              }
+            ]
+          }
+        },
+        {
+          "id": "122378",
+          "name": "Cable organizer / cable clip",
+          "slug": "cable-organizer-cable-clip",
+          "ratingAvg": "4.8278145695",
+          "likesCount": 1236,
+          "downloadCount": 10503,
+          "datePublished": "2023-06-22T22:16:20.820161+00:00",
+          "premium": false,
+          "price": null,
+          "nsfw": false,
+          "image": {
+            "filePath": "media/prints/122378/images/1183028_c2bc0bc4-1fbb-42bd-82f1-2838bb83207a/img_7649.jpg"
+          },
+          "user": {
+            "id": "139320",
+            "handle": "M3D3",
+            "publicUsername": "M3D",
+            "avatarFilePath": "media/auth/avatars/89/898749f8-eb73-4f6c-af89-a5f083f4e1f5.png"
+          },
+          "license": {
+            "id": "3",
+            "name": "Creative Commons — Attribution  — Noncommercial",
+            "abbreviation": "CC-BY-NC"
+          },
+          "category": {
+            "id": "50",
+            "path": [
+              {
+                "id": "48",
+                "name": "Hobby & Makers"
+              },
+              {
+                "id": "50",
+                "name": "Organizers"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}
