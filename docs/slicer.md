@@ -53,8 +53,10 @@ Facts come from the probe in [orca-probe.md](orca-probe.md) (Orca 2.5.3, Flatpak
      printer access codes and is never copied.
    - **Foreman presets** are small JSON overlays: `inherits` a system or user parent,
      plus `version` and `*_settings_id`.
-   - Overlays must sit in `user/foreman/{machine,process,filament}/`. The probe showed
-     Orca resolves `inherits` only there.
+   - Overlays must sit in `user/default/{machine,process,filament}/`. With no one
+     signed in, that is the only user folder Orca loads, and it resolves `inherits`
+     only for presets it loaded as user presets. `imported-presets.json` tells
+     imported presets apart from Foreman's own.
    - Foreman never writes to the owner's Orca folders.
    - **Import:** the owner's user presets are copied from Orca's data folder. Upload
      takes `.orca_printer`, `.orca_filament`, `.zip` and `.json` files.

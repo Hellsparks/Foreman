@@ -36,7 +36,9 @@ described below.
      install. Without that folder the run fails with a `directory_iterator` error on
      `<d>/system`.
   2. The preset file sits in the datadir's user tree,
-     `<d>/user/<any id>/{machine,process,filament}/<name>.json`. The same file anywhere
+     `<d>/user/default/{machine,process,filament}/<name>.json`. With no one signed in,
+     `default` is the only user folder Orca loads; the probe happened to use it, and
+     `user/foreman/` was found to fail later. The same file anywhere
      else fails with `Preset was not found in the loaded bundle`, exit 251.
   3. The file carries `version` (for example `"2.8.0.16"`) and its
      `printer_settings_id` / `print_settings_id` / `filament_settings_id`. Without them the
