@@ -514,10 +514,29 @@ pub async fn set_makerworld(
     Path(id): Path<i64>,
     Json(req): Json<MakerworldSettings>,
 ) -> ApiResult<Json<BambuAccountView>> {
-    guard(&s, &ctx, id).await?;
+    let a = guard(&s, &ctx, id).await?;
     let pool = &s.foreman_db.pool;
     if let Some(on) = req.use_for_makerworld {
-        bambu_account::set_makerworld_use(pool, id, on).await?;
+        if a.user_id.is_some() {
+            // Which of the person's own accounts their downloads use.
+            bambu_account::set_makerworld_use(pool, id, on).await?;
+        } else {
+            // A shared account: "Use for MakerWorld" is the MakerWorld default (doc 24
+            // W6a), a system setting.
+            if !ctx.can(foreman_core::permissions::Permission::SettingsSystem) {
+                return Err(ApiError::new(
+                    StatusCode::FORBIDDEN,
+                    "only an admin can choose the MakerWorld default account",
+                ));
+            }
+            let current = bambu_account::makerworld_default(pool).await?.map(|d| d.id);
+            let next = match (on, current) {
+                (true, _) => Some(id),
+                (false, Some(c)) if c == id => None,
+                (false, c) => c,
+            };
+            bambu_account::set_makerworld_default(pool, next, ctx.user_id).await?;
+        }
     }
     if let Some(limit) = req.daily_limit {
         bambu_account::set_makerworld_limit(pool, id, limit).await?;

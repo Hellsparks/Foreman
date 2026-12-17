@@ -273,8 +273,13 @@ pub struct MakerworldUsage {
     #[ts(type = "number")]
     pub account_id: i64,
     pub label: String,
-    /// The asking person's own account (else a shared one).
+    /// The asking person's own account.
     pub own: bool,
+    /// The MakerWorld default: what people without their own account download with.
+    pub is_default: bool,
+    /// Whose personal account this is, when it is someone else's (a personal default):
+    /// downloads through it count against that person's daily limit.
+    pub owner: Option<String>,
     /// Distinct models downloaded today (UTC).
     #[ts(type = "number")]
     pub today: i64,
@@ -422,24 +427,32 @@ pub async fn limit_refused(
 /// Every account's MakerWorld downloads today.
 /// MakerWorld use of the accounts `user_id` can download with: their own, and the shared
 /// ones when `with_shared`. Other people's accounts are never listed.
+/// Daily counts for the accounts a person may see: their own, the MakerWorld default
+/// (`default_id`), and every shared account when `all_shared` (they manage them). Other
+/// people's accounts never show, except a personal default, named by its owner.
 pub async fn usage(
     pool: &SqlitePool,
     now: DateTime<Utc>,
     user_id: Option<i64>,
-    with_shared: bool,
+    default_id: Option<i64>,
+    all_shared: bool,
 ) -> Result<Vec<MakerworldUsage>, AppError> {
     let rows = sqlx::query(
         "SELECT a.id, a.label, a.makerworld_daily_limit, a.makerworld_blocked_until, \
-         (a.user_id IS NOT NULL) AS own, \
+         (?2 IS NOT NULL AND a.user_id IS ?2) AS own, (a.id IS ?3) AS is_default, \
+         CASE WHEN a.user_id IS NOT NULL AND a.user_id IS NOT ?2 \
+              THEN COALESCE(NULLIF(u.display_name, ''), u.username) END AS owner, \
          (SELECT COUNT(DISTINCT d.design_id) FROM makerworld_download d \
-          WHERE d.account_id = a.id AND d.day = ?) AS today \
-         FROM bambu_account a \
-         WHERE (?2 IS NOT NULL AND a.user_id = ?2) OR (?3 AND a.user_id IS NULL) \
-         ORDER BY own DESC, a.id",
+          WHERE d.account_id = a.id AND d.day = ?1) AS today \
+         FROM bambu_account a LEFT JOIN user u ON u.id = a.user_id \
+         WHERE (?2 IS NOT NULL AND a.user_id = ?2) OR a.id IS ?3 \
+            OR (?4 AND a.user_id IS NULL) \
+         ORDER BY own DESC, is_default DESC, a.id",
     )
     .bind(day_of(now))
     .bind(user_id)
-    .bind(with_shared)
+    .bind(default_id)
+    .bind(all_shared)
     .fetch_all(pool)
     .await
     .map_err(db)?;
@@ -450,6 +463,8 @@ pub async fn usage(
                 account_id: r.try_get("id").map_err(db)?,
                 label: r.try_get("label").map_err(db)?,
                 own: r.try_get::<i64, _>("own").map_err(db)? != 0,
+                is_default: r.try_get::<i64, _>("is_default").map_err(db)? != 0,
+                owner: r.try_get("owner").map_err(db)?,
                 today: r.try_get("today").map_err(db)?,
                 limit: r.try_get("makerworld_daily_limit").map_err(db)?,
                 blocked_until: blocked
@@ -558,13 +573,17 @@ mod tests {
             must_wait(&pool, a.id, "1", now).await.expect("w"),
             Some(until)
         );
-        let u = usage(&pool, now, None, true).await.expect("usage");
+        let u = usage(&pool, now, None, None, true).await.expect("usage");
         assert_eq!((u[0].today, u[0].limit), (3, Some(3)));
-        assert!(!u[0].own);
-        assert!(usage(&pool, now, Some(1), false)
+        assert!(!u[0].own && !u[0].is_default && u[0].owner.is_none());
+        assert!(usage(&pool, now, Some(1), None, false)
             .await
             .expect("own only")
             .is_empty());
+        let d = usage(&pool, now, Some(1), Some(a.id), false)
+            .await
+            .expect("the default shows");
+        assert!(d.len() == 1 && d[0].is_default);
         assert!(u[0].blocked_until.is_some());
         // A second refusal keeps the observed limit.
         record_download(&pool, a.id, "4", now).await.expect("dl");
@@ -572,7 +591,7 @@ mod tests {
         assert!(!filled);
         let later = at("2026-12-18T00:00:01Z");
         assert_eq!(
-            usage(&pool, later, None, true).await.expect("u")[0].blocked_until,
+            usage(&pool, later, None, None, true).await.expect("u")[0].blocked_until,
             None
         );
     }
