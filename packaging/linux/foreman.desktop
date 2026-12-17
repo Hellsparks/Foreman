@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Foreman
+Comment=Print farm manager for Klipper, Bambu and Prusa printers
+Exec=foreman-desktop
+Icon=foreman
+Terminal=false
+Categories=Utility;
+StartupWMClass=foreman-desktop

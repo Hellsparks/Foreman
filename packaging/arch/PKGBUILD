@@ -1,0 +1,79 @@
+# Foreman for Arch: the desktop app, the headless server and the `foreman`
+# systemd service (data in /var/lib/foreman).
+#
+#   bash scripts/update-arch.sh        # pull, build, install, restart the service
+# or by hand:
+#   cd packaging/arch; makepkg -si
+#
+# Builds from git. FOREMAN_GIT_URL / FOREMAN_GIT_BRANCH override the source; the
+# update script points the URL at your own checkout so local commits can be built.
+pkgname=foreman-git
+pkgver=0.1.0.r0.0000000
+pkgrel=1
+pkgdesc='Print farm manager for Klipper, Bambu and Prusa printers (desktop app + server)'
+arch=('x86_64')
+url='https://github.com/Hellsparks/Foreman'
+license=('GPL-3.0-or-later')
+depends=('webkit2gtk-4.1' 'gtk3' 'libayatana-appindicator' 'openssl' 'systemd-libs')
+makedepends=('cargo' 'nodejs' 'npm' 'git')
+optdepends=('tailscale: reach Foreman from your phone over HTTPS')
+provides=('foreman')
+conflicts=('foreman')
+backup=('etc/default/foreman')
+install=foreman.install
+source=("$pkgname::git+${FOREMAN_GIT_URL:-$url.git}#branch=${FOREMAN_GIT_BRANCH:-main}")
+sha256sums=('SKIP')
+options=('!lto')
+
+pkgver() {
+  cd "$pkgname"
+  local v
+  v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+  printf '%s.r%s.%s' "${v//-/_}" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+}
+
+prepare() {
+  cd "$pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+  npm --prefix frontend ci
+}
+
+build() {
+  cd "$pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  # CachyOS's makepkg adds -C target-cpu=native, which crashed rustc's LLVM (SIGILL)
+  # on this code; a package should not be tied to one CPU anyway.
+  export RUSTFLAGS="-C opt-level=3"
+  # Foreman's release profile is fat LTO in one codegen unit, which takes very long
+  # to build; the package uses thin LTO in parallel units instead.
+  export CARGO_PROFILE_RELEASE_LTO=thin
+  export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+  # The desktop binary embeds frontend/dist, so the UI is built first.
+  npm --prefix frontend run build
+  # Server first: the desktop crate links the server library too.
+  cargo build --frozen --release -p foreman-server
+  cargo build --frozen --release -p foreman-desktop --features custom-protocol,packaged
+}
+
+package() {
+  cd "$pkgname"
+  install -Dm755 target/release/foreman-server "$pkgdir/usr/bin/foreman-server"
+  install -Dm755 target/release/foreman-desktop "$pkgdir/usr/bin/foreman-desktop"
+
+  # The server finds its web UI at <exe dir>/../share/foreman/frontend.
+  install -d "$pkgdir/usr/share/foreman/frontend"
+  cp -a frontend/dist/. "$pkgdir/usr/share/foreman/frontend/"
+
+  install -Dm644 packaging/linux/foreman.service "$pkgdir/usr/lib/systemd/system/foreman.service"
+  install -Dm644 packaging/linux/foreman.sysusers "$pkgdir/usr/lib/sysusers.d/foreman.conf"
+  install -Dm644 packaging/linux/foreman.desktop "$pkgdir/usr/share/applications/foreman.desktop"
+  install -Dm644 crates/foreman-server/debian/default "$pkgdir/etc/default/foreman"
+
+  install -Dm644 crates/foreman-desktop/icons/128x128.png "$pkgdir/usr/share/icons/hicolor/128x128/apps/foreman.png"
+  install -Dm644 crates/foreman-desktop/icons/icon.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/foreman.png"
+
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 THIRD_PARTY_NOTICES.md "$pkgdir/usr/share/doc/foreman/THIRD_PARTY_NOTICES.md"
+}

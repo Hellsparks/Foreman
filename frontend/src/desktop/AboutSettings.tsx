@@ -143,6 +143,18 @@ function BetaUpdates() {
 
 function Updates({ app }: { app: AppInfo }) {
   const u = useUpdate();
+  if (app.packaged) {
+    return (
+      <div className="dk-stack">
+        <h3 className="auth__cap">Updates</h3>
+        <p className="auth__hint" style={{ margin: 0 }}>
+          This copy was installed from a system package, so the package manager brings new versions. On Arch, run
+          <span className="auth__mono"> scripts/update-arch.sh </span>
+          from the Foreman source folder.
+        </p>
+      </div>
+    );
+  }
   const info = u.status === "available" || u.status === "installing" ? u.info : u.status === "error" ? u.info : undefined;
   return (
     <div className="dk-stack">

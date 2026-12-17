@@ -1,0 +1,35 @@
+post_install() {
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  cat <<'EOF'
+
+Foreman is installed. The server is a systemd service named `foreman`; it is
+NOT started or enabled by the package. Its data lives in /var/lib/foreman.
+
+First install, with data from a Foreman you ran before (~/.local/share/foreman):
+  1. Quit the old Foreman server and desktop app.
+  2. sudo bash scripts/arch-migrate-data.sh      (from the Foreman source folder;
+     copies your data once and refuses to touch an existing /var/lib/foreman database)
+  3. sudo systemctl enable --now foreman
+  4. Open "Foreman" from the menu and pick the service found on this computer.
+
+Fresh start: skip 1 and 2.
+Updates later: bash scripts/update-arch.sh
+
+EOF
+}
+
+post_upgrade() {
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  if systemctl is-active --quiet foreman 2>/dev/null; then
+    echo "==> Restart the running service to use the new version: sudo systemctl restart foreman"
+  fi
+}
+
+pre_remove() {
+  systemctl disable --now foreman >/dev/null 2>&1 || true
+}
+
+post_remove() {
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  echo "==> Your data in /var/lib/foreman was kept. Delete it yourself if you want it gone."
+}

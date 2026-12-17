@@ -96,6 +96,8 @@ struct AppInfo {
     commit: &'static str,
     app_data_dir: String,
     server_data_dir: String,
+    /// Installed by a system package manager (`packaged` feature): it updates the app.
+    packaged: bool,
 }
 
 #[derive(Serialize)]
@@ -258,6 +260,7 @@ fn app_info(app: AppHandle) -> AppInfo {
             .data_dir
             .display()
             .to_string(),
+        packaged: cfg!(feature = "packaged"),
     }
 }
 
@@ -267,6 +270,9 @@ async fn update_check(
     app: AppHandle,
     pending: tauri::State<'_, PendingUpdate>,
 ) -> Result<Option<UpdateInfo>, String> {
+    if cfg!(feature = "packaged") {
+        return Ok(None); // the package manager brings new versions
+    }
     let endpoint = load_settings(&app).update_channel.endpoint();
     let url = endpoint.parse().map_err(|e| format!("{endpoint}: {e}"))?;
     let update = app
@@ -298,6 +304,9 @@ async fn update_install(
     app: AppHandle,
     pending: tauri::State<'_, PendingUpdate>,
 ) -> Result<(), String> {
+    if cfg!(feature = "packaged") {
+        return Err("this build is updated by the package manager".into());
+    }
     let Some(update) = pending.0.lock().await.take() else {
         return Err("no update to install; check for updates first".into());
     };

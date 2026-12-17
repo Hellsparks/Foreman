@@ -81,6 +81,8 @@ export interface AppInfo {
   commit: string;
   app_data_dir: string;
   server_data_dir: string;
+  /** Installed by a system package (pacman): the package manager does the updating. */
+  packaged: boolean;
 }
 
 export interface UpdateInfo {
