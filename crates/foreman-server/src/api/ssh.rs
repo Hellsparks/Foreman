@@ -129,7 +129,8 @@ async fn raise_host_key_attention(state: &AppState, printer_id: i64, presented: 
     )
     .await
     {
-        Ok(raised) => {
+        Ok(None) => {}
+        Ok(Some(raised)) => {
             let created = raised.created;
             let item = raised.item;
             let _ = state.bus_tx.send(ServerEvent::attention_raised(

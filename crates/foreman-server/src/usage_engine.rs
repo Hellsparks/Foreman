@@ -686,7 +686,8 @@ pub async fn raise(
     job_id: Option<i64>,
 ) {
     match repo::attention::raise(pool, printer_id, kind, title, body).await {
-        Ok(r) => {
+        Ok(None) => {}
+        Ok(Some(r)) => {
             if let Some(j) = job_id {
                 if let Err(e) = repo::attention::set_job(pool, r.item.id, j).await {
                     debug!(kind, "attention job link: {e}");

@@ -221,7 +221,8 @@ impl DriverManager {
                                     )
                                     .await
                                     {
-                                        Ok(raised) => {
+                                        Ok(None) => {}
+                                        Ok(Some(raised)) => {
                                             let created = raised.created;
                                             let item = raised.item;
                                             let att_id = item.id;
@@ -358,7 +359,8 @@ impl DriverManager {
                             )
                             .await
                             {
-                                Ok(raised) => {
+                                Ok(None) => {}
+                                Ok(Some(raised)) => {
                                     let created = raised.created;
                                     let item = raised.item;
                                     let att_id = item.id;
@@ -576,7 +578,8 @@ impl DriverManager {
         )
         .await
         {
-            Ok(raised) => {
+            Ok(None) => {}
+            Ok(Some(raised)) => {
                 let item = raised.item;
                 let att_id = item.id;
                 self.open_attention.write().await.insert(key, att_id);
@@ -647,7 +650,8 @@ impl DriverManager {
         )
         .await
         {
-            Ok(raised) => {
+            Ok(None) => {}
+            Ok(Some(raised)) => {
                 let item = raised.item;
                 let att_id = item.id;
                 self.open_attention.write().await.insert(key, att_id);
@@ -698,7 +702,8 @@ impl DriverManager {
         )
         .await
         {
-            Ok(raised) => {
+            Ok(None) => {}
+            Ok(Some(raised)) => {
                 let item = raised.item;
                 let att_id = item.id;
                 self.open_attention.write().await.insert(key, att_id);
@@ -830,7 +835,8 @@ impl DriverManager {
             )
             .await
             {
-                Ok(raised) => {
+                Ok(None) => {}
+                Ok(Some(raised)) => {
                     let created = raised.created;
                     let item = raised.item;
                     let att_id = item.id;

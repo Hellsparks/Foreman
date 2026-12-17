@@ -1245,7 +1245,8 @@ impl Scheduler {
         )
         .await
         {
-            Ok(raised) => {
+            Ok(None) => {}
+            Ok(Some(raised)) => {
                 let created = raised.created;
                 let a = raised.item;
                 if let Some(j) = job_id {
