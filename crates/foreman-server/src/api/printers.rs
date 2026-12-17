@@ -58,7 +58,17 @@ pub async fn list_printers(State(state): State<AppState>) -> impl IntoResponse {
                 let active_path_name = active.map(|(_, path)| path.name);
                 let reach = state.driver_manager.reach(p.id).await;
                 let control_unsupported = foreman_core::compat::control_unsupported(&p, reach);
-                let has_webcam = state.driver_manager.get_snapshot_url(p.id).await.is_some();
+                // A snapshot, or a video-only camera (X1 / X2D / H2D over RTSPS).
+                let has_webcam = state
+                    .driver_manager
+                    .get_capabilities(p.id)
+                    .await
+                    .is_some_and(|c| {
+                        let video = c.camera_type.as_deref() == Some("rtsp");
+                        c.webcams
+                            .iter()
+                            .any(|w| w.snapshot_url.is_some() || (video && w.stream_url.is_some()))
+                    });
                 // The web UI sits on the address Foreman reaches the printer at now.
                 let conn_url = active_url
                     .or_else(|| p.primary_url.clone())
