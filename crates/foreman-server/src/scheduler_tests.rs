@@ -52,6 +52,8 @@ struct Mock {
     mode: FilamentMode,
     /// The host's spool plugin per printer (OctoPrint-Spoolman).
     host: HashMap<i64, foreman_core::host_spool::HostSpoolState>,
+    /// Printers whose start was sent without a spool.
+    untracked: std::collections::HashSet<i64>,
 }
 
 struct MockEnv {
@@ -149,6 +151,17 @@ impl SchedEnv for MockEnv {
     }
     fn filament_mode(&self) -> FilamentMode {
         self.lock().mode
+    }
+    fn record_untracked(&self, printer_id: i64, untracked: bool) {
+        let mut m = self.lock();
+        if untracked {
+            m.untracked.insert(printer_id);
+        } else {
+            m.untracked.remove(&printer_id);
+        }
+    }
+    fn untracked(&self, printer_id: i64) -> bool {
+        self.lock().untracked.contains(&printer_id)
     }
     async fn mark_swatch_printed(&self, filament_id: i64) -> Result<(), AppError> {
         self.lock().swatches.push(filament_id);
@@ -616,6 +629,37 @@ async fn incompatible_fleet_item_is_skipped_not_blocking() {
     assert_eq!(r.lane_of(petg).await, Some(2));
 }
 
+/// A file Foreman sliced for Bravo never goes to Alpha from the fleet queue, even
+/// with Alpha first in sort order and free; it waits for Bravo.
+#[tokio::test]
+async fn fleet_queue_skips_printers_a_slice_was_not_made_for() {
+    let r = rig(None).await;
+    let for_bravo = FileMeta {
+        sliced_for: Some(foreman_core::domain::SlicedFor {
+            printer_id: 2,
+            printer_name: "Bravo".into(),
+            machine: "Voron 0.1 0.4 nozzle".into(),
+            nozzle: Some(0.4),
+            also_fits: vec![],
+            sources: vec![],
+            copies: vec![],
+            process: None,
+            overrides: Default::default(),
+            swatch_spool: None,
+            slots: Vec::new(),
+        }),
+        ..file("PLA", "#FFFFFF")
+    };
+    r.file(10, for_bravo);
+    r.env.set_state(2, PrinterState::Printing);
+    let item = r.add(10, None).await;
+    assert_eq!(r.tick().await, 0, "Alpha is free but the file is Bravo's");
+    assert_eq!(r.status_of(item).await, QueueStatus::Waiting);
+    r.env.set_state(2, PrinterState::Idle);
+    assert_eq!(r.tick().await, 1);
+    assert_eq!(r.lane_of(item).await, Some(2));
+}
+
 // ---------------------------------------------------------------------------
 // Job engine (3.6)
 // ---------------------------------------------------------------------------
@@ -850,6 +894,42 @@ mod jobs {
         assert_eq!(after[0].grams_planned, Some(12.5));
         assert_eq!(after[0].tools[0].spool_id, Some(7));
         let _ = item;
+    }
+
+    /// "Print without a spool": the job names no spool, nobody reports usage, and
+    /// nothing is deducted when it ends, although the file names spool 7.
+    #[tokio::test]
+    async fn print_sent_without_a_spool_is_untracked() {
+        let r = rig(None).await;
+        r.file(10, spool_file());
+        r.env.set_state(2, PrinterState::Offline);
+        r.sched.expect_start(1, vec![], true).await;
+        r.sched.job_sent(1, 10, "file10.gcode").await;
+        let j = &r.jobs().await[0];
+        assert_eq!(j.file_id, Some(10));
+        assert_eq!(j.grams_planned, Some(12.5), "grams kept for history");
+        assert!(
+            j.tools.iter().all(|t| t.spool_id.is_none()),
+            "{:?}",
+            j.tools
+        );
+        assert_eq!(j.usage_reporter, "none");
+        let mut s = st(PrinterState::Printing, None);
+        s.progress = Some(0.6);
+        r.push(1, s).await;
+        r.push(1, st(PrinterState::Idle, Some(PrintEnd::Complete)))
+            .await;
+        assert_eq!(r.jobs().await[0].end, JobEnd::Complete);
+        assert!(r.deductions().is_empty(), "{:?}", r.deductions());
+        // The next print is tracked again.
+        r.sched.expect_start(1, vec![], false).await;
+        r.sched.job_sent(1, 10, "file10.gcode").await;
+        let jobs = r.jobs().await;
+        let next = jobs
+            .iter()
+            .find(|j| j.end == JobEnd::Running)
+            .expect("next job");
+        assert_eq!(next.tools[0].spool_id, Some(7));
     }
 
     /// Two printers printing at once: one job each.
@@ -1960,7 +2040,7 @@ mod jobs {
         )
         .await
         .expect("old job");
-        r.sched.expect_start(1, vec![]).await;
+        r.sched.expect_start(1, vec![], false).await;
         r.sched.job_sent(1, 10, "file10.gcode").await;
         let jobs = r.jobs().await;
         assert_eq!(jobs.len(), 2);

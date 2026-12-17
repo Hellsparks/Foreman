@@ -1,0 +1,258 @@
+import { describe, expect, it } from "vitest";
+import type { SliceJobInfo } from "../api/types/SliceJobInfo";
+import type { SuggestedBy } from "../api/types/SuggestedBy";
+import {
+  apply,
+  arrange,
+  bedOf,
+  changeList,
+  closeNeedsAsk,
+  COMMON,
+  effective,
+  filamentPicks,
+  fitProblem,
+  flatFaces,
+  groundOf,
+  IDENTITY,
+  largestFace,
+  layOn,
+  resetKeys,
+  rowChanged,
+  sceneTriangles,
+  setValues,
+  sizeAfter,
+  sortPrinters,
+  stageOf,
+  stepValue,
+  summary,
+  tabChanges,
+  turn,
+  suggestionOf,
+  autoMapOf,
+  type SegRow,
+  type StepRow,
+} from "./slicerLogic";
+
+const job = (state: SliceJobInfo["state"]): SliceJobInfo => ({
+  id: "j1",
+  state,
+  printer_id: 1,
+  name: "cube.gcode.3mf",
+  swatch: false,
+  progress: null,
+  error: null,
+  plates: [],
+  warnings: [],
+  machine: "Bambu Lab A1 0.4 nozzle",
+  process: "0.20mm Standard @BBL A1",
+  filaments: [],
+  nozzle: 0.4,
+  guessed: [],
+  saved_entry_id: null,
+  created_at: "",
+  finished_at: null,
+});
+
+describe("stages", () => {
+  it("follows the job", () => {
+    expect(stageOf(null)).toBe("prepare");
+    expect(stageOf(job("queued"))).toBe("slicing");
+    expect(stageOf(job("slicing"))).toBe("slicing");
+    expect(stageOf(job("done"))).toBe("result");
+    expect(stageOf(job("saved"))).toBe("result");
+    expect(stageOf(job("failed"))).toBe("prepare");
+    expect(stageOf(job("cancelled"))).toBe("prepare");
+  });
+  it("asks before closing an unsaved result only", () => {
+    expect(closeNeedsAsk(job("done"))).toBe(true);
+    expect(closeNeedsAsk(job("saved"))).toBe(false);
+    expect(closeNeedsAsk(null)).toBe(false);
+  });
+});
+
+const base = {
+  enable_support: "0",
+  support_on_build_plate_only: "0",
+  support_type: "normal(auto)",
+  support_threshold_angle: "30",
+  wall_loops: "2",
+  sparse_infill_density: "15%",
+  sparse_infill_pattern: "grid",
+  top_shell_layers: "5",
+  bottom_shell_layers: "3",
+  brim_type: "auto_brim",
+};
+const seg = (id: string) => COMMON.find((r) => r.id === id) as SegRow;
+const step = (id: string) => COMMON.find((r) => r.id === id) as StepRow;
+
+describe("overrides", () => {
+  it("only keeps values that differ from the preset", () => {
+    let o = setValues(base, {}, { wall_loops: "3" });
+    expect(o).toEqual({ wall_loops: "3" });
+    o = setValues(base, o, { wall_loops: "2" });
+    expect(o).toEqual({});
+  });
+  it("supports: touching build plate only sets both keys, reset clears both", () => {
+    const sup = seg("supports");
+    let o = setValues(base, {}, sup.write("plate"));
+    expect(o).toEqual({ enable_support: "1", support_on_build_plate_only: "1" });
+    const get = (k: string) => effective(base, o, k);
+    expect(sup.read(get)).toBe("plate");
+    expect(rowChanged(sup, o)).toBe(true);
+    expect(tabChanges("support", o)).toBe(1);
+    expect(seg("support_type").visible?.(get)).toBe(true);
+    o = resetKeys(o, sup.keys);
+    expect(o).toEqual({});
+    expect(seg("support_type").visible?.((k: string) => effective(base, o, k))).toBe(false);
+  });
+  it("everywhere keeps the plate-only key at the preset", () => {
+    const o = setValues(base, {}, seg("supports").write("everywhere"));
+    expect(o).toEqual({ enable_support: "1" });
+  });
+  it("steps stay in range and keep Orca's form", () => {
+    expect(stepValue(step("infill"), "15%", 1)).toBe("20%");
+    expect(stepValue(step("infill"), "100%", 1)).toBe("100%");
+    expect(stepValue(step("walls"), "1", -1)).toBe("1");
+    expect(stepValue(step("overhang"), ["30"], 1)).toBe("35");
+  });
+  it("summarises the setup", () => {
+    const o = setValues(base, {}, { ...seg("supports").write("plate"), support_type: "tree(auto)", wall_loops: "3", sparse_infill_pattern: "gyroid" });
+    expect(summary((k) => effective(base, o, k))).toBe("Tree supports (plate only) · 3 walls · 15 % gyroid · 5/3 top/bottom · auto brim");
+    expect(summary((k) => (base as Record<string, unknown>)[k])).toBe("No supports · 2 walls · 15 % grid · 5/3 top/bottom · auto brim");
+  });
+  it("lists the changes with the preset value", () => {
+    expect(changeList(base, { wall_loops: "3" }, (k) => (k === "wall_loops" ? "Walls" : k))).toEqual(["Walls: 3 (preset 2)"]);
+  });
+});
+
+describe("orientation", () => {
+  it("lays a face down and tells the server its model normal", () => {
+    const n: [number, number, number] = [0, -1, 0];
+    const r = layOn(n);
+    const down = apply(r, n);
+    expect(down[2]).toBeCloseTo(-1);
+    const g = groundOf(r);
+    expect(g).toEqual({ by: "normal", normal: [0, -1, 0] });
+    expect(groundOf(IDENTITY)).toBeNull();
+  });
+  it("quarter turns compose and come back", () => {
+    let r = IDENTITY;
+    for (let i = 0; i < 4; i++) r = turn(r, "x");
+    expect(r.map((x) => Math.round(x))).toEqual(IDENTITY);
+    // A Z turn keeps the same face down.
+    expect(groundOf(turn(IDENTITY, "z"))).toBeNull();
+  });
+  it("a face pointing up turns over", () => {
+    expect(apply(layOn([0, 0, 1]), [0, 0, 1])[2]).toBeCloseTo(-1);
+  });
+});
+
+/** A 40 × 20 × 10 box as a triangle soup. */
+function box(w: number, d: number, h: number): Float32Array {
+  const v = [
+    [0, 0, 0], [w, 0, 0], [w, d, 0], [0, d, 0],
+    [0, 0, h], [w, 0, h], [w, d, h], [0, d, h],
+  ];
+  const quads = [
+    [0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [2, 3, 7, 6], [1, 2, 6, 5], [3, 0, 4, 7],
+  ];
+  const out: number[] = [];
+  for (const [a, b, c, e] of quads) out.push(...v[a], ...v[b], ...v[c], ...v[a], ...v[c], ...v[e]);
+  return new Float32Array(out);
+}
+
+describe("faces and size", () => {
+  const tri = box(40, 20, 10);
+  it("groups the box into six flat faces", () => {
+    const faces = flatFaces(tri);
+    expect(faces).toHaveLength(6);
+    const big = largestFace(faces);
+    expect(big?.area).toBeCloseTo(800);
+    expect(Math.abs(big?.normal[2] ?? 0)).toBeCloseTo(1);
+  });
+  it("measures after turning", () => {
+    expect(sizeAfter(tri, IDENTITY).map(Math.round)).toEqual([40, 20, 10]);
+    expect(sizeAfter(tri, turn(IDENTITY, "y")).map(Math.round)).toEqual([10, 20, 40]);
+  });
+});
+
+describe("bed and fit", () => {
+  const bed = bedOf({ printable_area: ["0x0", "256x0", "256x256", "0x256"], printable_height: "256" });
+  it("reads Orca's bed", () => {
+    expect(bed).toEqual({ width: 256, depth: 256, height: 256 });
+    expect(bedOf({ printable_area: "0x0,120x0,120x120,0x120" })?.width).toBe(120);
+  });
+  it("says why a part doesn't fit", () => {
+    expect(fitProblem([{ name: "a.stl", size: [100, 100, 10] }], bed)).toBeNull();
+    expect(fitProblem([{ name: "big.stl", size: [300, 10, 10] }], bed)).toMatch(/big\.stl is 300 × 10 mm; the bed is 256 × 256 mm/);
+    expect(fitProblem([{ name: "tall.stl", size: [10, 10, 300] }], bed)).toMatch(/300 mm tall/);
+  });
+  it("lays copies out in rows, centred, then on more plates", () => {
+    const p = arrange([[60, 40]], [2], { width: 256, depth: 256, height: null });
+    expect(p).toHaveLength(2);
+    expect(p[0].y).toBeCloseTo(128);
+    expect((p[0].x + p[1].x) / 2).toBeCloseTo(128);
+    const many = arrange([[200, 200]], [2], { width: 256, depth: 256, height: null });
+    expect(many.map((x) => x.plate)).toEqual([0, 1]);
+  });
+});
+
+describe("printers and filament", () => {
+  it("puts idle with matching filament first, unmapped last", () => {
+    const s = sortPrinters([
+      { id: 1, name: "P1S", state: "idle", mapped: false, match: true, left: null },
+      { id: 2, name: "Busy", state: "printing", mapped: true, match: true, left: 600 },
+      { id: 3, name: "A1", state: "idle", mapped: true, match: true, left: null },
+      { id: 4, name: "V0", state: "idle", mapped: true, match: false, left: null },
+      { id: 5, name: "Busier", state: "printing", mapped: true, match: true, left: 60 },
+    ]);
+    expect(s.map((p) => p.id)).toEqual([3, 4, 5, 2, 1]);
+  });
+  it("sends each filament once and points parts at it", () => {
+    const r = filamentPicks([{ kind: "slot", slot: 1 }, { kind: "spool", spoolId: 32 }, { kind: "slot", slot: 1 }, { kind: "auto" }]);
+    expect(r.index).toEqual([1, 2, 1, 3]);
+    expect(r.filaments[1]).toEqual({ slot: null, spool_id: 32, filament_id: null, preset: null });
+    expect(r.filaments[2]).toEqual({ slot: null, spool_id: null, filament_id: null, preset: null });
+  });
+});
+
+describe("models", () => {
+  it("flattens a scene with its part matrices", () => {
+    const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+    const scene = {
+      meshes: [{ positions, groups: [new Uint32Array([0, 1, 2])] }],
+      parts: [{ mesh: 0, plate: 1, matrix: [1, 0, 0, 0, 1, 0, 0, 0, 1, 10, 20, 0], colours: ["FF0000"] }],
+    };
+    const { tri, colour } = sceneTriangles(scene);
+    expect([...tri]).toEqual([10, 20, 0, 11, 20, 0, 10, 21, 0]);
+    expect(colour).toBe("FF0000");
+  });
+});
+
+describe("setting a printer up", () => {
+  const map = (machine: string, nozzle: number) => ({ machine_preset: machine, nozzle, default_process: null, allowed_processes: [], swatch_process: null });
+  const view = (by: SuggestedBy, mapped = false) => ({
+    printer_id: 1,
+    installed: 0.4,
+    current: 0.4,
+    nozzles: [0.2, 0.4].map((n) => ({
+      nozzle: n,
+      installed: n === 0.4,
+      mapping: mapped ? map(`M ${n} nozzle`, n) : null,
+      suggestion: mapped ? null : map(`M ${n} nozzle`, n),
+      suggested_by: mapped ? null : by,
+      processes: [],
+    })),
+  });
+  it("suggests the nozzle the printer slices with", () => {
+    expect(suggestionOf(view("name"))).toEqual({ mapping: map("M 0.4 nozzle", 0.4), by: "name", nozzle: 0.4 });
+    expect(suggestionOf(view("name", true))).toBeNull();
+  });
+  it("sets up only a Bambu printer it is sure of", () => {
+    expect(autoMapOf("bambu", view("model"))?.machine_preset).toBe("M 0.4 nozzle");
+    expect(autoMapOf("bambu", view("profile"))).not.toBeNull();
+    expect(autoMapOf("moonraker", view("model"))).toBeNull();
+    expect(autoMapOf("bambu", view("generic"))).toBeNull();
+    expect(autoMapOf("bambu", view("model", true))).toBeNull();
+  });
+});

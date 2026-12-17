@@ -26,6 +26,7 @@ pub mod send;
 pub mod setup;
 pub mod shaketune;
 pub mod slicers;
+pub mod slicing;
 pub mod spools;
 pub mod ssh;
 pub mod storage;

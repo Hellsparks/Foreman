@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { LoadCandidate } from "../api/types/LoadCandidate";
 import { ACTIONS, GROUP, result, VERDICTS as ALL } from "./fixtures";
-import { fitSummary, fixLabel, fleetQueue, groupRows, outcome, plan, rowButtons, spoolOptions } from "./sendLogic";
+import { fitSummary, fixLabel, fleetQueue, groupRows, outcome, partSize, plan, rowButtons, spoolOptions } from "./sendLogic";
 
 describe("groupRows", () => {
   it("puts each printer in the group the server gave it", () => {
     const g = groupRows(ALL.map((v, i) => result(i + 1, v)));
     expect(g.now.map((r) => r.verdict)).toEqual(["ready", "plate", "busy"]);
     expect(g.fix.map((r) => r.verdict)).toEqual(["material", "no_spool", "offline", "not_enough"]);
-    expect(g.cannot.map((r) => r.verdict)).toEqual(["too_big", "nozzle", "unsupported", "cloud_only"]);
+    expect(g.cannot.map((r) => r.verdict)).toEqual(["too_big", "nozzle", "unsupported", "cloud_only", "gcode", "macros"]);
   });
 
   it("reads result.group, not the verdict", () => {
@@ -115,5 +115,16 @@ describe("spoolOptions", () => {
     const o = spoolOptions([cand(1, "PLA"), cand(2, "PETG"), cand(3, "pla"), cand(4, "PLA", true)], "PLA");
     expect(o.map((x) => x.id)).toEqual([1, 3]);
     expect(o[0]).toMatchObject({ name: "#1 S1", material: "PLA", colours: ["112233"], grams_left: 500 });
+  });
+});
+
+describe("re-slice wording", () => {
+  it("says a re-slice helps when only slices for other printers block it", () => {
+    const f = fleetQueue([result(1, "gcode"), result(2, "macros")]);
+    expect(f).toEqual({ enabled: false, reason: "No printer can take this file as it is. Re-slice for one of them." });
+  });
+  it("shows the part's footprint, not the bed it was made for", () => {
+    expect(partSize({ part: { min_x: 95, min_y: 100, max_x: 155, max_y: 150 } })).toBe("60 × 50 mm");
+    expect(partSize({ part: null })).toBe("—");
   });
 });

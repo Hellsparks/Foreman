@@ -88,7 +88,7 @@ The star diagram is the input surface, not a label on top of a long form.
   skew — show the value, disable apply.
 - **Apply shrinkage → filament.** Scale-compensation value stored on the filament and
   written into its `orcaslicer_config`. Stored for the next slice, not a live change to
-  the loaded file (Foreman doesn't slice).
+  the loaded file (written when Foreman didn't slice; it now can, see docs/slicer.md).
 - **Apply flow → filament (optional).** Offered only when a suggestion exists (δ outside
   noise). Writes `filament_flow_ratio` into the filament's `orcaslicer_config`, keeping the
   other keys, behind a confirm showing old → new (old = what the filament stores, or "not

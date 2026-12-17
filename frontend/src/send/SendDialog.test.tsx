@@ -57,6 +57,8 @@ let server: {
   checks: CompatResult[][];
   files: SendFile[];
   candidates: unknown[];
+  meta?: unknown;
+  loaded?: unknown[];
 };
 let calls: { method: string; url: string; body?: unknown }[];
 
@@ -70,7 +72,8 @@ function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Respon
   const path = url.split("?")[0];
   if (method === "GET" && path === "/api/send/files") return json(server.files);
   const det = /^\/api\/library\/files\/(\d+)$/.exec(path);
-  if (method === "GET" && det) return json({ entry: entry(Number(det[1]), `file-${det[1]}.gcode`), meta: null });
+  if (method === "GET" && det) return json({ entry: entry(Number(det[1]), `file-${det[1]}.gcode`), meta: server.meta ?? null });
+  if (method === "GET" && path === "/api/spools/loaded") return json(server.loaded ?? []);
   if (method === "GET" && /^\/api\/send\/check\/\d+$/.test(path)) {
     // Each check answers the next prepared list (the last one repeats).
     return json(server.checks.length > 1 ? server.checks.shift() : server.checks[0]);
@@ -196,7 +199,7 @@ describe("printer step", () => {
     const names = (g: string) => [...document.querySelectorAll(`.sd-group[data-group="${g}"] .sd-row`)].map((r) => r.getAttribute("data-verdict"));
     expect(names("now")).toEqual(["ready", "plate", "busy"]);
     expect(names("fix")).toEqual(["material", "no_spool", "offline", "not_enough"]);
-    expect(names("cannot")).toEqual(["too_big", "nozzle", "unsupported", "cloud_only"]);
+    expect(names("cannot")).toEqual(["too_big", "nozzle", "unsupported", "cloud_only", "gcode", "macros"]);
     expect(rowOf("P6").querySelector(".sd-row__reason")?.textContent).toBe(long);
     expect(document.querySelector('.sd-group[data-group="now"] h3')?.textContent).toBe("Can print now · 3");
   });
@@ -214,7 +217,9 @@ describe("printer step", () => {
       offline: ["Queue on P8"],
       unsupported: [],
       cloud_only: [],
-      not_enough: ["Swap spool…", "Queue on P11"],
+      gcode: [],
+      macros: ["Start G-code settings"],
+      not_enough: ["Swap spool…", "Queue on P13"],
     };
     VERDICTS.forEach((v, i) => expect(buttonsOf(rowOf(`P${i + 1}`)), v).toEqual(by[v]));
     // Plate: Print now waits for the plate confirmation.
@@ -266,6 +271,80 @@ describe("printer step", () => {
   it("keeps Add to fleet queue on while some printer could take it", async () => {
     await openOnPrinterStep([[result(1, "too_big"), result(2, "busy")]]);
     expect((byText("button", "Add to fleet queue") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("offers Print without a spool only when spools are the only blocker, after a confirm", async () => {
+    await openOnPrinterStep([[result(1, "no_spool", { without_spool: true }), result(2, "no_spool"), result(3, "offline")]]);
+    expect(byText("button", "Print without a spool", rowOf("P2"))).toBeFalsy();
+    expect(byText("button", "Print without a spool", rowOf("P3"))).toBeFalsy();
+    await click(byText("button", "Print without a spool", rowOf("P1")));
+    expect(rowOf("P1").querySelector('[role="alert"]')?.textContent).toContain("Filament won't be tracked for this job");
+    expect(calls.some((c) => c.url === "/api/send")).toBe(false);
+    await click(byText("button", "Print untracked", rowOf("P1")));
+    const sends = calls.filter((c) => c.url === "/api/send").map((c) => c.body as { mode: string; printer_id?: number; without_spool?: boolean });
+    expect(sends).toHaveLength(1);
+    expect([sends[0].mode, sends[0].printer_id, sends[0].without_spool]).toEqual(["print_now", 1, true]);
+  });
+
+  it("blocks another printer's slice with the reason, nothing to send", async () => {
+    const reason = "Sliced for HellV0 (Voron 0.1 0.4 nozzle). P1 doesn't slice with that profile: slice it again for P1.";
+    await openOnPrinterStep([[result(1, "gcode", { reason, quick_fix: "Re-slice for P1" })]]);
+    expect(rowOf("P1").querySelector(".sd-row__reason")?.textContent).toBe(reason);
+    expect(buttonsOf(rowOf("P1"))).toEqual([]);
+  });
+
+  it("a swatch asks for its own spool: pick the slot, confirm it's there, assign", async () => {
+    server.meta = {
+      format: "3mf",
+      tools: [{ index: 0, material: "PLA", colour: "#FAFAFA", grams: 3, mm: null, preset: null, spool_id: null }],
+      plates: [],
+      slots: [],
+      sliced_for: { printer_id: 1, printer_name: "P1", machine: "Bambu Lab A1 0.4 nozzle", nozzle: 0.4, also_fits: [], sources: [], copies: [], process: null, overrides: {}, swatch_spool: { id: 5, name: "#5 PLA Basic White" } },
+    };
+    server.loaded = [
+      { printer_id: 1, printer_name: "P1", tool: 0, label: "AMS 1 · slot 1", spool_id: 6, spool: { id: 6, name: "PLA Basic Grey" } },
+      { printer_id: 1, printer_name: "P1", tool: 2, label: "AMS 1 · slot 3", spool_id: null, spool: null },
+    ];
+    const reason = "Load #5 PLA Basic White: this swatch is for that spool.";
+    await openOnPrinterStep([[result(1, "no_spool", { reason, quick_fix: "Load #5 PLA Basic White", without_spool: false })], [result(1, "ready")]]);
+    const row = rowOf("P1");
+    expect(row.querySelector(".sd-row__reason")?.textContent).toBe(reason);
+    expect(buttonsOf(row)).not.toContain("Print without a spool");
+    await click(byText("button", "Load #5 PLA Basic White…", row));
+    const assign = byText("button", "Assign", row) as HTMLButtonElement;
+    expect(assign.disabled).toBe(true);
+    await click(row.querySelector('button[aria-label="Slot"]'));
+    await click([...document.querySelectorAll('[role="option"]')].find((o) => o.textContent?.startsWith("AMS 1 · slot 3")));
+    await click(row.querySelector('input[type="checkbox"]'));
+    expect(row.textContent).toContain("#5 PLA Basic White is in AMS 1 · slot 3");
+    await click(byText("button", "Assign", row));
+    const load = calls.find((c) => c.method === "POST" && /spools\/load$/.test(c.url));
+    expect(load?.url).toBe("/api/printers/1/spools/load");
+    expect(load?.body).toMatchObject({ tool: 2, spool_id: 5 });
+    expect(rowOf("P1").getAttribute("data-verdict")).toBe("ready");
+  });
+
+  it("a start G-code mismatch says so, without 'Sliced for this printer'", async () => {
+    const reason = "Its start/end G-code calls PRINT_START, but P1 names them START_PRINT. Re-slice: Foreman now uses P1's own macros.";
+    await openOnPrinterStep([[result(1, "macros", { reason, quick_fix: "Re-slice for P1" })]]);
+    const row = rowOf("P1");
+    expect(row.textContent).toContain("Start G-code doesn't match");
+    expect(row.textContent).not.toContain("Sliced for this printer");
+    expect(row.querySelector(".sd-row__reason")?.textContent).toBe(reason);
+    expect(byText("button", "Start G-code settings", row)).toBeTruthy();
+  });
+
+  it("a Bambu that can't take Foreman's plain G-code slice gets Re-slice", async () => {
+    server.meta = {
+      format: "gcode",
+      tools: [],
+      plates: [],
+      slots: [],
+      sliced_for: { printer_id: 2, printer_name: "HellV0", machine: "Voron 0.1 0.4 nozzle", nozzle: 0.4, also_fits: [], sources: [31], copies: [1], process: null, overrides: {}, swatch_spool: null },
+    };
+    const reason = "Plain G-code isn't supported on Bambu printers yet: slice it as a .gcode.3mf";
+    await openOnPrinterStep([[result(1, "unsupported", { reason })]]);
+    expect(byText("button", "Re-slice for P1", rowOf("P1"))).toBeTruthy();
   });
 
   it("sends N copies as N jobs, closes and toasts with a link", async () => {

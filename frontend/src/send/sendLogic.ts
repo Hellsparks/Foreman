@@ -7,6 +7,7 @@ import type { LoadCandidate } from "../api/types/LoadCandidate";
 import type { SendFile } from "../api/types/SendFile";
 import type { SendGroup } from "../api/types/SendGroup";
 import type { ToolUsage } from "../api/types/ToolUsage";
+import type { PartBounds } from "../api/types/PartBounds";
 import type { Verdict } from "../api/types/Verdict";
 import type { FilamentOption } from "../ui/FilamentPicker";
 
@@ -20,6 +21,17 @@ export const GROUPS: { key: SendGroup; title: string }[] = [
 export function groupRows(rows: CompatResult[]): Record<SendGroup, CompatResult[]> {
   const out: Record<SendGroup, CompatResult[]> = { now: [], fix: [], cannot: [] };
   for (const r of rows) out[r.group].push(r);
+  return out;
+}
+
+/** The slicer's printer first in its group (Send from the slicer). */
+export function focusFirst(groups: Record<SendGroup, CompatResult[]>, printerId: number | null): Record<SendGroup, CompatResult[]> {
+  if (printerId == null) return groups;
+  const out = { ...groups };
+  for (const k of Object.keys(out) as SendGroup[]) {
+    const i = out[k].findIndex((r) => Number(r.printer_id) === printerId);
+    if (i > 0) out[k] = [out[k][i], ...out[k].slice(0, i), ...out[k].slice(i + 1)];
+  }
   return out;
 }
 
@@ -53,8 +65,10 @@ export const BADGE: Record<Verdict, { word: string; tone: "ok" | "warn" | "info"
   too_big: { word: "Too big", tone: "bad" },
   nozzle: { word: "Profile mismatch", tone: "bad" },
   offline: { word: "Offline", tone: "off" },
-  unsupported: { word: "Watch-only", tone: "off" },
+  unsupported: { word: "Can't take this file", tone: "bad" },
   cloud_only: { word: "Watch-only", tone: "off" },
+  gcode: { word: "Needs re-slice", tone: "bad" },
+  macros: { word: "Start G-code doesn't match", tone: "bad" },
 };
 
 /** Fleet queue: on when some printer could ever take the file (its actions allow a
@@ -62,6 +76,8 @@ export const BADGE: Record<Verdict, { word: string; tone: "ok" | "warn" | "info"
 export function fleetQueue(rows: CompatResult[]): { enabled: boolean; reason: string | null } {
   if (rows.length === 0) return { enabled: false, reason: "No printers in the fleet yet" };
   if (rows.some((r) => r.actions.queue)) return { enabled: true, reason: null };
+  if (rows.some((r) => r.verdict === "gcode" || r.verdict === "macros"))
+    return { enabled: false, reason: "No printer can take this file as it is. Re-slice for one of them." };
   return { enabled: false, reason: "No printer in the fleet can ever take this file" };
 }
 
@@ -160,4 +176,12 @@ export function outcome(mode: SendMode, file: string, printer: { id: number; nam
     text: `Queued ${done > 1 ? `${done} × ` : ""}${file} in ${where}${short}`,
     link: { to: "/jobs", label: "Open queue" },
   };
+}
+
+/** The printed part's footprint from the G-code ("60 × 50 mm"), not the bed the
+ *  slicer profile was made for. */
+export function partSize(meta: { part?: PartBounds | null } | null | undefined): string {
+  const p = meta?.part;
+  if (!p) return "—";
+  return `${Math.round(p.max_x - p.min_x)} × ${Math.round(p.max_y - p.min_y)} mm`;
 }

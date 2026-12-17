@@ -41,6 +41,7 @@ import {
 import "../filament/filament.css";
 import { EdgePanel, EmptyState, ExternalLink, FilterBar, PageHeader } from "../ui";
 import Checkbox from "../ui/Checkbox";
+import QuickSwatch from "../slicer/QuickSwatch";
 import InventoryTab from "../filament/InventoryTab";
 import LocationsTab, { NO_LOCATION } from "../filament/LocationsTab";
 import { inventoryApi, type Inventory, type Locations } from "../api/inventory";
@@ -544,6 +545,7 @@ function FilamentsTab({
   onOpen: (f: FilamentRow) => void;
 }) {
   const navigate = useNavigate();
+  const [swErr, setSwErr] = useState<string | null>(null);
   // Ticked filaments survive filtering, so a selection can be built up.
   const [ticked, setTicked] = useState<Set<number>>(new Set());
   const allShown = rows.length > 0 && rows.every((f) => ticked.has(f.id));
@@ -576,6 +578,7 @@ function FilamentsTab({
         count={rows.length === total ? `${total} filaments` : `${rows.length} of ${total} filaments`}
       />
       <div className="fil-table-wrap page-fill">
+        {swErr && <p className="fil-note fil-note--bad" role="alert">{swErr}</p>}
         <table className="fil-table ph-table ph-grid">
           <thead>
             <tr>
@@ -649,6 +652,7 @@ function FilamentsTab({
                 </td>
                 <td>
                   <span className={`fil-sw__badge${f.swatch_printed ? " fil-sw__badge--done" : ""}`}>{swatchLabel(f)}</span>
+                  {!f.swatch_printed && <QuickSwatch filamentId={f.id} onError={setSwErr} />}
                 </td>
               </tr>
             ))}

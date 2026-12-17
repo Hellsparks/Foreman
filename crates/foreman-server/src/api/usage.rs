@@ -121,6 +121,7 @@ pub async fn attribute(
         library: std::sync::Arc::clone(&s.library),
         tracking: std::sync::Arc::clone(&s.tracking),
         sent_slots: Default::default(),
+        untracked: Default::default(),
     };
     usage_engine::attribute(
         &s.foreman_db.pool,

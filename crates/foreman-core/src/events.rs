@@ -437,6 +437,11 @@ pub enum ServerEvent {
     ShakeTuneArchived {
         printer_id: i64,
     },
+    /// A slice job changed state or progressed (throttled). Clients refetch nothing:
+    /// the job is in the event.
+    SliceJob {
+        job: crate::slicer::job::SliceJobInfo,
+    },
     /// Device discovery / change (Phase 4).
     Device {
         printer_id: Option<i64>,
@@ -478,6 +483,7 @@ impl ServerEvent {
             ServerEvent::QueueChanged { .. } => Some("queue"),
             ServerEvent::SpoolLoaded { .. } => Some("spool"),
             ServerEvent::Device { .. } => Some("device"),
+            ServerEvent::SliceJob { .. } => Some("slice"),
             ServerEvent::ShakeTuneChanged { .. } | ServerEvent::ShakeTuneArchived { .. } => {
                 Some("shaketune")
             }
@@ -498,6 +504,7 @@ impl ServerEvent {
             ServerEvent::SpoolLoaded { printer_id, .. } => Some(*printer_id),
             ServerEvent::ShakeTuneChanged { printer_id } => Some(*printer_id),
             ServerEvent::ShakeTuneArchived { printer_id } => Some(*printer_id),
+            ServerEvent::SliceJob { job } => job.printer_id,
             _ => None,
         }
     }

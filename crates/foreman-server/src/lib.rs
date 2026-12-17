@@ -62,6 +62,9 @@ mod setup_tests;
 mod shaketune;
 #[cfg(test)]
 mod shaketune_tests;
+mod slicing;
+#[cfg(test)]
+mod slicing_tests;
 mod spools;
 #[cfg(test)]
 mod spools_tests;
@@ -376,6 +379,7 @@ pub async fn serve_with(
             library: Arc::clone(&library),
             tracking: Arc::clone(&tracking),
             sent_slots: Default::default(),
+            untracked: Default::default(),
         }),
     );
     scheduler.spawn();
@@ -420,7 +424,9 @@ pub async fn serve_with(
         native_ui: Arc::default(),
         ofd: Arc::new(ofd::Ofd::from_env(&cfg.data_dir)),
         push,
+        slicing: Arc::new(slicing::Slicing::new(&cfg.data_dir, Arc::clone(&tx))),
     };
+    slicing::spawn_scan(&app_state);
     shaketune::start(app_state.clone(), shaketune_changes);
     // Foreman's side of printer dialogs (a Prusa "wrong filament" check) in their
     // Attention items.
@@ -440,6 +446,9 @@ pub async fn serve_with(
             }
             if let Err(e) = state.library.reparse_missing_slots().await {
                 warn!("library slot re-parse failed: {e}");
+            }
+            if let Err(e) = state.library.redraw_stl_thumbs().await {
+                warn!("library STL picture redraw failed: {e}");
             }
             let mut interval = tokio::time::interval(Duration::from_secs(24 * 3600));
             loop {
@@ -476,6 +485,7 @@ pub async fn serve_with(
             library: Arc::clone(&app_state.library),
             tracking: Arc::clone(&tracking),
             sent_slots: Default::default(),
+            untracked: Default::default(),
         }),
         spoolman.get().cloned(),
         Arc::clone(&tx),
@@ -1364,6 +1374,50 @@ fn api_routes() -> Router<AppState> {
             "/slicer/{id}/api/files/local",
             post(api::library::octoprint_printer_upload).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)),
         )
+        .route("/api/slicing/status", get(api::slicing::status))
+        .route("/api/slicing/rescan", post(api::slicing::rescan))
+        .route("/api/slicing/config", put(api::slicing::put_config))
+        .route("/api/slicing/presets", get(api::slicing::presets_list))
+        .route(
+            "/api/slicing/presets/import",
+            post(api::slicing::presets_import),
+        )
+        .route(
+            "/api/slicing/presets/upload",
+            post(api::slicing::presets_upload)
+                .layer(DefaultBodyLimit::max(api::slicing::UPLOAD_LIMIT)),
+        )
+        .route("/api/slicing/printers", get(api::slicing::list_printers))
+        .route(
+            "/api/slicing/printers/{id}",
+            get(api::slicing::get_printer)
+                .put(api::slicing::put_printer)
+                .delete(api::slicing::delete_printer),
+        )
+        .route(
+            "/api/slicing/printers/{id}/processes",
+            get(api::slicing::printer_processes),
+        )
+        .route(
+            "/api/slicing/printers/{id}/gcode",
+            get(api::slicing::get_printer_gcode).put(api::slicing::put_printer_gcode),
+        )
+        .route("/api/slicing/inspect", post(api::slicing::inspect))
+        .route("/api/slicing/settings", post(api::slicing::settings_values))
+        .route("/api/slicing/schema", get(api::slicing::schema))
+        .route(
+            "/api/slicing/jobs",
+            get(api::slicing::jobs).post(api::slicing::start),
+        )
+        .route(
+            "/api/slicing/jobs/{id}",
+            get(api::slicing::job).delete(api::slicing::discard),
+        )
+        .route("/api/slicing/jobs/{id}/cancel", post(api::slicing::cancel))
+        .route("/api/slicing/jobs/{id}/save", post(api::slicing::save))
+        .route("/api/slicing/jobs/{id}/gcode", get(api::slicing::gcode))
+        .route("/api/slicing/jobs/{id}/file", get(api::slicing::file))
+        .route("/api/slicing/swatch", post(api::slicing::swatch))
         .route("/api/slicers", get(api::slicers::overview))
         .route("/api/slicers/{id}/key", post(api::slicers::make_key))
         .route("/api/printers", post(api::printers::create_printer))

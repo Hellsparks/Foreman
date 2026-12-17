@@ -817,6 +817,95 @@ pub struct FileMeta {
     /// The filaments this file needs (see [`FilamentSlot`]).
     #[serde(default)]
     pub slots: Vec<FilamentSlot>,
+    /// Extended commands (macros) the file's start and end call, upper case
+    /// (`PRINT_START`, `SET_VELOCITY_LIMIT`); checked against a Klipper printer's
+    /// macros before Send ([`crate::klipper_macros`]).
+    #[serde(default)]
+    pub commands: Vec<String>,
+    /// `gcode_flavor` from the slicer's settings (`klipper`, `marlin2`, …).
+    #[serde(default)]
+    pub gcode_flavor: Option<String>,
+    /// Sliced by Foreman: the printer, machine preset and nozzle it was made for.
+    #[serde(default)]
+    pub sliced_for: Option<SlicedFor>,
+    /// Where the printed part sits on the bed (plain G-code), as opposed to
+    /// `bed_width`/`bed_depth`, which are the bed the slicer profile was made for.
+    #[serde(default)]
+    pub part: Option<PartBounds>,
+}
+
+/// The printed part's extents on the bed, in mm (machine coordinates).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PartBounds {
+    pub min_x: f64,
+    pub min_y: f64,
+    pub max_x: f64,
+    pub max_y: f64,
+}
+
+impl PartBounds {
+    pub fn width(&self) -> f64 {
+        self.max_x - self.min_x
+    }
+    pub fn depth(&self) -> f64 {
+        self.max_y - self.min_y
+    }
+    pub fn center(&self) -> (f64, f64) {
+        (
+            (self.min_x + self.max_x) / 2.0,
+            (self.min_y + self.max_y) / 2.0,
+        )
+    }
+    /// Inside a `w`×`d` bed whose corner is at 0,0 (half a millimetre of slack).
+    pub fn fits(&self, w: f64, d: f64) -> bool {
+        self.min_x >= -0.5 && self.min_y >= -0.5 && self.max_x <= w + 0.5 && self.max_y <= d + 0.5
+    }
+}
+
+/// The printer a Foreman slice was made for. Other printers may print it only when
+/// they slice with the same machine preset at the same nozzle (`also_fits`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SlicedFor {
+    #[ts(type = "number")]
+    pub printer_id: i64,
+    pub printer_name: String,
+    pub machine: String,
+    pub nozzle: Option<f64>,
+    /// Other printers mapped to the same machine preset and nozzle.
+    #[ts(type = "number[]")]
+    pub also_fits: Vec<i64>,
+    /// Library ids of the parts it was sliced from ("Re-slice for …" opens them).
+    #[serde(default)]
+    #[ts(type = "number[]")]
+    pub sources: Vec<i64>,
+    /// Copies of each source part, in the same order.
+    #[serde(default)]
+    pub copies: Vec<u32>,
+    /// The print profile and the settings changed from it, for "Re-slice".
+    #[serde(default)]
+    pub process: Option<String>,
+    #[serde(default)]
+    #[ts(type = "Record<string, unknown>")]
+    pub overrides: serde_json::Map<String, serde_json::Value>,
+    /// A swatch made with one spool is for that spool (Send asks for it by name).
+    #[serde(default)]
+    pub swatch_spool: Option<SwatchSpool>,
+    /// The printer slot each filament (in order) was sliced for; Send prints from
+    /// them on that printer.
+    #[serde(default)]
+    pub slots: Vec<Option<u32>>,
+}
+
+/// The spool a swatch was made for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SwatchSpool {
+    #[ts(type = "number")]
+    pub id: i64,
+    /// "#12 PolyLite PLA Grey".
+    pub name: String,
 }
 
 impl FileMeta {

@@ -64,6 +64,7 @@ pub(crate) async fn app(dir: &tempfile::TempDir, with_admin: bool) -> (Router, A
             library: Arc::clone(&library),
             tracking: Arc::clone(&tracking),
             sent_slots: Default::default(),
+            untracked: Default::default(),
         }),
     );
     let push = Arc::new(crate::push::Push::new(
@@ -71,7 +72,9 @@ pub(crate) async fn app(dir: &tempfile::TempDir, with_admin: bool) -> (Router, A
         Arc::new(SecretBox::from_key([2; 32])),
         None,
     ));
+    let slicing = Arc::new(crate::slicing::Slicing::new(dir.path(), Arc::clone(&tx)));
     let state = AppState {
+        slicing,
         tracking,
         scheduler,
         driver_manager,
