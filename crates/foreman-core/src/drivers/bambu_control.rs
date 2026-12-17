@@ -232,6 +232,25 @@ pub fn payloads_for(
             range("nozzle temperature", *target, 0.0, 300.0)?;
             g(format!("M104 S{:.0}", target))
         }
+        // Bambu Studio's X2D / H2D end G-code: `M104 S0 T0`, `M104 S0 T1`.
+        PrinterCommand::SetToolTemp { tool, target } => {
+            if *tool > 1 {
+                return Err(AppError::InvalidInput(format!("no nozzle {tool}")));
+            }
+            range("nozzle temperature", *target, 0.0, 350.0)?;
+            g(format!("M104 S{:.0} T{tool}", target))
+        }
+        // M141 sets the heater; M145 picks the air duct: P1 heating (closed), P0
+        // cooling. Above 40 °C the duct closes first (ha-bambulab `utils.py`,
+        // Bambu Studio's end G-code turns it back with `M141 S0` + `M145 P0`).
+        PrinterCommand::SetChamberTemp { target } => {
+            range("chamber temperature", *target, 0.0, 65.0)?;
+            if *target > 40.0 {
+                g(format!("M145 P1\nM141 S{:.0}", target))
+            } else {
+                g(format!("M141 S{:.0}\nM145 P0", target))
+            }
+        }
         PrinterCommand::SetBedTemp { target } => {
             range("bed temperature", *target, 0.0, 120.0)?;
             g(format!("M140 S{:.0}", target))
@@ -1049,6 +1068,27 @@ mod tests {
             "M104 S215\n"
         );
         assert_eq!(g(PrinterCommand::SetBedTemp { target: 60.0 }), "M140 S60\n");
+        assert_eq!(
+            g(PrinterCommand::SetToolTemp {
+                tool: 1,
+                target: 220.0
+            }),
+            "M104 S220 T1\n"
+        );
+        assert!(p(PrinterCommand::SetToolTemp {
+            tool: 2,
+            target: 200.0
+        })
+        .is_err());
+        assert_eq!(
+            g(PrinterCommand::SetChamberTemp { target: 50.0 }),
+            "M145 P1\nM141 S50\n"
+        );
+        assert_eq!(
+            g(PrinterCommand::SetChamberTemp { target: 0.0 }),
+            "M141 S0\nM145 P0\n"
+        );
+        assert!(p(PrinterCommand::SetChamberTemp { target: 70.0 }).is_err());
         assert_eq!(g(PrinterCommand::Home { axes: vec![] }), "G28\n");
         assert_eq!(
             g(PrinterCommand::Home {

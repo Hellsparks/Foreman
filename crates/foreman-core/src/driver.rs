@@ -106,6 +106,11 @@ pub enum PrinterCommand {
     Cancel,
     /// Set extruder target temperature.
     SetNozzleTemp { target: f64 },
+    /// Set one nozzle's target on a multi-nozzle printer (Bambu X2D / H2D: 0 right,
+    /// 1 left).
+    SetToolTemp { tool: u32, target: f64 },
+    /// Set the chamber heater's target (0: off).
+    SetChamberTemp { target: f64 },
     /// Set bed target temperature.
     SetBedTemp { target: f64 },
     /// Home axes. Empty = home all.

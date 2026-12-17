@@ -37,8 +37,10 @@ pub struct CommandBody {
     // Dialog (Prusa, Foreman Connect): which dialog and which button
     pub dialog_id: Option<u32>,
     pub button: Option<String>,
-    // SetNozzleTemp / SetBedTemp
+    // SetNozzleTemp / SetToolTemp / SetChamberTemp / SetBedTemp
     pub target: Option<f64>,
+    // SetToolTemp: which nozzle
+    pub tool: Option<u32>,
     // Home
     pub axes: Option<Vec<String>>,
     // Jog
@@ -79,6 +81,13 @@ pub async fn send_command(
         "emergency_stop" => PrinterCommand::EmergencyStop,
         "motors_off" => PrinterCommand::MotorsOff,
         "set_nozzle_temp" => PrinterCommand::SetNozzleTemp {
+            target: body.target.unwrap_or(0.0),
+        },
+        "set_tool_temp" => PrinterCommand::SetToolTemp {
+            tool: body.tool.unwrap_or(0),
+            target: body.target.unwrap_or(0.0),
+        },
+        "set_chamber_temp" => PrinterCommand::SetChamberTemp {
             target: body.target.unwrap_or(0.0),
         },
         "set_bed_temp" => PrinterCommand::SetBedTemp {

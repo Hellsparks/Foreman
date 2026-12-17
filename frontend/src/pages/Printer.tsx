@@ -24,7 +24,7 @@ import { useSwipeBack } from "../ui/useSheetDismiss";
 import "./Printer.css";
 import { liveSections, noCameraText } from "./liveSections";
 import LiveWatch from "./LiveWatch";
-import { AmsClimate, ExtraHeaterRows } from "./MachineTemps";
+import { AmsClimate, ExtraHeaterControls, ExtraHeaterRows } from "./MachineTemps";
 import ResonanceCard from "../calibration/ResonanceCard";
 import { homeButton, moveButton, PositionReadout } from "./motion";
 import { nativeUiTarget, useOpenNativeUi } from "../nativeUi/NativeUiHost";
@@ -750,8 +750,8 @@ export default function Printer() {
                   Off
                 </button>
               </div>
-              {/* The nozzle row above sets the active nozzle; the others are read-outs. */}
-              <ExtraHeaterRows machine={liveStatus?.machine} idleOnly />
+              {/* The nozzle row above sets the active nozzle; the idle one and the chamber here. */}
+              <ExtraHeaterControls machine={liveStatus?.machine} cmd={cmd} />
               <AmsClimate machine={liveStatus?.machine} />
             </section>
             )}

@@ -1218,6 +1218,11 @@ impl PrinterDriver for MoonrakerDriver {
                     "speed levels and named fans are Bambu commands".into(),
                 ))
             }
+            PrinterCommand::SetToolTemp { .. } | PrinterCommand::SetChamberTemp { .. } => {
+                return Err(AppError::NotImplemented(
+                    "per-nozzle and chamber targets are Bambu commands; use the console".into(),
+                ))
+            }
             PrinterCommand::DialogAction { .. } => {
                 return Err(AppError::NotImplemented(
                     "screen dialogs are answered through Foreman Connect (Prusa)".into(),

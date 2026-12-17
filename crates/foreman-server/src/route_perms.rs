@@ -549,8 +549,9 @@ pub fn command_permission(kind: &str) -> Permission {
     match kind {
         "pause" | "resume" | "cancel" | "dialog" => PrintControlOwn,
         "emergency_stop" => PrintEstop,
-        "motors_off" | "set_nozzle_temp" | "set_bed_temp" | "home" | "jog" | "baby_step"
-        | "extrude" | "set_light" | "set_speed_level" | "set_fan" => PrinterJog,
+        "motors_off" | "set_nozzle_temp" | "set_tool_temp" | "set_chamber_temp"
+        | "set_bed_temp" | "home" | "jog" | "baby_step" | "extrude" | "set_light"
+        | "set_speed_level" | "set_fan" => PrinterJog,
         // macro, gcode and anything unknown (the handler refuses those anyway).
         _ => PrinterConsole,
     }
