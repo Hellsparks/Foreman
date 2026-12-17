@@ -168,6 +168,40 @@ Settings → Integrations → Bambu Cloud gets a "Use for MakerWorld downloads" 
 Token rejected (401) → same Attention item as the cloud monitor ("Sign in again"), and the
 import waits in the transfer list as "Waiting for sign-in", resumes after.
 
+#### W6a Accounts per person and the MakerWorld default (owner, 2026-12-17)
+- Each person may add their own Bambu account (My account). Their imports and their "My
+  MakerWorld" lists (saved, liked, downloaded) use only that account.
+- An admin (Settings → System) designates **one** MakerWorld default account. It is either a
+  shared account that nobody owns, or the admin's **own** account (an opt-in only that person
+  can make). People without their own account import through the default; with no default
+  set they are told to sign in. Downloads through a personal default count against that
+  person's MakerWorld daily limit. The token is never shown to anyone.
+- This replaces #117's "shared account fallback" setting. Migration 0038 makes a shared
+  account marked "Use for MakerWorld" the default.
+
+#### W6b Printables sign-in: probe 2026-12-17 (read-only), not built
+- **Download needs a signed-in Printables user.** `getDownloadLink` without one answers
+  `turnstile_verification_failed`. Thingport issue #541 (2026-12-08) reports that the same
+  mutation answers `ok: true` with `Authorization: Bearer <the user's Printables sign-in
+  token>` and no Turnstile token. The maintainer says Printables "now started requiring
+  signed in status for downloading files". Not verified here: Foreman has no Printables token.
+- **The sign-in itself is a browser flow with a captcha.** printables.com signs in through
+  the Prusa Account (`account.prusa3d.com`, a Django form with a CSRF token and **reCAPTCHA**
+  on the email/password form; probe: 1 GET, plain `Foreman/` UA). There is no public OAuth
+  client or device flow for third parties. Foreman must not post that form itself.
+- So a server-side password sign-in is out. Options for the owner:
+  1. **Desktop app sign-in window** (Tauri): open printables.com's own login in a webview.
+     The person solves any captcha themselves; Foreman then reads the sign-in token that
+     printables.com keeps for its API calls and stores it per person (SecretBox, never
+     returned). This is the cleanest for the person, but it needs probing the token's place
+     and lifetime, it works only in the desktop app, and it touches the protected window code.
+  2. **Paste a token**, as Thingport does: copy it from the browser's developer tools into My
+     account. This works from any browser and is quick to build, but it's awkward and the
+     token's lifetime is unknown. Expiry would show as an owner-only Attention item.
+  3. **Browse only** (current): Import becomes "Open on Printables" with "Sign in to Printables
+     to import". This needs no backend work beyond what the Models API already answers
+     (`needs_sign_in`).
+
 ### W7 Paste or drop a link
 Paste a MakerWorld/Printables model URL into the Models search field, the command palette, or
 drop it on the window → opens that model's detail. A `profileId` in the URL preselects that
@@ -238,6 +272,6 @@ from MakerWorld" inside the Slicer; offline "saved searches".
 ## 7. Open questions for the owner
 1. Library tabs (Files | Models) or Models as its own rail section? Plan assumes Library tab.
 2. Import folder `Library/Models/<Site>/<Title>/` OK, or one flat "Downloads" folder?
-3. Which Bambu account downloads, if you have several? Plan: a per-account "Use for MakerWorld"
-   setting.
+3. ~~Which Bambu account downloads?~~ Decided 2026-12-17: own account first, else the
+   admin-designated MakerWorld default (W6a).
 4. "Both sites" mixed search in v1, or one site at a time first?

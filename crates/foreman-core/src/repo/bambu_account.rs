@@ -342,18 +342,80 @@ pub async fn has_own_account(pool: &SqlitePool, user_id: i64) -> Result<bool, Ap
     Ok(n > 0)
 }
 
-/// Setting key: people without their own Bambu account may import from MakerWorld with
-/// the shared one. Default on.
-pub const SHARED_FALLBACK_KEY: &str = "models_web.makerworld_shared_fallback";
+/// Setting key (doc 24 W6a): the account id that people without their own Bambu account
+/// import from MakerWorld with. Unset = none: they are asked to sign in. Migration 0038
+/// replaced the earlier "shared fallback" switch with it.
+pub const DEFAULT_KEY: &str = "models_web.makerworld_default";
 
-pub async fn shared_fallback(pool: &SqlitePool) -> Result<bool, AppError> {
-    Ok(crate::repo::setting::get(pool, SHARED_FALLBACK_KEY)
+/// The MakerWorld default account, if one is designated and still exists.
+pub async fn makerworld_default(pool: &SqlitePool) -> Result<Option<BambuAccount>, AppError> {
+    let Some(id) = crate::repo::setting::get(pool, DEFAULT_KEY)
         .await?
-        .is_none_or(|v| v != "0"))
+        .and_then(|v| v.parse::<i64>().ok())
+    else {
+        return Ok(None);
+    };
+    match get(pool, id).await {
+        Ok(a) => Ok(Some(a)),
+        Err(AppError::NotFound(_)) => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
-pub async fn set_shared_fallback(pool: &SqlitePool, on: bool) -> Result<(), AppError> {
-    crate::repo::setting::set(pool, SHARED_FALLBACK_KEY, if on { "1" } else { "0" }).await
+/// Designate (`Some`) or clear (`None`) the MakerWorld default. A shared account can be
+/// designated by whoever may change system settings (the caller checks that); a personal
+/// account only by its owner (`by`), as their own opt-in, because downloads through it
+/// count against their MakerWorld daily limit. The shared accounts' "Use for MakerWorld"
+/// flag mirrors the choice, so the Bambu Cloud list shows it.
+pub async fn set_makerworld_default(
+    pool: &SqlitePool,
+    id: Option<i64>,
+    by: Option<i64>,
+) -> Result<(), AppError> {
+    if let Some(id) = id {
+        let a = get(pool, id).await?;
+        if a.user_id.is_some() && a.user_id != by {
+            return Err(AppError::Forbidden(
+                "only its owner can make a personal Bambu account the MakerWorld default".into(),
+            ));
+        }
+    }
+    let now = Utc::now().to_rfc3339();
+    let mut tx = pool.begin().await.map_err(db)?;
+    match id {
+        Some(id) => {
+            sqlx::query("INSERT OR REPLACE INTO setting (key, value, updated_at) VALUES (?, ?, ?)")
+                .bind(DEFAULT_KEY)
+                .bind(id.to_string())
+                .bind(&now)
+                .execute(&mut *tx)
+                .await
+                .map_err(db)?;
+        }
+        None => {
+            sqlx::query("DELETE FROM setting WHERE key = ?")
+                .bind(DEFAULT_KEY)
+                .execute(&mut *tx)
+                .await
+                .map_err(db)?;
+        }
+    }
+    sqlx::query(
+        "UPDATE bambu_account SET makerworld_use = (id IS ?), updated_at = ? \
+         WHERE user_id IS NULL AND makerworld_use <> (id IS ?)",
+    )
+    .bind(id)
+    .bind(&now)
+    .bind(id)
+    .execute(&mut *tx)
+    .await
+    .map_err(db)?;
+    tx.commit().await.map_err(db)
+}
+
+/// A token is stored and Bambu has not refused it.
+fn signed_in(a: &BambuAccount) -> bool {
+    a.has_token && a.token_rejected_at.is_none()
 }
 
 /// Which account a person's MakerWorld download uses.
@@ -361,17 +423,20 @@ pub async fn set_shared_fallback(pool: &SqlitePool, on: bool) -> Result<(), AppE
 pub enum MakerworldPick {
     /// Their own account.
     Own(i64),
-    /// The shared one (they have no own account, and the fallback is on).
-    Shared(i64),
+    /// The MakerWorld default (they have no own account).
+    Default(i64),
     /// They have an own account, but it isn't signed in (or Bambu refused it).
     OwnSignedOut,
-    /// Nothing usable.
+    /// The default account isn't signed in (or Bambu refused it).
+    DefaultSignedOut,
+    /// No own account and no default.
     None,
 }
 
-/// A person's own signed-in account first; with none of their own, the shared one when
-/// the fallback setting allows it. An own account that is signed out does not fall back:
-/// the person signs it in again. `user_id` `None` (desktop app before setup) = shared.
+/// A person's own signed-in account first; with none of their own, the MakerWorld
+/// default. An own account that is signed out does not fall back: the person signs it in
+/// again. `user_id` `None` (desktop app before people are set up) also takes the first
+/// signed-in shared account when no default is designated.
 pub async fn makerworld_account_for(
     pool: &SqlitePool,
     user_id: Option<i64>,
@@ -383,14 +448,20 @@ pub async fn makerworld_account_for(
         if has_own_account(pool, uid).await? {
             return Ok(MakerworldPick::OwnSignedOut);
         }
-        if !shared_fallback(pool).await? {
-            return Ok(MakerworldPick::None);
+    }
+    if let Some(a) = makerworld_default(pool).await? {
+        return Ok(if signed_in(&a) {
+            MakerworldPick::Default(a.id)
+        } else {
+            MakerworldPick::DefaultSignedOut
+        });
+    }
+    if user_id.is_none() {
+        if let Some(id) = makerworld_account(pool).await? {
+            return Ok(MakerworldPick::Default(id));
         }
     }
-    Ok(match makerworld_account(pool).await? {
-        Some(id) => MakerworldPick::Shared(id),
-        None => MakerworldPick::None,
-    })
+    Ok(MakerworldPick::None)
 }
 
 #[cfg(test)]
@@ -446,7 +517,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn own_account_first_then_shared_when_allowed() {
+    async fn own_account_first_then_the_default() {
         let (_d, pool) = pool().await;
         let ann = person(&pool, "ann").await;
         let bob = person(&pool, "bob").await;
@@ -473,13 +544,53 @@ mod tests {
             makerworld_account_for(&pool, Some(ann)).await.expect("p"),
             MakerworldPick::Own(own.id)
         );
-        // Bob has none: the shared one, until the fallback is turned off.
-        assert!(shared_fallback(&pool).await.expect("default on"));
+        // Bob has none and no default is designated: he is asked to sign in.
         assert_eq!(
             makerworld_account_for(&pool, Some(bob)).await.expect("p"),
-            MakerworldPick::Shared(shared.id)
+            MakerworldPick::None
         );
-        set_shared_fallback(&pool, false).await.expect("off");
+        // The desktop app before people exist still finds the shared account.
+        assert_eq!(
+            makerworld_account_for(&pool, None).await.expect("p"),
+            MakerworldPick::Default(shared.id)
+        );
+        // A shared default: Bob imports through it; the shared flag mirrors it.
+        set_makerworld_default(&pool, Some(shared.id), Some(bob))
+            .await
+            .expect("shared default");
+        assert_eq!(
+            makerworld_account_for(&pool, Some(bob)).await.expect("p"),
+            MakerworldPick::Default(shared.id)
+        );
+        assert!(get(&pool, shared.id).await.expect("s").makerworld_use);
+        // Ann's personal account: only Ann can offer it.
+        assert!(matches!(
+            set_makerworld_default(&pool, Some(own.id), Some(bob)).await,
+            Err(AppError::Forbidden(_))
+        ));
+        set_makerworld_default(&pool, Some(own.id), Some(ann))
+            .await
+            .expect("ann's default");
+        assert_eq!(
+            makerworld_account_for(&pool, Some(bob)).await.expect("p"),
+            MakerworldPick::Default(own.id)
+        );
+        assert!(!get(&pool, shared.id).await.expect("s").makerworld_use);
+        // A default Bambu refused: asked to sign in, no silent switch to another account.
+        mark_token_rejected(&pool, own.id, "401")
+            .await
+            .expect("rejected");
+        assert_eq!(
+            makerworld_account_for(&pool, Some(bob)).await.expect("p"),
+            MakerworldPick::DefaultSignedOut
+        );
+        set_token(&pool, own.id, "enc:v1:a2", None)
+            .await
+            .expect("ta2");
+        set_makerworld_default(&pool, None, Some(ann))
+            .await
+            .expect("cleared");
+        assert!(makerworld_default(&pool).await.expect("d").is_none());
         assert_eq!(
             makerworld_account_for(&pool, Some(bob)).await.expect("p"),
             MakerworldPick::None

@@ -323,6 +323,10 @@ pub const MIGRATIONS: &[Migration] = &[
         id: "0037_bambu_account_owner",
         sql: include_str!("../migrations/0037_bambu_account_owner.sql"),
     },
+    Migration {
+        id: "0038_makerworld_default",
+        sql: include_str!("../migrations/0038_makerworld_default.sql"),
+    },
 ];
 
 /// `(old id, new id)`: migrations renumbered after they had already run somewhere.
@@ -1066,5 +1070,76 @@ mod tests {
         assert!(ids.contains(&"0036_models_web".to_string()));
         assert!(!ids.contains(&"0035_models_web".to_string()));
         assert_eq!(schema_version(&db.pool).await.expect("v"), SCHEMA_VERSION);
+    }
+
+    /// 0038 keeps the account MakerWorld downloads used: the marked shared account, else
+    /// the first signed-in one; none when the old switch was off.
+    #[tokio::test]
+    async fn makerworld_default_keeps_the_account_in_use() {
+        use crate::{bambu_cloud::Region, repo::bambu_account as ba};
+        async fn rerun_0038(path: &std::path::Path, fallback: Option<&str>) -> SqlitePool {
+            let db = ForemanDb::connect(path).await.expect("connect");
+            sqlx::query("DELETE FROM schema_migrations WHERE id = '0038_makerworld_default'")
+                .execute(&db.pool)
+                .await
+                .expect("forget 0038");
+            sqlx::query("DELETE FROM setting WHERE key LIKE 'models_web.makerworld_%'")
+                .execute(&db.pool)
+                .await
+                .expect("clear");
+            if let Some(v) = fallback {
+                crate::repo::setting::set(&db.pool, "models_web.makerworld_shared_fallback", v)
+                    .await
+                    .expect("switch");
+            }
+            db.pool.close().await;
+            ForemanDb::connect(path).await.expect("rerun").pool
+        }
+        let dir = TempDir::new().expect("tempdir");
+        let path = dir.path().join("foreman.db");
+        let pool = ForemanDb::connect(&path).await.expect("connect").pool;
+        let a = ba::create(&pool, "A", Region::Global, "a@example.com")
+            .await
+            .expect("a");
+        let b = ba::create(&pool, "B", Region::Global, "b@example.com")
+            .await
+            .expect("b");
+        ba::set_token(&pool, a.id, "enc:v1:a", None)
+            .await
+            .expect("ta");
+        ba::set_token(&pool, b.id, "enc:v1:b", None)
+            .await
+            .expect("tb");
+        pool.close().await;
+
+        // Nothing marked, switch on (unset): the first signed-in shared account.
+        let pool = rerun_0038(&path, None).await;
+        let d = ba::makerworld_default(&pool)
+            .await
+            .expect("d")
+            .expect("set");
+        assert_eq!(d.id, a.id);
+        assert!(ba::get(&pool, a.id).await.expect("a").makerworld_use);
+        // B marked: B.
+        ba::set_makerworld_use(&pool, b.id, true)
+            .await
+            .expect("b on");
+        pool.close().await;
+        let pool = rerun_0038(&path, Some("1")).await;
+        let d = ba::makerworld_default(&pool)
+            .await
+            .expect("d")
+            .expect("set");
+        assert_eq!(d.id, b.id);
+        assert!(!ba::get(&pool, a.id).await.expect("a").makerworld_use);
+        let switch = crate::repo::setting::get(&pool, "models_web.makerworld_shared_fallback")
+            .await
+            .expect("s");
+        assert_eq!(switch, None, "the old switch is gone");
+        pool.close().await;
+        // Switch off: no default, and no shared account stays marked.
+        let pool = rerun_0038(&path, Some("0")).await;
+        assert!(ba::makerworld_default(&pool).await.expect("d").is_none());
+        assert!(!ba::get(&pool, b.id).await.expect("b").makerworld_use);
     }
 }

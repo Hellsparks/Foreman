@@ -5,9 +5,18 @@
  */
 export type MakerworldUsage = { account_id: number, label: string, 
 /**
- * The asking person's own account (else a shared one).
+ * The asking person's own account.
  */
 own: boolean, 
+/**
+ * The MakerWorld default: what people without their own account download with.
+ */
+is_default: boolean, 
+/**
+ * Whose personal account this is, when it is someone else's (a personal default):
+ * downloads through it count against that person's daily limit.
+ */
+owner: string | null, 
 /**
  * Distinct models downloaded today (UTC).
  */

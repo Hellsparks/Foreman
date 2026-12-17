@@ -12,17 +12,20 @@
 //! - `GET  /api/models-web/img?u=&w=` — image proxy, site CDNs only, disk cache
 //! - `POST /api/models-web/import` — `{site, model_id, variant_ids, account_id?, again?}`
 //!   → a transfer (progress over `/ws/events` transfer events) or "already in the Library"
-//! - `GET  /api/models-web/makerworld/usage` — `{own, today, limit, blocked_until}` for the
-//!   caller's own accounts, and the shared ones when they may use them
+//! - `GET  /api/models-web/makerworld/usage` — `{own, is_default, owner, today, limit,
+//!   blocked_until}` for the caller's own accounts, the MakerWorld default, and every
+//!   shared account for people who manage them
 //! - `GET  /api/models-web/makerworld/mine/collections` — the caller's MakerWorld collections
 //! - `GET  /api/models-web/makerworld/mine/collections/{id}?cursor=` — one collection's models
 //! - `GET  /api/models-web/makerworld/mine/{liked|downloaded}?cursor=`
-//! - `GET|PUT /api/settings/models-web` — `{makerworld_shared_fallback}`
+//! - `GET  /api/settings/models-web` — `{makerworld_default, makerworld_choices}`
+//! - `PUT  /api/settings/models-web` — `{makerworld_default: id | null}` (system settings)
 //! - `GET  /api/library/files/{id}/source` — where an imported file came from (W8)
 //!
-//! Which Bambu account a MakerWorld download uses: the caller's own (My account), else the
-//! shared one while `makerworld_shared_fallback` is on (people who manage printers always
-//! may). The `mine` lists use the caller's own account only, never a shared one.
+//! Which Bambu account a MakerWorld download uses (doc 24 W6a): the caller's own (My
+//! account), else the MakerWorld default an admin designated (a shared account, or the
+//! admin's own as an opt-in); with neither, Import asks them to sign in. The `mine` lists
+//! use the caller's own account only, never the default.
 //! Image URLs in answers are rewritten to the proxy; tokens never leave the server.
 
 use axum::{
@@ -346,46 +349,48 @@ fn conflict(message: &str, code: &'static str) -> ApiError {
     }
 }
 
-/// May the shared accounts download for this caller: the fallback setting is on, or they
-/// manage printers (and so the shared accounts).
-async fn shared_allowed(s: &AppState, ctx: &AuthCtx) -> ApiResult<bool> {
-    Ok(ctx.user_id.is_none()
-        || ctx.can(Permission::PrinterManage)
-        || bambu_account::shared_fallback(&s.foreman_db.pool).await?)
+/// May see and name every shared account: they manage them (or no people are set up).
+fn manages_shared(ctx: &AuthCtx) -> bool {
+    ctx.user_id.is_none() || ctx.can(Permission::PrinterManage)
 }
 
-/// The account a MakerWorld download uses for this caller (doc 24, per-user): their own,
-/// else the shared one when allowed.
+/// The MakerWorld default's id, if one is designated.
+async fn default_id(s: &AppState) -> ApiResult<Option<i64>> {
+    Ok(bambu_account::makerworld_default(&s.foreman_db.pool)
+        .await?
+        .map(|a| a.id))
+}
+
+/// The account a MakerWorld download uses for this caller (doc 24 W6a): their own, else
+/// the MakerWorld default an admin designated.
 async fn pick_account(s: &AppState, ctx: &AuthCtx) -> ApiResult<i64> {
     let pool = &s.foreman_db.pool;
     match bambu_account::makerworld_account_for(pool, ctx.user_id).await? {
-        MakerworldPick::Own(id) | MakerworldPick::Shared(id) => Ok(id),
+        MakerworldPick::Own(id) | MakerworldPick::Default(id) => Ok(id),
         MakerworldPick::OwnSignedOut => Err(conflict(
             "Your Bambu account needs signing in again (My account).",
             "own_account_signed_out",
         )),
-        MakerworldPick::None => {
-            // A printer manager may still use the shared account with the fallback off.
-            if ctx.can(Permission::PrinterManage) {
-                if let Some(id) = bambu_account::makerworld_account(pool).await? {
-                    return Ok(id);
-                }
-            }
-            Err(conflict(
-                "MakerWorld needs a Bambu account to download: add yours under My account.",
-                "needs_sign_in",
-            ))
-        }
+        MakerworldPick::DefaultSignedOut => Err(conflict(
+            "The MakerWorld default account needs signing in again: ask an admin, or add \
+             your own Bambu account under My account.",
+            "default_signed_out",
+        )),
+        MakerworldPick::None => Err(conflict(
+            "MakerWorld needs a Bambu account to download: add yours under My account.",
+            "needs_sign_in",
+        )),
     }
 }
 
-/// An account the caller named: their own, or a shared one they may use.
+/// An account the caller named: their own, the MakerWorld default, or a shared one they
+/// manage.
 async fn usable_account(s: &AppState, ctx: &AuthCtx, id: i64) -> ApiResult<i64> {
     let a = bambu_account::get(&s.foreman_db.pool, id).await?;
     let ok = match a.user_id {
         Some(owner) => ctx.user_id == Some(owner),
-        None => shared_allowed(s, ctx).await?,
-    };
+        None => manages_shared(ctx),
+    } || default_id(s).await? == Some(id);
     if !ok {
         return Err(AppError::NotFound(format!("Bambu account {id}")).into());
     }
@@ -464,43 +469,136 @@ pub async fn start_import(
     ))
 }
 
-/// `GET /api/models-web/makerworld/usage`: the caller's own accounts, and the shared ones
-/// when they may use them. Other people's accounts never show.
+/// `GET /api/models-web/makerworld/usage`: the caller's own accounts, the MakerWorld
+/// default (named by its owner when it is someone's personal account), and every shared
+/// account for people who manage them. Other people's accounts never show.
 pub async fn makerworld_usage(
     State(s): State<AppState>,
     Extension(ctx): Extension<AuthCtx>,
 ) -> ApiResult<Json<Vec<MakerworldUsage>>> {
-    let with_shared = shared_allowed(&s, &ctx).await?;
+    let default = default_id(&s).await?;
     Ok(Json(
-        import::usage(&s.foreman_db.pool, Utc::now(), ctx.user_id, with_shared).await?,
+        import::usage(
+            &s.foreman_db.pool,
+            Utc::now(),
+            ctx.user_id,
+            default,
+            manages_shared(&ctx),
+        )
+        .await?,
     ))
 }
 
-/// Models tab settings (`/api/settings/models-web`).
-#[derive(Debug, Serialize, Deserialize, TS)]
+/// A Bambu account as the MakerWorld default setting shows it. Never the token.
+#[derive(Debug, Serialize, TS)]
 #[ts(export)]
-pub struct ModelsWebSettings {
-    /// People without their own Bambu account may import from MakerWorld with the shared
-    /// one (default on).
-    pub makerworld_shared_fallback: bool,
+pub struct MakerworldDefaultAccount {
+    #[ts(type = "number")]
+    pub account_id: i64,
+    pub label: String,
+    /// Someone's own account (else a shared one).
+    pub personal: bool,
+    /// Whose own account it is (display name, else username).
+    pub owner: Option<String>,
+    /// A token is stored and Bambu has not refused it.
+    pub signed_in: bool,
 }
 
-pub async fn get_settings(State(s): State<AppState>) -> ApiResult<Json<ModelsWebSettings>> {
+/// Models tab settings (`GET /api/settings/models-web`).
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct ModelsWebSettings {
+    /// The MakerWorld default account (doc 24 W6a): people without their own Bambu account
+    /// import from MakerWorld with it; with none, they are asked to sign in. An admin picks
+    /// a shared account, or their own (only its owner can offer it). Downloads through a
+    /// personal default count against that person's MakerWorld daily limit.
+    pub makerworld_default: Option<MakerworldDefaultAccount>,
+    /// Accounts the caller may designate: the shared ones and their own. Empty for people
+    /// who may not change system settings.
+    pub makerworld_choices: Vec<MakerworldDefaultAccount>,
+}
+
+/// `PUT /api/settings/models-web` (system settings).
+#[derive(Debug, Deserialize, TS)]
+#[ts(export)]
+pub struct ModelsWebSettingsUpdate {
+    /// Account id, or `null` for no default.
+    #[ts(type = "number | null")]
+    pub makerworld_default: Option<i64>,
+}
+
+async fn default_view(
+    s: &AppState,
+    a: bambu_account::BambuAccount,
+) -> ApiResult<MakerworldDefaultAccount> {
+    let owner = match a.user_id {
+        Some(uid) => foreman_core::users::get(&s.foreman_db.pool, uid)
+            .await?
+            .map(|u| {
+                if u.display_name.is_empty() {
+                    u.username
+                } else {
+                    u.display_name
+                }
+            }),
+        None => None,
+    };
+    Ok(MakerworldDefaultAccount {
+        account_id: a.id,
+        personal: a.user_id.is_some(),
+        signed_in: a.has_token && a.token_rejected_at.is_none(),
+        label: a.label,
+        owner,
+    })
+}
+
+pub async fn get_settings(
+    State(s): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
+) -> ApiResult<Json<ModelsWebSettings>> {
+    let pool = &s.foreman_db.pool;
+    let makerworld_default = match bambu_account::makerworld_default(pool).await? {
+        Some(a) => Some(default_view(&s, a).await?),
+        None => None,
+    };
+    let mut makerworld_choices = Vec::new();
+    if ctx.can(Permission::SettingsSystem) {
+        let mut accounts = bambu_account::list_owned(pool, None).await?;
+        if let Some(uid) = ctx.user_id {
+            accounts.extend(bambu_account::list_owned(pool, Some(uid)).await?);
+        }
+        for a in accounts {
+            makerworld_choices.push(default_view(&s, a).await?);
+        }
+    }
     Ok(Json(ModelsWebSettings {
-        makerworld_shared_fallback: bambu_account::shared_fallback(&s.foreman_db.pool).await?,
+        makerworld_default,
+        makerworld_choices,
     }))
 }
 
 pub async fn put_settings(
     State(s): State<AppState>,
-    Json(req): Json<ModelsWebSettings>,
+    Extension(ctx): Extension<AuthCtx>,
+    Json(req): Json<ModelsWebSettingsUpdate>,
 ) -> ApiResult<Json<ModelsWebSettings>> {
-    bambu_account::set_shared_fallback(&s.foreman_db.pool, req.makerworld_shared_fallback).await?;
+    bambu_account::set_makerworld_default(&s.foreman_db.pool, req.makerworld_default, ctx.user_id)
+        .await
+        .map_err(|e| match e {
+            // Someone else's personal account is not theirs to see: answer as if missing,
+            // like the account routes do.
+            AppError::Forbidden(_) => ApiError::new(
+                StatusCode::NOT_FOUND,
+                "no such Bambu account among the shared ones and yours",
+            ),
+            other => other.into(),
+        })?;
     tracing::info!(
-        on = req.makerworld_shared_fallback,
-        "models web: shared MakerWorld account fallback changed"
+        account_id = req.makerworld_default,
+        by = ctx.user_id,
+        "models web: MakerWorld default account changed"
     );
-    get_settings(State(s)).await
+    get_settings(State(s), Extension(ctx)).await
 }
 
 /// The caller's own signed-in account and its token, for their own MakerWorld lists.

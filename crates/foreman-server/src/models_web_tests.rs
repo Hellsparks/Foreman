@@ -141,6 +141,10 @@ async fn signed_in_account(state: &AppState) -> i64 {
     bambu_account::set_token(pool, a.id, &sealed, None)
         .await
         .expect("token");
+    // The MakerWorld default, as 0038 makes the signed-in shared account on an install.
+    bambu_account::set_makerworld_default(pool, Some(a.id), None)
+        .await
+        .expect("default");
     a.id
 }
 
@@ -508,7 +512,7 @@ async fn links_images_and_settings() {
 
 /// Per-person Bambu accounts: each person's lists and imports use only their own token;
 /// nobody else (the owner included) can see or touch another person's account; people
-/// without one use the shared account only while the fallback setting is on.
+/// without one use the MakerWorld default an admin designated (shared, or the admin's own).
 #[tokio::test]
 async fn personal_accounts_and_my_makerworld() {
     use foreman_core::permissions::Role;
@@ -553,6 +557,9 @@ async fn personal_accounts_and_my_makerworld() {
     let pool = &state.foreman_db.pool;
     let owner = login(&app).await;
     let shared = signed_in_account(&state).await;
+    bambu_account::set_makerworld_default(pool, None, None)
+        .await
+        .expect("no default yet");
     let (_, ann) = person(&state, "ann", Role::Operator).await;
     let ann = format!("Bearer {ann}");
     let (_, bob) = person(&state, "bob", Role::Operator).await;
@@ -732,12 +739,74 @@ async fn personal_accounts_and_my_makerworld() {
     let (_, b) = call(&app, "GET", "/api/models-web/makerworld/usage", &ann, None).await;
     assert_eq!(b[0]["own"], true, "{b}");
     assert_eq!(b[0]["today"], 1);
-    assert_eq!(b.as_array().map(Vec::len), Some(2), "own + shared: {b}");
+    assert_eq!(
+        b.as_array().map(Vec::len),
+        Some(1),
+        "own only, no default: {b}"
+    );
 
-    // Bob has none: the shared account while the fallback is on (the default) ...
-    let (_, b) = call(&app, "GET", "/api/settings/models-web", &bob, None).await;
-    assert_eq!(b["makerworld_shared_fallback"], true);
+    // Bob has none, and no default is designated: he is asked to sign in.
     let again = json!({ "site": "makerworld", "model_id": "438261", "again": true });
+    let (s, b) = call(
+        &app,
+        "POST",
+        "/api/models-web/import",
+        &bob,
+        Some(again.clone()),
+    )
+    .await;
+    assert_eq!(
+        (s, b["code"].as_str()),
+        (StatusCode::CONFLICT, Some("needs_sign_in")),
+        "{b}"
+    );
+    let (_, b) = call(&app, "GET", "/api/models-web/makerworld/usage", &bob, None).await;
+    assert_eq!(b.as_array().map(Vec::len), Some(0), "{b}");
+
+    // Only an admin picks the default; the choices are the shared accounts and their own.
+    let pick = |id: Option<i64>| json!({ "makerworld_default": id });
+    let (s, _) = call(
+        &app,
+        "PUT",
+        "/api/settings/models-web",
+        &bob,
+        Some(pick(Some(shared))),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (_, b) = call(&app, "GET", "/api/settings/models-web", &bob, None).await;
+    assert!(b["makerworld_default"].is_null(), "{b}");
+    assert_eq!(b["makerworld_choices"].as_array().map(Vec::len), Some(0));
+    let (_, b) = call(&app, "GET", "/api/settings/models-web", &owner, None).await;
+    assert_eq!(
+        b["makerworld_choices"].as_array().map(Vec::len),
+        Some(1),
+        "{b}"
+    );
+    // Ann's personal account is not the owner's to offer.
+    let (s, _) = call(
+        &app,
+        "PUT",
+        "/api/settings/models-web",
+        &owner,
+        Some(pick(Some(mine))),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, b) = call(
+        &app,
+        "PUT",
+        "/api/settings/models-web",
+        &owner,
+        Some(pick(Some(shared))),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["makerworld_default"]["account_id"].as_i64(), Some(shared));
+    assert_eq!(b["makerworld_default"]["personal"], false);
+    assert!(!b.to_string().contains("TEST-TOKEN"));
+
+    // Bob now imports through the shared default.
     let (s, b) = call(
         &app,
         "POST",
@@ -759,29 +828,81 @@ async fn personal_accounts_and_my_makerworld() {
     assert_eq!(
         b.as_array().map(Vec::len),
         Some(1),
-        "shared only, never Ann's: {b}"
+        "the default, never Ann's: {b}"
     );
-    assert_eq!(b[0]["own"], false);
+    assert_eq!(
+        (&b[0]["own"], &b[0]["is_default"]),
+        (&json!(false), &json!(true))
+    );
+    assert!(b[0]["owner"].is_null());
 
-    // ... and not once it is off (only Settings → System may change it).
-    let off = json!({ "makerworld_shared_fallback": false });
+    // An admin offers their own account as the default: Bob's imports count against it,
+    // and usage names whose account it is.
+    let (_, cat) = person(&state, "cat", Role::Admin).await;
+    let cat = format!("Bearer {cat}");
+    let (s, b) = call(
+        &app,
+        "POST",
+        "/api/me/bambu/accounts",
+        &cat,
+        Some(json!({ "label": "Cat", "region": "global", "email": "cat@example.com" })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{b}");
+    let cats = b["id"].as_i64().expect("id");
+    let sealed = state.secrets.seal("CAT-TOKEN").expect("seal");
+    bambu_account::set_token(pool, cats, &sealed, None)
+        .await
+        .expect("cat token");
+    let (s, b) = call(
+        &app,
+        "PUT",
+        "/api/settings/models-web",
+        &cat,
+        Some(pick(Some(cats))),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["makerworld_default"]["personal"], true);
+    assert_eq!(b["makerworld_default"]["owner"], "cat");
+    assert_eq!(b["makerworld_choices"].as_array().map(Vec::len), Some(2));
+    assert!(!b.to_string().contains("CAT-TOKEN"));
+    let (s, b) = call(&app, "POST", "/api/models-web/import", &bob, Some(again)).await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{b}");
+    let id = b["transfer"]["id"].as_str().expect("id").to_owned();
+    wait_for(&state, &id, |t| t.state.is_finished()).await;
+    assert_eq!(
+        auth_on("/design-service/instance/343656/f3mf")
+            .last()
+            .map(String::as_str),
+        Some("Bearer CAT-TOKEN")
+    );
+    let (_, b) = call(&app, "GET", "/api/models-web/makerworld/usage", &bob, None).await;
+    assert_eq!(b.as_array().map(Vec::len), Some(1), "{b}");
+    assert_eq!(b[0]["account_id"].as_i64(), Some(cats));
+    assert_eq!((&b[0]["owner"], &b[0]["today"]), (&json!("cat"), &json!(1)));
+    // Personal lists never borrow the default.
+    let (_, b) = call(
+        &app,
+        "GET",
+        "/api/models-web/makerworld/mine/liked",
+        &bob,
+        None,
+    )
+    .await;
+    assert_eq!(b["code"], "no_own_account", "{b}");
+
+    // Clearing it: asked to sign in again.
     let (s, _) = call(
         &app,
         "PUT",
         "/api/settings/models-web",
-        &bob,
-        Some(off.clone()),
+        &owner,
+        Some(pick(None)),
     )
     .await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
-    let (s, b) = call(&app, "PUT", "/api/settings/models-web", &owner, Some(off)).await;
-    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(s, StatusCode::OK);
+    let again = json!({ "site": "makerworld", "model_id": "438261", "again": true });
     let (s, b) = call(&app, "POST", "/api/models-web/import", &bob, Some(again)).await;
-    assert_eq!(
-        (s, b["code"].as_str()),
-        (StatusCode::CONFLICT, Some("needs_sign_in")),
-        "{b}"
-    );
-    let (_, b) = call(&app, "GET", "/api/models-web/makerworld/usage", &bob, None).await;
-    assert_eq!(b.as_array().map(Vec::len), Some(0), "{b}");
+    assert_eq!(b["code"], "needs_sign_in", "{s} {b}");
 }
