@@ -31,8 +31,7 @@ use foreman_core::{
         mesh::{bed_centre, Mesh},
         output::SliceWarning,
         presets::{
-            self, process_fits, suggest_machine_by, Overlay, PresetEntry, PresetKind, PrinterHints,
-            SuggestedBy,
+            self, suggest_machine_by, Overlay, PresetEntry, PresetKind, PrinterHints, SuggestedBy,
         },
         settings::{self, SettingValue},
         Ground, LocalCli, OrcaStatus, SliceOutcome, SliceSpec, SlicerBackend,
@@ -592,10 +591,14 @@ async fn hints(s: &AppState, printer_id: i64) -> Result<(PrinterHints, FirmwareK
     ))
 }
 
-fn default_process(machine: &str, processes: &[&PresetEntry]) -> Option<String> {
+fn default_process(
+    machine: &str,
+    machines: &[&PresetEntry],
+    processes: &[&PresetEntry],
+) -> Option<String> {
     let fits: Vec<&&PresetEntry> = processes
         .iter()
-        .filter(|p| process_fits(&p.name, machine))
+        .filter(|p| presets::preset_fits(p, machine, machines, processes))
         .collect();
     fits.iter()
         .find(|p| p.name.starts_with("0.20mm Standard"))
@@ -659,7 +662,11 @@ fn derive_mapping(
         let machine = presets::nozzle_sibling(&m.machine_preset, nozzle, machines)?;
         Some(PrinterMapping {
             nozzle: Some(round_nozzle(nozzle)),
-            default_process: default_process(&machine, processes),
+            default_process: default_process(
+                &machine,
+                &machines.iter().collect::<Vec<_>>(),
+                processes,
+            ),
             allowed_processes: Vec::new(),
             swatch_process: None,
             machine_preset: machine,
@@ -697,10 +704,10 @@ pub struct MappingView {
     pub nozzles: Vec<NozzleView>,
 }
 
-fn fitting(machine: &str, processes: &[&PresetEntry]) -> Vec<String> {
+fn fitting(machine: &str, machines: &[&PresetEntry], processes: &[&PresetEntry]) -> Vec<String> {
     processes
         .iter()
-        .filter(|p| !machine.is_empty() && process_fits(&p.name, machine))
+        .filter(|p| !machine.is_empty() && presets::preset_fits(p, machine, machines, processes))
         .map(|p| p.name.clone())
         .collect()
 }
@@ -709,6 +716,7 @@ pub async fn mapping_view(s: &AppState, printer_id: i64) -> Result<MappingView, 
     let mapped = repo::slicer::for_printer(&s.foreman_db.pool, printer_id).await?;
     let (machines, procs) = preset_lists(s).await;
     let processes: Vec<&PresetEntry> = procs.iter().collect();
+    let ms: Vec<&PresetEntry> = machines.iter().collect();
     let (h, _) = hints(s, printer_id).await?;
     let facts = nozzle_facts(s, printer_id).await?;
     let suggest_at = |n: f64| {
@@ -725,7 +733,7 @@ pub async fn mapping_view(s: &AppState, printer_id: i64) -> Result<MappingView, 
                         (
                             PrinterMapping {
                                 nozzle: Some(n),
-                                default_process: default_process(&m, &processes),
+                                default_process: default_process(&m, &ms, &processes),
                                 allowed_processes: Vec::new(),
                                 swatch_process: None,
                                 machine_preset: m,
@@ -769,7 +777,7 @@ pub async fn mapping_view(s: &AppState, printer_id: i64) -> Result<MappingView, 
             NozzleView {
                 nozzle: n,
                 installed: facts.installed.is_some_and(|x| (x - n).abs() < 0.001),
-                processes: fitting(&machine, &processes),
+                processes: fitting(&machine, &ms, &processes),
                 mapping,
                 suggestion,
                 suggested_by,
@@ -862,11 +870,12 @@ pub async fn process_list(
     let facts = nozzle_facts(s, printer_id).await?;
     let nozzle = nozzle.map(round_nozzle).unwrap_or(facts.current);
     let mapping = mapping_at(s, printer_id, nozzle).await?;
-    let (_, procs) = preset_lists(s).await;
+    let (machines, procs) = preset_lists(s).await;
+    let ms: Vec<&PresetEntry> = machines.iter().collect();
     let processes: Vec<&PresetEntry> = procs.iter().collect();
     let list = match &mapping {
         Some(m) if !m.allowed_processes.is_empty() => m.allowed_processes.clone(),
-        Some(m) => fitting(&m.machine_preset, &processes),
+        Some(m) => fitting(&m.machine_preset, &ms, &processes),
         None => Vec::new(),
     };
     Ok(ProcessList {
@@ -1326,7 +1335,11 @@ async fn pick_presets(
                 .iter()
                 .filter(|p| p.kind == PresetKind::Process)
                 .collect();
-            default_process(&machine, &procs).ok_or_else(|| {
+            let ms: Vec<&PresetEntry> = all
+                .iter()
+                .filter(|p| p.kind == PresetKind::Machine)
+                .collect();
+            default_process(&machine, &ms, &procs).ok_or_else(|| {
                 AppError::InvalidInput(format!("No process preset fits \"{machine}\"."))
             })?
         }

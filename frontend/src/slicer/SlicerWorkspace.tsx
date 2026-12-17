@@ -692,7 +692,11 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
         ? `Click a flat face of ${selPart?.name ?? "the part"}: it goes down on the bed. Copies share it.`
         : bed
           ? `Bed ${Math.round(bed.width)} × ${Math.round(bed.depth)} mm${plates > 1 ? ` · about ${plates} plates` : ""} · click a part to select it`
-          : "Pick a printer to see its bed."
+          : printer
+            ? procs?.mapped && procs.processes.length === 0
+              ? `${printer.name}'s profile has no quality presets, so its bed isn't known: pick its profile in Settings › Slicing.`
+              : `Loading ${printer.name}'s bed…`
+            : "No printer picked: the parts sit on a stand-in 256 × 256 mm bed."
       : null;
 
   const status =

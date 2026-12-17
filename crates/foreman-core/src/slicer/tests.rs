@@ -262,6 +262,76 @@ fn process_fit_follows_orca_naming() {
 }
 
 #[test]
+fn own_presets_fit_by_what_they_are_built_on() {
+    use super::presets::{preset_fits, PresetEntry, PresetKind, PresetSource};
+    let entry = |kind, name: &str, source, inherits: Option<&str>| PresetEntry {
+        name: name.into(),
+        kind,
+        source,
+        vendor: None,
+        inherits: inherits.map(Into::into),
+    };
+    let sys_m = entry(
+        PresetKind::Machine,
+        "Bambu Lab A1 0.4 nozzle",
+        PresetSource::System,
+        None,
+    );
+    let own_m = entry(
+        PresetKind::Machine,
+        "A1 0.4 - Foreman",
+        PresetSource::Imported,
+        Some("Bambu Lab A1 0.4 nozzle"),
+    );
+    let sys_p = entry(
+        PresetKind::Process,
+        "0.20mm Standard @BBL A1",
+        PresetSource::System,
+        None,
+    );
+    let own_p = entry(
+        PresetKind::Process,
+        "My fine A1",
+        PresetSource::Imported,
+        Some("0.20mm Standard @BBL A1"),
+    );
+    let other = entry(
+        PresetKind::Process,
+        "0.20mm Standard @BBL X1C",
+        PresetSource::System,
+        None,
+    );
+    let machines = [&sys_m, &own_m];
+    let processes = [&sys_p, &own_p, &other];
+    // The owner's "A1 0.4 - Foreman" gets the A1 qualities, their own one too.
+    assert!(preset_fits(
+        &sys_p,
+        "A1 0.4 - Foreman",
+        &machines,
+        &processes
+    ));
+    assert!(preset_fits(
+        &own_p,
+        "A1 0.4 - Foreman",
+        &machines,
+        &processes
+    ));
+    assert!(!preset_fits(
+        &other,
+        "A1 0.4 - Foreman",
+        &machines,
+        &processes
+    ));
+    // System presets still fit as before.
+    assert!(preset_fits(
+        &sys_p,
+        "Bambu Lab A1 0.4 nozzle",
+        &machines,
+        &processes
+    ));
+}
+
+#[test]
 fn result_and_statistics_are_read() {
     let dir = tempfile::tempdir().expect("tmp");
     let r = dir.path().join("result.json");

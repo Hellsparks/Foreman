@@ -905,6 +905,39 @@ fn fmt_nozzle(n: f64) -> String {
     s.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
+/// The preset a user or Foreman preset is built on, following `inherits` up to its
+/// system preset ("A1 0.4 - Foreman" → "Bambu Lab A1 0.4 nozzle"); the name itself
+/// when it inherits nothing. `parent` gives a name's `inherits`.
+pub fn root_of(name: &str, parent: impl Fn(&str) -> Option<String>) -> String {
+    let mut cur = name.to_owned();
+    for _ in 0..8 {
+        match parent(&cur) {
+            Some(p) if !p.is_empty() && p != cur => cur = p,
+            _ => break,
+        }
+    }
+    cur
+}
+
+/// [`process_fits`] for presets of any source: user and Foreman presets are judged
+/// by the system presets they are built on.
+pub fn preset_fits(
+    process: &PresetEntry,
+    machine: &str,
+    machines: &[&PresetEntry],
+    processes: &[&PresetEntry],
+) -> bool {
+    let parent = |list: &[&PresetEntry], n: &str| {
+        list.iter()
+            .find(|p| p.name == n)
+            .and_then(|p| p.inherits.clone())
+    };
+    let m = root_of(machine, |n| parent(machines, n));
+    process_fits(&process.name, machine)
+        || process_fits(&process.name, &m)
+        || process_fits(&root_of(&process.name, |n| parent(processes, n)), &m)
+}
+
 /// Does a process preset fit a machine? Orca names them `<quality> @<machine tag>`
 /// ("0.20mm Standard @BBL A1", "0.20mm Standard @MyKlipper", "… @BBL A1 0.2 nozzle").
 /// Every word of the tag must be in the machine's name (BBL = Bambu Lab), and a
