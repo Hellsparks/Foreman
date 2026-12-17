@@ -1,6 +1,6 @@
 # W24: Models tab — browse MakerWorld and Printables inside Foreman (plan, 2026-12-17)
 
-Goal: a **Models** tab in the Library where you browse and search MakerWorld and Printables
+Goal: a **Models** section (in the rail, below Library) where you browse and search MakerWorld and Printables
 (Bambu Studio–style), open a model, read its licence, pick a print profile or files, and
 **Import** it into the Library in one click. From there it goes straight into the existing
 flows: 3D viewer (PR 90), Slicer workspace (doc 16), Send panel.
@@ -103,7 +103,9 @@ UI; the Python side does all HTTP. Same split we want: our UI, Rust does the req
 ## 3. Workflows
 
 ### W1 Open the Models tab
-Library gets two tabs: **Files** (today's browser) and **Models** (`/library/models`).
+**Models is its own main section in the rail, right below Library** (`/models`; owner,
+2026-12-17: "put it as a main tab below library"). It is not a tab inside Library. Imports
+still land in the Library (W4), and the Library file shows where it came from (W8).
 Models opens on the last site used (MakerWorld | Printables chips at the top; "Both" mixes
 search results with a site badge). Home = the site's feeds as rows (MakerWorld: Trending,
 Staff picks, New, each category; Printables: whatever the probe finds: Trending, Featured,
@@ -307,7 +309,8 @@ from MakerWorld" inside the Slicer; offline "saved searches".
 - Cloudflare in front of makerworld.com: use `api.bambulab.com` where possible.
 
 ## 7. Open questions for the owner
-1. Library tabs (Files | Models) or Models as its own rail section? Plan assumes Library tab.
+1. ~~Library tabs (Files | Models) or Models as its own rail section?~~ Decided 2026-12-17:
+   its own main section, below Library (W1).
 2. Import folder `Library/Models/<Site>/<Title>/` OK, or one flat "Downloads" folder?
 3. ~~Which Bambu account downloads?~~ Decided 2026-12-17: own account first, else the
    admin-designated MakerWorld default (W6a).
