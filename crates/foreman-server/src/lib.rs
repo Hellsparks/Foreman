@@ -53,6 +53,9 @@ mod projects_tests;
 mod prusa_connect_tests;
 mod push;
 mod remote_access;
+mod route_perms;
+#[cfg(test)]
+mod route_perms_tests;
 mod scheduler;
 #[cfg(test)]
 mod scheduler_tests;
@@ -280,6 +283,12 @@ pub async fn serve_with(
                 let now = chrono::Utc::now().timestamp();
                 if let Err(e) = foreman_core::auth::purge_expired_sessions(&db, now).await {
                     warn!("purge expired sessions: {e}");
+                }
+                if let Err(e) = foreman_core::users::purge_links(&db).await {
+                    warn!("purge old invite links: {e}");
+                }
+                if let Err(e) = repo::audit_event::purge_old(&db).await {
+                    warn!("purge old audit events: {e}");
                 }
             }
         });
@@ -871,7 +880,15 @@ fn build_router(app_state: AppState, frontend_dist: PathBuf) -> Router {
     };
 
     // MCP tools call the same routes in-process, as the calling key (no auth layer).
-    let mcp_svc = mcp::McpService::new(api_routes().with_state(app_state.clone()));
+    // The same route-table check and audit rows as require_auth, for the key's person.
+    let mcp_svc = mcp::McpService::new(
+        api_routes()
+            .layer(middleware::from_fn_with_state(
+                app_state.clone(),
+                auth::check_in_process,
+            ))
+            .with_state(app_state.clone()),
+    );
 
     api_routes()
         .route(
@@ -919,8 +936,34 @@ fn api_routes() -> Router<AppState> {
         .route("/api/auth/setup", post(api::auth::setup))
         .route("/api/auth/login", post(api::auth::login))
         .route("/api/auth/logout", post(api::auth::logout))
-        .route("/api/auth/me", get(api::auth::me))
+        .route(
+            "/api/auth/me",
+            get(api::auth::me).patch(api::users::update_me),
+        )
+        .route("/api/auth/password", post(api::users::change_password))
+        .route(
+            "/api/auth/sign-out-everywhere",
+            post(api::users::sign_out_everywhere),
+        )
+        .route("/api/auth/roles", get(api::users::roles))
+        .route("/api/auth/link", post(api::users::link_info))
+        .route("/api/auth/link/redeem", post(api::users::redeem))
         .route("/api/auth/url-token", post(api::auth::url_token))
+        // People (doc 22)
+        .route("/api/users", get(api::users::list).post(api::users::create))
+        .route(
+            "/api/users/{id}",
+            patch(api::users::update).delete(api::users::delete),
+        )
+        .route("/api/users/{id}/reset", post(api::users::reset))
+        .route("/api/users/{id}/sign-out", post(api::users::sign_out))
+        .route("/api/users/invites", post(api::users::invite))
+        .route("/api/users/invites/{id}", delete(api::users::cancel_invite))
+        .route(
+            "/api/users/invites/{id}/renew",
+            post(api::users::renew_invite),
+        )
+        .route("/api/audit", get(api::users::audit_list))
         .route(
             "/api/auth/api-keys",
             get(api::auth::list_keys).post(api::auth::create_key),

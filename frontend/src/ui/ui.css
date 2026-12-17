@@ -31,6 +31,13 @@
   cursor: not-allowed;
 }
 
+/* Locked (doc 22 W2): missing permission. Still hoverable so the "Needs: …" tooltip shows. */
+[data-locked] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.locked__icon { flex: none; }
+
 /* Primary */
 .ui-btn--primary {
   border-color: transparent;

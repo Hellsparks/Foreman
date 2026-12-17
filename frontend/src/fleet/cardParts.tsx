@@ -120,6 +120,8 @@ export function printerMenuItems(
   onOpenPage: () => void,
   onLoadSpool: () => void,
   onOpenNativeUi: (t: NativeUiTarget) => void,
+  /** Doc 22: without `print.control_own` Pause/Resume shows locked. */
+  mayControl = true,
 ): MenuItem[] {
   const webUi = nativeUiTarget(printer);
   const noControl = printer.control_unsupported ?? null;
@@ -131,7 +133,8 @@ export function printerMenuItems(
     ...((state === "printing" || paused) && canControl
       ? [
           {
-            label: paused ? "Resume" : "Pause",
+            label: mayControl ? (paused ? "Resume" : "Pause") : `${paused ? "Resume" : "Pause"} (needs print control)`,
+            disabled: !mayControl,
             onSelect: () =>
               void api.sendCommand(printer.id, paused ? "resume" : "pause").catch((e) => console.error(`${printer.name}:`, e)),
           },

@@ -1,4 +1,5 @@
 import { useFilament } from "../filament/policy";
+import { pageNeeds, usePerms } from "../auth/permissions";
 import ForemanMark from "../ui/ForemanMark";
 import { NavLink } from "react-router-dom";
 
@@ -59,7 +60,9 @@ interface RailProps {
 export default function Rail({ collapsed, onToggle }: RailProps) {
   const navId = "rail-nav";
   const { spools } = useFilament();
-  const items = NAV_ITEMS.filter((i) => !i.spools || spools);
+  const perms = usePerms();
+  // Pages the person can't open are not in the nav (doc 22 W2).
+  const items = NAV_ITEMS.filter((i) => (!i.spools || spools) && perms.canAny(pageNeeds(i.to)));
 
   return (
     <nav

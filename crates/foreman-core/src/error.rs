@@ -23,4 +23,12 @@ pub enum AppError {
 
     #[error("not implemented: {0}")]
     NotImplemented(String),
+
+    /// The caller may not do this (permission or people rules, doc 22).
+    #[error("{0}")]
+    Forbidden(String),
+
+    /// The request clashes with the current state (e.g. last admin, used link).
+    #[error("{0}")]
+    Conflict(String),
 }

@@ -12,6 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use axum::extract::MatchedPath;
 use axum::{
     extract::{ConnectInfo, FromRequestParts, Request, State},
     http::{header, request::Parts, HeaderMap, StatusCode},
@@ -19,11 +20,17 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use foreman_core::{auth, error::AppError};
+use foreman_core::{
+    auth,
+    error::AppError,
+    permissions::{PermSet, Permission, Role},
+    repo::audit_event,
+    users::{self, User},
+};
 use serde_json::json;
 use tracing::warn;
 
-use crate::state::AppState;
+use crate::{route_perms, state::AppState};
 
 pub const SESSION_COOKIE: &str = "foreman_session";
 pub const SESSION_TTL_SECS: i64 = 12 * 3600;
@@ -38,6 +45,8 @@ const OPEN_ROUTES: &[&str] = &[
     "/api/info",
     "/api/auth/setup",
     "/api/auth/login",
+    "/api/auth/link",
+    "/api/auth/link/redeem",
 ];
 
 /// The only API routes an unclaimed server (no admin yet) answers.
@@ -327,6 +336,13 @@ impl ServerInfo {
 pub struct AuthCtx {
     pub username: String,
     pub kind: AuthKind,
+    /// The person; `None` for the desktop app's in-process session before setup.
+    pub user_id: Option<i64>,
+    pub role: Role,
+    /// What this request may do: the role's permissions.
+    pub perms: PermSet,
+    /// Must set a new password before doing anything else.
+    pub must_change_password: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -342,6 +358,50 @@ pub enum AuthKind {
 }
 
 impl AuthCtx {
+    /// A person's request.
+    pub fn for_user(u: &User, kind: AuthKind) -> Self {
+        AuthCtx {
+            username: u.username.clone(),
+            kind,
+            user_id: Some(u.id),
+            role: u.role,
+            perms: u.role.permissions(),
+            must_change_password: u.must_change_password,
+        }
+    }
+
+    /// The desktop app before setup (Mode A): owner rights, no person yet.
+    pub fn local_owner(kind: AuthKind) -> Self {
+        AuthCtx {
+            username: LOCAL_APP_USER.to_owned(),
+            kind,
+            user_id: None,
+            role: Role::Owner,
+            perms: Role::Owner.permissions(),
+            must_change_password: false,
+        }
+    }
+
+    pub fn can(&self, p: Permission) -> bool {
+        self.perms.has(p)
+    }
+
+    /// For the people rules in foreman-core.
+    pub fn actor(&self) -> users::Actor {
+        users::Actor {
+            id: self.user_id,
+            role: self.role,
+        }
+    }
+
+    /// `session`, `api_key` (audit `via`).
+    pub fn via(&self) -> &'static str {
+        match self.kind {
+            AuthKind::Session { .. } => "session",
+            AuthKind::ApiKey { .. } => "api_key",
+        }
+    }
+
     /// The printer a slicer key belongs to.
     pub fn slicer_printer(&self) -> Option<i64> {
         match self.kind {
@@ -511,23 +571,180 @@ pub fn needs_auth(path: &str) -> bool {
 pub const LOCAL_APP_USER: &str = "local";
 
 /// Credentials on the request: API key, bearer/cookie session, or a scoped URL token.
-/// Session tokens are never taken from the URL. `Err` carries the reason for the log.
-async fn authenticate(state: &AppState, headers: &HeaderMap) -> Result<AuthKind, &'static str> {
+/// Session tokens are never taken from the URL. `Ok` carries the person the session or
+/// key belongs to (`None`: made in-process or before doc 22, acts as the owner); `Err`
+/// carries the reason for the log.
+async fn authenticate(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<(AuthKind, Option<i64>), &'static str> {
     let pool = &state.foreman_db.pool;
     if let Some(key) = headers.get("x-api-key").and_then(|v| v.to_str().ok()) {
         return match auth::check_api_key(pool, key.trim()).await {
-            Ok(Some(k)) => Ok(AuthKind::ApiKey {
-                id: k.id,
-                printer_id: k.printer_id,
-            }),
+            Ok(Some(k)) => Ok((
+                AuthKind::ApiKey {
+                    id: k.id,
+                    printer_id: k.printer_id,
+                },
+                k.user_id,
+            )),
             _ => Err("invalid API key"),
         };
     }
     let t = session_token(headers).ok_or("no credentials")?;
-    match auth::session_valid(pool, &t, chrono::Utc::now().timestamp()).await {
-        Ok(true) => Ok(AuthKind::Session { token: t }),
+    match auth::session_user(pool, &t, chrono::Utc::now().timestamp()).await {
+        Ok(Some(user)) => Ok((AuthKind::Session { token: t }, user)),
         _ => Err("invalid or expired session"),
     }
+}
+
+/// The person behind a session or key (no person = the owner). `Err` when the account
+/// is gone, disabled or its access ended.
+pub async fn resolve_user(
+    pool: &sqlx::SqlitePool,
+    user_id: Option<i64>,
+) -> Result<User, &'static str> {
+    let found = match user_id {
+        Some(id) => users::get(pool, id).await,
+        None => users::owner(pool).await,
+    };
+    let u = match found {
+        Ok(Some(u)) => u,
+        Ok(None) => return Err("account no longer exists"),
+        Err(e) => {
+            warn!("auth: user lookup failed: {e}");
+            return Err("user lookup failed");
+        }
+    };
+    let now = chrono::Utc::now();
+    if !u.is_active(now) {
+        return Err("account disabled");
+    }
+    if let Err(e) = users::touch(pool, u.id, now).await {
+        warn!("auth: last-seen update failed: {e}");
+    }
+    Ok(u)
+}
+
+fn forbidden(code: &'static str, message: String, reason: String) -> Response {
+    let mut r = (
+        StatusCode::FORBIDDEN,
+        Json(json!({ "error": message, "code": code })),
+    )
+        .into_response();
+    r.extensions_mut().insert(DenyReason(reason));
+    r
+}
+
+/// The route-table check (doc 22): `Some(403)` when `ctx` may not call this route.
+/// Routes missing from [`route_perms::ROUTES`] are refused (deny by default).
+pub fn check_route(
+    ctx: &AuthCtx,
+    method: &axum::http::Method,
+    route: &str,
+    path: &str,
+) -> Option<Response> {
+    let needed = match route_perms::required(method, route, path) {
+        Ok(p) => p,
+        Err(()) => {
+            warn!(%method, route, "route has no permission in route_perms: refused");
+            return Some(forbidden(
+                "no_permission_declared",
+                "this route has no permission declared; refused".into(),
+                format!("{method} {route} missing from the route table"),
+            ));
+        }
+    };
+    if ctx.must_change_password
+        && !matches!(
+            route_perms::need(method, route),
+            Some(route_perms::Need::Open | route_perms::Need::Signed)
+        )
+    {
+        return Some(forbidden(
+            "password_change_required",
+            "set a new password first".into(),
+            "password change required".into(),
+        ));
+    }
+    match needed {
+        Some(p) if !ctx.can(p) => Some(forbidden(
+            "permission",
+            format!("needs {}", p.id()),
+            format!("needs {}", p.id()),
+        )),
+        _ => None,
+    }
+}
+
+/// Mutating requests leave a row in `audit_event`.
+fn is_mutating(method: &axum::http::Method) -> bool {
+    !matches!(
+        *method,
+        axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS
+    )
+}
+
+/// Write the audit row for one request (doc 22: one per mutating request).
+pub async fn audit_request(
+    state: &AppState,
+    ctx: &AuthCtx,
+    via: &str,
+    action: &str,
+    path: &str,
+    status: StatusCode,
+    ip: Option<IpAddr>,
+) {
+    let ip = ip.map(|i| i.to_string());
+    let e = audit_event::NewEvent {
+        user_id: ctx.user_id,
+        username: Some(&ctx.username),
+        via,
+        action,
+        target: Some(path),
+        summary: status.as_str(),
+        ip: ip.as_deref(),
+    };
+    if let Err(e) = audit_event::insert(&state.foreman_db.pool, e).await {
+        warn!("audit write failed: {e}");
+    }
+}
+
+/// Layer for the MCP's in-process router: the same route-table check and audit row,
+/// as the calling key's person (there is no [`require_auth`] on that router).
+pub async fn check_in_process(State(state): State<AppState>, req: Request, next: Next) -> Response {
+    let Some(ctx) = req.extensions().get::<AuthCtx>().cloned() else {
+        return forbidden(
+            "unauthorized",
+            "no caller".into(),
+            "in-process call without a caller".into(),
+        );
+    };
+    let method = req.method().clone();
+    let path = req.uri().path().to_owned();
+    let route = req
+        .extensions()
+        .get::<MatchedPath>()
+        .map(|m| m.as_str().to_owned());
+    if let Some(route) = &route {
+        if let Some(r) = check_route(&ctx, &method, route, &path) {
+            return r;
+        }
+    }
+    let resp = next.run(req).await;
+    if let Some(route) = route.filter(|_| is_mutating(&method)) {
+        audit_request(
+            &state,
+            &ctx,
+            "mcp",
+            &format!("{method} {route}"),
+            &path,
+            resp.status(),
+            None,
+        )
+        .await;
+    }
+    resp
 }
 
 fn url_grant(state: &AppState, req: &Request, path: &str) -> Option<AuthCtx> {
@@ -565,64 +782,83 @@ pub async fn require_auth(State(state): State<AppState>, req: Request, next: Nex
 }
 
 async fn gate(state: &AppState, mut req: Request, next: Next, path: &str) -> Response {
-    let admin = match auth::admin_username(&state.foreman_db.pool).await {
+    let pool = &state.foreman_db.pool;
+    let has_owner = match auth::has_admin(pool).await {
         Ok(a) => a,
         Err(e) => {
-            warn!("auth: admin lookup failed: {e}");
-            return unauthorized("unauthorized", "sign in required", "admin lookup failed");
+            warn!("auth: owner lookup failed: {e}");
+            return unauthorized("unauthorized", "sign in required", "owner lookup failed");
         }
     };
 
-    let Some(admin) = admin else {
+    if !has_owner {
         if UNCLAIMED_ROUTES.contains(&path) {
             return next.run(req).await;
         }
         return match authenticate(state, req.headers()).await {
-            Ok(kind @ AuthKind::Session { .. }) => {
-                req.extensions_mut().insert(AuthCtx {
-                    username: LOCAL_APP_USER.to_owned(),
-                    kind,
-                });
+            Ok((kind @ AuthKind::Session { .. }, _)) => {
+                req.extensions_mut().insert(AuthCtx::local_owner(kind));
                 next.run(req).await
             }
             _ => not_set_up(),
         };
-    };
+    }
 
     if !needs_auth(path) {
         return next.run(req).await;
     }
     let ctx = match authenticate(state, req.headers()).await {
-        Ok(kind) => Ok(AuthCtx {
-            username: admin,
-            kind,
-        }),
+        Ok((kind, user_id)) => match resolve_user(pool, user_id).await {
+            Ok(u) => Ok(AuthCtx::for_user(&u, kind)),
+            Err(reason) => Err(reason),
+        },
         Err(reason) => match url_grant(state, &req, path) {
             Some(ctx) => Ok(ctx),
             None if query_token(&req).is_some() => Err("invalid or expired URL token"),
             None => Err(reason),
         },
     };
-    match ctx {
-        Ok(ctx) if ctx.slicer_printer().is_some() && !is_slicer_route(path) => {
-            let mut r = (
-                StatusCode::FORBIDDEN,
-                Json(json!({
-                    "error": "this key only works for slicer uploads",
-                    "code": "slicer_key"
-                })),
-            )
-                .into_response();
-            r.extensions_mut()
-                .insert(DenyReason("slicer key outside the slicer routes".into()));
-            r
+    let ctx = match ctx {
+        Ok(ctx) => ctx,
+        Err(reason @ "account disabled") => {
+            return unauthorized("account_disabled", "this account is disabled", reason)
         }
-        Ok(ctx) => {
-            req.extensions_mut().insert(ctx);
-            next.run(req).await
-        }
-        Err(reason) => unauthorized("unauthorized", "sign in required", reason),
+        Err(reason) => return unauthorized("unauthorized", "sign in required", reason),
+    };
+    if ctx.slicer_printer().is_some() && !is_slicer_route(path) {
+        return forbidden(
+            "slicer_key",
+            "this key only works for slicer uploads".into(),
+            "slicer key outside the slicer routes".into(),
+        );
     }
+    let method = req.method().clone();
+    let route = req
+        .extensions()
+        .get::<MatchedPath>()
+        .map(|m| m.as_str().to_owned());
+    // Unrouted paths fall through to the static files / 404: nothing to guard.
+    if let Some(route) = &route {
+        if let Some(r) = check_route(&ctx, &method, route, path) {
+            return r;
+        }
+    }
+    let ip = peer_ip(req.extensions());
+    req.extensions_mut().insert(ctx.clone());
+    let resp = next.run(req).await;
+    if let Some(route) = route.filter(|_| is_mutating(&method)) {
+        audit_request(
+            state,
+            &ctx,
+            ctx.via(),
+            &format!("{method} {route}"),
+            path,
+            resp.status(),
+            Some(ip),
+        )
+        .await;
+    }
+    resp
 }
 
 // ---------------------------------------------------------------------------
@@ -751,13 +987,10 @@ mod tests {
     }
 
     fn ctx() -> AuthCtx {
-        AuthCtx {
-            username: "admin".into(),
-            kind: AuthKind::ApiKey {
-                id: 1,
-                printer_id: None,
-            },
-        }
+        AuthCtx::local_owner(AuthKind::ApiKey {
+            id: 1,
+            printer_id: None,
+        })
     }
 
     #[test]
@@ -819,6 +1052,9 @@ mod tests {
         assert!(!needs_auth("/api/info"));
         assert!(!needs_auth("/api/auth/login"));
         assert!(!needs_auth("/api/auth/setup"));
+        assert!(!needs_auth("/api/auth/link"));
+        assert!(!needs_auth("/api/auth/link/redeem"));
+        assert!(needs_auth("/api/users"));
         assert!(!needs_auth("/assets/index.js"));
         assert!(!needs_auth("/"));
         assert!(needs_auth("/slicer/1/api/files/local"));

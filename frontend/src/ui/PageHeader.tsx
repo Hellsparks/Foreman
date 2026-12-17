@@ -30,6 +30,8 @@ export interface PageAction {
   to?: string;
   disabled?: boolean;
   danger?: boolean;
+  /** Doc 22 W2: the person lacks the permission. Shown greyed with this tooltip ("Needs: …"), does nothing. */
+  locked?: string;
 }
 
 interface Props {
@@ -61,6 +63,13 @@ const Dots = () => (
 
 function ActionButton({ action, className, run }: { action: PageAction; className: string; run: (a: PageAction) => void }) {
   const href = useHref(action.to ?? ".");
+  if (action.locked) {
+    return (
+      <button type="button" className={className} aria-disabled="true" data-locked="" title={action.locked}>
+        {action.label}
+      </button>
+    );
+  }
   if (action.to && !action.disabled) {
     return (
       <a
@@ -89,7 +98,7 @@ export default function PageHeader({ title, section, stats, primary, more = [], 
   const run = (a: PageAction) => (a.to ? nav(a.to) : a.onClick?.());
   const menuItems = more.map((a) => ({
     label: a.label,
-    disabled: a.disabled,
+    disabled: a.disabled || !!a.locked,
     danger: a.danger,
     onSelect: () => run(a),
   }));
