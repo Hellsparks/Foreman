@@ -93,6 +93,8 @@ interface Props {
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 let partKey = 0;
+/** Where parts are laid out before a printer (and its bed) is known. */
+const PREVIEW_BED: Bed = { width: 256, depth: 256, height: null };
 
 const STATE_WORD: Record<string, string> = { idle: "Idle", printing: "Printing", paused: "Paused", error: "Error", offline: "Offline" };
 
@@ -361,7 +363,8 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
     bed,
   );
   const placed = useMemo(
-    () => (bed ? arrange(sizes.map((s) => [s[0], s[1]] as [number, number]), parts.map((p) => p.copies), bed) : []),
+    // No printer yet: the parts still show, laid out on a stand-in 256 mm bed.
+    () => arrange(sizes.map((s) => [s[0], s[1]] as [number, number]), parts.map((p) => p.copies), bed ?? PREVIEW_BED),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [bed, parts],
   );
@@ -425,7 +428,7 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
     };
   }, [showPrep]);
   useEffect(() => {
-    if (bed) view3d.current?.setBed(bed);
+    view3d.current?.setBed(bed ?? PREVIEW_BED);
   }, [bed, stage]);
   useEffect(() => {
     view3d.current?.setParts(
@@ -577,6 +580,7 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
           bed={bed}
           fit={tooBig}
           statusOf={statusOf}
+          onSettings={onClose}
         />
         {view && <NozzleRow view={view} value={nozzle} onChange={setNozzle} warn={installedOther} />}
         <section className="slx-sec" aria-label="Parts and filament">
@@ -871,7 +875,10 @@ function PrinterPicker({
   bed,
   fit,
   statusOf,
+  onSettings,
 }: {
+  /** Leaving for Settings › Slicing closes the Slicer (it sits on top). */
+  onSettings: () => void;
   choices: PrinterChoice[];
   printers: PrinterWithStatus[];
   value: number | null;
@@ -978,7 +985,7 @@ function PrinterPicker({
                       ) : (
                         <span className="slx-printer__why">{views[c.id] ? "No matching Orca profile found." : "Looking for a profile…"}</span>
                       )}
-                      <Link className="slx-link" to="/settings/slicing">
+                      <Link className="slx-link" to={`/settings/slicing?printer=${c.id}`} onClick={onSettings}>
                         Choose another…
                       </Link>
                     </div>
@@ -988,7 +995,7 @@ function PrinterPicker({
             })}
           </ul>
           {err && <p className="slx-warn">{err}</p>}
-          <Link className="slx-link" to="/settings/slicing">
+          <Link className="slx-link" to="/settings/slicing" onClick={onSettings}>
             All slicing profiles in Settings →
           </Link>
         </div>

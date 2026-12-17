@@ -6,6 +6,7 @@
  * the same swatch in the slicer instead.
  */
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { api, postBlob, type PrinterWithStatus } from "../api/client";
 import { lib } from "../api/library";
 import { slicing } from "../api/slicing";
@@ -45,7 +46,7 @@ export default function MakeSwatch({
     );
   }, []);
 
-  if (!printers.length) return null;
+  const none = printers.length === 0;
 
   const make = async () => {
     if (printerId == null) return;
@@ -88,6 +89,12 @@ export default function MakeSwatch({
 
   return (
     <div className="tl-row">
+      {none && (
+        <span className="tl-note">
+          No printer is set up for slicing yet: <Link to="/settings/slicing">set one up in Settings › Slicing</Link>, or edit the swatch in the Slicer.
+        </span>
+      )}
+      {!none && (
       <select className="tl-input" aria-label="Printer for the swatch" value={printerId ?? ""} onChange={(e) => setPrinterId(Number(e.target.value))}>
         {printers.map((p) => (
           <option key={p.id} value={p.id}>
@@ -95,7 +102,8 @@ export default function MakeSwatch({
           </option>
         ))}
       </select>
-      <button type="button" className="tl-btn sw-grow" disabled={blocked || busy || printerId == null} onClick={() => void make()}>
+      )}
+      <button type="button" className="tl-btn sw-grow" disabled={blocked || busy || printerId == null || none} onClick={() => void make()}>
         {busy ? "Slicing…" : "Make swatch"}
       </button>
       <button type="button" className="tl-btn tl-btn--small" disabled={blocked || busy} onClick={() => void edit()}>

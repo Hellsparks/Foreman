@@ -307,6 +307,10 @@ pub const MIGRATIONS: &[Migration] = &[
         id: "0033_slicer",
         sql: include_str!("../migrations/0033_slicer.sql"),
     },
+    Migration {
+        id: "0034_slicer_per_nozzle",
+        sql: include_str!("../migrations/0034_slicer_per_nozzle.sql"),
+    },
 ];
 
 /// Schema level of this build: the legacy level plus one per [`MIGRATIONS`] entry.
