@@ -177,6 +177,9 @@ pub async fn delete_printer(
     match foreman_core::repo::printer::delete(pool, id).await {
         Ok(()) => {
             crate::api::slicers::forget(&state, id).await;
+            if let Err(e) = foreman_core::notify::remove(pool, id).await {
+                tracing::warn!(printer_id = id, "forget notification rules: {e}");
+            }
             StatusCode::NO_CONTENT.into_response()
         }
         Err(e) => (

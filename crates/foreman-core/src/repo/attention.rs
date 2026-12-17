@@ -107,7 +107,25 @@ pub struct Raised {
 /// (printer, kind, subject). If an open item with the same key exists it is
 /// reused: its title and body are updated and no new row is inserted. A
 /// partial unique index (`ux_attention_item_open`) backs this up in the DB.
+///
+/// Returns `None` when the printer's notification rules turn this kind off
+/// ([`crate::notify`]): nothing is stored and nothing should be broadcast.
 pub async fn raise(
+    pool: &SqlitePool,
+    printer_id: Option<i64>,
+    kind: &str,
+    title: &str,
+    body: Option<&str>,
+) -> Result<Option<Raised>, AppError> {
+    if crate::notify::level(pool, printer_id, kind).await? == crate::notify::Level::Off {
+        return Ok(None);
+    }
+    raise_unchecked(pool, printer_id, kind, title, body)
+        .await
+        .map(Some)
+}
+
+async fn raise_unchecked(
     pool: &SqlitePool,
     printer_id: Option<i64>,
     kind: &str,
@@ -278,6 +296,7 @@ mod tests {
         let db = setup(&dir.path().join("a.db")).await;
         let a = raise(&db.pool, Some(1), "offline", "HellV0: offline", None)
             .await
+            .unwrap()
             .unwrap();
         assert!(a.created);
         let b = raise(
@@ -288,6 +307,7 @@ mod tests {
             Some("x"),
         )
         .await
+        .unwrap()
         .unwrap();
         assert!(!b.created);
         assert_eq!(a.item.id, b.item.id);
@@ -295,6 +315,7 @@ mod tests {
         // A different subject is a different item.
         let c = raise(&db.pool, Some(1), "maintenance:7", "t", None)
             .await
+            .unwrap()
             .unwrap();
         assert!(c.created);
         assert_eq!(list_active(&db.pool).await.unwrap().len(), 2);
@@ -302,9 +323,24 @@ mod tests {
         dismiss(&db.pool, a.item.id).await.unwrap();
         let d = raise(&db.pool, Some(1), "offline", "again", None)
             .await
+            .unwrap()
             .unwrap();
         assert!(d.created);
         assert_ne!(d.item.id, a.item.id);
+        // A printer whose rules turn "offline" off raises nothing.
+        crate::notify::set(&db.pool, 1, crate::notify::Preset::WatchOnly.levels())
+            .await
+            .unwrap();
+        dismiss(&db.pool, d.item.id).await.unwrap();
+        assert!(raise(&db.pool, Some(1), "offline", "muted", None)
+            .await
+            .unwrap()
+            .is_none());
+        // Errors still land in the inbox on a watch-only printer.
+        assert!(raise(&db.pool, Some(1), "hms", "HMS", None)
+            .await
+            .unwrap()
+            .is_some());
     }
 
     #[tokio::test]

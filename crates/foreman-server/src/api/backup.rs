@@ -347,7 +347,8 @@ pub async fn run_backup(
 
 async fn raise(s: &AppState, kind: &str, title: &str, body: &str) {
     match repo::attention::raise(&s.foreman_db.pool, None, kind, title, Some(body)).await {
-        Ok(r) => {
+        Ok(None) => {}
+        Ok(Some(r)) => {
             let _ = s.bus_tx.send(ServerEvent::attention_raised(
                 r.created,
                 AttentionItemEvent {

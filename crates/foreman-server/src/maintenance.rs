@@ -152,14 +152,17 @@ pub async fn sync_attention(
         let body = task.notes.clone();
         match active {
             None => {
-                let raised = repo::attention::raise(
+                let Some(raised) = repo::attention::raise(
                     pool,
                     Some(task.printer_id),
                     &kind,
                     &title,
                     body.as_deref(),
                 )
-                .await?;
+                .await?
+                else {
+                    return Ok(());
+                };
                 let created = raised.created;
                 let a = raised.item;
                 info!(task = task.id, printer_id = task.printer_id, "{title}");

@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { notifyApi, type NotifyOverview } from "../api/notify";
 import { pushApi, type PushOverview } from "../api/push";
 import swSource from "../pwa/sw.js?raw";
 import NotificationSettings from "./NotificationSettings";
@@ -37,11 +38,53 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const rules: NotifyOverview = {
+  categories: ["print_done", "offline", "filament"],
+  presets: [
+    { preset: "full", levels: { print_done: "push", offline: "inbox", filament: "inbox" } },
+    { preset: "watch_only", levels: { print_done: "inbox", offline: "off", filament: "off" } },
+  ],
+  printers: [
+    {
+      printer_id: 4,
+      name: "P1S left",
+      firmware: "bambu",
+      rules: { printer_id: 4, preset: "full", levels: { print_done: "push", offline: "inbox", filament: "inbox" } },
+    },
+  ],
+};
+
 async function show() {
   vi.spyOn(pushApi, "overview").mockResolvedValue(overview);
+  vi.spyOn(notifyApi, "overview").mockResolvedValue(rules);
   await act(async () => root.render(<NotificationSettings />));
 }
 const button = (name: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === name);
+
+const select = (label: string) => host.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
+const pick = async (el: HTMLSelectElement, value: string) =>
+  act(async () => {
+    el.value = value;
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+
+describe("per-printer notification rules", () => {
+  it("applies a preset to one printer", async () => {
+    const save = vi.spyOn(notifyApi, "setPreset").mockResolvedValue(rules.printers[0].rules);
+    await show();
+    expect(select("P1S left: preset").value).toBe("full");
+    await pick(select("P1S left: preset"), "watch_only");
+    expect(save).toHaveBeenCalledWith(4, "watch_only");
+  });
+
+  it("changes a single kind", async () => {
+    const save = vi.spyOn(notifyApi, "setLevel").mockResolvedValue(rules.printers[0].rules);
+    await show();
+    expect(select("P1S left: Offline").value).toBe("inbox");
+    await pick(select("P1S left: Offline"), "off");
+    expect(save).toHaveBeenCalledWith(4, "offline", "off");
+  });
+});
 
 describe("notification settings", () => {
   it("lists devices with their switches and saves a change", async () => {

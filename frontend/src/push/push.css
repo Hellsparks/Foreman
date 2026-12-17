@@ -39,3 +39,25 @@
   min-width: 0;
 }
 .push__events legend { color: var(--fw-muted); padding: 0; }
+
+/* Per-printer rules: one row per printer, one column per kind. */
+.notify { align-items: stretch; }
+.notify__scroll { overflow-x: auto; min-width: 0; }
+.notify__table { border-collapse: collapse; font: var(--fw-type-ui) var(--fw-sans); }
+.notify__table th,
+.notify__table td {
+  padding: var(--fw-space-2) var(--fw-space-2);
+  text-align: left;
+  white-space: nowrap;
+  border-bottom: var(--fw-border-width) solid var(--fw-border);
+}
+.notify__table thead th { color: var(--fw-muted); font-weight: 400; }
+.notify__select {
+  min-height: var(--fw-control-height);
+  border: var(--fw-border-width) solid var(--fw-muted);
+  background: var(--fw-raised);
+  color: var(--fw-text);
+  padding: 0 var(--fw-space-2);
+  border-radius: var(--fw-radius-control);
+  font: inherit;
+}
