@@ -1,0 +1,588 @@
+{
+  "hits": [
+    {
+      "key": "design:3792095",
+      "type": 0,
+      "source": 0,
+      "ext": "{\"bc\":9580,\"ca\":1,\"cn\":\"-1\",\"exp_flag\":0,\"i\":[1,0,0,0],\"increase\":\"1103\",\"module\":\"home_trending\",\"rc\":[\"0|0.9252|0.6236|0.6236\"],\"rk\":\"0.6236|0.6236|0.6236|34|34|34|34\",\"s\":\"-1|0.9239|0.2726\",\"tk\":\"0d3a0\"}",
+      "design": {
+        "id": 3792095,
+        "title": "Christmas Ice-Skating Snowman (Magnetic Spin) ",
+        "slug": "christmas-ice-skating-snowman-magnetic-spin",
+        "titleTranslated": "",
+        "cover": "https://makerworld.bblmw.com/makerworld/model/3863655308/US10948d08e277e0/y721ye3hze/design/c1df3ae441c35e9a.jpeg",
+        "likeCount": 362,
+        "collectionCount": 1087,
+        "shareCount": 0,
+        "printCount": 39,
+        "downloadCount": 184,
+        "rawModelFileDownloadCount": 0,
+        "commentCount": 18,
+        "readCount": 0,
+        "designCreator": {
+          "uid": 3863655308,
+          "name": "cuncg",
+          "avatar": "https://makerworld.bblmw.com/makerworld/user/20261125/3863655308/d4233a075dc0cbe2.png",
+          "fanCount": 0,
+          "followCount": 0,
+          "isFollowed": false,
+          "hasUnread": false,
+          "nameHighlight": "",
+          "createTime": "",
+          "publicInstanceUploadCount": 0,
+          "backgroundUrl": "",
+          "mySelectDesign": null,
+          "level": 0,
+          "gradeType": 0,
+          "downloadCount": 0,
+          "likeCount": 0,
+          "bannedPermission": {
+            "whole": false,
+            "comment": false,
+            "upload": false,
+            "redeem": false
+          },
+          "MWCount": {
+            "myDesignDownloadCount": 0,
+            "myInstanceDownloadCount": 0,
+            "designCount": 0
+          },
+          "certificated": false,
+          "hotScore": 0,
+          "score": 0,
+          "handle": "cuncg",
+          "gotoPersonalHomepage": true
+        },
+        "titleHighlight": "Christmas Ice-Skating Snowman (Magnetic Spin) ",
+        "createTime": "2026-12-11T02:40:16Z",
+        "hotScore": 5.177666121309129,
+        "designScore": 8.123261319121745,
+        "score": 0,
+        "nsfw": false,
+        "status": 1,
+        "hasCollect": false,
+        "hasLike": false,
+        "hasDislike": false,
+        "isStaffPicked": false,
+        "pickReason": "",
+        "is_printable": true,
+        "is_official": false,
+        "is_point_redeemable": false,
+        "isExclusive": true,
+        "license": "Standard Digital File License",
+        "contest": {
+          "contestId": 173,
+          "rank": 0,
+          "status": 1,
+          "contestName": ""
+        },
+        "tags": [
+          "Christmas",
+          "Christmas 2026",
+          "snowman",
+          "Snowman",
+          "Winter",
+          "magnetic",
+          "ice",
+          "skating",
+          "chrismas 2026"
+        ],
+        "customizedByMakerLab": false,
+        "preset": {
+          "type": "",
+          "filamentConfig": null,
+          "printerConfig": null,
+          "processConfig": null,
+          "printerSettings": [],
+          "file": {
+            "name": "",
+            "size": 0,
+            "url": ""
+          }
+        },
+        "coverLandscape": "",
+        "coverPortrait": "https://makerworld.bblmw.com/makerworld/model/3863655308/US10948d08e277e0/y721ye3hze/design/c53adbc6d5e49db5.jpeg",
+        "designExtension": {
+          "design_pictures": [
+            {
+              "name": "cover",
+              "url": "https://makerworld.bblmw.com/makerworld/model/3863655308/US10948d08e277e0/y721ye3hze/design/c1df3ae441c35e9a.jpeg"
+            }
+          ],
+          "design_video": [
+            {
+              "name": "雪人.mov",
+              "url": "https://makerworld.bblmw.com/makerworld/model/3863655308/US10948d08e277e0/y721ye3hze/design/d1308142fcf8dc05.mov"
+            }
+          ],
+          "model_files": []
+        },
+        "boostCnt": 25,
+        "bomsNeeded": true,
+        "modelSource": 1,
+        "ext": "{\"bc\":9580,\"ca\":1,\"cn\":\"-1\",\"exp_flag\":0,\"i\":[1,0,0,0],\"increase\":\"1103\",\"module\":\"home_trending\",\"rc\":[\"0|0.9252|0.6236|0.6236\"],\"rk\":\"0.6236|0.6236|0.6236|34|34|34|34\",\"s\":\"-1|0.9239|0.2726\",\"tk\":\"0d3a0\"}",
+        "cyberBrickNeeded": false,
+        "isFeaturedCyberBrick": false,
+        "designType": 0,
+        "hasSteps": false,
+        "isFeaturedBoms": false,
+        "bc": 9580,
+        "isAIGC": false,
+        "placementInfoSource": null
+      },
+      "crowdfundingProject": null,
+      "favorites": null,
+      "spotGenerator": null,
+      "communityPost": null,
+      "activity": null,
+      "communityTag": null,
+      "placementInfo": null,
+      "makerKidsCourse": null
+    },
+    {
+      "key": "design:3796027",
+      "type": 0,
+      "source": 0,
+      "ext": "{\"bc\":1350,\"ca\":0,\"cn\":\"-1\",\"exp_flag\":0,\"i\":[1,0,0,0],\"rc\":[\"0|1|0.718|0.718\"],\"rk\":\"0.718|0.718|0.718|0|0|0|0\",\"s\":\"-1|1|0.9682\",\"tk\":\"0d3a0\"}",
+      "design": {
+        "id": 3796027,
+        "title": "Bubblegum PS5 Controller Stand",
+        "slug": "bubblegum-ps5-controller-stand",
+        "titleTranslated": "",
+        "cover": "https://makerworld.bblmw.com/makerworld/model/US6cfc90cce13f85/design/031b2616d85e9256.png",
+        "likeCount": 2166,
+        "collectionCount": 6797,
+        "shareCount": 0,
+        "printCount": 2341,
+        "downloadCount": 4393,
+        "rawModelFileDownloadCount": 0,
+        "commentCount": 40,
+        "readCount": 0,
+        "designCreator": {
+          "uid": 66849936,
+          "name": "Mad power",
+          "avatar": "https://public-cdn.bblmw.com/avatar/66849936/2025-03-11_ba99d8d6d23938.png",
+          "fanCount": 0,
+          "followCount": 0,
+          "isFollowed": false,
+          "hasUnread": false,
+          "nameHighlight": "",
+          "createTime": "",
+          "publicInstanceUploadCount": 0,
+          "backgroundUrl": "",
+          "mySelectDesign": null,
+          "level": 0,
+          "gradeType": 0,
+          "downloadCount": 0,
+          "likeCount": 0,
+          "bannedPermission": {
+            "whole": false,
+            "comment": false,
+            "upload": false,
+            "redeem": false
+          },
+          "MWCount": {
+            "myDesignDownloadCount": 0,
+            "myInstanceDownloadCount": 0,
+            "designCount": 0
+          },
+          "certificated": true,
+          "hotScore": 0,
+          "score": 0,
+          "handle": "Mad_Power",
+          "gotoPersonalHomepage": true
+        },
+        "titleHighlight": "Bubblegum PS5 Controller Stand",
+        "createTime": "2026-12-11T17:38:04Z",
+        "hotScore": 6.730649872241275,
+        "designScore": 10.129467078669546,
+        "score": 0,
+        "nsfw": false,
+        "status": 1,
+        "hasCollect": false,
+        "hasLike": false,
+        "hasDislike": false,
+        "isStaffPicked": false,
+        "pickReason": "",
+        "is_printable": true,
+        "is_official": false,
+        "is_point_redeemable": false,
+        "isExclusive": true,
+        "license": "Standard Digital File License",
+        "contest": {
+          "contestId": 0,
+          "rank": 0,
+          "status": 0,
+          "contestName": ""
+        },
+        "tags": [
+          "controller",
+          "stand",
+          "holder",
+          "gamepad",
+          "ps5",
+          "playstation",
+          "dualsense",
+          "gaming",
+          "gum",
+          "bubblegum",
+          "chewinggum",
+          "candy",
+          "gummy",
+          "slime",
+          "sticky",
+          "stretch",
+          "wrap",
+          "wrapped",
+          "pink",
+          "desk",
+          "accessory",
+          "gamer",
+          "dock",
+          "h2c",
+          "h3c",
+          "controller stand",
+          "controller holder",
+          "ps5 stand",
+          "ps5 holder",
+          "ps5 controller",
+          "dualsense stand",
+          "dualsense holder",
+          "playstation stand",
+          "gamepad stand",
+          "gamepad holder",
+          "gaming stand",
+          "gaming accessory",
+          "bubblegum stand",
+          "bubblegum holder",
+          "chewing gum",
+          "gum stand",
+          "gum holder",
+          "candy stand",
+          "slime stand",
+          "sticky stand",
+          "wrapped gum",
+          "gum wrap",
+          "pink stand",
+          "desk accessory",
+          "gaming desk"
+        ],
+        "customizedByMakerLab": false,
+        "preset": {
+          "type": "",
+          "filamentConfig": null,
+          "printerConfig": null,
+          "processConfig": null,
+          "printerSettings": [],
+          "file": {
+            "name": "",
+            "size": 0,
+            "url": ""
+          }
+        },
+        "coverLandscape": "",
+        "coverPortrait": "https://makerworld.bblmw.com/makerworld/model/US6cfc90cce13f85/design/904c91e2d4cccefc.png",
+        "designExtension": {
+          "design_pictures": [
+            {
+              "name": "cover",
+              "url": "https://makerworld.bblmw.com/makerworld/model/US6cfc90cce13f85/design/031b2616d85e9256.png"
+            },
+            {
+              "name": "20261211_171557.jpg",
+              "url": "https://makerworld.bblmw.com/makerworld/model/US6cfc90cce13f85/design/dd0996c24739ea29.jpg"
+            },
+            {
+              "name": "20261211_171446.jpg",
+              "url": "https://makerworld.bblmw.com/makerworld/model/US6cfc90cce13f85/design/1629b21eb20885f2.jpg"
+            },
+            {
+              "name": "20261211_171449.jpg",
+              "url": "https://makerworld.bblmw.com/makerworld/model/US6cfc90cce13f85/design/12ea382122f3381d.jpg"
+            },
+            {
+              "name": "20261211_171452.jpg",
+              "url": "https://makerworld.bblmw.com/makerworld/model/US6cfc90cce13f85/design/982b8eb32af86953.jpg"
+            },
+            {
+              "name": "20261211_171455.jpg",
+              "url": "https://makerworld.bblmw.com/makerworld/model/US6cfc90cce13f85/design/1c31894eea0bc666.jpg"
+            },
+            {
+              "name": "20261211_171457.jpg",
+              "url": "https://makerworld.bblmw.com/makerworld/model/US6cfc90cce13f85/design/fe78694cfc012233.jpg"
+            },
+            {
+              "name": "20261211_171500.jpg",
+              "url": "https://makerworld.bblmw.com/makerworld/model/US6cfc90cce13f85/design/17e4865a288db310.jpg"
+            },
+            {
+              "name": "20261211_171502.jpg",
+              "url": "https://makerworld.bblmw.com/makerworld/model/US6cfc90cce13f85/design/628ca738d0ca5d99.jpg"
+            },
+            {
+              "name": "20261211_171505.jpg",
+              "url": "https://makerworld.bblmw.com/makerworld/model/US6cfc90cce13f85/design/36376c26baad396d.jpg"
+            },
+            {
+              "name": "20261211_171507.jpg",
+              "url": "https://makerworld.bblmw.com/makerworld/model/US6cfc90cce13f85/design/3c6ca5626ce443b5.jpg"
+            },
+            {
+              "name": "20261211_171509.jpg",
+              "url": "https://makerworld.bblmw.com/makerworld/model/US6cfc90cce13f85/design/eaab09936a824d38.jpg"
+            },
+            {
+              "name": "20261211_171511.jpg",
+              "url": "https://makerworld.bblmw.com/makerworld/model/US6cfc90cce13f85/design/9b84b2538ea4f380.jpg"
+            }
+          ],
+          "design_video": [
+            {
+              "name": "20261211_171530.mp4",
+              "url": "https://makerworld.bblmw.com/makerworld/model/US6cfc90cce13f85/design/7b13aef97c3d0877.mp4"
+            }
+          ],
+          "model_files": []
+        },
+        "boostCnt": 41,
+        "bomsNeeded": false,
+        "modelSource": 1,
+        "ext": "{\"bc\":1350,\"ca\":0,\"cn\":\"-1\",\"exp_flag\":0,\"i\":[1,0,0,0],\"rc\":[\"0|1|0.718|0.718\"],\"rk\":\"0.718|0.718|0.718|0|0|0|0\",\"s\":\"-1|1|0.9682\",\"tk\":\"0d3a0\"}",
+        "cyberBrickNeeded": false,
+        "isFeaturedCyberBrick": false,
+        "designType": 0,
+        "hasSteps": false,
+        "isFeaturedBoms": false,
+        "bc": 1350,
+        "isAIGC": false,
+        "placementInfoSource": null
+      },
+      "crowdfundingProject": null,
+      "favorites": null,
+      "spotGenerator": null,
+      "communityPost": null,
+      "activity": null,
+      "communityTag": null,
+      "placementInfo": null,
+      "makerKidsCourse": null
+    },
+    {
+      "key": "design:3785872",
+      "type": 0,
+      "source": 0,
+      "ext": "{\"bc\":9120,\"ca\":0,\"cn\":\"-1\",\"exp_flag\":0,\"i\":[1,0,0,0],\"rc\":[\"0|0.9979|0.7157|0.7157\"],\"rk\":\"0.7157|0.7157|0.7157|1|1|1|1\",\"s\":\"-1|1|0.9526\",\"tk\":\"0d3a0\"}",
+      "design": {
+        "id": 3785872,
+        "title": "Customizable PIP Storage Box - Size & Dividers",
+        "slug": "customizable-pip-storage-box-size-dividers",
+        "titleTranslated": "",
+        "cover": "https://makerworld.bblmw.com/makerworld/model/USbaba6a97781d99/design/28300d0fa8b97c68.jpg",
+        "likeCount": 1901,
+        "collectionCount": 7555,
+        "shareCount": 0,
+        "printCount": 592,
+        "downloadCount": 2733,
+        "rawModelFileDownloadCount": 1563,
+        "commentCount": 61,
+        "readCount": 0,
+        "designCreator": {
+          "uid": 847222647,
+          "name": "BLACK PUNK",
+          "avatar": "https://public-cdn.bblmw.com/avatar/847222647/2024-11-27_3165093e55e37.jpg",
+          "fanCount": 0,
+          "followCount": 0,
+          "isFollowed": false,
+          "hasUnread": false,
+          "nameHighlight": "",
+          "createTime": "",
+          "publicInstanceUploadCount": 0,
+          "backgroundUrl": "",
+          "mySelectDesign": null,
+          "level": 0,
+          "gradeType": 0,
+          "downloadCount": 0,
+          "likeCount": 0,
+          "bannedPermission": {
+            "whole": false,
+            "comment": false,
+            "upload": false,
+            "redeem": false
+          },
+          "MWCount": {
+            "myDesignDownloadCount": 0,
+            "myInstanceDownloadCount": 0,
+            "designCount": 0
+          },
+          "certificated": false,
+          "hotScore": 0,
+          "score": 0,
+          "handle": "black_punk",
+          "gotoPersonalHomepage": true
+        },
+        "titleHighlight": "Customizable PIP Storage Box - Size & Dividers",
+        "createTime": "2026-12-10T07:56:11Z",
+        "hotScore": 6.068791061191722,
+        "designScore": 10.030032093861085,
+        "score": 0,
+        "nsfw": false,
+        "status": 1,
+        "hasCollect": false,
+        "hasLike": false,
+        "hasDislike": false,
+        "isStaffPicked": false,
+        "pickReason": "",
+        "is_printable": true,
+        "is_official": false,
+        "is_point_redeemable": false,
+        "isExclusive": true,
+        "license": "MakerWorld Exclusive License",
+        "contest": {
+          "contestId": 176,
+          "rank": 0,
+          "status": 1,
+          "contestName": ""
+        },
+        "tags": [
+          "storage box",
+          "organizer",
+          "customizable",
+          "print in place",
+          "parametric",
+          "custom dividers",
+          "case",
+          "tool box",
+          "container",
+          "no assembly",
+          "pip",
+          "custom size",
+          "compartments",
+          "hinged box",
+          "small parts storage",
+          "camping",
+          "outdoor",
+          "收纳盒",
+          "储物盒",
+          "工具盒",
+          "可定制",
+          "一体打印",
+          "参数化模型",
+          "收纳箱",
+          "零件盒",
+          "自由分格",
+          "自定义尺寸",
+          "免组装",
+          "自定义隔板",
+          "多功能收纳盒",
+          "参数化设计",
+          "工具收纳",
+          "铰链",
+          "多色打印",
+          "露营装备",
+          "桌面收纳",
+          "家居收纳"
+        ],
+        "customizedByMakerLab": true,
+        "preset": {
+          "type": "",
+          "filamentConfig": null,
+          "printerConfig": null,
+          "processConfig": null,
+          "printerSettings": [],
+          "file": {
+            "name": "",
+            "size": 0,
+            "url": ""
+          }
+        },
+        "coverLandscape": "",
+        "coverPortrait": "https://makerworld.bblmw.com/makerworld/model/USbaba6a97781d99/design/0f2078bc0e4ea3cc.jpg",
+        "designExtension": {
+          "design_pictures": [
+            {
+              "name": "cover",
+              "url": "https://makerworld.bblmw.com/makerworld/model/USbaba6a97781d99/design/28300d0fa8b97c68.jpg"
+            },
+            {
+              "name": "PIP_2.jpg",
+              "url": "https://makerworld.bblmw.com/makerworld/model/USbaba6a97781d99/design/b0ab7497fc3cd762.jpg"
+            },
+            {
+              "name": "IMG_4784.png",
+              "url": "https://makerworld.bblmw.com/makerworld/model/USbaba6a97781d99/design/5f3985adedcc7cb7.png"
+            },
+            {
+              "name": "PIP3.png",
+              "url": "https://makerworld.bblmw.com/makerworld/model/USbaba6a97781d99/design/09ada60cb99e825e.png"
+            },
+            {
+              "name": "PIP2.png",
+              "url": "https://makerworld.bblmw.com/makerworld/model/USbaba6a97781d99/design/616f11d2d3f0d61b.png"
+            },
+            {
+              "name": "PIP_3.jpg",
+              "url": "https://makerworld.bblmw.com/makerworld/model/USbaba6a97781d99/design/df6515b77283d60f.jpg"
+            }
+          ],
+          "design_video": [
+            {
+              "name": "RibBox_Customization_8sec.mp4",
+              "url": "https://makerworld.bblmw.com/makerworld/model/USbaba6a97781d99/design/5d8b2d871cdf83a4.mp4"
+            }
+          ],
+          "model_files": [
+            {
+              "thumbnailName": "ribbox_print_in_place_custom_final_Ver1.1.jpeg",
+              "thumbnailSize": 45228,
+              "thumbnailUrl": "https://makerworld.bblmw.com/makerworld/model/msfile/847222647/USbaba6a97781d99/3785872/design/d2a441ee6d56b1e7.jpeg",
+              "modelName": "ribbox_print_in_place_custom_final_Ver1.1.scad",
+              "modelSize": 137889,
+              "modelUrl": "",
+              "modelType": "scad",
+              "modelUpdateTime": "2026-12-17T05:16:39.429Z",
+              "note": "",
+              "isDir": false,
+              "dirName": "",
+              "isAutoGenerated": false,
+              "scadStatus": 2,
+              "scadConfig": "",
+              "children": [],
+              "protected": false,
+              "modelFileName": "",
+              "unikey": "20c270ed-2c02-4de5-bf4d-6a5a377c71aa",
+              "fusionF3d": {
+                "status": "",
+                "parameters": "",
+                "f3dUrn": "",
+                "fusionId": ""
+              }
+            }
+          ]
+        },
+        "boostCnt": 46,
+        "bomsNeeded": false,
+        "modelSource": 1,
+        "ext": "{\"bc\":9120,\"ca\":0,\"cn\":\"-1\",\"exp_flag\":0,\"i\":[1,0,0,0],\"rc\":[\"0|0.9979|0.7157|0.7157\"],\"rk\":\"0.7157|0.7157|0.7157|1|1|1|1\",\"s\":\"-1|1|0.9526\",\"tk\":\"0d3a0\"}",
+        "cyberBrickNeeded": false,
+        "isFeaturedCyberBrick": false,
+        "designType": 0,
+        "hasSteps": false,
+        "isFeaturedBoms": false,
+        "bc": 9120,
+        "isAIGC": false,
+        "placementInfoSource": null
+      },
+      "crowdfundingProject": null,
+      "favorites": null,
+      "spotGenerator": null,
+      "communityPost": null,
+      "activity": null,
+      "communityTag": null,
+      "placementInfo": null,
+      "makerKidsCourse": null
+    }
+  ],
+  "seed": 5,
+  "hasMore": true,
+  "refreshId": ""
+}

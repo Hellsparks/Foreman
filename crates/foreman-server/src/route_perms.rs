@@ -122,6 +122,20 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ),
     ("POST", "/api/library/trash-many", p(LibraryDelete)),
     ("POST", "/api/library/restore-many", p(LibraryDelete)),
+    ("GET", "/api/library/files/{id}/source", p(LibraryView)),
+    // Models tab (doc 24): browsing reads like the Library; importing adds files.
+    ("GET", "/api/models-web/sites", p(LibraryView)),
+    ("GET", "/api/models-web/health", p(LibraryView)),
+    ("GET", "/api/models-web/home/{site}", p(LibraryView)),
+    ("GET", "/api/models-web/feed/{site}/{key}", p(LibraryView)),
+    ("GET", "/api/models-web/categories/{site}", p(LibraryView)),
+    ("GET", "/api/models-web/search/{site}", p(LibraryView)),
+    ("GET", "/api/models-web/model/{site}/{id}", p(LibraryView)),
+    ("GET", "/api/models-web/reviews/{site}/{id}", p(LibraryView)),
+    ("POST", "/api/models-web/resolve-url", p(LibraryView)),
+    ("GET", "/api/models-web/img", p(LibraryView)),
+    ("POST", "/api/models-web/import", p(LibraryUpload)),
+    ("GET", "/api/models-web/makerworld/usage", p(LibraryView)),
     ("GET", "/api/settings/library", p(LibraryView)),
     ("PUT", "/api/settings/library", p(SettingsSystem)),
     // Spools
@@ -295,6 +309,11 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ),
     ("GET", "/api/printers/{id}/cloud-history", p(QueueView)),
     ("POST", "/api/bambu/accounts/{id}/token", p(PrinterManage)),
+    (
+        "PUT",
+        "/api/bambu/accounts/{id}/makerworld",
+        p(PrinterManage),
+    ),
     ("GET", "/api/bambu/accounts/{id}/devices", p(PrinterManage)),
     // Backup
     ("GET", "/api/backup", p(SettingsSystem)),

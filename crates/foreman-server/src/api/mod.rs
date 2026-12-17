@@ -12,6 +12,7 @@ pub mod jobs;
 pub mod library;
 pub mod maintenance;
 pub mod mcp;
+pub mod models_web;
 pub mod notify;
 pub mod printer_commands;
 pub mod printer_paths;

@@ -103,6 +103,8 @@ pub(crate) async fn app(dir: &tempfile::TempDir, with_admin: bool) -> (Router, A
         native_ui: Arc::default(),
         ofd: Arc::new(crate::ofd::Ofd::new(dir.path(), String::new())),
         push,
+        // Real site adapters, never called by these tests (models_web_tests swaps in fakes).
+        models_web: Arc::new(crate::models_web::ModelsWeb::new(dir.path()).expect("models web")),
     };
     (
         build_router(state.clone(), std::path::PathBuf::from("frontend/dist")),

@@ -31,6 +31,11 @@ pub struct BambuAccount {
     #[ts(type = "number")]
     pub printer_count: i64,
     pub created_at: DateTime<Utc>,
+    /// "Use for MakerWorld downloads" (doc 24 W6); one account at most.
+    pub makerworld_use: bool,
+    /// MakerWorld's daily download limit as last observed (doc 24 W12), or as set.
+    #[ts(type = "number | null")]
+    pub makerworld_daily_limit: Option<i64>,
 }
 
 #[derive(FromRow)]
@@ -46,6 +51,8 @@ struct Row {
     token_rejected_at: Option<String>,
     printer_count: i64,
     created_at: String,
+    makerworld_use: i64,
+    makerworld_daily_limit: Option<i64>,
 }
 
 fn dt(s: Option<String>) -> Option<DateTime<Utc>> {
@@ -67,6 +74,8 @@ impl Row {
             token_rejected_at: dt(self.token_rejected_at),
             printer_count: self.printer_count,
             created_at: dt(Some(self.created_at)).unwrap_or_else(Utc::now),
+            makerworld_use: self.makerworld_use != 0,
+            makerworld_daily_limit: self.makerworld_daily_limit,
         })
     }
 }
@@ -75,7 +84,7 @@ const SELECT: &str =
     "SELECT a.id, a.label, a.region, a.email, (a.token IS NOT NULL) AS has_token, \
      a.token_expires_at, a.last_ok_at, a.last_error, a.token_rejected_at, \
      (SELECT COUNT(*) FROM printer p WHERE p.bambu_account_id = a.id) AS printer_count, \
-     a.created_at FROM bambu_account a";
+     a.created_at, a.makerworld_use, a.makerworld_daily_limit FROM bambu_account a";
 
 fn db(e: sqlx::Error) -> AppError {
     AppError::Database(e.to_string())
@@ -220,10 +229,103 @@ pub async fn mark_error(pool: &SqlitePool, id: i64, error: &str) -> Result<(), A
     Ok(())
 }
 
+/// Make `id` the account MakerWorld downloads use (`on`), or stop using it. Turning one
+/// on turns the others off.
+pub async fn set_makerworld_use(pool: &SqlitePool, id: i64, on: bool) -> Result<(), AppError> {
+    get(pool, id).await?;
+    let mut tx = pool.begin().await.map_err(db)?;
+    if on {
+        sqlx::query("UPDATE bambu_account SET makerworld_use = 0 WHERE id != ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+    }
+    sqlx::query("UPDATE bambu_account SET makerworld_use = ?, updated_at = ? WHERE id = ?")
+        .bind(i64::from(on))
+        .bind(Utc::now().to_rfc3339())
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+    tx.commit().await.map_err(db)
+}
+
+/// Set (or clear) the account's MakerWorld daily limit by hand.
+pub async fn set_makerworld_limit(
+    pool: &SqlitePool,
+    id: i64,
+    limit: Option<i64>,
+) -> Result<(), AppError> {
+    if limit.is_some_and(|l| l < 1) {
+        return Err(AppError::InvalidInput(
+            "the daily limit must be at least 1".into(),
+        ));
+    }
+    let done = sqlx::query("UPDATE bambu_account SET makerworld_daily_limit = ? WHERE id = ?")
+        .bind(limit)
+        .bind(id)
+        .execute(pool)
+        .await
+        .map_err(db)?;
+    if done.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("Bambu account {id}")));
+    }
+    Ok(())
+}
+
+/// The account MakerWorld downloads use: the one marked, else the first with a token
+/// that Bambu has not rejected.
+pub async fn makerworld_account(pool: &SqlitePool) -> Result<Option<i64>, AppError> {
+    sqlx::query_scalar(
+        "SELECT id FROM bambu_account WHERE token IS NOT NULL AND token_rejected_at IS NULL \
+         ORDER BY makerworld_use DESC, id LIMIT 1",
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(db)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::db::ForemanDb;
+
+    #[tokio::test]
+    async fn one_makerworld_account_at_most() {
+        let (_d, pool) = pool().await;
+        let a = create(&pool, "A", Region::Global, "a@example.com")
+            .await
+            .expect("a");
+        let b = create(&pool, "B", Region::Global, "b@example.com")
+            .await
+            .expect("b");
+        assert_eq!(makerworld_account(&pool).await.expect("none"), None);
+        set_token(&pool, a.id, "enc:v1:a", None).await.expect("ta");
+        set_token(&pool, b.id, "enc:v1:b", None).await.expect("tb");
+        assert_eq!(makerworld_account(&pool).await.expect("first"), Some(a.id));
+        set_makerworld_use(&pool, b.id, true).await.expect("b on");
+        assert_eq!(makerworld_account(&pool).await.expect("b"), Some(b.id));
+        set_makerworld_use(&pool, a.id, true).await.expect("a on");
+        assert!(!get(&pool, b.id).await.expect("b").makerworld_use);
+        assert!(get(&pool, a.id).await.expect("a").makerworld_use);
+        mark_token_rejected(&pool, a.id, "401")
+            .await
+            .expect("rejected");
+        assert_eq!(
+            makerworld_account(&pool).await.expect("fallback"),
+            Some(b.id)
+        );
+        set_makerworld_limit(&pool, b.id, Some(40))
+            .await
+            .expect("limit");
+        assert_eq!(
+            get(&pool, b.id).await.expect("b").makerworld_daily_limit,
+            Some(40)
+        );
+        assert!(set_makerworld_limit(&pool, b.id, Some(0)).await.is_err());
+        assert!(set_makerworld_use(&pool, 999, true).await.is_err());
+    }
 
     async fn pool() -> (tempfile::TempDir, SqlitePool) {
         let dir = tempfile::TempDir::new().expect("tempdir");

@@ -1,0 +1,60 @@
+{
+  "data": {
+    "morePrints": {
+      "cursor": "WzUwLjM2LCAxOTM0NDE1XQ==",
+      "items": [
+        {
+          "id": "1939437",
+          "name": "Car Clips V2",
+          "slug": "car-clips-v2",
+          "likesCount": 1369,
+          "downloadCount": 1745,
+          "datePublished": "2026-12-03T01:09:13.902474+00:00",
+          "image": {
+            "filePath": "media/prints/5bac2ea1-e6e2-440c-8cca-0d49f7175f07/images/14705058_730e5454-66aa-4724-88cc-ce5e90f3ca1f_ef5e317f-4075-4b45-865e-c3d36ac90d2f/car_clips_poster_v2.png"
+          },
+          "user": {
+            "publicUsername": "T Prints"
+          },
+          "license": {
+            "abbreviation": "CC-BY-NC-SA"
+          }
+        },
+        {
+          "id": "1933067",
+          "name": "Quick-Print Foldable Storage Box (Adjustable Size)",
+          "slug": "quick-print-foldable-storage-box-adjustable-size",
+          "likesCount": 1129,
+          "downloadCount": 3682,
+          "datePublished": "2026-11-28T15:12:57.802564+00:00",
+          "image": {
+            "filePath": "media/prints/e6b8fc0f-8253-4593-a3d6-c8fa21f2d1f0/images/14647534_2603f2d9-d8da-48f7-a0fc-99863f31827d_9ab3b024-375c-4cb7-a70f-16bed1f3716f/06.png"
+          },
+          "user": {
+            "publicUsername": "Szvmkn"
+          },
+          "license": {
+            "abbreviation": "Standard Digital File"
+          }
+        },
+        {
+          "id": "1934415",
+          "name": "Tool Holder - Universal",
+          "slug": "tool-holder-universal",
+          "likesCount": 1242,
+          "downloadCount": 5009,
+          "datePublished": "2026-12-04T18:13:46.803293+00:00",
+          "image": {
+            "filePath": "media/prints/7a4f7d4f-cec2-4dca-9a42-a6e2f980b30b/images/14661102_e5d1c31b-8b88-4977-9def-b8a832c2ccb1_f343f1e0-035d-468f-9e62-334f5cb4a7ec/v40.jpg"
+          },
+          "user": {
+            "publicUsername": "VC Design"
+          },
+          "license": {
+            "abbreviation": "Standard Digital File"
+          }
+        }
+      ]
+    }
+  }
+}

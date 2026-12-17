@@ -1,0 +1,742 @@
+{
+  "total": 5942,
+  "hits": [
+    {
+      "type": 2,
+      "ratingItem": {
+        "id": 22818958,
+        "uid": 3089653066,
+        "creator": {
+          "uid": 3089653066,
+          "name": "JelCraft",
+          "avatar": "https://makerworld.bblmw.com/makerworld/user/20260907/3089653066/3746d38fe2198c40.jpg",
+          "status": 1,
+          "level": 18,
+          "gradeType": 2,
+          "certificated": false,
+          "handle": "JelCraft",
+          "isBlocked": false,
+          "socialPreferenceMainSwitch": 1,
+          "blockUserChat": 1,
+          "blockUserCommentOrRatingOnModelOrProfile": 0,
+          "blockUserCommentOnPost": 0,
+          "blockUserMentionMe": 0
+        },
+        "designInfo": {
+          "id": 0,
+          "title": "",
+          "slug": "",
+          "titleTranslated": "",
+          "coverUrl": "",
+          "status": 0,
+          "designNsfw": false,
+          "designCreator": {
+            "uid": 0,
+            "name": "",
+            "avatar": "",
+            "status": 0,
+            "level": 0,
+            "gradeType": 0,
+            "certificated": false,
+            "handle": "",
+            "isBlocked": false,
+            "socialPreferenceMainSwitch": 0,
+            "blockUserChat": 0,
+            "blockUserCommentOrRatingOnModelOrProfile": 0,
+            "blockUserCommentOnPost": 0,
+            "blockUserMentionMe": 0
+          },
+          "designType": 0
+        },
+        "designId": 438261,
+        "instanceId": 343656,
+        "score": 5,
+        "content": "No printing issues, tolerances are good. Perfect solution for the poor without AMS.",
+        "contentTranslated": "",
+        "lowScoreDetails": [],
+        "lowScoreReasons": [
+          {
+            "key": "UPDATE_RATING_REASON_SUPPORT_ISSUE",
+            "reason": "Support Issue"
+          },
+          {
+            "key": "UPDATE_RATING_REASON_STRENGTH_ISSUE",
+            "reason": "Strength Issue"
+          },
+          {
+            "key": "UPDATE_RATING_REASON_BED_ADHESION_ISSUE",
+            "reason": "Bed Adhesion Issue"
+          },
+          {
+            "key": "UPDATE_RATING_REASON_MISSING_MODEL_PARTS",
+            "reason": "Missing Model Parts"
+          },
+          {
+            "key": "UPDATE_RATING_REASON_OTHER_ISSUES",
+            "reason": "Other Issues"
+          }
+        ],
+        "images": [
+          "https://makerworld.bblmw.com/makerworld/model/438261/343656/ratings/865e9930-ade4-11ef-9e11-5991f8ffcb97.jpg"
+        ],
+        "replyCount": 2,
+        "likeCount": 23,
+        "hasLiked": false,
+        "hasEdited": false,
+        "status": 1,
+        "latestEditTime": "2024-11-28T23:57:34Z",
+        "createTime": "2024-11-28T23:57:34Z",
+        "firstEditTime": "2024-11-28T23:57:34Z",
+        "successPrinted": true,
+        "instInfo": {
+          "id": 343656,
+          "uid": 1377378321,
+          "avatar": "https://public-cdn.bblmw.com/avatar/1377378321/2024-05-07_b4268517df59a.jpg",
+          "instUser": {
+            "uid": 0,
+            "name": "",
+            "avatar": "",
+            "status": 0,
+            "level": 0,
+            "gradeType": 0,
+            "certificated": false,
+            "handle": "",
+            "isBlocked": false,
+            "socialPreferenceMainSwitch": 0,
+            "blockUserChat": 0,
+            "blockUserCommentOrRatingOnModelOrProfile": 0,
+            "blockUserCommentOnPost": 0,
+            "blockUserMentionMe": 0
+          },
+          "profileId": 70192642,
+          "status": 1,
+          "title": "0.2mm layer, 2 walls, 20% infill",
+          "titleTranslated": "",
+          "instCreateTime": "2024-04-21T17:55:28Z",
+          "prediction": 534,
+          "weight": 1,
+          "cover": "https://makerworld.bblmw.com/makerworld/model/US5ed3a82d150149/70192642/instance/2024-04-21_7bd96a9686e9d.jpg",
+          "needAms": false,
+          "plateCnt": 1,
+          "compatibility": {
+            "devModelName": "N1",
+            "devProductName": "A1 mini",
+            "nozzleDiameter": 0.4,
+            "devSettingName": ""
+          },
+          "otherCompatibility": [
+            {
+              "devModelName": "C12",
+              "devProductName": "P1S",
+              "nozzleDiameter": 0.4,
+              "devSettingName": ""
+            },
+            {
+              "devModelName": "C11",
+              "devProductName": "P1P",
+              "nozzleDiameter": 0.4,
+              "devSettingName": ""
+            },
+            {
+              "devModelName": "BL-P002",
+              "devProductName": "X1",
+              "nozzleDiameter": 0.4,
+              "devSettingName": ""
+            },
+            {
+              "devModelName": "BL-P001",
+              "devProductName": "X1 Carbon",
+              "nozzleDiameter": 0.4,
+              "devSettingName": ""
+            },
+            {
+              "devModelName": "C13",
+              "devProductName": "X1E",
+              "nozzleDiameter": 0.4,
+              "devSettingName": ""
+            },
+            {
+              "devModelName": "N2S",
+              "devProductName": "A1",
+              "nozzleDiameter": 0.4,
+              "devSettingName": ""
+            },
+            {
+              "devModelName": "O1D",
+              "devProductName": "H2D",
+              "nozzleDiameter": 0.4,
+              "devSettingName": ""
+            },
+            {
+              "devModelName": "O1E",
+              "devProductName": "H2D Pro",
+              "nozzleDiameter": 0.4,
+              "devSettingName": ""
+            },
+            {
+              "devModelName": "O1S",
+              "devProductName": "H2S",
+              "nozzleDiameter": 0.4,
+              "devSettingName": ""
+            },
+            {
+              "devModelName": "N7",
+              "devProductName": "P2S",
+              "nozzleDiameter": 0.4,
+              "devSettingName": ""
+            },
+            {
+              "devModelName": "O1C2",
+              "devProductName": "H2C",
+              "nozzleDiameter": 0.4,
+              "devSettingName": ""
+            },
+            {
+              "devModelName": "N6",
+              "devProductName": "X2D",
+              "nozzleDiameter": 0.4,
+              "devSettingName": ""
+            },
+            {
+              "devModelName": "N9",
+              "devProductName": "A2L",
+              "nozzleDiameter": 0.4,
+              "devSettingName": ""
+            },
+            {
+              "devModelName": "N10",
+              "devProductName": "H3C",
+              "nozzleDiameter": 0.4,
+              "devSettingName": ""
+            },
+            {
+              "devModelName": "N11",
+              "devProductName": "P3C",
+              "nozzleDiameter": 0.4,
+              "devSettingName": ""
+            }
+          ]
+        },
+        "instRatingReply": [
+          {
+            "id": 1965592,
+            "uid": 3651610807,
+            "ratingId": 22818958,
+            "replyId": 0,
+            "replyUid": 0,
+            "content": "lol yep i feel you",
+            "contentTranslated": "",
+            "images": [],
+            "creator": {
+              "uid": 3651610807,
+              "name": "Gameknight9997",
+              "avatar": "https://public-cdn.bblmw.com/avatar/3651610807/2025-12-31_d4003b5a1a8c98.jpg",
+              "status": 1,
+              "level": 13,
+              "gradeType": 2,
+              "certificated": false,
+              "handle": "Gameknight9997",
+              "isBlocked": false,
+              "socialPreferenceMainSwitch": 1,
+              "blockUserChat": 0,
+              "blockUserCommentOrRatingOnModelOrProfile": 0,
+              "blockUserCommentOnPost": 0,
+              "blockUserMentionMe": 0
+            },
+            "status": 1,
+            "latestEditTime": "2026-12-10T19:54:36Z",
+            "createTime": "2026-02-03T01:57:10Z",
+            "hasEdited": true,
+            "replyCount": 0,
+            "likeCount": 1,
+            "hasLiked": false,
+            "atUser": {
+              "uid": 0,
+              "name": "",
+              "avatar": "",
+              "status": 0,
+              "level": 0,
+              "gradeType": 0,
+              "certificated": false,
+              "handle": "",
+              "isBlocked": false,
+              "socialPreferenceMainSwitch": 0,
+              "blockUserChat": 0,
+              "blockUserCommentOrRatingOnModelOrProfile": 0,
+              "blockUserCommentOnPost": 0,
+              "blockUserMentionMe": 0
+            },
+            "userMentions": [],
+            "userMentionsTranslated": [],
+            "boosted": false,
+            "membershipInfo": null,
+            "isInstanceCreatorLiked": false
+          },
+          {
+            "id": 2838187,
+            "uid": 3684497017,
+            "ratingId": 22818958,
+            "replyId": 0,
+            "replyUid": 0,
+            "content": "I AM NOT POOR!!!!!!!!!!!!!!!!!!",
+            "contentTranslated": "",
+            "images": [],
+            "creator": {
+              "uid": 3684497017,
+              "name": "The printer",
+              "avatar": "https://makerworld.bblmw.com/makerworld/user/20260706/3684497017/0d1842bdc47ce6d4.png",
+              "status": 1,
+              "level": 17,
+              "gradeType": 2,
+              "certificated": false,
+              "handle": "theprinter123",
+              "isBlocked": false,
+              "socialPreferenceMainSwitch": 1,
+              "blockUserChat": 1,
+              "blockUserCommentOrRatingOnModelOrProfile": 0,
+              "blockUserCommentOnPost": 0,
+              "blockUserMentionMe": 0
+            },
+            "status": 1,
+            "latestEditTime": "2026-12-10T19:54:33Z",
+            "createTime": "2026-07-24T16:48:38Z",
+            "hasEdited": true,
+            "replyCount": 0,
+            "likeCount": 2,
+            "hasLiked": false,
+            "atUser": {
+              "uid": 0,
+              "name": "",
+              "avatar": "",
+              "status": 0,
+              "level": 0,
+              "gradeType": 0,
+              "certificated": false,
+              "handle": "",
+              "isBlocked": false,
+              "socialPreferenceMainSwitch": 0,
+              "blockUserChat": 0,
+              "blockUserCommentOrRatingOnModelOrProfile": 0,
+              "blockUserCommentOnPost": 0,
+              "blockUserMentionMe": 0
+            },
+            "userMentions": [],
+            "userMentionsTranslated": [],
+            "boosted": false,
+            "membershipInfo": null,
+            "isInstanceCreatorLiked": false
+          }
+        ],
+        "replyByInstanceUser": false,
+        "userMentions": [],
+        "userMentionsTranslated": [],
+        "boosted": false,
+        "postId": 0,
+        "membershipInfo": null,
+        "isInstanceCreatorLiked": false,
+        "isPinned": false
+      },
+      "comment": null
+    },
+    {
+      "type": 2,
+      "ratingItem": {
+        "id": 38572899,
+        "uid": 396263946,
+        "creator": {
+          "uid": 396263946,
+          "name": "Auriux-LT",
+          "avatar": "https://public-cdn.bblmw.com/avatar/396263946/2025-01-16_feac2d2ca4eda.jpg",
+          "status": 1,
+          "level": 14,
+          "gradeType": 2,
+          "certificated": false,
+          "handle": "user_396263946",
+          "isBlocked": false,
+          "socialPreferenceMainSwitch": 1,
+          "blockUserChat": 1,
+          "blockUserCommentOrRatingOnModelOrProfile": 0,
+          "blockUserCommentOnPost": 0,
+          "blockUserMentionMe": 0
+        },
+        "designInfo": {
+          "id": 0,
+          "title": "",
+          "slug": "",
+          "titleTranslated": "",
+          "coverUrl": "",
+          "status": 0,
+          "designNsfw": false,
+          "designCreator": {
+            "uid": 0,
+            "name": "",
+            "avatar": "",
+            "status": 0,
+            "level": 0,
+            "gradeType": 0,
+            "certificated": false,
+            "handle": "",
+            "isBlocked": false,
+            "socialPreferenceMainSwitch": 0,
+            "blockUserChat": 0,
+            "blockUserCommentOrRatingOnModelOrProfile": 0,
+            "blockUserCommentOnPost": 0,
+            "blockUserMentionMe": 0
+          },
+          "designType": 0
+        },
+        "designId": 438261,
+        "instanceId": 343656,
+        "score": 5,
+        "content": "printed 3. locks cables in place. preventing cables from rubbing in to z axis",
+        "contentTranslated": "",
+        "lowScoreDetails": [],
+        "lowScoreReasons": [
+          {
+            "key": "UPDATE_RATING_REASON_SUPPORT_ISSUE",
+            "reason": "Support Issue"
+          },
+          {
+            "key": "UPDATE_RATING_REASON_STRENGTH_ISSUE",
+            "reason": "Strength Issue"
+          },
+          {
+            "key": "UPDATE_RATING_REASON_BED_ADHESION_ISSUE",
+            "reason": "Bed Adhesion Issue"
+          },
+          {
+            "key": "UPDATE_RATING_REASON_MISSING_MODEL_PARTS",
+            "reason": "Missing Model Parts"
+          },
+          {
+            "key": "UPDATE_RATING_REASON_OTHER_ISSUES",
+            "reason": "Other Issues"
+          }
+        ],
+        "images": [
+          "https://makerworld.bblmw.com/makerworld/model/438261/343656/ratings/68e2ca00-e202-11ef-acf1-b3050262af02.jpg"
+        ],
+        "replyCount": 8,
+        "likeCount": 16,
+        "hasLiked": false,
+        "hasEdited": false,
+        "status": 1,
+        "latestEditTime": "2025-02-03T07:42:29Z",
+        "createTime": "2025-02-03T07:42:29Z",
+        "firstEditTime": "2025-02-03T07:42:29Z",
+        "successPrinted": true,
+        "instInfo": {
+          "id": 343656,
+          "uid": 1377378321,
+          "avatar": "https://public-cdn.bblmw.com/avatar/1377378321/2024-05-07_b4268517df59a.jpg",
+          "instUser": {
+            "uid": 0,
+            "name": "",
+            "avatar": "",
+            "status": 0,
+            "level": 0,
+            "gradeType": 0,
+            "certificated": false,
+            "handle": "",
+            "isBlocked": false,
+            "socialPreferenceMainSwitch": 0,
+            "blockUserChat": 0,
+            "blockUserCommentOrRatingOnModelOrProfile": 0,
+            "blockUserCommentOnPost": 0,
+            "blockUserMentionMe": 0
+          },
+          "profileId": 70192642,
+          "status": 1,
+          "title": "0.2mm layer, 2 walls, 20% infill",
+          "titleTranslated": "",
+          "instCreateTime": "2024-04-21T17:55:28Z",
+          "prediction": 534,
+          "weight": 1,
+          "cover": "https://makerworld.bblmw.com/makerworld/model/US5ed3a82d150149/70192642/instance/2024-04-21_7bd96a9686e9d.jpg",
+          "needAms": false,
+          "plateCnt": 1,
+          "compatibility": {
+            "devModelName": "N1",
+            "devProductName": "A1 mini",
+            "nozzleDiameter": 0.4,
+            "devSettingName": ""
+          },
+          "otherCompatibility": [
+            {
+              "devModelName": "C12",
+              "devProductName": "P1S",
+              "nozzleDiameter": 0.4,
+              "devSettingName": ""
+            },
+            {
+              "devModelName": "C11",
+              "devProductName": "P1P",
+              "nozzleDiameter": 0.4,
+              "devSettingName": ""
+            },
+            {
+              "devModelName": "BL-P002",
+              "devProductName": "X1",
+              "nozzleDiameter": 0.4,
+              "devSettingName": ""
+            },
+            {
+              "devModelName": "BL-P001",
+              "devProductName": "X1 Carbon",
+              "nozzleDiameter": 0.4,
+              "devSettingName": ""
+            },
+            {
+              "devModelName": "C13",
+              "devProductName": "X1E",
+              "nozzleDiameter": 0.4,
+              "devSettingName": ""
+            },
+            {
+              "devModelName": "N2S",
+              "devProductName": "A1",
+              "nozzleDiameter": 0.4,
+              "devSettingName": ""
+            },
+            {
+              "devModelName": "O1D",
+              "devProductName": "H2D",
+              "nozzleDiameter": 0.4,
+              "devSettingName": ""
+            },
+            {
+              "devModelName": "O1E",
+              "devProductName": "H2D Pro",
+              "nozzleDiameter": 0.4,
+              "devSettingName": ""
+            },
+            {
+              "devModelName": "O1S",
+              "devProductName": "H2S",
+              "nozzleDiameter": 0.4,
+              "devSettingName": ""
+            },
+            {
+              "devModelName": "N7",
+              "devProductName": "P2S",
+              "nozzleDiameter": 0.4,
+              "devSettingName": ""
+            },
+            {
+              "devModelName": "O1C2",
+              "devProductName": "H2C",
+              "nozzleDiameter": 0.4,
+              "devSettingName": ""
+            },
+            {
+              "devModelName": "N6",
+              "devProductName": "X2D",
+              "nozzleDiameter": 0.4,
+              "devSettingName": ""
+            },
+            {
+              "devModelName": "N9",
+              "devProductName": "A2L",
+              "nozzleDiameter": 0.4,
+              "devSettingName": ""
+            },
+            {
+              "devModelName": "N10",
+              "devProductName": "H3C",
+              "nozzleDiameter": 0.4,
+              "devSettingName": ""
+            },
+            {
+              "devModelName": "N11",
+              "devProductName": "P3C",
+              "nozzleDiameter": 0.4,
+              "devSettingName": ""
+            }
+          ]
+        },
+        "instRatingReply": [
+          {
+            "id": 685387,
+            "uid": 1387751447,
+            "ratingId": 38572899,
+            "replyId": 0,
+            "replyUid": 0,
+            "content": "Which filament did you use to print the cat? ;-)",
+            "contentTranslated": "",
+            "images": [],
+            "creator": {
+              "uid": 1387751447,
+              "name": "bbbarny",
+              "avatar": "https://public-cdn.bblmw.com/avatar/1387751447/2024-07-06_02b69770d04c4.jpg",
+              "status": 1,
+              "level": 25,
+              "gradeType": 4,
+              "certificated": false,
+              "handle": "bbbarny",
+              "isBlocked": false,
+              "socialPreferenceMainSwitch": 1,
+              "blockUserChat": 1,
+              "blockUserCommentOrRatingOnModelOrProfile": 0,
+              "blockUserCommentOnPost": 0,
+              "blockUserMentionMe": 0
+            },
+            "status": 1,
+            "latestEditTime": "2026-12-06T00:24:16Z",
+            "createTime": "2025-02-16T17:14:17Z",
+            "hasEdited": true,
+            "replyCount": 0,
+            "likeCount": 43,
+            "hasLiked": false,
+            "atUser": {
+              "uid": 0,
+              "name": "",
+              "avatar": "",
+              "status": 0,
+              "level": 0,
+              "gradeType": 0,
+              "certificated": false,
+              "handle": "",
+              "isBlocked": false,
+              "socialPreferenceMainSwitch": 0,
+              "blockUserChat": 0,
+              "blockUserCommentOrRatingOnModelOrProfile": 0,
+              "blockUserCommentOnPost": 0,
+              "blockUserMentionMe": 0
+            },
+            "userMentions": [],
+            "userMentionsTranslated": [],
+            "boosted": false,
+            "membershipInfo": null,
+            "isInstanceCreatorLiked": false
+          },
+          {
+            "id": 687697,
+            "uid": 396263946,
+            "ratingId": 38572899,
+            "replyId": 685387,
+            "replyUid": 1387751447,
+            "content": "Hi, i used petg-hf",
+            "contentTranslated": "",
+            "images": [],
+            "creator": {
+              "uid": 396263946,
+              "name": "Auriux-LT",
+              "avatar": "https://public-cdn.bblmw.com/avatar/396263946/2025-01-16_feac2d2ca4eda.jpg",
+              "status": 1,
+              "level": 14,
+              "gradeType": 2,
+              "certificated": false,
+              "handle": "user_396263946",
+              "isBlocked": false,
+              "socialPreferenceMainSwitch": 1,
+              "blockUserChat": 1,
+              "blockUserCommentOrRatingOnModelOrProfile": 0,
+              "blockUserCommentOnPost": 0,
+              "blockUserMentionMe": 0
+            },
+            "status": 1,
+            "latestEditTime": "2026-08-26T00:27:29Z",
+            "createTime": "2025-02-17T07:08:53Z",
+            "hasEdited": true,
+            "replyCount": 0,
+            "likeCount": 6,
+            "hasLiked": false,
+            "atUser": {
+              "uid": 1387751447,
+              "name": "bbbarny",
+              "avatar": "https://public-cdn.bblmw.com/avatar/1387751447/2024-07-06_02b69770d04c4.jpg",
+              "status": 1,
+              "level": 25,
+              "gradeType": 4,
+              "certificated": false,
+              "handle": "bbbarny",
+              "isBlocked": false,
+              "socialPreferenceMainSwitch": 1,
+              "blockUserChat": 1,
+              "blockUserCommentOrRatingOnModelOrProfile": 0,
+              "blockUserCommentOnPost": 0,
+              "blockUserMentionMe": 0
+            },
+            "userMentions": [],
+            "userMentionsTranslated": [],
+            "boosted": false,
+            "membershipInfo": null,
+            "isInstanceCreatorLiked": false
+          },
+          {
+            "id": 724653,
+            "uid": 516892437,
+            "ratingId": 38572899,
+            "replyId": 687697,
+            "replyUid": 396263946,
+            "content": "PET-C HF 🥁 ",
+            "contentTranslated": "",
+            "images": [],
+            "creator": {
+              "uid": 516892437,
+              "name": "j3Desigh",
+              "avatar": "https://makerworld.bblmw.com/makerworld/user/20261002/516892437/77e180a5d7c1ace9.png",
+              "status": 1,
+              "level": 28,
+              "gradeType": 4,
+              "certificated": false,
+              "handle": "j3Desigh",
+              "isBlocked": false,
+              "socialPreferenceMainSwitch": 1,
+              "blockUserChat": 1,
+              "blockUserCommentOrRatingOnModelOrProfile": 0,
+              "blockUserCommentOnPost": 0,
+              "blockUserMentionMe": 0
+            },
+            "status": 1,
+            "latestEditTime": "2026-12-13T06:43:38Z",
+            "createTime": "2025-02-28T03:50:51Z",
+            "hasEdited": true,
+            "replyCount": 0,
+            "likeCount": 9,
+            "hasLiked": false,
+            "atUser": {
+              "uid": 396263946,
+              "name": "Auriux-LT",
+              "avatar": "https://public-cdn.bblmw.com/avatar/396263946/2025-01-16_feac2d2ca4eda.jpg",
+              "status": 1,
+              "level": 14,
+              "gradeType": 2,
+              "certificated": false,
+              "handle": "user_396263946",
+              "isBlocked": false,
+              "socialPreferenceMainSwitch": 1,
+              "blockUserChat": 1,
+              "blockUserCommentOrRatingOnModelOrProfile": 0,
+              "blockUserCommentOnPost": 0,
+              "blockUserMentionMe": 0
+            },
+            "userMentions": [],
+            "userMentionsTranslated": [],
+            "boosted": false,
+            "membershipInfo": null,
+            "isInstanceCreatorLiked": false
+          }
+        ],
+        "replyByInstanceUser": false,
+        "userMentions": [],
+        "userMentionsTranslated": [],
+        "boosted": false,
+        "postId": 0,
+        "membershipInfo": null,
+        "isInstanceCreatorLiked": false,
+        "isPinned": false
+      },
+      "comment": null
+    }
+  ],
+  "firstReply": {
+    "type": 0,
+    "ratingItem": null,
+    "comment": null
+  },
+  "pinnedRemarks": null,
+  "commentCount": 217,
+  "ratingCount": 6139,
+  "hideReplyCount": false
+}

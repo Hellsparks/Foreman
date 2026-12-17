@@ -1,0 +1,405 @@
+//! Models tab against fake MakerWorld/Printables servers: import end to end (link minted
+//! with the account's token, file in `Library/Models/MakerWorld/<title>/`, provenance,
+//! daily count), dedupe, the limit refusal (wait + Attention item), image proxy rules,
+//! links. No live site is called.
+
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use axum::{
+    extract::State,
+    http::{HeaderMap, StatusCode, Uri},
+    response::IntoResponse,
+    Router,
+};
+use foreman_core::{
+    events::TransferState,
+    models_web::{
+        http::WebClient, images::ImageProxy, makerworld::MakerWorld, printables::Printables,
+    },
+    repo::bambu_account,
+};
+use serde_json::{json, Value};
+
+use crate::{
+    auth_api_tests::app,
+    build_router,
+    models_web::ModelsWeb,
+    spools_tests::{call, login},
+    state::AppState,
+};
+
+type Routes = Arc<HashMap<String, (u16, Vec<u8>)>>;
+
+#[derive(Default)]
+struct Seen {
+    auth: Mutex<Vec<(String, String)>>,
+}
+
+async fn answer(
+    State((routes, seen)): State<(Routes, Arc<Seen>)>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if let Some(a) = headers.get("authorization").and_then(|v| v.to_str().ok()) {
+        seen.auth
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push((uri.path().to_owned(), a.to_owned()));
+    }
+    match routes.get(uri.path()) {
+        Some((s, b)) => (
+            StatusCode::from_u16(*s).unwrap_or(StatusCode::OK),
+            b.clone(),
+        ),
+        None => (StatusCode::NOT_FOUND, b"no route".to_vec()),
+    }
+}
+
+async fn serve(routes: HashMap<String, (u16, Vec<u8>)>) -> (String, Arc<Seen>) {
+    let seen = Arc::new(Seen::default());
+    let app = Router::new()
+        .fallback(answer)
+        .with_state((Arc::new(routes), Arc::clone(&seen)));
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = l.local_addr().expect("addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(l, app).await;
+    });
+    (format!("http://{addr}"), seen)
+}
+
+fn fixture(name: &str) -> Vec<u8> {
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../foreman-core/src/models_web/fixtures")
+        .join(name);
+    std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+}
+
+/// A fake MakerWorld whose download link (shape A) answers `download` and points at a
+/// file server serving a small zip.
+async fn fake_makerworld(download_status: u16) -> (String, Arc<Seen>) {
+    let mut files = HashMap::new();
+    files.insert(
+        "/file.3mf".to_owned(),
+        (
+            200,
+            b"PK\x03\x04 not a real project but a zip header".to_vec(),
+        ),
+    );
+    let (file_base, _) = serve(files).await;
+    let mut api = HashMap::new();
+    api.insert(
+        "/design-service/design/438261".to_owned(),
+        (200, fixture("mw_detail.json")),
+    );
+    let link = json!({ "name": "Cable clips (A1 mini without AMS).3mf", "url": format!("{file_base}/file.3mf") });
+    let body = if download_status == 200 {
+        link.to_string().into_bytes()
+    } else {
+        b"<html>captcha</html>".to_vec()
+    };
+    api.insert(
+        "/design-service/instance/343656/f3mf".to_owned(),
+        (download_status, body),
+    );
+    serve(api).await
+}
+
+async fn with_fakes(dir: &tempfile::TempDir, mw_base: &str) -> (Router, AppState) {
+    let (_, mut state) = app(dir, true).await;
+    let web = WebClient::new().expect("client").without_gap();
+    state.models_web = Arc::new(ModelsWeb::with_sources(
+        web.clone(),
+        Arc::new(MakerWorld::with_base(web.clone(), mw_base)),
+        Arc::new(Printables::with_endpoint(
+            web.clone(),
+            &format!("{mw_base}/graphql/"),
+        )),
+        ImageProxy::new(web, dir.path().join("img"), 1 << 20),
+    ));
+    let router = build_router(state.clone(), std::path::PathBuf::from("frontend/dist"));
+    (router, state)
+}
+
+async fn signed_in_account(state: &AppState) -> i64 {
+    let pool = &state.foreman_db.pool;
+    let a = bambu_account::create(
+        pool,
+        "Home",
+        foreman_core::bambu_cloud::Region::Global,
+        "a@example.com",
+    )
+    .await
+    .expect("account");
+    let sealed = state.secrets.seal("TEST-TOKEN").expect("seal");
+    bambu_account::set_token(pool, a.id, &sealed, None)
+        .await
+        .expect("token");
+    a.id
+}
+
+async fn wait_for(
+    state: &AppState,
+    id: &str,
+    f: impl Fn(&foreman_core::events::TransferInfo) -> bool,
+) -> foreman_core::events::TransferInfo {
+    for _ in 0..200 {
+        if let Some(t) = state.transfers.list().into_iter().find(|t| t.id == id) {
+            if f(&t) {
+                return t;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!(
+        "transfer {id} never reached the state: {:?}",
+        state.transfers.list()
+    );
+}
+
+#[tokio::test]
+async fn makerworld_import_end_to_end() {
+    let dir = tempfile::TempDir::new().expect("tmp");
+    let (mw, seen) = fake_makerworld(200).await;
+    let (app, state) = with_fakes(&dir, &mw).await;
+    let auth = login(&app).await;
+    let req = json!({ "site": "makerworld", "model_id": "438261", "variant_ids": [] });
+
+    // No Bambu account yet: the UI shows the inline sign-in (W6).
+    let (s, b) = call(
+        &app,
+        "POST",
+        "/api/models-web/import",
+        &auth,
+        Some(req.clone()),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{b}");
+    assert_eq!(b["code"], "needs_sign_in");
+
+    let account = signed_in_account(&state).await;
+    let (s, b) = call(
+        &app,
+        "POST",
+        "/api/models-web/import",
+        &auth,
+        Some(req.clone()),
+    )
+    .await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{b}");
+    assert_eq!(b["outcome"], "started");
+    let id = b["transfer"]["id"].as_str().expect("id").to_owned();
+    let t = wait_for(&state, &id, |t| t.state.is_finished()).await;
+    assert_eq!(t.state, TransferState::Done, "{t:?}");
+    assert_eq!(
+        t.dest_path,
+        "Models/MakerWorld/Cable clips (A1, A1 mini without AMS)/Cable clips (A1 mini without AMS).3mf"
+    );
+    assert_eq!(t.mode, "import");
+
+    // The link was minted with the account's token; the token never shows in answers.
+    let auth_seen = seen.auth.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    assert!(auth_seen
+        .iter()
+        .any(|(p, a)| p.ends_with("/f3mf") && a == "Bearer TEST-TOKEN"));
+    assert!(!b.to_string().contains("TEST-TOKEN"));
+
+    // Provenance on the Library file (W8).
+    let entry = state
+        .library
+        .find(&t.dest_path)
+        .await
+        .expect("find")
+        .expect("in the Library");
+    let (s, src) = call(
+        &app,
+        "GET",
+        &format!("/api/library/files/{}/source", entry.id),
+        &auth,
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(src["site"], "makerworld");
+    assert_eq!(src["remote_variant_id"], "343656");
+    assert_eq!(src["licence_code"], "SDFL");
+    assert_eq!(src["licence"]["commercial"], false);
+
+    // Counted once for today.
+    let (_, usage) = call(&app, "GET", "/api/models-web/makerworld/usage", &auth, None).await;
+    assert_eq!(usage[0]["account_id"], account);
+    assert_eq!(usage[0]["today"], 1);
+    assert_eq!(usage[0]["limit"], Value::Null);
+
+    // Same profile again: Open instead (dedupe).
+    let (s, b) = call(&app, "POST", "/api/models-web/import", &auth, Some(req)).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["outcome"], "already_in_library");
+    assert_eq!(b["entries"][0]["entry_id"], entry.id);
+
+    // The detail marks it, and its pictures go through the proxy.
+    let (s, d) = call(
+        &app,
+        "GET",
+        "/api/models-web/model/makerworld/438261",
+        &auth,
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(d["card"]["in_library"], true);
+    assert!(d["variants"][0]["imported_at"].is_string());
+    assert!(d["images"][0]
+        .as_str()
+        .is_some_and(|u| u.starts_with("/api/models-web/img?u=https")));
+
+    // A profile that is not this model's is refused.
+    let (s, _) = call(
+        &app,
+        "POST",
+        "/api/models-web/import",
+        &auth,
+        Some(json!({ "site": "makerworld", "model_id": "438261", "variant_ids": ["1"] })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_limit_refusal_waits_and_raises_attention() {
+    let dir = tempfile::TempDir::new().expect("tmp");
+    let (mw, _) = fake_makerworld(418).await;
+    let (app, state) = with_fakes(&dir, &mw).await;
+    let auth = login(&app).await;
+    let account = signed_in_account(&state).await;
+    let (s, b) = call(
+        &app,
+        "POST",
+        "/api/models-web/import",
+        &auth,
+        Some(json!({ "site": "makerworld", "model_id": "438261" })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{b}");
+    let id = b["transfer"]["id"].as_str().expect("id").to_owned();
+    let t = wait_for(&state, &id, |t| {
+        t.note
+            .as_deref()
+            .is_some_and(|n| n.starts_with("Waiting for MakerWorld limit"))
+    })
+    .await;
+    assert_eq!(t.state, TransferState::Queued);
+
+    let items = foreman_core::repo::attention::list_active(&state.foreman_db.pool)
+        .await
+        .expect("items");
+    assert!(
+        items
+            .iter()
+            .any(|i| i.kind == format!("makerworld_limit:{account}")),
+        "{items:?}"
+    );
+    let (_, usage) = call(&app, "GET", "/api/models-web/makerworld/usage", &auth, None).await;
+    assert!(usage[0]["blocked_until"].is_string(), "{usage}");
+    // Nothing counted, nothing half-written: the limit stays empty (0 seen today).
+    assert_eq!(usage[0]["limit"], Value::Null);
+
+    // Cancel from the transfer list stops the waiting job.
+    let c = state.transfers.cancel(&id).expect("cancel");
+    assert_eq!(c.state, TransferState::Cancelled);
+    let lib_models = state.library.list("Models").await.expect("list");
+    assert!(lib_models.is_empty(), "{lib_models:?}");
+}
+
+#[tokio::test]
+async fn links_images_and_settings() {
+    let dir = tempfile::TempDir::new().expect("tmp");
+    let (mw, _) = fake_makerworld(200).await;
+    let (app, state) = with_fakes(&dir, &mw).await;
+    let auth = login(&app).await;
+
+    let (s, p) = call(
+        &app,
+        "POST",
+        "/api/models-web/resolve-url",
+        &auth,
+        Some(json!({ "url": "https://makerworld.com/en/models/438261-cable#profileId-70192642" })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        (p["site"].as_str(), p["model_id"].as_str()),
+        (Some("makerworld"), Some("438261"))
+    );
+    let (s, b) = call(
+        &app,
+        "POST",
+        "/api/models-web/resolve-url",
+        &auth,
+        Some(json!({ "url": "https://thingiverse.com/thing:1" })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(b["error"], "Foreman can't open links from this site yet.");
+
+    // The proxy fetches only from the sites' CDNs.
+    let (s, _) = call(
+        &app,
+        "GET",
+        "/api/models-web/img?u=http%3A%2F%2F127.0.0.1%3A1%2Fx.png",
+        &auth,
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    // Sites need sign-in to be listed; unknown sites are refused.
+    let (s, sites) = call(&app, "GET", "/api/models-web/sites", &auth, None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(sites.as_array().map(Vec::len), Some(2));
+    let (s, _) = call(&app, "GET", "/api/models-web/sites", "", None).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let (s, _) = call(&app, "GET", "/api/models-web/home/thingiverse", &auth, None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    // Per-account MakerWorld settings.
+    let a = signed_in_account(&state).await;
+    let (s, v) = call(
+        &app,
+        "PUT",
+        &format!("/api/bambu/accounts/{a}/makerworld"),
+        &auth,
+        Some(json!({ "use_for_makerworld": true, "daily_limit": 25 })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(
+        (
+            v["makerworld_use"].as_bool(),
+            v["makerworld_daily_limit"].as_i64()
+        ),
+        (Some(true), Some(25))
+    );
+    let (_, v) = call(
+        &app,
+        "PUT",
+        &format!("/api/bambu/accounts/{a}/makerworld"),
+        &auth,
+        Some(json!({ "daily_limit": null })),
+    )
+    .await;
+    assert_eq!(
+        (
+            v["makerworld_use"].as_bool(),
+            v["makerworld_daily_limit"].as_i64()
+        ),
+        (Some(true), None)
+    );
+    assert!(!v.to_string().contains("TEST-TOKEN"));
+}

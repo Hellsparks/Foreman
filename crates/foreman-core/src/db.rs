@@ -315,7 +315,16 @@ pub const MIGRATIONS: &[Migration] = &[
         id: "0035_users",
         sql: include_str!("../migrations/0035_users.sql"),
     },
+    Migration {
+        id: "0036_models_web",
+        sql: include_str!("../migrations/0036_models_web.sql"),
+    },
 ];
+
+/// `(old id, new id)`: migrations renumbered after they had already run somewhere.
+/// `0036_models_web` ran on the owner's dev database as `0035_models_web` before
+/// `0035_users` took that number on main.
+const RENAMED_MIGRATIONS: &[(&str, &str)] = &[("0035_models_web", "0036_models_web")];
 
 /// Schema level of this build: the legacy level plus one per [`MIGRATIONS`] entry.
 /// Written to `PRAGMA user_version` on connect (never lowered), so a backup can tell
@@ -447,6 +456,19 @@ impl ForemanDb {
     /// transaction with its record. On failure the transaction rolls back and the
     /// error names the migration. Then raise `user_version` to match (never lower).
     async fn apply(pool: &SqlitePool, migrations: &[Migration]) -> Result<(), AppError> {
+        // A migration that ran on a dev database under an id it later gave up to
+        // another branch keeps its record under the new id, so it doesn't run twice.
+        for (old, new) in RENAMED_MIGRATIONS {
+            sqlx::query(
+                "UPDATE schema_migrations SET id = ?2 WHERE id = ?1 \
+                 AND NOT EXISTS (SELECT 1 FROM schema_migrations WHERE id = ?2)",
+            )
+            .bind(old)
+            .bind(new)
+            .execute(pool)
+            .await
+            .map_err(db_err("rename schema_migrations"))?;
+        }
         let applied: std::collections::HashSet<String> =
             sqlx::query_scalar("SELECT id FROM schema_migrations")
                 .fetch_all(pool)
@@ -574,6 +596,10 @@ pub(crate) async fn reset_to_pre_tracking(pool: &SqlitePool, version: u32) {
         // 0035_users
         ("auth_session", "user_id"),
         ("api_key", "user_id"),
+        // 0036_models_web
+        ("bambu_account", "makerworld_use"),
+        ("bambu_account", "makerworld_daily_limit"),
+        ("bambu_account", "makerworld_blocked_until"),
     ];
     for (table, column) in UNDO_COLUMNS {
         let present: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
@@ -1007,5 +1033,26 @@ mod tests {
         db.pool.close().await;
         let db = ForemanDb::connect(&path).await.expect("bootstrap");
         assert_eq!(schema_version(&db.pool).await.expect("v"), newer);
+    }
+
+    /// A database that ran models_web as `0035_models_web` starts cleanly: the record
+    /// moves to `0036_models_web` instead of re-adding the columns.
+    #[tokio::test]
+    async fn renumbered_migration_is_not_rerun() {
+        let dir = TempDir::new().expect("tempdir");
+        let path = dir.path().join("foreman.db");
+        let db = ForemanDb::connect(&path).await.expect("connect");
+        sqlx::query(
+            "UPDATE schema_migrations SET id = '0035_models_web' WHERE id = '0036_models_web'",
+        )
+        .execute(&db.pool)
+        .await
+        .expect("old id");
+        db.pool.close().await;
+        let db = ForemanDb::connect(&path).await.expect("reconnect");
+        let ids = applied_ids(&db.pool).await;
+        assert!(ids.contains(&"0036_models_web".to_string()));
+        assert!(!ids.contains(&"0035_models_web".to_string()));
+        assert_eq!(schema_version(&db.pool).await.expect("v"), SCHEMA_VERSION);
     }
 }

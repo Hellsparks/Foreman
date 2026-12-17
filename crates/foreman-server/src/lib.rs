@@ -39,6 +39,9 @@ mod maintenance_tests;
 mod mcp;
 #[cfg(test)]
 mod mcp_tests;
+mod models_web;
+#[cfg(test)]
+mod models_web_tests;
 mod native_ui;
 mod net;
 mod ofd;
@@ -434,6 +437,7 @@ pub async fn serve_with(
         ofd: Arc::new(ofd::Ofd::from_env(&cfg.data_dir)),
         push,
         slicing: Arc::new(slicing::Slicing::new(&cfg.data_dir, Arc::clone(&tx))),
+        models_web: Arc::new(models_web::ModelsWeb::new(&cfg.data_dir)?),
     };
     slicing::spawn_scan(&app_state);
     shaketune::start(app_state.clone(), shaketune_changes);
@@ -1298,6 +1302,51 @@ fn api_routes() -> Router<AppState> {
         .route(
             "/api/bambu/accounts/{id}/devices",
             get(api::bambu_accounts::devices),
+        )
+        .route(
+            "/api/bambu/accounts/{id}/makerworld",
+            put(api::bambu_accounts::set_makerworld),
+        )
+        // Models tab: MakerWorld + Printables (doc 24)
+        .route("/api/models-web/sites", get(api::models_web::sites))
+        .route("/api/models-web/health", get(api::models_web::health))
+        .route("/api/models-web/home/{site}", get(api::models_web::home))
+        .route(
+            "/api/models-web/feed/{site}/{key}",
+            get(api::models_web::feed),
+        )
+        .route(
+            "/api/models-web/categories/{site}",
+            get(api::models_web::categories),
+        )
+        .route(
+            "/api/models-web/search/{site}",
+            get(api::models_web::search),
+        )
+        .route(
+            "/api/models-web/model/{site}/{id}",
+            get(api::models_web::model),
+        )
+        .route(
+            "/api/models-web/reviews/{site}/{id}",
+            get(api::models_web::reviews),
+        )
+        .route(
+            "/api/models-web/resolve-url",
+            post(api::models_web::resolve_url),
+        )
+        .route("/api/models-web/img", get(api::models_web::img))
+        .route(
+            "/api/models-web/import",
+            post(api::models_web::start_import),
+        )
+        .route(
+            "/api/models-web/makerworld/usage",
+            get(api::models_web::makerworld_usage),
+        )
+        .route(
+            "/api/library/files/{id}/source",
+            get(api::models_web::library_source),
         )
         // Backup + restore (6.2, W14)
         .route("/api/backup", get(api::backup::overview))

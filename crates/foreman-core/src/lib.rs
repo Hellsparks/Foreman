@@ -21,6 +21,7 @@ pub mod klipper_macros;
 pub mod library;
 pub mod maintenance;
 pub mod materials;
+pub mod models_web;
 pub mod notify;
 pub mod permissions;
 pub mod projects;
