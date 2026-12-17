@@ -287,7 +287,9 @@ pub fn payloads_for(
             range("extrude speed", *speed, 30.0, 600.0)?;
             g(format!("M83\nG1 E{length:.1} F{speed:.0}\nM82"))
         }
-        PrinterCommand::SetLight { brightness, node } => one(led(
+        PrinterCommand::SetLight {
+            brightness, node, ..
+        } => one(led(
             node.as_deref().unwrap_or(light_node),
             *brightness > 0.0,
         )?),
@@ -1127,6 +1129,7 @@ mod tests {
             &PrinterCommand::SetLight {
                 brightness: 1.0,
                 node: None,
+                color: None,
             },
             "work_light",
         )
@@ -1138,6 +1141,7 @@ mod tests {
             &PrinterCommand::SetLight {
                 brightness: 0.0,
                 node: Some("chamber_light".into()),
+                color: None,
             },
             "work_light",
         )
@@ -1148,6 +1152,7 @@ mod tests {
             &PrinterCommand::SetLight {
                 brightness: 1.0,
                 node: Some("laser".into()),
+                color: None,
             },
             "work_light",
         )

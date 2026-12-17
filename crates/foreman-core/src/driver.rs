@@ -135,6 +135,9 @@ pub enum PrinterCommand {
         /// `work_light`). None: the printer's main one.
         #[serde(default)]
         node: Option<String>,
+        /// RGB lights: the colour, `RRGGBB`, scaled by `brightness`.
+        #[serde(default)]
+        color: Option<String>,
     },
     /// Execute a named macro.
     Macro { name: String },

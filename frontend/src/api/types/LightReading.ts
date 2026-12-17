@@ -11,4 +11,12 @@ node: string, label: string,
 /**
  * `on`, `off` or `flashing`, as the printer says.
  */
-mode: string, };
+mode: string, 
+/**
+ * An RGB light (Klipper `neopixel`, `led`, `dotstar`, ...): it takes a colour.
+ */
+rgb: boolean, 
+/**
+ * Its colour now, `RRGGBB` (first LED of the chain), when it reports one.
+ */
+color: string | null, };

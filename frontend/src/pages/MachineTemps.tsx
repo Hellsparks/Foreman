@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { LightReading } from "../api/types/LightReading";
 import type { MachineReadings } from "../api/types/MachineReadings";
-import { SectionLabel } from "../ui";
+import { Popover, Range, SectionLabel, Swatch } from "../ui";
 import type { TempReading } from "../api/types/TempReading";
 
 function Row({ name, t, note }: { name: string; t: TempReading; note?: string }) {
@@ -112,24 +113,89 @@ export function LightControls({ machine, cmd }: { machine: MachineReadings | und
   return (
     <section className="live-panel" aria-label="Lights">
       <SectionLabel as="h2">Lights</SectionLabel>
-      {lights.map((l) => {
-        const on = l.mode !== "off";
-        return (
-          <div className="heater-row" key={l.node}>
-            <span className="heater-row__name">{l.label}</span>
-            <span className="heater-row__now" style={{ fontSize: 13 }}>{l.mode}</span>
-            <button
-              className="heater-row__off"
-              aria-pressed={on}
-              onClick={() => cmd("set_light", { node: l.node, brightness: on ? 0 : 1 })}
-              aria-label={`Turn ${l.label.toLowerCase()} ${on ? "off" : "on"}`}
-            >
-              {on ? "Off" : "On"}
-            </button>
-          </div>
-        );
-      })}
+      {lights.map((l) => (
+        <LightRow key={l.node} light={l} cmd={cmd} />
+      ))}
     </section>
+  );
+}
+
+/** Colours offered in one tap; any other comes from the picker. */
+const LIGHT_PRESETS = ["FFFFFF", "FFD8A8", "FF0000", "FF8000", "FFFF00", "00FF00", "00FFFF", "0000FF", "FF00FF"];
+
+function LightRow({ light: l, cmd }: { light: LightReading; cmd: (kind: string, body: Record<string, unknown>) => void }) {
+  const on = l.mode !== "off";
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const [hex, setHex] = useState(l.color ?? "FFFFFF");
+  const [level, setLevel] = useState(100);
+  useEffect(() => {
+    if (!open && l.color) setHex(l.color);
+  }, [l.color, open]);
+  const apply = (c: string, pct: number) => cmd("set_light", { node: l.node, color: c, brightness: pct / 100 });
+  return (
+    <div className="heater-row">
+      <span className="heater-row__name">{l.label}</span>
+      <span className="heater-row__now" style={{ fontSize: 13 }}>{l.mode}</span>
+      {l.rgb && (
+        <>
+          <button
+            ref={anchor}
+            type="button"
+            className="heater-row__off"
+            aria-haspopup="dialog"
+            aria-expanded={open}
+            aria-label={`${l.label} colour`}
+            onClick={() => setOpen((o) => !o)}
+          >
+            <Swatch color={on && l.color ? `#${l.color}` : undefined} kind={on && l.color ? "solid" : "empty"} size={14} />
+          </button>
+          <Popover anchorRef={anchor} open={open} onClose={() => setOpen(false)} label={`${l.label} colour`}>
+            <div style={{ display: "grid", gap: "var(--fw-space-2)", padding: "var(--fw-space-3)", minWidth: 220 }}>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--fw-space-1)" }}>
+                {LIGHT_PRESETS.map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    className="heater-row__off"
+                    aria-label={`Colour #${p}`}
+                    aria-pressed={hex.toUpperCase() === p}
+                    onClick={() => {
+                      setHex(p);
+                      apply(p, level);
+                    }}
+                  >
+                    <Swatch color={`#${p}`} size={14} />
+                  </button>
+                ))}
+              </div>
+              <label style={{ display: "flex", alignItems: "center", gap: "var(--fw-space-2)", fontSize: 13 }}>
+                Custom
+                <input
+                  type="color"
+                  value={`#${hex}`}
+                  onChange={(e) => setHex(e.target.value.slice(1).toUpperCase())}
+                  onBlur={() => apply(hex, level)}
+                  aria-label={`${l.label} custom colour`}
+                />
+              </label>
+              <label style={{ display: "grid", gap: "var(--fw-space-1)", fontSize: 13 }}>
+                Brightness {level} %
+                <Range min={1} max={100} value={level} onChange={setLevel} onPointerUp={() => apply(hex, level)} onKeyUp={() => apply(hex, level)} aria-label={`${l.label} brightness`} />
+              </label>
+            </div>
+          </Popover>
+        </>
+      )}
+      <button
+        className="heater-row__off"
+        aria-pressed={on}
+        onClick={() => cmd("set_light", { node: l.node, brightness: on ? 0 : 1 })}
+        aria-label={`Turn ${l.label.toLowerCase()} ${on ? "off" : "on"}`}
+      >
+        {on ? "Off" : "On"}
+      </button>
+    </div>
   );
 }
 

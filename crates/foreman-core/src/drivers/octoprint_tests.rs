@@ -330,6 +330,7 @@ fn capability_set_is_what_the_api_offers() {
         C::SetLight {
             brightness: 1.0,
             node: None,
+            color: None,
         },
         C::Macro {
             name: "PURGE".into(),

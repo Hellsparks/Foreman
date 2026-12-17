@@ -253,6 +253,12 @@ pub struct LightReading {
     pub label: String,
     /// `on`, `off` or `flashing`, as the printer says.
     pub mode: String,
+    /// An RGB light (Klipper `neopixel`, `led`, `dotstar`, ...): it takes a colour.
+    #[serde(default)]
+    pub rgb: bool,
+    /// Its colour now, `RRGGBB` (first LED of the chain), when it reports one.
+    #[serde(default)]
+    pub color: Option<String>,
 }
 
 /// One nozzle of a multi-nozzle printer.

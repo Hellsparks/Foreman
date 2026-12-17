@@ -392,6 +392,7 @@ impl CachedStatus {
                     },
                     node: node.clone(),
                     mode: mode.clone(),
+                    ..Default::default()
                 })
                 .collect(),
         };
