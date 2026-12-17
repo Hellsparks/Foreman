@@ -52,16 +52,17 @@ remove() {
   fi
 }
 
-# Entries of <dir> named <stem>-<16 hex>[.ext] that are not among their stem's
+# Entries of <dir> named <stem>-<hash>[.ext] that are not among their stem's
 # KEEP newest hashes (a hash's age is its newest file).
 stale_entries() {
   find "$1" -mindepth 1 -maxdepth 1 -printf '%T@\t%f\n' 2>/dev/null | awk -F'\t' -v keep="$KEEP" '
     {
       base = $2; sub(/\..*$/, "", base)
-      i = match(base, /-[0-9a-f]+$/)
+      i = match(base, /-[0-9a-z]+$/)
       if (!i) next
       hash = substr(base, i + 1); stem = substr(base, 1, i - 1)
-      if (length(hash) != 16) next
+      # deps/build/.fingerprint use 16 hex digits, incremental/ 13 base-36 ones.
+      if (length(hash) != 16 && length(hash) != 13) next
       key = stem SUBSEP hash
       if (!(key in mt)) { nk[stem]++; keys[stem, nk[stem]] = key }
       if ($1 > mt[key]) mt[key] = $1
