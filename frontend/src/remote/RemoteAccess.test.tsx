@@ -16,7 +16,21 @@ const running: Overview = {
   detail: null,
   url: "https://farm.tail1234.ts.net",
   port: 8123,
+  https_port: 443,
+  published: false,
+  serving: [],
+  port_note: null,
   serve_command: "tailscale serve --bg 8123",
+};
+
+/** Another app already holds 443, so Foreman gets its own port. */
+const crowded: Overview = {
+  ...running,
+  url: "https://farm.tail1234.ts.net:8443",
+  https_port: 8443,
+  serving: [{ port: 443, path: "/", target: "http://127.0.0.1:7766" }],
+  port_note: "Port 443 already serves / (http://127.0.0.1:7766). Foreman gets port 8443 so that stays as it is.",
+  serve_command: "tailscale serve --bg --https=8443 8123",
 };
 
 let host: HTMLDivElement;
@@ -57,6 +71,29 @@ describe("Remote access", () => {
     expect(writeText).toHaveBeenCalledWith("tailscale serve --bg 8123");
     expect(button("Copy serve command").textContent).toBe("Copied");
     vi.unstubAllGlobals();
+  });
+
+  it("keeps out of the way of an app already on 443", async () => {
+    await show(crowded);
+    expect(host.textContent).toContain("tailscale serve --bg --https=8443 8123");
+    expect(host.textContent).toContain("https://farm.tail1234.ts.net:8443");
+    expect(host.querySelector('[data-testid="port-note"]')?.textContent).toContain("Foreman gets port 8443");
+    const serving = host.querySelector('[data-testid="serving"]')?.textContent;
+    expect(serving).toContain("https://farm.tail1234.ts.net");
+    expect(serving).toContain("http://127.0.0.1:7766");
+    expect(host.textContent).not.toContain("tailscale serve --bg 8123");
+  });
+
+  it("shows no command once Foreman is published", async () => {
+    await show({ ...crowded, published: true, serve_command: null, port_note: null });
+    expect(host.querySelector('[data-testid="published"]')?.textContent).toContain("already published at https://farm.tail1234.ts.net:8443");
+    expect(host.textContent).not.toContain("tailscale serve --bg");
+  });
+
+  it("says so when every HTTPS port is taken", async () => {
+    await show({ ...crowded, https_port: null, url: null, serve_command: null, port_note: "Ports 443, 8443 and 10000 all carry something already." });
+    expect(host.textContent).toContain("Ports 443, 8443 and 10000 all carry something already.");
+    expect(host.textContent).not.toContain("Address for your phone");
   });
 
   it("says what to do without Tailscale and offers no address", async () => {

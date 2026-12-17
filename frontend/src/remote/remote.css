@@ -12,6 +12,7 @@
 }
 .remote__hint { color: var(--fw-muted); font: var(--fw-type-ui) var(--fw-sans); }
 .remote__mono { font-family: var(--fw-mono); overflow-wrap: anywhere; }
+.remote__serving { margin: 0; padding-left: var(--fw-space-4); display: flex; flex-direction: column; gap: var(--fw-space-1); font: var(--fw-type-ui) var(--fw-sans); }
 .remote__error { color: var(--fw-danger); }
 .remote__label {
   font: var(--fw-type-label) var(--fw-mono);
