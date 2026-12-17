@@ -237,6 +237,9 @@ pub struct MachineReadings {
     pub chamber: Option<TempReading>,
     /// One entry per AMS unit that reports its climate.
     pub ams_units: Vec<AmsUnitReading>,
+    /// External spool holders the printer lists, loaded or not (Bambu `vir_slot`:
+    /// 255 the right nozzle's, 254 the left's).
+    pub external_slots: Vec<u32>,
 }
 
 /// One nozzle of a multi-nozzle printer.

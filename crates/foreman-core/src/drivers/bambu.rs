@@ -272,6 +272,8 @@ pub(crate) struct CachedStatus {
     chamber_sensor: bool,
     /// AMS climate, by unit.
     ams_climate: BTreeMap<u32, AmsUnitReading>,
+    /// External spool holders the printer listed in `vir_slot` (254, 255).
+    external_slots: std::collections::BTreeSet<u32>,
 }
 
 /// Bambu's packed temperature: low 16 bits now, high 16 bits target.
@@ -326,7 +328,7 @@ impl CachedStatus {
                 .iter()
                 .cloned()
                 .map(|mut t| {
-                    if self.ams_lite || t.slot == EXTERNAL_SLOT {
+                    if self.ams_lite || is_external(t.slot) {
                         t.remaining = None;
                     }
                     t
@@ -376,6 +378,7 @@ impl CachedStatus {
             },
             chamber: self.chamber.clone(),
             ams_units: self.ams_climate.values().cloned().collect(),
+            external_slots: self.external_slots.iter().copied().collect(),
         };
         (m != MachineReadings::default()).then_some(m)
     }
@@ -644,6 +647,9 @@ impl CachedStatus {
             self.merge_ams(ams);
         }
         // The external spool holder is its own object at the top of the report.
+        if let Some(list) = print.get("vir_slot") {
+            self.merge_vir_slots(list);
+        }
         if let Some(vt) = print.get("vt_tray") {
             self.merge_vt_tray(vt);
         }
@@ -770,25 +776,42 @@ impl CachedStatus {
             self.tray_identity.push(identity);
             self.ams_trays.push(tray);
         }
-        // The external spool (slot 254) is reported apart from the AMS units: keep it
-        // across AMS-only reports.
+        // The external spools (254, and 255 on a two-nozzle printer) are reported apart
+        // from the AMS units: keep them across AMS-only reports.
         self.ams_trays
-            .extend(before_trays.into_iter().filter(|t| t.slot == EXTERNAL_SLOT));
+            .extend(before_trays.into_iter().filter(|t| is_external(t.slot)));
         self.tray_identity
-            .extend(before_ids.into_iter().filter(|i| i.slot == EXTERNAL_SLOT));
+            .extend(before_ids.into_iter().filter(|i| is_external(i.slot)));
     }
 
     /// The external spool holder (`vt_tray`, slot 254): replaces the previous one.
     fn merge_vt_tray(&mut self, vt: &Value) {
-        self.ams_trays.retain(|t| t.slot != EXTERNAL_SLOT);
-        self.tray_identity.retain(|i| i.slot != EXTERNAL_SLOT);
+        self.merge_external(EXTERNAL_SLOT, vt);
+    }
+
+    /// `vir_slot` (X2D, H2D): one entry per external spool holder, `id` 255 the main
+    /// (right) nozzle's, 254 the left one's (ha-bambulab `models.py`).
+    fn merge_vir_slots(&mut self, list: &Value) {
+        for v in list.as_array().into_iter().flatten() {
+            let slot = id_of(v);
+            if is_external(slot) {
+                self.external_slots.insert(slot);
+                self.merge_external(slot, v);
+            }
+        }
+    }
+
+    /// One external spool holder: replaces what was reported for `slot` before.
+    fn merge_external(&mut self, slot: u32, vt: &Value) {
+        self.ams_trays.retain(|t| t.slot != slot);
+        self.tray_identity.retain(|i| i.slot != slot);
         let Some(raw) = vt.as_object() else {
             return;
         };
         let Some(material) = text(raw, "tray_type") else {
             return;
         };
-        let (identity, tray) = tray_of(EXTERNAL_SLOT, material, raw);
+        let (identity, tray) = tray_of(slot, material, raw);
         self.tray_identity.push(identity);
         self.ams_trays.push(tray);
     }
@@ -796,6 +819,11 @@ impl CachedStatus {
 
 /// Slot number of the external spool holder.
 const EXTERNAL_SLOT: u32 = ctl::EXTERNAL_SLOT;
+
+/// An external spool holder's slot (254; 255 is the second on two-nozzle printers).
+fn is_external(slot: u32) -> bool {
+    slot == 254 || slot == 255
+}
 
 /// A numeric `id` field (a string in Bambu reports).
 fn id_of(v: &Value) -> u32 {
@@ -1909,6 +1937,27 @@ mod end_state_tests {
         );
         assert_eq!(m.nozzles[1].diameter, Some(0.6));
         assert_eq!(model_from_serial("20P00000000000"), Some("X2D"));
+    }
+
+    #[test]
+    fn x2d_vir_slot_gives_two_external_spools() {
+        let mut c = CachedStatus::default();
+        let empty = |id: &str| json!({"id": id, "tray_type": "", "tray_color": "00000000"});
+        c.merge_report(&json!({"vir_slot": [empty("254"), empty("255")]}));
+        let s = c.to_printer_status();
+        assert_eq!(s.machine.expect("machine").external_slots, vec![254, 255]);
+        assert!(s.ams_trays.is_empty());
+        // The right holder gets PETG; an AMS-only delta keeps it.
+        c.merge_report(&json!({"vir_slot": [empty("254"),
+            {"id": "255", "tray_type": "PETG", "tray_color": "112233FF"}]}));
+        c.merge_report(&json!({"ams": {"ams": []}}));
+        let trays = c.to_printer_status().ams_trays;
+        assert_eq!(trays.len(), 1);
+        assert_eq!(
+            (trays[0].slot, trays[0].material.as_deref()),
+            (255, Some("PETG"))
+        );
+        assert_eq!(trays[0].color.as_deref(), Some("112233"));
     }
 
     #[test]

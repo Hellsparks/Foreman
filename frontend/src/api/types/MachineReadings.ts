@@ -19,4 +19,9 @@ chamber: TempReading | null,
 /**
  * One entry per AMS unit that reports its climate.
  */
-ams_units: Array<AmsUnitReading>, };
+ams_units: Array<AmsUnitReading>, 
+/**
+ * External spool holders the printer lists, loaded or not (Bambu `vir_slot`:
+ * 255 the right nozzle's, 254 the left's).
+ */
+external_slots: Array<number>, };
