@@ -92,6 +92,9 @@ if (-not (Test-Path (Join-Path $Root '.runner'))) {
     "RUSTUP_HOME=$Root\rustup",
     "CARGO_TARGET_DIR=$Root\cache\target",
     "npm_config_cache=$Root\cache\npm",
+    # aws-lc-sys needs NASM on Windows; GitHub's image has it, this PC may not.
+    # Use the assembly objects the crate ships instead of installing NASM.
+    "AWS_LC_SYS_PREBUILT_NASM=1",
     "ACTIONS_RUNNER_HOOK_JOB_STARTED=$Root\hooks\job-started.ps1",
     "ACTIONS_RUNNER_HOOK_JOB_COMPLETED=$Root\hooks\job-completed.ps1"
 ) | Set-Content -Encoding ASCII -LiteralPath "$Root\.env"
@@ -103,6 +106,8 @@ $path = @("$Root\cargo\bin", $gitBin) + ($env:Path -split ';' | Where-Object { $
 @"
 `$ErrorActionPreference = 'Continue'
 Set-Location -LiteralPath '$Root'
+# The runner looks up "bash" on its own PATH; without this it finds WSL's System32\bash.exe.
+`$env:Path = '$Root\cargo\bin;$gitBin;' + `$env:Path
 & gh variable set LOCAL_CI_WINDOWS --repo $Repo --body on
 try { & '$Root\run.cmd' } finally { & gh variable set LOCAL_CI_WINDOWS --repo $Repo --body off }
 "@ | Set-Content -Encoding ASCII -LiteralPath "$Root\start.ps1"
