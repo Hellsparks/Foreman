@@ -151,6 +151,44 @@ macro_rules! select_entries {
     };
 }
 
+/// The spool a slice of swatch models (`swatch-fil…`) was made with: its first
+/// filament pick's spool, named "#32 SIM test spool" from the filament label.
+fn swatch_spool_of(
+    sources: &[serde_json::Value],
+    settings: &serde_json::Value,
+) -> Option<crate::domain::SwatchSpool> {
+    let all_swatches = !sources.is_empty()
+        && sources.iter().all(|v| {
+            v.get("name")
+                .and_then(|n| n.as_str())
+                .and_then(super::swatches::swatch_filament_of)
+                .is_some()
+        });
+    if !all_swatches {
+        return None;
+    }
+    let id = settings
+        .get("picks")?
+        .as_array()?
+        .first()?
+        .get("spool_id")?
+        .as_i64()?;
+    let label = settings
+        .get("filaments")
+        .and_then(|f| f.as_array())
+        .and_then(|f| f.first())
+        .and_then(|f| f.as_str())
+        .map(|f| f.split(" (").next().unwrap_or(f).trim().to_owned())
+        .filter(|f| !f.is_empty());
+    Some(crate::domain::SwatchSpool {
+        id,
+        name: match label {
+            Some(l) => format!("#{id} {l}"),
+            None => format!("spool #{id}"),
+        },
+    })
+}
+
 fn entry_from_row(r: &sqlx::sqlite::SqliteRow) -> Result<LibraryEntry, AppError> {
     let id: i64 = r.try_get("id").map_err(db)?;
     let path: String = r.try_get("path").map_err(db)?;
@@ -360,11 +398,12 @@ impl LibraryStore {
         let printer_id: i64 = row.try_get("printer_id").ok()?;
         let printer_name: String = row.try_get("name").ok()?;
         let settings: String = row.try_get("settings_json").ok()?;
-        let parts: Vec<(i64, u32)> = row
+        let sources_json: Vec<serde_json::Value> = row
             .try_get::<String, _>("sources_json")
             .ok()
-            .and_then(|s| serde_json::from_str::<Vec<serde_json::Value>>(&s).ok())
-            .unwrap_or_default()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        let parts: Vec<(i64, u32)> = sources_json
             .iter()
             .filter_map(|v| {
                 let id = v.get("library_id").and_then(|i| i.as_i64())?;
@@ -384,9 +423,12 @@ impl LibraryStore {
             .and_then(|o| o.as_object())
             .cloned()
             .unwrap_or_default();
+        // Slices saved before the spool was written down: a slice of swatch models
+        // made with one spool is for that spool (named from its filament label).
         let swatch_spool = settings
             .get("swatch_spool")
-            .and_then(|v| serde_json::from_value(v.clone()).ok());
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .or_else(|| swatch_spool_of(&sources_json, &settings));
         let also_fits: Vec<i64> = sqlx::query_scalar(
             "SELECT DISTINCT printer_id FROM slicer_printer WHERE machine_preset = ? AND printer_id != ?",
         )
@@ -949,6 +991,60 @@ impl LibraryStore {
         Ok(())
     }
 
+    /// Once: redraw STL pictures made before the view was fixed (they showed the
+    /// part from below). Marked done by `thumbs/.stl-view-2`. Returns how many.
+    pub async fn redraw_stl_thumbs(&self) -> Result<usize, AppError> {
+        let marker = self.thumbs.join(".stl-view-2");
+        if marker.exists() {
+            return Ok(0);
+        }
+        let ids: Vec<i64> = sqlx::query_scalar(
+            "SELECT m.entry_id FROM file_meta m JOIN library_entry e ON e.id = m.entry_id \
+             WHERE m.format = 'stl' AND e.deleted_at IS NULL",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db)?;
+        let mut n = 0;
+        for id in ids {
+            let Ok(abs) = self.file_path(id).await else {
+                continue;
+            };
+            let out = self.thumb_path(id);
+            let drawn = tokio::task::spawn_blocking(move || super::stl::render_png(&abs, 256))
+                .await
+                .map_err(|e| AppError::Internal(e.to_string()))?;
+            match drawn {
+                Ok(png) => {
+                    fs::write(&out, png).map_err(io)?;
+                    n += 1;
+                }
+                Err(e) => warn!(id, "library: redraw STL picture: {e}"),
+            }
+        }
+        // Slices made from those STLs carry the old picture: show the new one.
+        let slices: Vec<(i64, String)> =
+            sqlx::query_as("SELECT o.entry_id, o.sources_json FROM slice_output o")
+                .fetch_all(&self.pool)
+                .await
+                .map_err(db)?;
+        for (entry, sources) in slices {
+            let first = serde_json::from_str::<Vec<serde_json::Value>>(&sources)
+                .ok()
+                .and_then(|v| v.first().and_then(|s| s.get("library_id")?.as_i64()));
+            let Some(src) = first else { continue };
+            let from = self.thumb_path(src);
+            if from.exists() && self.thumb_path(entry).exists() {
+                fs::copy(&from, self.thumb_path(entry)).map_err(io)?;
+            }
+        }
+        fs::write(&marker, b"").map_err(io)?;
+        if n > 0 {
+            info!(files = n, "library: redrew STL pictures from above");
+        }
+        Ok(n)
+    }
+
     /// Re-parse live files whose facts predate filament slots (5.2). Returns how many.
     pub async fn reparse_missing_slots(&self) -> Result<usize, AppError> {
         let ids: Vec<i64> = sqlx::query_scalar(
@@ -1045,6 +1141,28 @@ fn walk(root: &Path) -> Result<HashMap<String, DiskEntry>, AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_swatch_sliced_in_the_slicer_keeps_its_spool() {
+        let sources = vec![
+            serde_json::json!({ "library_id": 31, "name": "swatch-fil292-pla-sim-test-spool.stl" }),
+        ];
+        let settings = serde_json::json!({
+            "filaments": ["SIM test spool (Generic PLA @System)"],
+            "picks": [{ "spool_id": 32 }],
+            "swatch_spool": null,
+        });
+        let s = swatch_spool_of(&sources, &settings).expect("a swatch");
+        assert_eq!((s.id, s.name.as_str()), (32, "#32 SIM test spool"));
+        // Not a swatch model, or no spool picked: nothing.
+        let plain = vec![serde_json::json!({ "library_id": 3, "name": "bracket.stl" })];
+        assert!(swatch_spool_of(&plain, &settings).is_none());
+        assert!(swatch_spool_of(
+            &sources,
+            &serde_json::json!({ "picks": [{ "spool_id": null }] })
+        )
+        .is_none());
+    }
 
     #[test]
     fn names_and_paths() {

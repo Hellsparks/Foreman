@@ -445,6 +445,9 @@ pub async fn serve_with(
             if let Err(e) = state.library.reparse_missing_slots().await {
                 warn!("library slot re-parse failed: {e}");
             }
+            if let Err(e) = state.library.redraw_stl_thumbs().await {
+                warn!("library STL picture redraw failed: {e}");
+            }
             let mut interval = tokio::time::interval(Duration::from_secs(24 * 3600));
             loop {
                 interval.tick().await;

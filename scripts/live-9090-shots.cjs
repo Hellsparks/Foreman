@@ -101,11 +101,16 @@ const check = (name, ok, detail = "") => {
     const looking = (why.match(/Looking for a profile…/g) ?? []).length;
     check("slicer: profiles found per printer", looking === 0, `${looking} still looking · ${why.split("\n").slice(0, 8).join(" | ")}`);
     await shot("4-slicer-printer-list");
-    const row = page.locator(".slx-printer__list li", { hasText: "HellV0" });
-    await row.getByText("Choose another…").click();
-    await page.waitForTimeout(1500);
-    check("link: Choose another…", /\/settings\/slicing\?printer=\d+/.test(page.url()) && (await page.locator(".slx").count()) === 0, page.url());
-    await shot("5-choose-another-opened-settings");
+    // "Choose another…" sits on printers not set up yet; none left is fine.
+    const another = page.locator(".slx-printer__list").getByText("Choose another…");
+    if (await another.count()) {
+      await another.first().click();
+      await page.waitForTimeout(1500);
+      check("link: Choose another…", /\/settings\/slicing\?printer=\d+/.test(page.url()) && (await page.locator(".slx").count()) === 0, page.url());
+      await shot("5-choose-another-opened-settings");
+    } else {
+      console.log("SKIP  link: Choose another…            every printer is set up, so no such link");
+    }
     await openSlicer();
     await page.locator(".slx-printer__btn").click();
     await page.getByText("All slicing profiles in Settings →").click();

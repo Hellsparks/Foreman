@@ -337,6 +337,19 @@ describe("printer step", () => {
     expect(byText("button", "Start G-code settings", row)).toBeTruthy();
   });
 
+  it("a Bambu that can't take Foreman's plain G-code slice gets Re-slice", async () => {
+    server.meta = {
+      format: "gcode",
+      tools: [],
+      plates: [],
+      slots: [],
+      sliced_for: { printer_id: 2, printer_name: "HellV0", machine: "Voron 0.1 0.4 nozzle", nozzle: 0.4, also_fits: [], sources: [31], copies: [1], process: null, overrides: {}, swatch_spool: null },
+    };
+    const reason = "Plain G-code isn't supported on Bambu printers yet: slice it as a .gcode.3mf";
+    await openOnPrinterStep([[result(1, "unsupported", { reason })]]);
+    expect(byText("button", "Re-slice for P1", rowOf("P1"))).toBeTruthy();
+  });
+
   it("sends N copies as N jobs, closes and toasts with a link", async () => {
     await openOnPrinterStep([[result(1, "ready")]]);
     await click(document.querySelector('[aria-label="More copies"]'));

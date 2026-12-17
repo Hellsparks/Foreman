@@ -33,7 +33,8 @@ fn view(p: [f32; 3]) -> [f32; 3] {
     let y = p[0] * s + p[1] * c;
     let (ts, tc) = 0.955_f32.sin_cos(); // ~54.7° from vertical
                                         // screen x, screen y (up), depth (towards viewer)
-    [x, p[2] * ts + y * tc, -p[2] * tc + y * ts]
+                                        // Towards the viewer is (0, -sin, cos): above the bed, so tops are in front.
+    [x, p[2] * ts + y * tc, p[2] * tc - y * ts]
 }
 
 /// Render `path` to a `size`×`size` RGBA PNG.

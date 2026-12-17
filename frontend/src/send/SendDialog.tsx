@@ -547,7 +547,9 @@ function PrinterRow({
   // A swatch names its spool ("Load #5 PLA Basic White").
   const fixText = r.group === "fix" ? (swatch && r.quick_fix ? `${r.quick_fix}…` : fixLabel(r.verdict)) : null;
   const [askUntracked, setAskUntracked] = useState(false);
-  const reslice = (r.verdict === "gcode" || r.verdict === "macros") && onReslice;
+  // A slice Foreman made can be made again for any printer that can't take it as
+  // it is (another bed, other macros, or a Bambu needing a .gcode.3mf).
+  const reslice = (r.verdict === "gcode" || r.verdict === "macros" || r.verdict === "unsupported") && onReslice;
   return (
     <li className={`sd-row${focus ? " sd-row--focus" : ""}`} data-verdict={r.verdict}>
       <div className="sd-row__head">

@@ -1722,8 +1722,16 @@ async fn start_inner(
         finished_at: None,
     };
     // A swatch made with one spool is for that spool: Send asks for it by name.
+    // Made by Make swatch, or a swatch model sliced in the Slicer (Edit in Slicer).
+    let swatch_models = !sources.is_empty()
+        && sources.iter().all(|v| {
+            v.get("name")
+                .and_then(|n| n.as_str())
+                .and_then(foreman_core::library::swatches::swatch_filament_of)
+                .is_some()
+        });
     let swatch_spool = match (
-        auto_save.as_ref().is_some_and(|(f, _)| f == SWATCH_FOLDER),
+        auto_save.as_ref().is_some_and(|(f, _)| f == SWATCH_FOLDER) || swatch_models,
         req.filaments.first().and_then(|p| p.spool_id),
         s.tracking.store(),
     ) {
