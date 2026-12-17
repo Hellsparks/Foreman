@@ -30,6 +30,7 @@ pub mod spools;
 pub mod ssh;
 pub mod storage;
 pub mod terminal_ws;
+pub mod themes;
 pub mod tracking;
 pub mod usage;
 pub mod ws;
