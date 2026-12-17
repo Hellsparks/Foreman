@@ -213,6 +213,12 @@ pub trait SchedEnv: Send + Sync + 'static {
     }
     /// Forget it when the print ends, so a print started on the printer never inherits it.
     fn forget_sent_slots(&self, _printer_id: i64) {}
+    /// The print now starting on `printer_id` was sent "without a spool": its job names
+    /// no spool and nothing is deducted. Forgotten with the sent slots.
+    fn record_untracked(&self, _printer_id: i64, _untracked: bool) {}
+    fn untracked(&self, _printer_id: i64) -> bool {
+        false
+    }
 }
 
 /// The real environment: drivers + Library.
@@ -224,6 +230,8 @@ pub struct LiveEnv {
     pub tracking: Arc<crate::tracking::Tracking>,
     /// Slots each printer's current start was sent with (see `record_sent_slots`).
     pub sent_slots: std::sync::Mutex<HashMap<i64, Vec<(u32, u32)>>>,
+    /// Printers whose current start was sent without a spool (see `record_untracked`).
+    pub untracked: std::sync::Mutex<std::collections::HashSet<i64>>,
 }
 
 #[async_trait]
@@ -394,6 +402,23 @@ impl SchedEnv for LiveEnv {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .remove(&printer_id);
+        self.record_untracked(printer_id, false);
+    }
+
+    fn record_untracked(&self, printer_id: i64, untracked: bool) {
+        let mut set = self.untracked.lock().unwrap_or_else(|p| p.into_inner());
+        if untracked {
+            set.insert(printer_id);
+        } else {
+            set.remove(&printer_id);
+        }
+    }
+
+    fn untracked(&self, printer_id: i64) -> bool {
+        self.untracked
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .contains(&printer_id)
     }
 
     async fn host_spool(
@@ -1094,10 +1119,12 @@ impl Scheduler {
 
     /// Print now is about to send a start command: watch whether the printer
     /// actually starts (a job that never runs is closed as an error).
-    pub async fn expect_start(&self, printer_id: i64, slots: Vec<(u32, u32)>) {
+    /// `untracked`: sent "without a spool" (no spool on the job, nothing deducted).
+    pub async fn expect_start(&self, printer_id: i64, slots: Vec<(u32, u32)>, untracked: bool) {
         self.close_stale_before_start(printer_id).await;
         self.seen_running.lock().await.insert(printer_id, false);
         self.env.record_sent_slots(printer_id, slots);
+        self.env.record_untracked(printer_id, untracked);
     }
 
     /// Foreman just sent the start command: open the job with the Library file.

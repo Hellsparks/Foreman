@@ -21,7 +21,7 @@ use tracing::info;
 use super::library::{bad, spool_files, ApiError};
 use crate::{
     state::AppState,
-    transfers::{copy_name, is_stl, StartOutcome, TransferRequest},
+    transfers::{copy_name, is_stl, LocRef, StartOutcome, TransferRequest},
 };
 
 type ApiResult<T> = Result<T, ApiError>;
@@ -290,6 +290,30 @@ pub async fn start_transfer(
     State(state): State<AppState>,
     Json(req): Json<TransferRequest>,
 ) -> ApiResult<Response> {
+    // G-code made for another printer never lands on one that can't run it: the
+    // same check Send and the fleet queue use.
+    if let LocRef::Printer { printer_id, .. } = &req.dest {
+        for item in &req.items {
+            let LocRef::Library { path } = &item.src else {
+                continue;
+            };
+            let Some(entry) = state.library.find(path).await? else {
+                continue;
+            };
+            let Some(meta) = state.library.meta(entry.id).await? else {
+                continue;
+            };
+            let Some(snap) = crate::api::send::build_snapshot_for(&state, *printer_id).await else {
+                continue;
+            };
+            if let Some(reason) = foreman_core::compat::gcode_refusal(&meta, &snap) {
+                return Err(ApiError(
+                    StatusCode::CONFLICT,
+                    format!("{}: {reason}", entry.name),
+                ));
+            }
+        }
+    }
     let outcome = state.transfers.start(req).await?;
     let status = match outcome {
         StartOutcome::Conflicts { .. } => StatusCode::CONFLICT,

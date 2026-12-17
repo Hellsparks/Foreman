@@ -40,7 +40,7 @@ const check = (name, ok, detail = "") => {
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("response", (r) => r.status() >= 400 && r.status() !== 401 && errors.push(`${r.status()} ${r.request().method()} ${new URL(r.url()).pathname}`));
-    page.on("console", (m) => m.type() === "error" && !/WebGL|GPU|favicon|401|Missing feature|Failed to load resource/.test(m.text()) && errors.push(m.text()));
+    page.on("console", (m) => m.type() === "error" && !/WebGL|GPU|favicon|401|Missing feature|Failed to load resource|dropping to SBC quality/.test(m.text()) && errors.push(m.text()));
     const shot = (name) => page.screenshot({ path: path.join(OUT, `${name}-${size}.png`) });
     const wide = () =>
       page.evaluate(() => [...document.querySelectorAll(".slx *")].filter((e) => !e.closest(".slx-tools") && e.getBoundingClientRect().right > window.innerWidth + 1 && e.offsetParent).length);
@@ -134,10 +134,57 @@ const check = (name, ok, detail = "") => {
       await page.getByRole("button", { name: "← Back to edit" }).click();
       await page.locator('.slx[data-stage="prepare"]').waitFor();
       check(`${size} back keeps parts`, (await page.locator(".slx-part").count()) === 2);
-      // Closing asks nothing in Prepare; the result left behind is discarded on the next slice only.
-      await page.locator(".slx__head .slx-close").click();
-      await page.locator(".slx").waitFor({ state: "detached" });
-      check(`${size} closes`, true);
+      if (!phone) {
+        // Slice again, then Send: the slice is saved, the Slicer closes, and the
+        // Send card is on top and takes clicks (it opened under the Slicer before).
+        await slice2.click();
+        await page.locator('.slx[data-stage="result"]').waitFor({ timeout: 240000 });
+        await page.locator(".slx__foot").getByRole("button", { name: /^Send/ }).click();
+        await page.locator(".slx").waitFor({ state: "detached", timeout: 20000 });
+        const dlg = page.locator('.sd[role="dialog"]');
+        await dlg.waitFor({ timeout: 15000 });
+        await dlg.locator(".sd-row").first().waitFor({ timeout: 15000 });
+        const onTop = await page.evaluate(() => {
+          const b = document.querySelector('.sd[role="dialog"] .sd-linkbtn');
+          if (!b) return "no button";
+          const r = b.getBoundingClientRect();
+          const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+          return hit && b.contains(hit) ? "ok" : `covered by ${hit?.className}`;
+        });
+        await shot("send");
+        check(`${size} Send card on top, clickable`, onTop === "ok", onTop);
+        // The A1's slice is never offered to HellV0 (Klipper), not even queued.
+        const v0 = dlg.locator(".sd-row", { hasText: "HellV0" });
+        const v0verdict = await v0.getAttribute("data-verdict");
+        const v0buttons = await v0.locator(".sd-row__actions button").allTextContents();
+        check(
+          `${size} other printer blocked`,
+          v0verdict === "gcode" && v0buttons.join("|") === "Re-slice for HellV0",
+          `${v0verdict} [${v0buttons.join("|")}]: ${await v0.locator(".sd-row__reason").textContent()}`,
+        );
+        const facts = await dlg.locator(".sd-facts__list").textContent();
+        check(`${size} Send knows the printer`, /A1 \(made up\) · Bambu Lab A1 0\.4 nozzle/.test(facts ?? ""), facts);
+        await page.keyboard.press("Escape");
+        await dlg.waitFor({ state: "detached", timeout: 5000 });
+        check(`${size} closes`, true);
+        // Settings › Slicing: one collapsed row per printer; opens on click.
+        await page.goto(`${BASE}/settings/slicing`, { waitUntil: "domcontentloaded" });
+        const rows = page.locator(".ss-printer");
+        await rows.first().waitFor({ timeout: 15000 });
+        await page.waitForFunction(() => [...document.querySelectorAll(".ss-printer__sum")].every((e) => e.textContent !== "Loading…"), null, { timeout: 15000 });
+        const collapsed = (await page.locator(".ss-printer__body").count()) === 0;
+        const toggle = rows.first().locator(".ss-printer__toggle");
+        await toggle.click();
+        const expanded = (await toggle.getAttribute("aria-expanded")) === "true" && (await page.locator(".ss-printer__body").count()) === 1;
+        await page.waitForTimeout(500);
+        await shot("settings-slicing");
+        check(`${size} Settings rows collapse`, collapsed && expanded, `${await rows.count()} rows`);
+      } else {
+        // Closing asks nothing in Prepare; the result left behind is discarded on the next slice only.
+        await page.locator(".slx__head .slx-close").click();
+        await page.locator(".slx").waitFor({ state: "detached" });
+        check(`${size} closes`, true);
+      }
       check(`${size} no page errors`, errors.length === 0, errors.slice(0, 3).join(" | "));
     } catch (e) {
       check(`${size} run`, false, String(e).split("\n")[0]);

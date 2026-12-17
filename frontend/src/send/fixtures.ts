@@ -15,6 +15,7 @@ export const ACTIONS: Record<Verdict, SendActions> = {
   offline: { print_now: false, needs_plate_confirm: false, queue: true },
   unsupported: { print_now: false, needs_plate_confirm: false, queue: false },
   cloud_only: { print_now: false, needs_plate_confirm: false, queue: false },
+  gcode: { print_now: false, needs_plate_confirm: false, queue: false },
   not_enough: { print_now: false, needs_plate_confirm: false, queue: true },
 };
 
@@ -29,6 +30,7 @@ export const GROUP: Record<Verdict, SendGroup> = {
   offline: "fix",
   unsupported: "cannot",
   cloud_only: "cannot",
+  gcode: "cannot",
   not_enough: "fix",
 };
 
@@ -42,6 +44,7 @@ export const result = (id: number, verdict: Verdict, o: Partial<CompatResult> = 
   quick_fix: null,
   filament: "unknown",
   unconfirmed: false,
+  without_spool: false,
   actions: ACTIONS[verdict],
   group: GROUP[verdict],
   ...o,

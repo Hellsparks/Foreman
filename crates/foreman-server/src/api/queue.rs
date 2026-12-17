@@ -328,7 +328,7 @@ fn lane_tag(r: &CompatResult, is_head: bool, auto_start: bool) -> (&'static str,
         Verdict::Material | Verdict::NoSpool | Verdict::NotEnough => {
             ("warn", format!("⚠ {}", r.reason))
         }
-        Verdict::TooBig | Verdict::Nozzle | Verdict::Unsupported => {
+        Verdict::TooBig | Verdict::Nozzle | Verdict::Unsupported | Verdict::Gcode => {
             ("bad", format!("✖ {}", r.reason))
         }
         // Transient: the printer is reachable only over Bambu Cloud right now.

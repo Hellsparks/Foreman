@@ -7,6 +7,8 @@
 #   --printers  also run read-only live checks against HellV0 (A1 on hold)
 #               (status, capabilities incl. nozzle, snapshot). Never sends commands.
 #   --keep      leave the freshly built server running afterwards.
+#   --port-only stop only the server on $FOREMAN__PORT, never another copy of this
+#               binary (e.g. the owner's own branch test server on another port).
 #
 # stdout: one line per step — STEP  PASS/FAIL  duration  [first error line].
 # Full output of every step: .dev-logs/<step>.log (gitignored).
@@ -20,16 +22,18 @@ source "$ROOT/scripts/lib-nice.sh"
 
 PRINTERS=0
 KEEP=0
+PORT_ONLY=0
 for arg in "$@"; do
   case "$arg" in
     --printers) PRINTERS=1 ;;
     --keep) KEEP=1 ;;
+    --port-only) PORT_ONLY=1 ;;
     -h | --help)
-      sed -n '2,13p' "$0"
+      sed -n '2,16p' "$0"
       exit 0
       ;;
     *)
-      echo "dev-check: unknown option '$arg' (use --printers, --keep)" >&2
+      echo "dev-check: unknown option '$arg' (use --printers, --keep, --port-only)" >&2
       exit 2
       ;;
   esac
@@ -158,7 +162,7 @@ stop_server() {
   local p exe found=0 foreign=""
   local pids
   pids="$(port_pids)"
-  if [ -d /proc ]; then
+  if [ -d /proc ] && [ "$PORT_ONLY" -eq 0 ]; then
     for d in /proc/[0-9]*; do
       exe="$(readlink "$d/exe" 2>/dev/null)" || continue
       exe="${exe% (deleted)}"

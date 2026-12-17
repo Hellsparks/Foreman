@@ -17,6 +17,7 @@ pub mod exports;
 pub mod filament;
 pub mod host_spool;
 pub mod inventory;
+pub mod klipper_macros;
 pub mod library;
 pub mod maintenance;
 pub mod materials;

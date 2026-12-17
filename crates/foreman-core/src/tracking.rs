@@ -42,6 +42,7 @@ const ALL_VERDICTS: &[Verdict] = &[
     Verdict::Offline,
     Verdict::Unsupported,
     Verdict::CloudOnly,
+    Verdict::Gcode,
 ];
 
 /// What a mode allows, sent to the UI as-is so it never re-derives it.

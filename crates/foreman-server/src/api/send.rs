@@ -71,6 +71,11 @@ pub struct SendRequest {
     /// Bambu: record a timelapse (default off).
     #[serde(default)]
     pub timelapse: Option<bool>,
+    /// For `print_now`: start although no spool is assigned (or none matches), when
+    /// that is the only blocker (`CompatResult.without_spool`). The job names no
+    /// spool and nothing is deducted ("untracked filament").
+    #[serde(default)]
+    pub without_spool: bool,
 }
 
 /// One filament of the file assigned to a slot on a Bambu printer.
@@ -325,7 +330,9 @@ async fn print_now(
 
     // Allow Ready, or Plate if the user confirmed.
     let actions = compat_result.verdict.actions();
+    let untracked = req.without_spool && compat_result.without_spool;
     match &compat_result.verdict {
+        _ if untracked => {}
         _ if actions.print_now && !actions.needs_plate_confirm => {}
         _ if actions.print_now && req.plate_confirm && req.dry_run => {}
         _ if actions.print_now && req.plate_confirm => {
@@ -347,13 +354,24 @@ async fn print_now(
 
     // 2b. A Bambu needs its plate's filaments matched to loaded slots before anything
     // is uploaded; a filament nothing loaded can feed stops here, with the reason.
-    let start_opts = crate::bambu_send::resolve(
+    // Without a spool the slots are the ones the AMS reports, matched as usual, or
+    // else the file's own order (filament 1 → slot 1).
+    let resolved = crate::bambu_send::resolve(
         &snap.printer,
         &file_meta,
         snap.status.as_ref(),
         req.start_options(),
-    )
-    .map_err(|e| {
+    );
+    let resolved = match resolved {
+        Err(_) if untracked => crate::bambu_send::resolve_in_file_order(
+            &snap.printer,
+            &file_meta,
+            snap.status.as_ref(),
+            req.start_options(),
+        ),
+        r => r,
+    };
+    let start_opts = resolved.map_err(|e| {
         (
             StatusCode::CONFLICT,
             Json(json!({ "error": e.to_string(), "reason": e.to_string() })),
@@ -454,7 +472,7 @@ async fn print_now(
         })?;
     state
         .scheduler
-        .expect_start(printer_id, start_opts.slots.clone())
+        .expect_start(printer_id, start_opts.slots.clone(), untracked)
         .await;
     driver
         .start_print_with(&start_path, &start_opts)

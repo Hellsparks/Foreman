@@ -377,6 +377,7 @@ pub async fn serve_with(
             library: Arc::clone(&library),
             tracking: Arc::clone(&tracking),
             sent_slots: Default::default(),
+            untracked: Default::default(),
         }),
     );
     scheduler.spawn();
@@ -479,6 +480,7 @@ pub async fn serve_with(
             library: Arc::clone(&app_state.library),
             tracking: Arc::clone(&tracking),
             sent_slots: Default::default(),
+            untracked: Default::default(),
         }),
         spoolman.get().cloned(),
         Arc::clone(&tx),
@@ -1371,6 +1373,10 @@ fn api_routes() -> Router<AppState> {
         .route(
             "/api/slicing/printers/{id}/processes",
             get(api::slicing::printer_processes),
+        )
+        .route(
+            "/api/slicing/printers/{id}/gcode",
+            get(api::slicing::get_printer_gcode).put(api::slicing::put_printer_gcode),
         )
         .route("/api/slicing/inspect", post(api::slicing::inspect))
         .route("/api/slicing/settings", post(api::slicing::settings_values))

@@ -196,7 +196,7 @@ describe("printer step", () => {
     const names = (g: string) => [...document.querySelectorAll(`.sd-group[data-group="${g}"] .sd-row`)].map((r) => r.getAttribute("data-verdict"));
     expect(names("now")).toEqual(["ready", "plate", "busy"]);
     expect(names("fix")).toEqual(["material", "no_spool", "offline", "not_enough"]);
-    expect(names("cannot")).toEqual(["too_big", "nozzle", "unsupported", "cloud_only"]);
+    expect(names("cannot")).toEqual(["too_big", "nozzle", "unsupported", "cloud_only", "gcode"]);
     expect(rowOf("P6").querySelector(".sd-row__reason")?.textContent).toBe(long);
     expect(document.querySelector('.sd-group[data-group="now"] h3')?.textContent).toBe("Can print now · 3");
   });
@@ -214,7 +214,8 @@ describe("printer step", () => {
       offline: ["Queue on P8"],
       unsupported: [],
       cloud_only: [],
-      not_enough: ["Swap spool…", "Queue on P11"],
+      gcode: [],
+      not_enough: ["Swap spool…", "Queue on P12"],
     };
     VERDICTS.forEach((v, i) => expect(buttonsOf(rowOf(`P${i + 1}`)), v).toEqual(by[v]));
     // Plate: Print now waits for the plate confirmation.
@@ -266,6 +267,26 @@ describe("printer step", () => {
   it("keeps Add to fleet queue on while some printer could take it", async () => {
     await openOnPrinterStep([[result(1, "too_big"), result(2, "busy")]]);
     expect((byText("button", "Add to fleet queue") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("offers Print without a spool only when spools are the only blocker, after a confirm", async () => {
+    await openOnPrinterStep([[result(1, "no_spool", { without_spool: true }), result(2, "no_spool"), result(3, "offline")]]);
+    expect(byText("button", "Print without a spool", rowOf("P2"))).toBeFalsy();
+    expect(byText("button", "Print without a spool", rowOf("P3"))).toBeFalsy();
+    await click(byText("button", "Print without a spool", rowOf("P1")));
+    expect(rowOf("P1").querySelector('[role="alert"]')?.textContent).toContain("Filament won't be tracked for this job");
+    expect(calls.some((c) => c.url === "/api/send")).toBe(false);
+    await click(byText("button", "Print untracked", rowOf("P1")));
+    const sends = calls.filter((c) => c.url === "/api/send").map((c) => c.body as { mode: string; printer_id?: number; without_spool?: boolean });
+    expect(sends).toHaveLength(1);
+    expect([sends[0].mode, sends[0].printer_id, sends[0].without_spool]).toEqual(["print_now", 1, true]);
+  });
+
+  it("blocks another printer's slice with the reason, nothing to send", async () => {
+    const reason = "Sliced for HellV0 (Voron 0.1 0.4 nozzle). P1 doesn't slice with that profile: slice it again for P1.";
+    await openOnPrinterStep([[result(1, "gcode", { reason, quick_fix: "Re-slice for P1" })]]);
+    expect(rowOf("P1").querySelector(".sd-row__reason")?.textContent).toBe(reason);
+    expect(buttonsOf(rowOf("P1"))).toEqual([]);
   });
 
   it("sends N copies as N jobs, closes and toasts with a link", async () => {

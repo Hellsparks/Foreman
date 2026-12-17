@@ -802,8 +802,43 @@ pub fn suggest_machine(hints: &PrinterHints, machines: &[PresetEntry]) -> Option
     suggest_machine_by(hints, machines).map(|(m, _)| m)
 }
 
-/// The machine preset that best matches a printer, and why.
+/// The machine preset that best matches a printer, and why. The owner's own copy of
+/// the suggested system preset ("Voron 0.1 0.4 nozzle - Copy", which carries the
+/// start G-code that works on their printer) wins over the system preset.
 pub fn suggest_machine_by(
+    hints: &PrinterHints,
+    machines: &[PresetEntry],
+) -> Option<(String, SuggestedBy)> {
+    let (name, by) = suggest_system_by(hints, machines)?;
+    if by == SuggestedBy::Profile {
+        return Some((name, by));
+    }
+    Some((own_copy_of(&name, machines).unwrap_or(name), by))
+}
+
+/// An imported machine preset that inherits `system`, or is named after it
+/// ("<system> - Copy"). The first by name when there are several.
+pub fn own_copy_of(system: &str, machines: &[PresetEntry]) -> Option<String> {
+    let lower = system.to_ascii_lowercase();
+    machines
+        .iter()
+        .filter(|m| m.source == PresetSource::Imported && m.kind == PresetKind::Machine)
+        .filter(|m| {
+            m.inherits
+                .as_deref()
+                .is_some_and(|i| i.eq_ignore_ascii_case(system))
+                || m.name
+                    .to_ascii_lowercase()
+                    .strip_prefix(&lower)
+                    .is_some_and(|rest| {
+                        rest.starts_with(' ') || rest.starts_with('-') || rest.starts_with('(')
+                    })
+        })
+        .map(|m| m.name.clone())
+        .min()
+}
+
+fn suggest_system_by(
     hints: &PrinterHints,
     machines: &[PresetEntry],
 ) -> Option<(String, SuggestedBy)> {

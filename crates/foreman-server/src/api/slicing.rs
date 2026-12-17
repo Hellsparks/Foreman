@@ -9,6 +9,7 @@
 //! - `POST /api/slicing/presets/upload?name=` — a `.orca_printer` / `.orca_filament`
 //!   / `.zip` / `.json` preset bundle (raw body)
 //! - `GET/PUT/DELETE /api/slicing/printers/{id}` — the printer's presets, with a suggestion
+//! - `GET/PUT /api/slicing/printers/{id}/gcode` — its own start/end G-code, its macros
 //! - `POST /api/slicing/inspect` — `{library_id}` → size and flat faces
 //! - `POST /api/slicing/settings` — the merged settings a slice would use
 //! - `GET  /api/slicing/schema` — every setting Foreman can change
@@ -178,6 +179,24 @@ pub async fn delete_printer(
 ) -> ApiResult<Json<MappingView>> {
     repo::slicer::delete(&s.foreman_db.pool, id, q.nozzle).await?;
     Ok(Json(svc::mapping_view(&s, id).await?))
+}
+
+/// The printer's start/end G-code (`?nozzle=` picks the preset to compare with).
+pub async fn get_printer_gcode(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+    Query(q): Query<NozzleQuery>,
+) -> ApiResult<Json<svc::GcodeView>> {
+    Ok(Json(svc::gcode_view(&s, id, q.nozzle).await?))
+}
+
+/// Save the printer's own start/end G-code (null or empty: the preset's).
+pub async fn put_printer_gcode(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+    Json(g): Json<svc::PrinterGcode>,
+) -> ApiResult<Json<svc::GcodeView>> {
+    Ok(Json(svc::put_printer_gcode(&s, id, g).await?))
 }
 
 #[derive(Debug, Deserialize)]

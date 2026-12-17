@@ -99,6 +99,48 @@ fn scan_head_tail(f: &mut File) -> Result<Scan, String> {
     Ok(scan)
 }
 
+/// What a plain G-code file's start and end call, and its `gcode_flavor`: read from
+/// its first 1 MiB and last 512 KiB on demand (not stored with the file's meta).
+pub fn gcode_commands(path: &Path) -> (Vec<String>, Option<String>) {
+    let Ok(mut f) = File::open(path) else {
+        return (Vec::new(), None);
+    };
+    let Ok(len) = f.metadata().map(|m| m.len() as usize) else {
+        return (Vec::new(), None);
+    };
+    let mut chunks: Vec<Vec<u8>> = Vec::new();
+    let mut head = vec![0u8; len.min(HEAD_BYTES)];
+    if f.read_exact(&mut head).is_err() {
+        return (Vec::new(), None);
+    }
+    chunks.push(head);
+    if len > HEAD_BYTES {
+        let tail_len = TAIL_BYTES.min(len - HEAD_BYTES);
+        let mut tail = vec![0u8; tail_len];
+        if f.seek(SeekFrom::Start((len - tail_len) as u64)).is_ok()
+            && f.read_exact(&mut tail).is_ok()
+        {
+            chunks.push(tail);
+        }
+    }
+    let mut out: Vec<String> = Vec::new();
+    let mut flavor = None;
+    for c in &chunks {
+        for line in String::from_utf8_lossy(c).lines() {
+            if let Some(v) = line.strip_prefix("; gcode_flavor = ") {
+                flavor = Some(v.trim().to_owned());
+                continue;
+            }
+            if let Some(cmd) = crate::klipper_macros::command_of(line) {
+                if !out.contains(&cmd) {
+                    out.push(cmd);
+                }
+            }
+        }
+    }
+    (out, flavor)
+}
+
 fn parse_gcode_file(path: &Path) -> Result<Parsed, String> {
     let mut f = File::open(path).map_err(|e| e.to_string())?;
     let scan = scan_head_tail(&mut f)?;
@@ -548,6 +590,7 @@ fn meta_from_maps(kv: &HashMap<String, String>, colon: &HashMap<String, String>)
             .or_else(|| non_empty(colon.get("TARGET_MACHINE.NAME"))),
         printer_settings_id: non_empty(get("printer_settings_id")),
         nozzle_diameter: first_number(get("nozzle_diameter")),
+        gcode_flavor: non_empty(get("gcode_flavor")).map(|v| unquote(&v).to_owned()),
         print_time_secs,
         layer_count,
         bed_width: bed.map(|b| b.0),

@@ -817,6 +817,36 @@ pub struct FileMeta {
     /// The filaments this file needs (see [`FilamentSlot`]).
     #[serde(default)]
     pub slots: Vec<FilamentSlot>,
+    /// Extended commands (macros) the file's start and end call, upper case
+    /// (`PRINT_START`, `SET_VELOCITY_LIMIT`); checked against a Klipper printer's
+    /// macros before Send ([`crate::klipper_macros`]).
+    #[serde(default)]
+    pub commands: Vec<String>,
+    /// `gcode_flavor` from the slicer's settings (`klipper`, `marlin2`, …).
+    #[serde(default)]
+    pub gcode_flavor: Option<String>,
+    /// Sliced by Foreman: the printer, machine preset and nozzle it was made for.
+    #[serde(default)]
+    pub sliced_for: Option<SlicedFor>,
+}
+
+/// The printer a Foreman slice was made for. Other printers may print it only when
+/// they slice with the same machine preset at the same nozzle (`also_fits`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SlicedFor {
+    #[ts(type = "number")]
+    pub printer_id: i64,
+    pub printer_name: String,
+    pub machine: String,
+    pub nozzle: Option<f64>,
+    /// Other printers mapped to the same machine preset and nozzle.
+    #[ts(type = "number[]")]
+    pub also_fits: Vec<i64>,
+    /// Library ids of the parts it was sliced from ("Re-slice for …" opens them).
+    #[serde(default)]
+    #[ts(type = "number[]")]
+    pub sources: Vec<i64>,
 }
 
 impl FileMeta {

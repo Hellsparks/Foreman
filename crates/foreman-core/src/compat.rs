@@ -50,6 +50,9 @@ pub enum Verdict {
     Unsupported,
     /// Foreman reaches this printer only over Bambu Cloud: it can be watched, not sent to.
     CloudOnly,
+    /// The file was made for another printer, or calls macros this printer lacks
+    /// (`PRINT_START` on a printer with `START_PRINT`): slice it again for this one.
+    Gcode,
 }
 
 /// What Send may offer for one printer, decided from its verdict alone
@@ -77,7 +80,11 @@ impl Verdict {
             // cloud only) never takes a queued job.
             queue: !matches!(
                 self,
-                Verdict::TooBig | Verdict::Nozzle | Verdict::Unsupported | Verdict::CloudOnly
+                Verdict::TooBig
+                    | Verdict::Nozzle
+                    | Verdict::Unsupported
+                    | Verdict::CloudOnly
+                    | Verdict::Gcode
             ),
         }
     }
@@ -90,9 +97,11 @@ impl Verdict {
             Verdict::Material | Verdict::NoSpool | Verdict::NotEnough | Verdict::Offline => {
                 SendGroup::Fix
             }
-            Verdict::TooBig | Verdict::Nozzle | Verdict::Unsupported | Verdict::CloudOnly => {
-                SendGroup::Cannot
-            }
+            Verdict::TooBig
+            | Verdict::Nozzle
+            | Verdict::Unsupported
+            | Verdict::CloudOnly
+            | Verdict::Gcode => SendGroup::Cannot,
         }
     }
 }
@@ -436,6 +445,11 @@ pub struct CompatResult {
     /// it (Bambu AMS): no spool is assigned there.
     #[serde(default)]
     pub unconfirmed: bool,
+    /// The only thing in the way is spool assignment (no spool, or not a match): with
+    /// spools left out it would be Ready. Send may then offer "Print without a spool"
+    /// (`without_spool` on `POST /api/send`): untracked, nothing deducted.
+    #[serde(default)]
+    pub without_spool: bool,
 }
 
 /// What one tool of a file would print from.
@@ -691,6 +705,7 @@ pub fn check(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
     };
     r.actions = r.verdict.actions();
     r.group = r.verdict.group();
+    r.without_spool = without_spool_ok(file, snap, &r.verdict);
     debug_assert!(
         snap.mode.allows(&r.verdict),
         "{:?} in {:?}",
@@ -723,6 +738,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
             actions: SendActions::default(),
             group: SendGroup::Cannot,
             unconfirmed: false,
+            without_spool: false,
         };
     }
     // A file a Bambu can never print: not a sliced 3MF, or sliced for another model.
@@ -741,8 +757,25 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
                 actions: SendActions::default(),
                 group: SendGroup::Cannot,
                 unconfirmed: false,
+                without_spool: false,
             };
         }
+    }
+    // G-code made for another printer, or calling macros this one lacks: never
+    // printed or queued here, online or not.
+    if let Some(reason) = gcode_refusal(file, snap) {
+        return CompatResult {
+            printer_id: id,
+            printer_name: name,
+            verdict: Verdict::Gcode,
+            reason,
+            quick_fix: Some(format!("Re-slice for {}", p.name)),
+            filament: fil,
+            actions: SendActions::default(),
+            group: SendGroup::Cannot,
+            unconfirmed: false,
+            without_spool: false,
+        };
     }
     if *state == PrinterState::Offline {
         return CompatResult {
@@ -755,6 +788,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
             actions: SendActions::default(),
             group: SendGroup::Cannot,
             unconfirmed: false,
+            without_spool: false,
         };
     }
 
@@ -773,6 +807,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
                         actions: SendActions::default(),
                         group: SendGroup::Cannot,
                         unconfirmed: false,
+                        without_spool: false,
                     };
                 }
             }
@@ -806,6 +841,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
             actions: SendActions::default(),
             group: SendGroup::Cannot,
             unconfirmed: false,
+            without_spool: false,
         };
     }
 
@@ -826,6 +862,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
                         actions: SendActions::default(),
             group: SendGroup::Cannot,
             unconfirmed: false,
+            without_spool: false,
                     };
                 }
             }
@@ -844,6 +881,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
             actions: SendActions::default(),
             group: SendGroup::Cannot,
             unconfirmed: false,
+            without_spool: false,
         };
     }
 
@@ -872,6 +910,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
             actions: SendActions::default(),
             group: SendGroup::Cannot,
             unconfirmed: false,
+            without_spool: false,
         };
     }
 
@@ -888,6 +927,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
             actions: SendActions::default(),
             group: SendGroup::Cannot,
             unconfirmed: false,
+            without_spool: false,
         };
     }
 
@@ -916,6 +956,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
                 actions: SendActions::default(),
                 group: SendGroup::Cannot,
                 unconfirmed: false,
+                without_spool: false,
             };
         }
         FilamentMatch::Empty if snap.mode.allows(&Verdict::NoSpool) => {
@@ -929,6 +970,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
                 actions: SendActions::default(),
                 group: SendGroup::Cannot,
                 unconfirmed: false,
+                without_spool: false,
             };
         }
         _ => {}
@@ -995,6 +1037,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
                             actions: SendActions::default(),
                             group: SendGroup::Cannot,
                             unconfirmed: false,
+                            without_spool: false,
                         };
                     }
                     crate::usage::Enough::Maybe => {
@@ -1020,6 +1063,7 @@ fn check_view(file: &FileMeta, snap: &PrinterSnapshot) -> CompatResult {
         actions: SendActions::default(),
         group: SendGroup::Cannot,
         unconfirmed: false,
+        without_spool: false,
     }
 }
 
@@ -1099,6 +1143,63 @@ pub fn wrong_filament_context(
 }
 
 /// Check all printers for one file.
+/// Why this printer must not run this file's G-code, or None:
+/// - a Foreman slice made for another printer that doesn't slice with the same
+///   machine preset;
+/// - a Bambu printer's 3MF on a printer that isn't a Bambu (the reverse is
+///   `bambu_control::file_refusal`);
+/// - a Klipper printer whose macros don't include one the file calls.
+pub fn gcode_refusal(file: &FileMeta, snap: &PrinterSnapshot) -> Option<String> {
+    let p = &snap.printer;
+    if let Some(sf) = &file.sliced_for {
+        if sf.printer_id != p.id && !sf.also_fits.contains(&p.id) {
+            return Some(format!(
+                "Sliced for {} ({}). {} doesn't slice with that profile: slice it again for {}.",
+                sf.printer_name, sf.machine, p.name, p.name
+            ));
+        }
+    }
+    let bambu_file = file.format == "3mf"
+        && (file.printer_model_id.is_some()
+            || file
+                .slicer
+                .as_deref()
+                .is_some_and(|s| s.to_ascii_lowercase().contains("bambu")))
+        && !file.plates.is_empty();
+    if bambu_file && p.firmware != FirmwareKind::Bambu {
+        return Some(format!(
+            "This file was sliced for a Bambu Lab printer; {} can't run it.",
+            p.name
+        ));
+    }
+    if p.firmware == FirmwareKind::Moonraker && file.format == "gcode" {
+        let macros = snap.caps.as_ref().map(|c| &c.macros[..]).unwrap_or(&[]);
+        // An empty list: not read from the printer yet, so nothing to check against.
+        if !macros.is_empty() {
+            let missing = crate::klipper_macros::missing(&file.commands, macros);
+            if !missing.is_empty() {
+                return Some(crate::klipper_macros::reason(&missing, &p.name, macros));
+            }
+        }
+    }
+    None
+}
+
+/// Spool assignment is the only blocker: the same check with spools left out (as
+/// with tracking Off) says Ready. Never with a hard blocker (offline, busy, plate not
+/// cleared, too big, nozzle, unsupported): those stay in the spool-blind check too.
+pub fn without_spool_ok(file: &FileMeta, snap: &PrinterSnapshot, verdict: &Verdict) -> bool {
+    if !matches!(verdict, Verdict::NoSpool | Verdict::Material) {
+        return false;
+    }
+    let blind = PrinterSnapshot {
+        mode: FilamentMode::Off,
+        ..snap.clone()
+    };
+    let view = blind.for_mode();
+    check_view(file, &view).verdict == Verdict::Ready
+}
+
 pub fn check_all(file: &FileMeta, printers: &[PrinterSnapshot]) -> Vec<CompatResult> {
     let mut results: Vec<CompatResult> = printers.iter().map(|snap| check(file, snap)).collect();
     // Sort: Ready first, then Busy, Plate, Material, NoSpool, TooBig, Nozzle, Offline, Unsupported.
@@ -1119,6 +1220,7 @@ fn verdict_order(v: &Verdict) -> u8 {
         Verdict::Offline => 8,
         Verdict::Unsupported => 9,
         Verdict::CloudOnly => 10,
+        Verdict::Gcode => 11,
     }
 }
 
@@ -2001,6 +2103,155 @@ mod tests {
         petg.abrasive = false;
         let r = check(&meta, &idle_klipper(vec![klipper_slot(Some(petg))]));
         assert_ne!(r.verdict, Verdict::Nozzle, "{}", r.reason);
+    }
+
+    fn sliced_for(printer_id: i64, also_fits: Vec<i64>) -> FileMeta {
+        FileMeta {
+            sliced_for: Some(crate::domain::SlicedFor {
+                printer_id,
+                printer_name: "HellV0".into(),
+                machine: "Voron 0.1 0.4 nozzle".into(),
+                nozzle: Some(0.4),
+                also_fits,
+                sources: vec![],
+            }),
+            ..make_meta()
+        }
+    }
+
+    #[test]
+    fn a_slice_for_another_printer_is_blocked_unless_it_slices_the_same() {
+        let ok = vec![klipper_slot(Some(pla_white(1, 800.0)))];
+        // Made for printer 1: printer 1 takes it.
+        assert_eq!(
+            check(&sliced_for(1, vec![]), &idle_klipper(ok.clone())).verdict,
+            Verdict::Ready
+        );
+        // Made for printer 2 (A), printed on 1 (B) with another profile: blocked.
+        let r = check(&sliced_for(2, vec![]), &idle_klipper(ok.clone()));
+        assert_eq!(r.verdict, Verdict::Gcode);
+        assert_eq!(r.group, SendGroup::Cannot);
+        assert!(!r.actions.queue && !r.actions.print_now);
+        assert!(
+            r.reason
+                .starts_with("Sliced for HellV0 (Voron 0.1 0.4 nozzle)"),
+            "{}",
+            r.reason
+        );
+        assert_eq!(r.quick_fix.as_deref(), Some("Re-slice for V0"));
+        // Offline B: still blocked, never queued to wait for it.
+        let mut off = idle_klipper(ok.clone());
+        off.status = Some(make_status(PrinterState::Offline));
+        let r = check(&sliced_for(2, vec![]), &off);
+        assert_eq!((r.verdict, r.actions.queue), (Verdict::Gcode, false));
+        // B slices with the same machine preset: allowed.
+        assert_eq!(
+            check(&sliced_for(2, vec![1]), &idle_klipper(ok)).verdict,
+            Verdict::Ready
+        );
+    }
+
+    #[test]
+    fn bambu_and_klipper_files_never_cross() {
+        let ok = vec![klipper_slot(Some(pla_white(1, 800.0)))];
+        let bambu_3mf = FileMeta {
+            format: "3mf".into(),
+            printer_model_id: Some("N2S".into()),
+            plates: vec![crate::domain::PlateSummary {
+                index: 1,
+                ..Default::default()
+            }],
+            ..make_meta()
+        };
+        let r = check(&bambu_3mf, &idle_klipper(ok));
+        assert_eq!(r.verdict, Verdict::Gcode);
+        assert!(r.reason.contains("Bambu Lab"), "{}", r.reason);
+        // A plain G-code on a Bambu: refused by the Bambu file check.
+        let mut a1 = idle_klipper(vec![]);
+        a1.printer.firmware = FirmwareKind::Bambu;
+        a1.printer.serial_number = Some("03900000000".into());
+        assert_ne!(check(&make_meta(), &a1).verdict, Verdict::Ready);
+    }
+
+    #[test]
+    fn a_file_calling_a_macro_the_printer_lacks_is_blocked() {
+        let ok = vec![klipper_slot(Some(pla_white(1, 800.0)))];
+        let file = FileMeta {
+            commands: vec![
+                "PRINT_START".into(),
+                "SET_VELOCITY_LIMIT".into(),
+                "PRINT_END".into(),
+            ],
+            ..make_meta()
+        };
+        // The Sim's macros (read from its Moonraker): START_PRINT / END_PRINT.
+        let mut sim = idle_klipper(ok.clone());
+        sim.printer.name = "6dab73578040".into();
+        if let Some(c) = sim.caps.as_mut() {
+            c.macros = vec!["START_PRINT".into(), "END_PRINT".into(), "M600".into()];
+        }
+        let r = check(&file, &sim);
+        assert_eq!(r.verdict, Verdict::Gcode);
+        assert_eq!(
+            r.reason,
+            "This file calls PRINT_START, PRINT_END, but 6dab73578040 has START_PRINT. Fix the start G-code in Settings › Slicing and slice again."
+        );
+        // HellV0's macros: PRINT_START / PRINT_END.
+        let mut v0 = idle_klipper(ok.clone());
+        if let Some(c) = v0.caps.as_mut() {
+            c.macros = vec!["PRINT_START".into(), "PRINT_END".into()];
+        }
+        assert_eq!(check(&file, &v0).verdict, Verdict::Ready);
+        // Macros not read yet: nothing to check against.
+        assert_eq!(check(&file, &idle_klipper(ok)).verdict, Verdict::Ready);
+    }
+
+    #[test]
+    fn print_without_a_spool_only_when_spools_are_the_only_blocker() {
+        let meta = make_meta();
+        // Nothing loaded / another material: offered.
+        let r = check(&meta, &idle_klipper(vec![klipper_slot(None)]));
+        assert_eq!(
+            (r.verdict.clone(), r.without_spool),
+            (Verdict::NoSpool, true)
+        );
+        let mut petg = make_meta();
+        petg.tools[0].material = Some("PETG".into());
+        let r = check(
+            &petg,
+            &idle_klipper(vec![klipper_slot(Some(pla_white(1, 800.0)))]),
+        );
+        assert_eq!(
+            (r.verdict.clone(), r.without_spool),
+            (Verdict::Material, true)
+        );
+        // Ready: nothing to offer.
+        let r = check(
+            &meta,
+            &idle_klipper(vec![klipper_slot(Some(pla_white(1, 800.0)))]),
+        );
+        assert_eq!(
+            (r.verdict.clone(), r.without_spool),
+            (Verdict::Ready, false)
+        );
+        // A hard blocker behind the spool: never.
+        let mut plate = idle_klipper(vec![klipper_slot(None)]);
+        plate.printer.plate_clear = false;
+        assert!(!check(&meta, &plate).without_spool);
+        let mut busy = idle_klipper(vec![klipper_slot(None)]);
+        busy.status = Some(make_status(PrinterState::Printing));
+        assert!(!check(&meta, &busy).without_spool);
+        let mut off = idle_klipper(vec![klipper_slot(None)]);
+        off.status = Some(make_status(PrinterState::Offline));
+        assert!(!check(&meta, &off).without_spool);
+        let mut big = make_meta();
+        big.bed_width = Some(300.0);
+        big.bed_depth = Some(300.0);
+        assert!(!check(&big, &idle_klipper(vec![klipper_slot(None)])).without_spool);
+        // Tracking Off has no spool verdicts, so nothing to offer.
+        let mut offmode = idle_klipper(vec![klipper_slot(None)]);
+        offmode.mode = FilamentMode::Off;
+        assert!(!check(&meta, &offmode).without_spool);
     }
 
     #[test]

@@ -64,6 +64,7 @@ pub(crate) async fn app(dir: &tempfile::TempDir, with_admin: bool) -> (Router, A
             library: Arc::clone(&library),
             tracking: Arc::clone(&tracking),
             sent_slots: Default::default(),
+            untracked: Default::default(),
         }),
     );
     let push = Arc::new(crate::push::Push::new(

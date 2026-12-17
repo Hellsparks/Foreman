@@ -900,6 +900,181 @@ async fn mapping_at(
 }
 
 // ---------------------------------------------------------------------------
+// Start / end G-code per printer
+// ---------------------------------------------------------------------------
+
+/// The start and end G-code a printer slices with, in place of its machine
+/// preset's (None: the preset's own). Stored as a setting, one per printer.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PrinterGcode {
+    pub start: Option<String>,
+    pub end: Option<String>,
+}
+
+/// `GET /api/slicing/printers/{id}/gcode`: what the printer slices with now, the
+/// preset's own, the printer's macros, and a fix when the G-code calls a start/end
+/// macro the printer lacks.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct GcodeView {
+    /// Saved for this printer (None: the preset's own is used).
+    pub saved: PrinterGcode,
+    /// The machine preset's own, as Orca resolves it (None: not set up, or Orca missing).
+    pub preset_start: Option<String>,
+    pub preset_end: Option<String>,
+    pub machine: Option<String>,
+    /// The printer's Klipper macros (empty: not Klipper, or not read yet).
+    pub macros: Vec<String>,
+    /// The G-code in use with the printer's own start/end macro names, when it
+    /// calls one the printer lacks.
+    pub fixed_start: Option<String>,
+    pub fixed_end: Option<String>,
+    /// Plain reason when the G-code in use calls macros the printer lacks.
+    pub problem: Option<String>,
+}
+
+fn gcode_key(printer_id: i64) -> String {
+    format!("slicing.gcode.{printer_id}")
+}
+
+pub async fn printer_gcode(s: &AppState, printer_id: i64) -> PrinterGcode {
+    repo::setting::get(&s.foreman_db.pool, &gcode_key(printer_id))
+        .await
+        .ok()
+        .flatten()
+        .and_then(|v| serde_json::from_str(&v).ok())
+        .unwrap_or_default()
+}
+
+pub async fn put_printer_gcode(
+    s: &AppState,
+    printer_id: i64,
+    g: PrinterGcode,
+) -> Result<GcodeView, AppError> {
+    repo::printer::get(&s.foreman_db.pool, printer_id).await?;
+    let clean = |v: Option<String>| v.filter(|t| !t.trim().is_empty());
+    let g = PrinterGcode {
+        start: clean(g.start),
+        end: clean(g.end),
+    };
+    let raw = serde_json::to_string(&g).map_err(|e| AppError::Internal(e.to_string()))?;
+    repo::setting::set(&s.foreman_db.pool, &gcode_key(printer_id), &raw).await?;
+    gcode_view(s, printer_id, None).await
+}
+
+async fn printer_macros(s: &AppState, printer_id: i64) -> (String, FirmwareKind, Vec<String>) {
+    match crate::api::send::build_snapshot_for(s, printer_id).await {
+        Some(snap) => (
+            snap.printer.name.clone(),
+            snap.printer.firmware.clone(),
+            snap.caps.map(|c| c.macros).unwrap_or_default(),
+        ),
+        None => (String::new(), FirmwareKind::Moonraker, Vec::new()),
+    }
+}
+
+pub async fn gcode_view(
+    s: &AppState,
+    printer_id: i64,
+    nozzle: Option<f64>,
+) -> Result<GcodeView, AppError> {
+    let saved = printer_gcode(s, printer_id).await;
+    let (name, firmware, macros) = printer_macros(s, printer_id).await;
+    let macros = if firmware == FirmwareKind::Moonraker {
+        macros
+    } else {
+        Vec::new()
+    };
+    let nozzle = match nozzle {
+        Some(n) => Some(n),
+        None => nozzle_facts(s, printer_id).await.ok().map(|f| f.current),
+    };
+    let mapping = match nozzle {
+        Some(n) => mapping_at(s, printer_id, round_nozzle(n)).await?,
+        None => None,
+    };
+    let (mut preset_start, mut preset_end) = (None, None);
+    if let (Some(m), Some(n)) = (&mapping, nozzle) {
+        let req = SettingsRequest {
+            printer_id: Some(printer_id),
+            nozzle: Some(n),
+            machine: Some(m.machine_preset.clone()),
+            process: m.default_process.clone(),
+            filaments: Vec::new(),
+            overrides: Map::new(),
+        };
+        match preset_values(s, &req).await {
+            Ok(v) => {
+                let text = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_owned);
+                preset_start = text("machine_start_gcode");
+                preset_end = text("machine_end_gcode");
+            }
+            Err(e) => warn!(printer_id, "slicer: reading the preset's G-code: {e}"),
+        }
+    }
+    let start = saved.start.clone().or(preset_start.clone());
+    let end = saved.end.clone().or(preset_end.clone());
+    let fix = |g: &Option<String>| {
+        g.as_deref()
+            .and_then(|t| foreman_core::klipper_macros::use_printer_macros(t, &macros))
+    };
+    let called: Vec<String> = [start.as_deref(), end.as_deref()]
+        .into_iter()
+        .flatten()
+        .flat_map(|t| t.split('\n'))
+        .filter_map(foreman_core::klipper_macros::command_of)
+        .collect();
+    let missing = if macros.is_empty() {
+        Vec::new()
+    } else {
+        foreman_core::klipper_macros::missing(&called, &macros)
+    };
+    Ok(GcodeView {
+        fixed_start: fix(&start),
+        fixed_end: fix(&end),
+        problem: (!missing.is_empty())
+            .then(|| foreman_core::klipper_macros::reason(&missing, &name, &macros)),
+        saved,
+        preset_start,
+        preset_end,
+        machine: mapping.map(|m| m.machine_preset),
+        macros,
+    })
+}
+
+/// A finished slice that calls macros its printer lacks: a warning before Send.
+async fn macro_warning(
+    s: &AppState,
+    printer_id: Option<i64>,
+    gcode: &[PathBuf],
+) -> Option<SliceWarning> {
+    let printer_id = printer_id?;
+    let (name, firmware, macros) = printer_macros(s, printer_id).await;
+    if firmware != FirmwareKind::Moonraker || macros.is_empty() {
+        return None;
+    }
+    let files = gcode.to_vec();
+    let called: Vec<String> = tokio::task::spawn_blocking(move || {
+        files
+            .iter()
+            .flat_map(|f| foreman_core::library::parse::gcode_commands(f).0)
+            .collect()
+    })
+    .await
+    .ok()?;
+    let missing = foreman_core::klipper_macros::missing(&called, &macros);
+    (!missing.is_empty()).then(|| {
+        let reason = foreman_core::klipper_macros::reason(&missing, &name, &macros);
+        SliceWarning {
+            class: Some("foreman_missing_macro".into()),
+            message: reason.clone(),
+            reason,
+        }
+    })
+}
+
+// ---------------------------------------------------------------------------
 // Filament resolution
 // ---------------------------------------------------------------------------
 
@@ -1152,12 +1327,48 @@ async fn pick_presets(
     })
 }
 
-/// Write the run's overlays: base presets are never touched.
+/// Write the run's overlays: base presets are never touched. The printer's own
+/// start/end G-code (Settings › Slicing) goes into the machine overlay.
 async fn write_presets(
     s: &AppState,
     tag: &str,
     req: &SettingsRequest,
     swatch: bool,
+) -> Result<RunPresets, AppError> {
+    write_presets_with(s, tag, req, swatch, true).await
+}
+
+/// The machine/process values Orca resolves for `req`, without the printer's own
+/// start/end G-code: what the preset itself says.
+async fn preset_values(
+    s: &AppState,
+    req: &SettingsRequest,
+) -> Result<Map<String, Value>, AppError> {
+    let backend = s.slicing.backend().await?;
+    let tag = format!("gcode-{}", new_id());
+    let dir = s.slicing.work.join(&tag);
+    std::fs::create_dir_all(&dir).map_err(io)?;
+    let presets = match write_presets_with(s, &tag, req, false, false).await {
+        Ok(p) => p,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(e);
+        }
+    };
+    let r = backend
+        .export_settings(&dir, &presets.machine, &presets.process, &presets.filaments)
+        .await;
+    presets.remove();
+    let _ = std::fs::remove_dir_all(&dir);
+    r
+}
+
+async fn write_presets_with(
+    s: &AppState,
+    tag: &str,
+    req: &SettingsRequest,
+    swatch: bool,
+    own_gcode: bool,
 ) -> Result<RunPresets, AppError> {
     let printer_id = req.printer_id;
     let (machine, process) = (req.machine.as_deref(), req.process.as_deref());
@@ -1184,6 +1395,17 @@ async fn write_presets(
         &format!("slice-{tag}-machine"),
         &machine_name,
     );
+    if let Some(id) = printer_id.filter(|_| own_gcode) {
+        let g = printer_gcode(s, id).await;
+        if let Some(v) = g.start {
+            m.values
+                .insert("machine_start_gcode".into(), Value::String(v));
+        }
+        if let Some(v) = g.end {
+            m.values
+                .insert("machine_end_gcode".into(), Value::String(v));
+        }
+    }
     m.values.extend(get(PresetKind::Machine));
     let mpath = m.write(dd, FOREMAN_USER)?;
     written.push(mpath.clone());
@@ -1543,7 +1765,11 @@ async fn run_job(
     match result {
         Ok(outcome) => {
             let plates = outcome.plates.clone();
-            let warnings = outcome.result.warnings.clone();
+            let mut warnings = outcome.result.warnings.clone();
+            let printer_id = sl.job(id).await.ok().and_then(|j| j.printer_id);
+            if let Some(w) = macro_warning(s, printer_id, &outcome.gcode).await {
+                warnings.push(w);
+            }
             sl.update(id, |j| {
                 j.info.state = SliceState::Done;
                 j.info.plates = plates;
@@ -1585,6 +1811,21 @@ async fn run_job(
     }
 }
 
+/// A printer name as one Library folder name (no slashes, no dot names).
+fn folder_name(name: &str) -> String {
+    let s: String = name
+        .chars()
+        .map(|c| {
+            if matches!(c, '/' | '\\' | ':') || c.is_control() {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect();
+    s.trim().trim_matches('.').trim().to_owned()
+}
+
 /// Save a finished slice to the Library and link it to its sources and settings.
 pub async fn save(s: &AppState, id: &str, req: SaveRequest) -> Result<SliceJobInfo, AppError> {
     let (outcome, info, sources, settings, firmware, dir) = {
@@ -1620,7 +1861,22 @@ pub async fn save(s: &AppState, id: &str, req: SaveRequest) -> Result<SliceJobIn
         None if firmware == Some(FirmwareKind::Bambu) || firmware.is_none() => "3mf",
         None => "gcode",
     };
-    let folder = req.folder.unwrap_or_else(|| SLICED_FOLDER.to_owned());
+    // Each printer's slices in their own folder: Sliced/<printer>/ (swatches in
+    // Sliced/<printer>/Swatches).
+    let printer_dir = match info.printer_id {
+        Some(pid) => repo::printer::get(&s.foreman_db.pool, pid)
+            .await
+            .ok()
+            .map(|p| folder_name(&p.name))
+            .filter(|n| !n.is_empty()),
+        None => None,
+    };
+    let folder = match (req.folder, &printer_dir) {
+        (Some(f), Some(p)) if f == SWATCH_FOLDER => format!("{SLICED_FOLDER}/{p}/Swatches"),
+        (Some(f), _) => f,
+        (None, Some(p)) => format!("{SLICED_FOLDER}/{p}"),
+        (None, None) => SLICED_FOLDER.to_owned(),
+    };
     let base = stem(&info.name);
     // Library moves files in: hand it copies so the pending result stays whole.
     let stage = dir.join("save");

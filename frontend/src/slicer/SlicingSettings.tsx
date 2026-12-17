@@ -6,7 +6,9 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type PrinterWithStatus } from "../api/client";
-import { slicing, type MappingView, type PresetEntry, type PrinterMapping } from "../api/slicing";
+import { slicing, type GcodeView, type MappingView, type PresetEntry, type PrinterGcode, type PrinterMapping } from "../api/slicing";
+import StatusChip from "../ui/StatusChip";
+import { SUGGESTED_BY, suggestionOf } from "./slicerLogic";
 import type { NozzleView } from "../api/types/NozzleView";
 import type { SlicingStatus } from "../api/types/SlicingStatus";
 import "./slicer.css";
@@ -165,47 +167,229 @@ export default function SlicingSettings() {
           <option key={m} value={m} />
         ))}
       </datalist>
-      {printers.map((p) => (
-        <PrinterMappings key={p.id} printer={p} processes={processes} />
-      ))}
+      <PrinterList printers={printers} processes={processes} />
       {printers.length === 0 && <p className="slicer-muted">Add a printer first.</p>}
     </section>
   );
 }
 
-function PrinterMappings({ printer, processes }: { printer: PrinterWithStatus; processes: string[] }) {
-  const [view, setView] = useState<MappingView | null>(null);
-  const [error, setError] = useState("");
+/** One collapsed row per printer, those not set up first; one open at a time. */
+function PrinterList({ printers, processes }: { printers: PrinterWithStatus[]; processes: string[] }) {
+  const [views, setViews] = useState<Record<number, MappingView>>({});
+  const [errors, setErrors] = useState<Record<number, string>>({});
+  const [open, setOpen] = useState<number | null>(null);
   useEffect(() => {
-    slicing.mapping(printer.id).then(setView, (e) => setError(errText(e)));
-  }, [printer.id]);
-  const anyMapped = view?.nozzles.some((n) => n.mapping) ?? false;
+    for (const p of printers)
+      slicing.mapping(p.id).then(
+        (v) => setViews((x) => ({ ...x, [p.id]: v })),
+        (e) => setErrors((x) => ({ ...x, [p.id]: errText(e) })),
+      );
+  }, [printers]);
+  const setUp = (id: number) => views[id]?.nozzles.some((n) => n.mapping) ?? false;
+  // Not set up first, then by name; the order is kept while one is edited.
+  const order = useMemo(
+    () => [...printers].sort((a, b) => Number(setUp(a.id)) - Number(setUp(b.id)) || a.name.localeCompare(b.name)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [printers, Object.keys(views).length],
+  );
+  const put = (id: number, v: MappingView) => {
+    setViews((x) => ({ ...x, [id]: v }));
+    setErrors((x) => ({ ...x, [id]: "" }));
+  };
   return (
-    <div className="slicer-box" role="group" aria-label={printer.name}>
-      <h3 className="slicer-h3">
-        {printer.name}
-        <span className="slicer-muted">
-          {" "}
-          · {view?.installed != null ? `${view.installed} mm nozzle fitted` : "reports no nozzle"}
-          {anyMapped ? "" : " · not set up"}
-        </span>
-      </h3>
-      {error && <p className="slicer-error">{error}</p>}
-      {!view && !error && <p className="slicer-muted">Loading…</p>}
-      {view?.nozzles.map((n) => (
-        <NozzleEditor
-          key={n.nozzle}
-          printerId={printer.id}
-          nv={n}
+    <ul className="ss-printers" aria-label="Printers">
+      {order.map((p) => (
+        <PrinterRow
+          key={p.id}
+          printer={p}
+          view={views[p.id] ?? null}
+          error={errors[p.id] ?? ""}
+          open={open === p.id}
+          onToggle={() => setOpen(open === p.id ? null : p.id)}
           processes={processes}
-          onView={(v) => {
-            setView(v);
-            setError("");
-          }}
-          onError={setError}
+          onView={(v) => put(p.id, v)}
+          onError={(e) => setErrors((x) => ({ ...x, [p.id]: e }))}
         />
       ))}
-    </div>
+    </ul>
+  );
+}
+
+function PrinterRow({
+  printer,
+  view,
+  error,
+  open,
+  onToggle,
+  processes,
+  onView,
+  onError,
+}: {
+  printer: PrinterWithStatus;
+  view: MappingView | null;
+  error: string;
+  open: boolean;
+  onToggle: () => void;
+  processes: string[];
+  onView: (v: MappingView) => void;
+  onError: (e: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const s = summaryOf(view);
+  const sug = suggestionOf(view);
+  const bodyId = `ss-printer-${printer.id}`;
+  const useIt = async () => {
+    if (!sug) return;
+    setBusy(true);
+    try {
+      onView(await slicing.putMapping(printer.id, sug.mapping));
+    } catch (e) {
+      onError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <li className="ss-printer" data-setup={s.setUp ? "yes" : "no"}>
+      <div className="ss-printer__head">
+        <button type="button" className="ss-printer__toggle" aria-expanded={open} aria-controls={bodyId} onClick={onToggle}>
+          <span className="ss-printer__caret" aria-hidden="true">
+            {open ? "▾" : "▸"}
+          </span>
+          <span className="ss-printer__name">{printer.name}</span>
+          <span className="ss-printer__sum">{view ? s.text : "Loading…"}</span>
+          <StatusChip tone={s.setUp ? "ok" : "warn"} symbol={s.setUp ? "●" : "○"} word={s.setUp ? "Set up" : "Not set up"} />
+        </button>
+        {!s.setUp && sug && (
+          <span className="ss-printer__sug">
+            <span className="slicer-muted">
+              Suggested: <strong>{sug.mapping.machine_preset}</strong> (from {SUGGESTED_BY[sug.by]})
+            </span>
+            <button type="button" className="ui-btn ui-btn--primary ui-btn--small" disabled={busy} onClick={() => void useIt()}>
+              Use it
+            </button>
+          </span>
+        )}
+      </div>
+      {error && <p className="slicer-error">{error}</p>}
+      {open && (
+        <div id={bodyId} className="ss-printer__body">
+          <p className="slicer-muted">{view?.installed != null ? `${view.installed} mm nozzle fitted.` : "The printer reports no nozzle size."}</p>
+          {view?.nozzles.map((n) => (
+            <NozzleEditor key={n.nozzle} printerId={printer.id} nv={n} processes={processes} onView={onView} onError={onError} />
+          ))}
+          {s.setUp && <GcodeEditor printerId={printer.id} nozzle={view?.current ?? null} />}
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** "A1 machine · 3 nozzles · 0.20mm Standard @BBL A1 default" or "Not set up". */
+export function summaryOf(view: MappingView | null): { setUp: boolean; text: string } {
+  const mapped = view?.nozzles.filter((n) => n.mapping) ?? [];
+  if (!mapped.length) return { setUp: false, text: "Not set up" };
+  const cur = mapped.find((n) => Math.abs(n.nozzle - (view?.current ?? 0)) < 0.001) ?? mapped[0];
+  const m = cur.mapping!;
+  return {
+    setUp: true,
+    text: [m.machine_preset, `${mapped.length} nozzle${mapped.length === 1 ? "" : "s"}`, m.default_process ? `${m.default_process} default` : null]
+      .filter(Boolean)
+      .join(" · "),
+  };
+}
+
+/** Start / end G-code for one printer: the preset's, or the printer's own; offers
+ *  the printer's own macro names when the G-code calls one it lacks. */
+function GcodeEditor({ printerId, nozzle }: { printerId: number; nozzle: number | null }) {
+  const [v, setV] = useState<GcodeView | null>(null);
+  const [start, setStart] = useState("");
+  const [end, setEnd] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [msg, setMsg] = useState("");
+  const show = (g: GcodeView) => {
+    setV(g);
+    setStart(g.saved.start ?? g.preset_start ?? "");
+    setEnd(g.saved.end ?? g.preset_end ?? "");
+  };
+  useEffect(() => {
+    slicing.gcode(printerId, nozzle).then(show, (e) => setError(errText(e)));
+  }, [printerId, nozzle]);
+  const save = async (g: PrinterGcode, done: string) => {
+    setBusy(true);
+    setError("");
+    setMsg("");
+    try {
+      show(await slicing.putGcode(printerId, g));
+      setMsg(done);
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  // Saved only when it differs from the preset's own.
+  const own = (text: string, preset: string | null) => (text.trim() === (preset ?? "").trim() ? null : text);
+  const fixable = v && (v.fixed_start || v.fixed_end);
+  return (
+    <details className="slicer-others ss-gcode">
+      <summary>
+        Start / end G-code{v ? (v.saved.start || v.saved.end ? " · this printer's own" : " · the preset's") : ""}
+        {v?.problem ? " · needs a fix" : ""}
+      </summary>
+      {!v && !error && <p className="slicer-muted">Reading the preset…</p>}
+      {error && <p className="slicer-error">{error}</p>}
+      {v?.problem && (
+        <div className="ss-gcode__warn" role="alert">
+          <span>{v.problem}</span>
+          {fixable && (
+            <button
+              type="button"
+              className="ui-btn ui-btn--primary ui-btn--small"
+              disabled={busy}
+              onClick={() =>
+                void save(
+                  { start: own(v.fixed_start ?? start, v.preset_start), end: own(v.fixed_end ?? end, v.preset_end) },
+                  "Now uses the printer's own macros. Slice again for files made before.",
+                )
+              }
+            >
+              Use the printer's own macros
+            </button>
+          )}
+        </div>
+      )}
+      {v && (
+        <>
+          {v.macros.length > 0 && <p className="slicer-muted">Macros on the printer: {v.macros.join(", ")}</p>}
+          <label className="ss-field">
+            <span className="slicer-muted">Start G-code</span>
+            <textarea className="ss-input ss-code" rows={6} value={start} spellCheck={false} onChange={(e) => setStart(e.target.value)} />
+          </label>
+          <label className="ss-field">
+            <span className="slicer-muted">End G-code</span>
+            <textarea className="ss-input ss-code" rows={3} value={end} spellCheck={false} onChange={(e) => setEnd(e.target.value)} />
+          </label>
+          <div className="ss-row">
+            <button
+              type="button"
+              className="ui-btn ui-btn--primary"
+              disabled={busy}
+              onClick={() => void save({ start: own(start, v.preset_start), end: own(end, v.preset_end) }, "Saved.")}
+            >
+              Save G-code
+            </button>
+            {(v.saved.start || v.saved.end) && (
+              <button type="button" className="ui-btn ui-btn--secondary" disabled={busy} onClick={() => void save({ start: null, end: null }, "Back to the preset's own.")}>
+                Use the preset's
+              </button>
+            )}
+            {msg && <span role="status" className="slicer-muted">{msg}</span>}
+          </div>
+        </>
+      )}
+    </details>
   );
 }
 

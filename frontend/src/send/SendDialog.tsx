@@ -254,7 +254,7 @@ function PrinterStep({
   const plateMeta = plates.find((p) => p.index === plate);
   const tools = (plateMeta?.tools?.length ? plateMeta.tools : details?.meta?.tools) ?? details?.entry.tools ?? [];
 
-  const go = async (mode: SendMode, r: CompatResult | null, acceptSwaps = false) => {
+  const go = async (mode: SendMode, r: CompatResult | null, acceptSwaps = false, withoutSpool = false) => {
     if (busy) return;
     setBusy(true);
     setError("");
@@ -268,6 +268,7 @@ function PrinterStep({
           file_id: fileId,
           ...c,
           ...(done === 0 && c.mode === "print_now" ? { plate_confirm: !!(printer && plateOk[printer.id]) } : {}),
+          ...(done === 0 && c.mode === "print_now" && withoutSpool ? { without_spool: true } : {}),
           accept_manual_swaps: acceptSwaps,
           ...(isPlated ? { plate, bed_levelling: levelling, flow_cali: flowCali, timelapse } : {}),
         });
@@ -275,7 +276,7 @@ function PrinterStep({
       }
     } catch (e) {
       if (done === 0) {
-        if (isManualSwaps(e)) setSwapAsk({ msg: e.message, retry: () => void go(mode, r, true) });
+        if (isManualSwaps(e)) setSwapAsk({ msg: e.message, retry: () => void go(mode, r, true, withoutSpool) });
         else setError(errText(e));
         setBusy(false);
         return;
@@ -310,7 +311,11 @@ function PrinterStep({
           <dt>Size</dt>
           <dd>{meta?.bed_width && meta?.bed_depth ? `${Math.round(meta.bed_width)} × ${Math.round(meta.bed_depth)} mm` : "—"}</dd>
           <dt>Sliced for</dt>
-          <dd>{meta?.printer_settings_id ?? meta?.printer_model ?? "—"}</dd>
+          <dd>
+            {meta?.sliced_for
+              ? `${meta.sliced_for.printer_name} · ${meta.sliced_for.machine}`
+              : (meta?.printer_settings_id ?? meta?.printer_model ?? "—")}
+          </dd>
           <dt>Colours</dt>
           <dd>
             {colours.length
@@ -411,6 +416,15 @@ function PrinterStep({
                     plateOk={!!plateOk[pid(r)]}
                     onPlate={(v) => setPlateOk((p) => ({ ...p, [pid(r)]: v }))}
                     onSend={(mode) => void go(mode, r)}
+                    onUntracked={() => void go("print_now", r, false, true)}
+                    onReslice={
+                      meta?.sliced_for?.sources.length
+                        ? () => {
+                            requestSlicer({ libraryIds: meta.sliced_for!.sources.map(Number), printerId: pid(r) });
+                            onClose();
+                          }
+                        : null
+                    }
                     fixOpen={fixFor === pid(r)}
                     onFix={() => setFixFor(fixFor === pid(r) ? null : pid(r))}
                     fix={
@@ -464,6 +478,8 @@ function PrinterRow({
   plateOk,
   onPlate,
   onSend,
+  onUntracked,
+  onReslice,
   fixOpen,
   onFix,
   fix,
@@ -475,6 +491,10 @@ function PrinterRow({
   plateOk: boolean;
   onPlate: (v: boolean) => void;
   onSend: (mode: SendMode) => void;
+  /** "Print without a spool", after its confirm. */
+  onUntracked: () => void;
+  /** "Re-slice for …": the parts this slice was made from, in the Slicer. */
+  onReslice: (() => void) | null;
   fixOpen: boolean;
   onFix: () => void;
   fix: React.ReactNode;
@@ -482,6 +502,8 @@ function PrinterRow({
   const b = BADGE[r.verdict];
   const buttons = rowButtons(r);
   const fixText = r.group === "fix" ? fixLabel(r.verdict) : null;
+  const [askUntracked, setAskUntracked] = useState(false);
+  const reslice = r.verdict === "gcode" && onReslice;
   return (
     <li className={`sd-row${focus ? " sd-row--focus" : ""}`} data-verdict={r.verdict}>
       <div className="sd-row__head">
@@ -497,8 +519,13 @@ function PrinterRow({
           Plate is clear: I removed the last print
         </Checkbox>
       )}
-      {(fixText || buttons.length > 0) && (
+      {(fixText || buttons.length > 0 || r.without_spool || reslice) && (
         <div className="sd-row__actions">
+          {reslice && (
+            <button type="button" className="ui-btn ui-btn--primary sd-btn" disabled={busy} onClick={reslice}>
+              Re-slice for {r.printer_name}
+            </button>
+          )}
           {fixText && (
             <button type="button" className="ui-btn ui-btn--primary sd-btn" aria-expanded={fixOpen} disabled={busy} onClick={onFix}>
               {fixText}
@@ -519,6 +546,30 @@ function PrinterRow({
               Queue on {r.printer_name}
             </button>
           )}
+          {r.without_spool && (
+            <button type="button" className="ui-btn sd-btn" aria-expanded={askUntracked} disabled={busy} onClick={() => setAskUntracked(!askUntracked)}>
+              Print without a spool
+            </button>
+          )}
+        </div>
+      )}
+      {askUntracked && r.without_spool && (
+        <div className="sd-warn" role="alert">
+          <span>Filament won't be tracked for this job: no spool is charged, and the job shows "untracked filament".</span>
+          <button
+            type="button"
+            className="ui-btn ui-btn--primary ui-btn--small"
+            disabled={busy}
+            onClick={() => {
+              setAskUntracked(false);
+              onUntracked();
+            }}
+          >
+            Print untracked
+          </button>
+          <button type="button" className="ui-btn ui-btn--small" onClick={() => setAskUntracked(false)}>
+            Cancel
+          </button>
         </div>
       )}
       {fixOpen && fix}

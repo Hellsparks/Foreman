@@ -503,7 +503,7 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
     try {
       const j = await slicing.save(job.id);
       setJob(j);
-      onToast(`Saved ${j.name} to Library › Sliced.`);
+      onToast(`Saved ${j.name} to Library › Sliced${printer ? ` › ${printer.name}` : ""}.`);
       return j;
     } catch (e) {
       setError(errText(e));
@@ -518,9 +518,14 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
     setJob(null);
   };
 
+  /** Send saves the slice (nothing is lost), closes the Slicer and opens Send on
+   *  its own: never under the Slicer. */
   const send = async () => {
     const j = await save();
-    if (j?.saved_entry_id != null) openSend(j.saved_entry_id, { printerId: j.printer_id });
+    if (j?.saved_entry_id != null) {
+      onClose();
+      openSend(j.saved_entry_id, { printerId: j.printer_id });
+    }
   };
 
   const close = useCallback(() => {

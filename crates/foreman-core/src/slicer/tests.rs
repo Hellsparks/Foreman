@@ -9,8 +9,8 @@ use super::{
     mesh::{bed_centre, Mesh},
     output,
     presets::{
-        self, nozzle_of, process_fits, suggest_machine, suggest_machine_by, Overlay, PresetEntry,
-        PresetKind, PresetSource, PrinterHints, SuggestedBy,
+        self, nozzle_of, own_copy_of, process_fits, suggest_machine, suggest_machine_by, Overlay,
+        PresetEntry, PresetKind, PresetSource, PrinterHints, SuggestedBy,
     },
     settings, Version, MIN_VERSION,
 };
@@ -118,12 +118,13 @@ fn voron_by_name_alias_and_bed_shape() {
         nozzle: Some(nozzle),
         ..Default::default()
     };
-    // A Voron 0.2 is sliced as a Voron 0.1 (Orca has no 0.2), per nozzle size.
+    // A Voron 0.2 is sliced as a Voron 0.1 (Orca has no 0.2), per nozzle size; the
+    // owner's own copy of the 0.4 preset (their start G-code) wins over Orca's.
     for (name, n, want) in [
-        ("HellV0", 0.4, "Voron 0.1 0.4 nozzle"),
+        ("HellV0", 0.4, "Voron 0.1 0.4 nozzle - Copy"),
         ("HellV0", 0.6, "Voron 0.1 0.6 nozzle"),
         ("V0.2 shop", 0.2, "Voron 0.1 0.2 nozzle"),
-        ("my voron 0.2", 0.4, "Voron 0.1 0.4 nozzle"),
+        ("my voron 0.2", 0.4, "Voron 0.1 0.4 nozzle - Copy"),
     ] {
         assert_eq!(
             suggest_machine_by(&v0(name, n), &ms),
@@ -148,7 +149,21 @@ fn voron_by_name_alias_and_bed_shape() {
     };
     assert_eq!(
         suggest_machine_by(&by_bed, &ms),
-        Some(("Voron 0.1 0.4 nozzle".to_owned(), SuggestedBy::Bed))
+        Some(("Voron 0.1 0.4 nozzle - Copy".to_owned(), SuggestedBy::Bed))
+    );
+    // A copy named after the preset counts even without `inherits`; another
+    // printer's copy ("Voron 0.1 0.4 nozzle2") does not.
+    let mut named = ms.clone();
+    named.retain(|m| m.source != PresetSource::Imported);
+    for n in ["Voron 0.1 0.4 nozzle2", "Voron 0.1 0.4 nozzle (mine)"] {
+        named.push(PresetEntry {
+            source: PresetSource::Imported,
+            ..machine(n, "")
+        });
+    }
+    assert_eq!(
+        own_copy_of("Voron 0.1 0.4 nozzle", &named).as_deref(),
+        Some("Voron 0.1 0.4 nozzle (mine)")
     );
     // Not a Voron: an Ender 3 V2, a 120 bed that is not CoreXY.
     assert_eq!(

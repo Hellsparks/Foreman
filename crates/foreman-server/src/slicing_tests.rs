@@ -304,6 +304,31 @@ async fn mapping_settings_and_a_saved_slice() {
         .await;
     assert_eq!(st, StatusCode::BAD_REQUEST);
 
+    // The printer's own start/end G-code: saved, shown, and put into the run's
+    // machine overlay (empty end = the preset's own).
+    let (st, g) = api
+        .send(
+            "PUT",
+            &format!("/api/slicing/printers/{printer}/gcode"),
+            Some(json!({"start": "START_PRINT EXTRUDER=[nozzle_temperature_initial_layer]", "end": "  "})),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{g}");
+    assert_eq!(
+        g["saved"]["start"],
+        "START_PRINT EXTRUDER=[nozzle_temperature_initial_layer]"
+    );
+    assert!(g["saved"]["end"].is_null(), "{g}");
+    assert_eq!(g["machine"], "Bambu Lab A1 0.4 nozzle");
+    let (st, g2) = api
+        .send(
+            "GET",
+            &format!("/api/slicing/printers/{printer}/gcode"),
+            None,
+        )
+        .await;
+    assert_eq!((st, &g2["saved"]), (StatusCode::OK, &g["saved"]));
+
     // Slice: copies, a baked-free part, a preset filament; then save to the Library.
     let (st, j) = api
         .send(
@@ -328,6 +353,11 @@ async fn mapping_settings_and_a_saved_slice() {
         assert_eq!(spec.copies, vec![4]);
         assert!(!spec.orient);
         assert_eq!(overlays[0]["inherits"], "Bambu Lab A1 0.4 nozzle");
+        assert_eq!(
+            overlays[0]["machine_start_gcode"],
+            "START_PRINT EXTRUDER=[nozzle_temperature_initial_layer]"
+        );
+        assert!(overlays[0].get("machine_end_gcode").is_none());
         assert_eq!(overlays[1]["inherits"], "0.20mm Standard @BBL A1");
         assert_eq!(overlays[1]["layer_height"], "0.24");
         assert_eq!(overlays[2]["inherits"], "Generic PETG @System");
@@ -349,7 +379,21 @@ async fn mapping_settings_and_a_saved_slice() {
     assert_eq!(s["state"], "saved");
     let entry = s["saved_entry_id"].as_i64().expect("entry");
     let e = state.library.get(entry).await.expect("entry");
-    assert_eq!(e.path, "Sliced/cube.gcode.3mf");
+    // Each printer's slices in its own folder.
+    assert_eq!(e.path, "Sliced/A1/cube.gcode.3mf");
+    // Stamped with the printer and machine it was made for.
+    let meta = state
+        .library
+        .meta(entry)
+        .await
+        .expect("meta")
+        .expect("some");
+    let sf = meta.sliced_for.expect("sliced_for");
+    assert_eq!(
+        (sf.printer_name.as_str(), sf.machine.as_str()),
+        ("A1", "Bambu Lab A1 0.4 nozzle")
+    );
+    assert_eq!(sf.sources, vec![cube]);
     let (_, sources, settings) = foreman_core::repo::slicer::output(&state.foreman_db.pool, entry)
         .await
         .expect("output")
@@ -439,7 +483,7 @@ async fn swatch_is_centred_on_the_bed_and_saved() {
         .get(w["saved_entry_id"].as_i64().expect("entry"))
         .await
         .expect("entry");
-    assert!(e.path.starts_with("Sliced/Swatches/"), "{}", e.path);
+    assert!(e.path.starts_with("Sliced/A1/Swatches/"), "{}", e.path);
     let seen = stub.seen.lock().await;
     let (spec, overlays) = seen.last().expect("sliced");
     assert!(!spec.arrange);
