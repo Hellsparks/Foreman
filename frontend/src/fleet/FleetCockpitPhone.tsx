@@ -21,6 +21,7 @@ import { progressLine, type CardActionKind, type CardVerdict, type FleetFilter }
 import { Camera, JustFinished, UpNext } from "./cockpitParts";
 import type { CockpitProps } from "./FleetCockpit";
 import { useCockpit } from "./useCockpit";
+import { usePerms } from "../auth/permissions";
 import "./FleetCockpit.css";
 import "./FleetCockpitPhone.css";
 
@@ -60,11 +61,11 @@ export default function FleetCockpitPhone({
     return (
       <div className="cockpit cockpit--phone">
         {header}
-        <EmptyState className="cockpit-pempty" action={{ label: addAction.label, onClick: addAction.onClick }}>
-          No printers yet.
+        <EmptyState className="cockpit-pempty" action={addAction.locked ? null : { label: addAction.label, onClick: addAction.onClick }}>
+          {addAction.locked ? "No printers yet. Ask an admin to add one." : "No printers yet."}
         </EmptyState>
         {addPanel}
-        {gettingStarted}
+        {!addAction.locked && gettingStarted}
       </div>
     );
   }
@@ -128,7 +129,14 @@ export default function FleetCockpitPhone({
           ))
         )}
       </section>
-      <button type="button" className="ui-page-head__secondary cockpit-padd" onClick={addAction.onClick}>
+      <button
+        type="button"
+        className="ui-page-head__secondary cockpit-padd"
+        onClick={addAction.onClick}
+        aria-disabled={addAction.locked ? true : undefined}
+        data-locked={addAction.locked ? "" : undefined}
+        title={addAction.locked}
+      >
         {addAction.label}
       </button>
       {addPanel}
@@ -203,7 +211,8 @@ function PhoneCard({
   const active = state === "printing" || state === "paused";
   const chips = amsChips(status, printer.firmware, slots);
   const openNativeUi = useOpenNativeUi();
-  const menuItems = printerMenuItems(printer, state, slots, onOpenPage, onLoadSpool, openNativeUi);
+  const mayControl = usePerms().can("print.control_own");
+  const menuItems = printerMenuItems(printer, state, slots, onOpenPage, onLoadSpool, openNativeUi, mayControl);
   const snapshotUrl = useSignedUrl(offline || !f.webcam ? null : api.snapshotPath(Number(printer.id), snapshotTs));
   const noCamera = printer.reach === "cloud" ? "No camera over Bambu Cloud" : "No camera";
   const via = viaPath(printer);

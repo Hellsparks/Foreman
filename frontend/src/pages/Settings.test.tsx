@@ -16,11 +16,13 @@ vi.mock("../slicer/ConnectSlicer", () => ({ SlicerSettings: stub("slicers") }));
 vi.mock("../filament/FilamentSettings", () => ({ default: stub("filament") }));
 vi.mock("../integrations/BambuCloudSettings", () => ({ default: stub("bambu") }));
 vi.mock("../auth/SecuritySettings", () => ({ default: stub("security") }));
+vi.mock("../settings/PeopleSection", () => ({ default: stub("people") }));
 vi.mock("../backup/BackupSettings", () => ({ default: stub("backup") }));
 vi.mock("../setup/RerunSetup", () => ({ default: stub("setup") }));
 vi.mock("../desktop/AboutSettings", () => ({ AboutSettings: stub("about"), AppSettings: stub("app") }));
 
 import Settings, { SETTINGS_SECTIONS } from "./Settings";
+import { makePerms, PermsProvider } from "../auth/permissions";
 
 (globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -67,6 +69,7 @@ describe("Settings sections", () => {
       "Slicers",
       "Filament",
       "Integrations",
+      "People",
       "Security & access",
       "Remote access",
       "Notifications",
@@ -74,6 +77,40 @@ describe("Settings sections", () => {
       "Setup",
       "About",
     ]);
+  });
+
+  it("a Viewer sees only their own sections; admin ones are not reachable", () => {
+    const viewer = makePerms(
+      {
+        username: "anna",
+        kind: "session",
+        user_id: 2,
+        display_name: "Anna",
+        role: "viewer",
+        role_label: "Viewer",
+        permissions: ["fleet.view", "camera.view", "queue.view", "library.view", "filament.view", "self.notifications"],
+        all_printers: true,
+        printer_ids: [],
+        expires_at: null,
+        must_change_password: false,
+      },
+      null,
+    );
+    act(() =>
+      root.render(
+        <PermsProvider value={viewer}>
+          <MemoryRouter initialEntries={["/settings/people"]}>
+            <Routes>
+              <Route path="/settings/*" element={<Settings />} />
+            </Routes>
+            <Where />
+          </MemoryRouter>
+        </PermsProvider>,
+      ),
+    );
+    expect(links().map((a) => a.textContent)).toEqual(["Appearance", "Security & access", "Notifications", "About"]);
+    // A typed URL to a section they can't use falls back to the first one.
+    expect(path).toBe("/settings/appearance");
   });
 });
 

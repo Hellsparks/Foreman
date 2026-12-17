@@ -126,7 +126,8 @@
   gap: 6px;
 }
 
-.auth__field > span:first-child {
+.auth__field > span:first-child,
+.auth__field > label:first-child {
   font-size: 13px;
   font-weight: bold;
 }

@@ -114,7 +114,7 @@ pub async fn make_key(
     }
     let pool = &state.foreman_db.pool;
     let printer = repo::printer::get(pool, id).await?;
-    let (key, secret) = auth::create_printer_key(pool, id, &printer.name).await?;
+    let (key, secret) = auth::create_user_printer_key(pool, id, &printer.name, ctx.user_id).await?;
     info!(printer_id = id, "slicer key created");
     Ok((
         StatusCode::CREATED,

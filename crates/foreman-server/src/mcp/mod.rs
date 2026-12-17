@@ -219,8 +219,8 @@ pub async fn handle(
     let Some(key) = api_key(&headers) else {
         return unauthorized("API key required (Authorization: Bearer <key> or X-Api-Key)");
     };
-    let key_id = match core_auth::check_api_key(pool, key).await {
-        Ok(Some(k)) if k.printer_id.is_none() => k.id,
+    let (key_id, key_user) = match core_auth::check_api_key(pool, key).await {
+        Ok(Some(k)) if k.printer_id.is_none() => (k.id, k.user_id),
         Ok(Some(_)) => return unauthorized("this key only works for slicer uploads"),
         Ok(None) => return unauthorized("invalid API key"),
         Err(e) => {
@@ -240,6 +240,11 @@ pub async fn handle(
             &rpc_error(None, -32001, "server not set up", None),
         );
     }
+    // The key acts as its person, never more (doc 22).
+    let person = match crate::auth::resolve_user(pool, key_user).await {
+        Ok(u) => u,
+        Err(why) => return unauthorized(why),
+    };
     let policy = match repo::mcp_policy::get(pool, key_id).await {
         Ok(p) => p,
         Err(e) => {
@@ -335,13 +340,14 @@ pub async fn handle(
         }
     }
 
-    let ctx = AuthCtx {
-        username: format!("mcp:{key_name}"),
-        kind: AuthKind::ApiKey {
+    let mut ctx = AuthCtx::for_user(
+        &person,
+        AuthKind::ApiKey {
             id: key_id,
             printer_id: None,
         },
-    };
+    );
+    ctx.username = format!("mcp:{key_name}");
     let out = dispatch(
         &state, &svc, &ctx, &key_name, &policy, method, &params, modern,
     )

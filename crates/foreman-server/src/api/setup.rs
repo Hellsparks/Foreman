@@ -847,7 +847,7 @@ pub async fn slicer_key(
              Revoke it in Settings → Security to make a new one.",
         ));
     }
-    let (key, secret) = core_auth::create_api_key(pool, SLICER_KEY_NAME).await?;
+    let (key, secret) = core_auth::create_user_api_key(pool, SLICER_KEY_NAME, ctx.user_id).await?;
     info!(name = %key.name, "setup: slicer API key created");
     Ok((
         StatusCode::CREATED,

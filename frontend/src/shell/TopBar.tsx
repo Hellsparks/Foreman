@@ -8,6 +8,7 @@ import type { ConnectionState } from "../hooks/useEventStream";
 import { useRoute } from "../desktop/route";
 import { usePhone } from "../hooks/useMediaQuery";
 import AttentionBell from "../attention/AttentionBell";
+import { useLock } from "../auth/Locked";
 
 /** Pages portal their title/status into this element. */
 export const TOPBAR_SLOT_ID = "topbar-page-slot";
@@ -33,6 +34,7 @@ interface TopBarProps {
 export default function TopBar({ connectionState: _connectionState }: TopBarProps) {
   const route = useRoute();
   const { openSend } = useSend();
+  const lock = useLock();
   const { pathname } = useLocation();
   const phone = usePhone();
   // The field opens the command palette; on phone the search icon does.
@@ -142,6 +144,7 @@ export default function TopBar({ connectionState: _connectionState }: TopBarProp
         aria-label="Send a file to a printer"
         aria-haspopup="dialog"
         onClick={() => openSend()}
+        {...lock("print.start")}
       >
         <svg
           width="18"

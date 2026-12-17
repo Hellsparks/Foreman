@@ -47,6 +47,7 @@ import LocationsTab, { NO_LOCATION } from "../filament/LocationsTab";
 import { inventoryApi, type Inventory, type Locations } from "../api/inventory";
 import { FILAMENT_TABS } from "../shell/sections";
 import { exportsApi } from "../api/exports";
+import { usePageLock } from "../auth/Locked";
 
 const TABS = FILAMENT_TABS;
 type Tab = (typeof TABS)[number][0];
@@ -72,6 +73,7 @@ function topMaterials(list: (string | null)[]): string[] {
 export default function Filament() {
   const { openInspector, closeInspector, inspectorOpen, inspectorBodyId } =
     useOutletContext<ShellContext>();
+  const withLock = usePageLock();
   const [tab, setTab] = useState<Tab>("spools");
   const [rows, setRows] = useState<SpoolRow[] | null>(null);
   const [fils, setFils] = useState<FilamentRow[] | null>(null);
@@ -212,7 +214,7 @@ export default function Filament() {
             ? "Loading spools…"
             : `${all.length} spool${all.length === 1 ? "" : "s"} · ${kg.toFixed(1)} kg on hand · ${lowCount} low · ${filaments.length} filament${filaments.length === 1 ? "" : "s"} · ${vendors.length} vendor${vendors.length === 1 ? "" : "s"}`
         }
-        primary={
+        primary={withLock(
           tab === "spools"
             ? { label: "Add spool", onClick: () => show({ kind: "new-spool", filamentId: null }) }
             : tab === "filaments"
@@ -221,8 +223,9 @@ export default function Filament() {
                 ? { label: "Add vendor", onClick: () => show({ kind: "vendor", id: null }) }
                 : tab === "locations"
                   ? { label: "Add location", onClick: () => setAddingPlace(true) }
-                  : null
-        }
+                  : null,
+          tab === "filaments" || tab === "vendors" ? "filament.catalogue" : "filament.edit",
+        )}
         more={
           tab === "spools"
             ? [

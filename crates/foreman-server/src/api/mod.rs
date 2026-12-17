@@ -34,4 +34,5 @@ pub mod terminal_ws;
 pub mod themes;
 pub mod tracking;
 pub mod usage;
+pub mod users;
 pub mod ws;

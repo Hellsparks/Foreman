@@ -311,6 +311,10 @@ pub const MIGRATIONS: &[Migration] = &[
         id: "0034_slicer_per_nozzle",
         sql: include_str!("../migrations/0034_slicer_per_nozzle.sql"),
     },
+    Migration {
+        id: "0035_users",
+        sql: include_str!("../migrations/0035_users.sql"),
+    },
 ];
 
 /// Schema level of this build: the legacy level plus one per [`MIGRATIONS`] entry.
@@ -530,6 +534,13 @@ pub(crate) async fn reset_to_pre_tracking(pool: &SqlitePool, version: u32) {
         .execute(pool)
         .await
         .expect("undo 0027 index");
+    // 0035_users (tables; the user_id columns are in UNDO_COLUMNS)
+    for table in ["audit_event", "user_link"] {
+        sqlx::query(sqlx::AssertSqlSafe(format!("DROP TABLE IF EXISTS {table}")))
+            .execute(pool)
+            .await
+            .expect("undo 0035 table");
+    }
     // 0029_push_subscription
     sqlx::query("DROP TABLE IF EXISTS push_subscription")
         .execute(pool)
@@ -560,6 +571,9 @@ pub(crate) async fn reset_to_pre_tracking(pool: &SqlitePool, version: u32) {
         ("job", "fail_category"),
         // 0031_printer_slicer_key
         ("api_key", "printer_id"),
+        // 0035_users
+        ("auth_session", "user_id"),
+        ("api_key", "user_id"),
     ];
     for (table, column) in UNDO_COLUMNS {
         let present: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
@@ -577,6 +591,11 @@ pub(crate) async fn reset_to_pre_tracking(pool: &SqlitePool, version: u32) {
             .expect("undo tracked column");
         }
     }
+    // 0035_users: the table its columns pointed at.
+    sqlx::query("DROP TABLE IF EXISTS user")
+        .execute(pool)
+        .await
+        .expect("undo 0035 user");
     sqlx::query("DROP TABLE schema_migrations")
         .execute(pool)
         .await

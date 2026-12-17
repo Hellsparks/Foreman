@@ -4,6 +4,8 @@ import { api, type PrinterWithStatus } from "../api/client";
 import { OverlayPortal } from "../ui/Popover";
 import { useFilament } from "../filament/policy";
 import { SETTINGS_SECTIONS } from "../pages/Settings";
+import { pageNeeds, SETTINGS_NEEDS, usePerms } from "../auth/permissions";
+import { useLock } from "../auth/Locked";
 import { useSend } from "../send/SendProvider";
 import { FILAMENT_TABS, JOBS_TABS, TOOLS_RECORD_TABS, TOOLS_TABS } from "./sections";
 import { useSheetGesture } from "./useSheetGesture";
@@ -61,6 +63,8 @@ export default function PhoneNav({ sheet, onSheet, slotRef }: Props) {
   const { pathname, key: locationKey } = useLocation();
   const { openSend } = useSend();
   const { spools, filamentRecords } = useFilament();
+  const perms = usePerms();
+  const startLock = useLock()("print.start");
   const sheetId = useId();
   const sheetEl = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -131,8 +135,12 @@ export default function PhoneNav({ sheet, onSheet, slotRef }: Props) {
   }, [open, key]);
 
   // The fourth tab is Filament while spools are tracked, else Library (doc 07 §A).
-  const fourth = spools ? { to: "/filament", label: "Filament", key: "filament" as const } : { ...MORE_ITEMS[0], key: "library" as const };
-  const more = MORE_ITEMS.filter((i) => i.to !== fourth.to);
+  const fourth = spools && perms.canAny(pageNeeds("/filament"))
+    ? { to: "/filament", label: "Filament", key: "filament" as const }
+    : { ...MORE_ITEMS[0], key: "library" as const };
+  // Pages the person can't open are left out (doc 22 W2).
+  const more = MORE_ITEMS.filter((i) => i.to !== fourth.to && perms.canAny(pageNeeds(i.to)));
+  const sections = SETTINGS_SECTIONS.filter((s) => perms.canAny(SETTINGS_NEEDS[s.id] ?? []));
   const inMore = more.some((i) => under(pathname, i.to));
 
   const slot = <div key="slot" ref={slotRef} className="phone-sheet__slot" />;
@@ -183,7 +191,7 @@ export default function PhoneNav({ sheet, onSheet, slotRef }: Props) {
           <ul role="list" className="phone-sheet__group">
             {row(to, label, label, here)}
             {to === "/settings"
-              ? SETTINGS_SECTIONS.map((s) => sub(`/settings/${s.id}`, s.label))
+              ? sections.map((s) => sub(`/settings/${s.id}`, s.label))
               : here && <li key="slot">{slot}</li>}
             {to === "/tools" &&
               !here &&
@@ -203,7 +211,13 @@ export default function PhoneNav({ sheet, onSheet, slotRef }: Props) {
         <NavLink to="/jobs" className="phone-nav__btn" {...gesture("jobs")}>
           <Icon name="Jobs" />Jobs
         </NavLink>
-        <button type="button" className="phone-nav__btn phone-nav__btn--start" aria-haspopup="dialog" onClick={() => openSend()}>
+        <button
+          type="button"
+          className="phone-nav__btn phone-nav__btn--start"
+          aria-haspopup="dialog"
+          onClick={() => openSend()}
+          {...startLock}
+        >
           <Icon name="Start" size={24} sw={2} />Start print
         </button>
         <NavLink to={fourth.to} className="phone-nav__btn" {...gesture(fourth.key)}>

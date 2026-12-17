@@ -5,6 +5,8 @@ import Checkbox from "../ui/Checkbox";
 import { useAuth } from "./AuthGate";
 import { useRoute } from "../desktop/route";
 import McpSettings from "./McpSettings";
+import { usePerms } from "./permissions";
+import { usersApi } from "../api/users";
 
 /** SQLite `YYYY-MM-DD HH:MM:SS` (UTC) → local time. */
 function fmtTime(ts: string | null): string {
@@ -17,9 +19,83 @@ function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+/** Doc 22 W6: change my password; sign my other devices out. */
+function MyPassword() {
+  const [open, setOpen] = useState(false);
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const save = async () => {
+    setMsg(null);
+    try {
+      await usersApi.changePassword(current, next);
+      setCurrent("");
+      setNext("");
+      setOpen(false);
+      setMsg({ ok: true, text: "Password changed. Your other devices were signed out." });
+    } catch (e) {
+      setMsg({ ok: false, text: errText(e) });
+    }
+  };
+  const others = async () => {
+    setMsg(null);
+    try {
+      const r = await usersApi.signOutOthers();
+      setMsg({ ok: true, text: `Signed out ${r.signed_out} other device${r.signed_out === 1 ? "" : "s"}.` });
+    } catch (e) {
+      setMsg({ ok: false, text: errText(e) });
+    }
+  };
+
+  return (
+    <>
+      <div className="security__row" style={{ marginTop: 2, flexWrap: "wrap" }}>
+        <span style={{ flex: 1 }}>Password and devices</span>
+        <Button variant="secondary" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+          Change password
+        </Button>
+        <Button variant="secondary" onClick={() => void others()}>
+          Sign out other devices
+        </Button>
+      </div>
+      {open && (
+        <form
+          className="security__row"
+          style={{ marginTop: 2, flexWrap: "wrap", alignItems: "flex-end" }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            void save();
+          }}
+        >
+          <label className="auth__field" style={{ flex: "1 1 200px" }}>
+            <span>Current password</span>
+            <input type="password" className="auth__input" value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" />
+          </label>
+          <label className="auth__field" style={{ flex: "1 1 200px" }}>
+            <span>New password (10+ characters)</span>
+            <input type="password" className="auth__input" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" />
+          </label>
+          <Button type="submit" variant="primary" disabled={!current || next.length < 10}>
+            Save
+          </Button>
+        </form>
+      )}
+      {msg && (
+        <p role={msg.ok ? "status" : "alert"} className={msg.ok ? "auth__hint auth__hint--ok" : "auth__alert"}>
+          {msg.text}
+        </p>
+      )}
+    </>
+  );
+}
+
 /** Settings → Security: session, API keys, LAN access (desktop only). */
 export default function SecuritySettings() {
-  const { username, logout } = useAuth();
+  const { username, me, logout } = useAuth();
+  const perms = usePerms();
+  const system = perms.can("settings.system");
+  const ownKeys = perms.can("self.api_keys");
   const [keys, setKeys] = useState<ApiKey[]>([]);
   const [name, setName] = useState("");
   const [secret, setSecret] = useState<{ name: string; value: string } | null>(null);
@@ -32,11 +108,13 @@ export default function SecuritySettings() {
   const route = useRoute();
 
   useEffect(() => {
-    api.listApiKeys().then(setKeys).catch((e) => setError(errText(e)));
-    api.getNetwork().then(setNet).catch(() => {});
-    request<{ allow_slicer_print: boolean }>("GET", "/api/settings/library")
-      .then((v) => setSlicerPrint(v.allow_slicer_print))
-      .catch(() => {});
+    if (ownKeys) api.listApiKeys().then(setKeys).catch((e) => setError(errText(e)));
+    if (system) {
+      api.getNetwork().then(setNet).catch(() => {});
+      request<{ allow_slicer_print: boolean }>("GET", "/api/settings/library")
+        .then((v) => setSlicerPrint(v.allow_slicer_print))
+        .catch(() => {});
+    }
     api
       .serverInfo()
       .then((i) => {
@@ -44,7 +122,7 @@ export default function SecuritySettings() {
         setSavedName(i.name);
       })
       .catch(() => {});
-  }, []);
+  }, [ownKeys, system]);
 
   const rename = async () => {
     setError("");
@@ -114,11 +192,14 @@ export default function SecuritySettings() {
       <div className="security__row">
         <span style={{ flex: 1 }}>
           Signed in as <b>{username}</b>
+          {me && <span className="auth__hint"> · {me.role_label}</span>}
         </span>
         <Button variant="secondary" onClick={() => void logout()}>
           Log out
         </Button>
       </div>
+
+      {me?.kind === "session" && me.user_id != null && <MyPassword />}
 
       {route && (
         <div className="security__row" style={{ marginTop: 2 }}>
@@ -135,6 +216,8 @@ export default function SecuritySettings() {
         </div>
       )}
 
+      {system && (
+      <>
       <h3 className="auth__cap" style={{ margin: "var(--fw-space-6) 0 var(--fw-space-2)", fontWeight: "normal" }}>
         Server name
       </h3>
@@ -161,7 +244,11 @@ export default function SecuritySettings() {
       <p className="auth__hint" style={{ margin: "var(--fw-space-2) 0 0" }}>
         Shown in the app's server list and announced on the LAN.
       </p>
+      </>
+      )}
 
+      {ownKeys && (
+      <>
       <h3 className="auth__cap" style={{ margin: "var(--fw-space-6) 0 var(--fw-space-2)", fontWeight: "normal" }}>
         API keys
       </h3>
@@ -227,7 +314,10 @@ export default function SecuritySettings() {
         </div>
       )}
 
-      <McpSettings keysVersion={keys.map((k) => k.id).join(",")} />
+      </>
+      )}
+
+      {system && <McpSettings keysVersion={keys.map((k) => k.id).join(",")} />}
 
       {slicerPrint != null && (
         <Checkbox
