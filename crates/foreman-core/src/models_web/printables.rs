@@ -72,6 +72,63 @@ const DOWNLOAD: &str = "mutation PrintablesDownload($printId: ID!, $files: [Down
     getDownloadLink(printId: $printId, source: model_detail, files: $files) { ok errors { field messages code } \
     output { files { id link fileType } } } }";
 
+/// The signed-in user (doc 24 W6b probe: signed out and with a bad token the API answers
+/// HTTP 401 `user_is_not_authenticated` / `Token is invalid`).
+const ME: &str = "query PrintablesMe { me { id } }";
+
+/// The cookie printables.com keeps its API sign-in in (the desktop sign-in window reads
+/// it). Thingport's Printables manifest names the same cookie.
+pub const SIGN_IN_COOKIE: &str = "auth.access_token";
+
+/// The bare token from what the cookie or a paste holds: percent-decoded, without a
+/// `Bearer ` prefix, trimmed. `None` when nothing is left or it holds whitespace inside.
+pub fn clean_token(raw: &str) -> Option<String> {
+    let decoded = percent_decode(raw.trim())?;
+    let t = decoded.trim();
+    let t = t
+        .strip_prefix("Bearer ")
+        .or_else(|| t.strip_prefix("bearer "))
+        .unwrap_or(t)
+        .trim()
+        .trim_matches('"');
+    (!t.is_empty() && !t.chars().any(char::is_whitespace)).then(|| t.to_owned())
+}
+
+/// `%XX` → byte (cookie values are percent-encoded); `None` if not UTF-8 after.
+fn percent_decode(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |c: u8| (c as char).to_digit(16);
+        if b[i] == b'%' {
+            if let (Some(h), Some(l)) = (
+                b.get(i + 1).copied().and_then(hex),
+                b.get(i + 2).copied().and_then(hex),
+            ) {
+                out.push(((h << 4) | l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8(out).ok()
+}
+
+/// When the token expires, if it is a JWT with an `exp` claim (read, not verified:
+/// only to show "expires" and to stop using it in time).
+pub fn token_expiry(token: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    use base64::Engine;
+    let payload = token.split('.').nth(1)?;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload.trim_end_matches('='))
+        .ok()?;
+    let claims: Value = serde_json::from_slice(&bytes).ok()?;
+    chrono::DateTime::from_timestamp(claims["exp"].as_i64()?, 0)
+}
+
 pub struct Printables {
     web: WebClient,
     endpoint: String,
@@ -114,6 +171,24 @@ impl Printables {
         Self {
             web,
             endpoint: endpoint.to_owned(),
+        }
+    }
+
+    /// Is this a working Printables sign-in? One `me` query with it. `TokenRejected` when
+    /// Printables refuses it; other errors mean Printables could not be asked.
+    pub async fn check_token(&self, token: &crate::bambu_cloud::Token) -> Result<(), WebError> {
+        let body = json!({ "query": ME, "variables": {} });
+        match self
+            .web
+            .post_json(&self.endpoint, &body, None, Some(token.expose()))
+            .await
+        {
+            Ok(v) if v["data"]["me"].is_object() => Ok(()),
+            Ok(v) if v["data"]["me"].is_null() && v["errors"].is_array() => Err(
+                WebError::TokenRejected("Printables does not know this sign-in".into()),
+            ),
+            Ok(_) => Err(shape("the sign-in check answered without a user")),
+            Err(e) => Err(e),
         }
     }
 
@@ -682,5 +757,68 @@ mod tests {
             Some("12".into())
         );
         assert!(p.parse_url("https://www.printables.com/@bequ3").is_none());
+    }
+
+    #[test]
+    fn tokens_are_cleaned_from_cookies_and_pastes() {
+        assert_eq!(
+            clean_token("Bearer%20abc.def.ghi").as_deref(),
+            Some("abc.def.ghi")
+        );
+        assert_eq!(clean_token("  bearer abc \n").as_deref(), Some("abc"));
+        assert_eq!(clean_token("\"abc\"").as_deref(), Some("abc"));
+        assert_eq!(clean_token("abc%2"), Some("abc%2".into()));
+        assert_eq!(clean_token("   "), None);
+        assert_eq!(clean_token("two words"), None);
+    }
+
+    #[test]
+    fn expiry_comes_from_a_jwt() {
+        use base64::Engine;
+        let enc = |v: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(v);
+        let jwt = format!(
+            "{}.{}.sig",
+            enc(r#"{"alg":"RS256"}"#),
+            enc(r#"{"sub":"x","exp":1797534000}"#)
+        );
+        assert_eq!(
+            token_expiry(&jwt).map(|t| t.timestamp()),
+            Some(1_797_534_000)
+        );
+        assert_eq!(token_expiry("opaque-token"), None);
+        assert_eq!(token_expiry("a.%%%.c"), None);
+    }
+
+    #[tokio::test]
+    async fn the_sign_in_check_sends_the_token() {
+        use crate::bambu_cloud::Token;
+        let ok = FakeSite::start(&[(
+            "/graphql/#PrintablesMe",
+            json!({ "data": { "me": { "id": "1" } } }),
+        )])
+        .await;
+        let p = Printables::with_endpoint(
+            WebClient::new().expect("client").without_gap(),
+            &format!("{}/graphql/", ok.base),
+        );
+        p.check_token(&Token::new("GOOD".into()))
+            .await
+            .expect("accepted");
+        assert_eq!(ok.last_auth("/graphql/").as_deref(), Some("Bearer GOOD"));
+        let bad = FakeSite::start_with_status(&[(
+            "/graphql/#PrintablesMe",
+            401,
+            json!("Token is invalid"),
+        )])
+        .await;
+        let p = Printables::with_endpoint(
+            WebClient::new().expect("client").without_gap(),
+            &format!("{}/graphql/", bad.base),
+        );
+        let e = p
+            .check_token(&Token::new("OLD".into()))
+            .await
+            .expect_err("refused");
+        assert!(matches!(e, WebError::TokenRejected(_)), "{e:?}");
     }
 }

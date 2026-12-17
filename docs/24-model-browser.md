@@ -189,18 +189,55 @@ import waits in the transfer list as "Waiting for sign-in", resumes after.
   the Prusa Account (`account.prusa3d.com`, a Django form with a CSRF token and **reCAPTCHA**
   on the email/password form; probe: 1 GET, plain `Foreman/` UA). There is no public OAuth
   client or device flow for third parties. Foreman must not post that form itself.
-- So a server-side password sign-in is out. Options for the owner:
-  1. **Desktop app sign-in window** (Tauri): open printables.com's own login in a webview.
-     The person solves any captcha themselves; Foreman then reads the sign-in token that
-     printables.com keeps for its API calls and stores it per person (SecretBox, never
-     returned). This is the cleanest for the person, but it needs probing the token's place
-     and lifetime, it works only in the desktop app, and it touches the protected window code.
-  2. **Paste a token**, as Thingport does: copy it from the browser's developer tools into My
-     account. This works from any browser and is quick to build, but it's awkward and the
-     token's lifetime is unknown. Expiry would show as an owner-only Attention item.
-  3. **Browse only** (current): Import becomes "Open on Printables" with "Sign in to Printables
-     to import". This needs no backend work beyond what the Models API already answers
-     (`needs_sign_in`).
+- So a server-side password sign-in is out. The owner chose (2026-12-17): **a sign-in
+  window in the desktop app, plus pasting a token as the fallback** (web and phone).
+
+#### W6c Printables sign-in: flow (built)
+- **Where the token is.** printables.com keeps its API sign-in in the cookie
+  `auth.access_token` (value `Bearer <token>`, percent-encoded). Thingport's Printables
+  manifest names the same cookie. Its docs say the sign-in lasts **about two hours** and
+  only the browser renews it. Not seen live here: Foreman has no Printables account to try.
+- **Check before keeping.** `query PrintablesMe { me { id } }` with the token. Probe
+  2026-12-17: signed out it answers HTTP 401 `user_is_not_authenticated`, and with a bad
+  token HTTP 401 `Token is invalid`. A refused token is never stored.
+- **Lifetime.** If the token is a JWT, its `exp` claim (read, not verified) becomes
+  `expires_at`, shown as "expires …". Otherwise the expiry is unknown until Printables
+  refuses the token.
+- **Desktop window** (`crates/foreman-desktop/src/printables_login.rs`):
+  - "Sign in to Printables" opens a separate window (`printables-login`) on
+    `https://www.printables.com/login`, with the system title bar.
+  - The window is **incognito**, so its session is not kept, and it loads https pages only.
+  - The person signs in there and solves any captcha themselves. Foreman automates nothing
+    in that page.
+  - Every second Foreman reads only printables.com's `auth.access_token` cookie. Once a
+    real one appears, the window closes and the page sends the token to
+    `PUT /api/me/printables`.
+  - The window closes after 15 minutes with no sign-in. Closing it cancels.
+  - Its capability file `capabilities/printables-login.json` grants nothing. Remote pages
+    have no IPC, and `default.json` stays untouched.
+- **Paste fallback** (My account, web and phone): the steps are in `PASTE_STEPS`
+  (`frontend/src/api/printables.ts`).
+  1. Sign in at printables.com.
+  2. Open the developer tools → Cookies → `auth.access_token`.
+  3. Copy its value and paste it into Foreman.
+  The value may include the `Bearer ` prefix and percent-encoding.
+- **API** (any signed-in person, their own only):
+  - `GET /api/me/printables` → `{sign_in: {expires_at, rejected_at, updated_at} | null,
+    usable}`.
+  - `PUT {token}`: 400 `invalid_token` / `token_expired` / `token_rejected`; on success the
+    status.
+  - `DELETE` signs out.
+  - The token is stored sealed (SecretBox, table `printables_account`, migration 0039),
+    one per person, and is never returned.
+- **Import.** A Printables import downloads with the importer's own token. Without one it
+  answers 409 `needs_sign_in`, so the UI shows "Open on Printables" and "Sign in to
+  Printables to import". With an expired one it answers 409 `printables_signed_out`.
+- **Expiry.** An expired token, or a refusal confirmed by the `me` check, raises
+  "Sign in to Printables again" (`printables_sign_in:<user>`) for that person only. A new
+  sign-in clears it.
+- **Open.** With two-hour tokens, people will sign in again often. Renewing needs the
+  site's refresh flow, which is not built: Foreman would have to act as printables.com's
+  own client. Check the real lifetime with the first live sign-in.
 
 ### W7 Paste or drop a link
 Paste a MakerWorld/Printables model URL into the Models search field, the command palette, or

@@ -27,7 +27,7 @@ use foreman_core::{
         printables::Printables,
         ModelDetail, ModelSource, Site, WebError,
     },
-    repo::{attention, bambu_account},
+    repo::{attention, bambu_account, printables_account},
 };
 use tracing::{info, warn};
 
@@ -44,7 +44,8 @@ pub struct ModelsWeb {
     pub web: WebClient,
     /// Also the signed-in lists (collections, liked, downloaded), which only MakerWorld has.
     pub makerworld: Arc<MakerWorld>,
-    printables: Arc<dyn ModelSource>,
+    /// Also the sign-in check for a person's Printables token.
+    pub printables: Arc<Printables>,
     pub images: ImageProxy,
 }
 
@@ -67,7 +68,7 @@ impl ModelsWeb {
     pub fn with_sources(
         web: WebClient,
         makerworld: Arc<MakerWorld>,
-        printables: Arc<dyn ModelSource>,
+        printables: Arc<Printables>,
         images: ImageProxy,
     ) -> Self {
         Self {
@@ -81,7 +82,7 @@ impl ModelsWeb {
     pub fn source(&self, site: Site) -> Arc<dyn ModelSource> {
         match site {
             Site::Makerworld => Arc::clone(&self.makerworld) as Arc<dyn ModelSource>,
-            Site::Printables => Arc::clone(&self.printables),
+            Site::Printables => Arc::clone(&self.printables) as Arc<dyn ModelSource>,
         }
     }
 }
@@ -93,6 +94,102 @@ pub struct ImportPlan {
     pub variant_ids: Vec<String>,
     /// MakerWorld: the Bambu account whose token downloads.
     pub account_id: Option<i64>,
+    /// The person importing: Printables downloads with their own Printables sign-in.
+    pub user_id: Option<i64>,
+}
+
+/// The Attention item kind for one person's Printables sign-in.
+fn printables_kind(user_id: Option<i64>) -> String {
+    format!("printables_sign_in:{}", user_id.unwrap_or(0))
+}
+
+const PRINTABLES_EXPIRED: &str =
+    "Your Printables sign-in has expired; sign in again (My account \u{2192} Printables)";
+
+/// "Sign in to Printables again", for that person only (doc 24 W6b).
+pub(crate) async fn raise_printables_item(s: &AppState, user_id: Option<i64>) {
+    let kind = printables_kind(user_id);
+    let body = "Printables no longer accepts your sign-in, so Printables imports stop. \
+                Sign in again under My account \u{2192} Printables.";
+    match attention::raise_for(
+        &s.foreman_db.pool,
+        None,
+        &kind,
+        "Sign in to Printables again",
+        Some(body),
+        user_id,
+    )
+    .await
+    {
+        Ok(Some(r)) => {
+            let item = foreman_core::events::AttentionItemEvent {
+                id: r.item.id,
+                printer_id: None,
+                kind,
+                title: r.item.title,
+                body: r.item.body,
+            };
+            let _ = s
+                .bus_tx
+                .send(ServerEvent::attention_raised(r.created, item));
+        }
+        Ok(None) => {}
+        Err(e) => warn!("models web: could not raise the Printables sign-in item: {e}"),
+    }
+}
+
+/// A new sign-in: the "sign in again" item goes.
+pub(crate) async fn clear_printables_item(s: &AppState, user_id: Option<i64>) {
+    match attention::clear_open(&s.foreman_db.pool, None, &printables_kind(user_id)).await {
+        Ok(Some(id)) => {
+            let _ = s.bus_tx.send(ServerEvent::AttentionCleared {
+                item_id: id,
+                printer_id: None,
+            });
+        }
+        Ok(None) => {}
+        Err(e) => warn!("models web: could not clear the Printables sign-in item: {e}"),
+    }
+}
+
+/// The person's Printables token for an import. An expired one raises their item.
+async fn printables_token(s: &AppState, user_id: Option<i64>) -> Result<Token, String> {
+    let pool = &s.foreman_db.pool;
+    let Some(signed) = printables_account::get(pool, user_id)
+        .await
+        .map_err(|e| e.to_string())?
+    else {
+        return Err("Sign in to Printables to import (My account \u{2192} Printables)".into());
+    };
+    if !signed.usable(Utc::now()) {
+        raise_printables_item(s, user_id).await;
+        return Err(PRINTABLES_EXPIRED.into());
+    }
+    let sealed = printables_account::sealed_token(pool, user_id)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Sign in to Printables to import".to_owned())?;
+    s.secrets
+        .open(&sealed)
+        .map(Token::new)
+        .map_err(|e| e.to_string())
+}
+
+/// Printables refused a download although a token was sent: ask it whether the sign-in
+/// still works. Only a refused check marks it and raises the item.
+async fn printables_refused(s: &AppState, user_id: Option<i64>, token: &Token) -> String {
+    match s.models_web.printables.check_token(token).await {
+        Err(WebError::TokenRejected(_)) => {
+            match printables_account::mark_rejected(&s.foreman_db.pool, user_id).await {
+                Ok(true) => info!(user_id, "models web: Printables refused a sign-in"),
+                Ok(false) => {}
+                Err(e) => warn!("models web: could not mark the Printables sign-in: {e}"),
+            }
+            raise_printables_item(s, user_id).await;
+            PRINTABLES_EXPIRED.into()
+        }
+        _ => "Printables refused the download; open the model on Printables".into(),
+    }
 }
 
 /// Removes the temp file if the job stops early (also when cancelled).
@@ -278,6 +375,9 @@ async fn run_import(
             }
             token = Some(token_for(s, job, acct).await?);
         }
+        if site == Site::Printables {
+            token = Some(printables_token(s, plan.user_id).await?);
+        }
         running(s, job, 0);
         match source
             .resolve_download(&model_id, &plan.variant_ids, token.as_ref())
@@ -305,6 +405,14 @@ async fn run_import(
                 )
                 .await;
                 continue;
+            }
+            Err(WebError::TokenRejected(_) | WebError::Challenge(_))
+                if site == Site::Printables && token.is_some() =>
+            {
+                let Some(t) = token.as_ref() else {
+                    return Err(PRINTABLES_EXPIRED.into());
+                };
+                return Err(printables_refused(s, plan.user_id, t).await);
             }
             Err(WebError::TokenRejected(_)) => {
                 let (Some(acct), Some(t)) = (plan.account_id, token.as_ref()) else {

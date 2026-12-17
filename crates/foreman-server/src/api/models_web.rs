@@ -47,7 +47,10 @@ use foreman_core::{
         SearchQuery, Site, SiteInfo, Variant, WebError,
     },
     permissions::Permission,
-    repo::bambu_account::{self, MakerworldPick},
+    repo::{
+        bambu_account::{self, MakerworldPick},
+        printables_account,
+    },
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -397,6 +400,25 @@ async fn usable_account(s: &AppState, ctx: &AuthCtx, id: i64) -> ApiResult<i64> 
     Ok(id)
 }
 
+/// Printables downloads need the caller's own Printables sign-in (doc 24 W6b). Without
+/// one the Models tab stays browse-only ("Open on Printables").
+async fn printables_ready(s: &AppState, ctx: &AuthCtx) -> ApiResult<()> {
+    match printables_account::get(&s.foreman_db.pool, ctx.user_id).await? {
+        None => Err(conflict(
+            "Sign in to Printables to import (My account \u{2192} Printables).",
+            "needs_sign_in",
+        )),
+        Some(p) if !p.usable(Utc::now()) => {
+            crate::models_web::raise_printables_item(s, ctx.user_id).await;
+            Err(conflict(
+                "Your Printables sign-in has expired; sign in again (My account \u{2192} Printables).",
+                "printables_signed_out",
+            ))
+        }
+        Some(_) => Ok(()),
+    }
+}
+
 pub async fn start_import(
     State(s): State<AppState>,
     Extension(ctx): Extension<AuthCtx>,
@@ -450,7 +472,10 @@ pub async fn start_import(
             Some(id) => usable_account(&s, &ctx, id).await?,
             None => pick_account(&s, &ctx).await?,
         }),
-        Site::Printables => None,
+        Site::Printables => {
+            printables_ready(&s, &ctx).await?;
+            None
+        }
     };
     let transfer = crate::models_web::spawn_import(
         &s,
@@ -458,6 +483,7 @@ pub async fn start_import(
             detail,
             variant_ids: wanted,
             account_id,
+            user_id: ctx.user_id,
         },
     );
     Ok((
@@ -711,4 +737,95 @@ pub async fn library_source(
     Path(id): Path<i64>,
 ) -> ApiResult<Json<Option<LibrarySource>>> {
     Ok(Json(import::source_of(&s.foreman_db.pool, id).await?))
+}
+
+/// `GET|PUT|DELETE /api/me/printables`: the caller's own Printables sign-in. Never the
+/// token itself.
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct PrintablesStatus {
+    /// Stored, with when it expires (if the token says) and whether Printables refused it.
+    pub sign_in: Option<printables_account::PrintablesSignIn>,
+    /// Imports can use it now.
+    pub usable: bool,
+}
+
+/// `PUT /api/me/printables`: a token from the desktop sign-in window or pasted.
+#[derive(Debug, Deserialize, TS)]
+#[ts(export)]
+pub struct PrintablesSignInRequest {
+    /// The printables.com sign-in token (the `auth.access_token` cookie); a `Bearer `
+    /// prefix and cookie encoding are fine.
+    pub token: String,
+}
+
+fn bad(message: &str, code: &'static str) -> ApiError {
+    ApiError {
+        status: StatusCode::BAD_REQUEST,
+        message: message.into(),
+        code: Some(code),
+    }
+}
+
+async fn printables_view(s: &AppState, user_id: Option<i64>) -> ApiResult<PrintablesStatus> {
+    let sign_in = printables_account::get(&s.foreman_db.pool, user_id).await?;
+    Ok(PrintablesStatus {
+        usable: sign_in.as_ref().is_some_and(|p| p.usable(Utc::now())),
+        sign_in,
+    })
+}
+
+pub async fn printables_status(
+    State(s): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
+) -> ApiResult<Json<PrintablesStatus>> {
+    Ok(Json(printables_view(&s, ctx.user_id).await?))
+}
+
+/// Check the token with Printables (one `me` query), then keep it sealed for this person.
+pub async fn printables_sign_in(
+    State(s): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
+    Json(req): Json<PrintablesSignInRequest>,
+) -> ApiResult<Json<PrintablesStatus>> {
+    use foreman_core::models_web::printables::{clean_token, token_expiry};
+    let Some(clean) = clean_token(&req.token) else {
+        return Err(bad(
+            "That does not look like a Printables sign-in token.",
+            "invalid_token",
+        ));
+    };
+    let expires_at = token_expiry(&clean);
+    if expires_at.is_some_and(|e| e <= Utc::now()) {
+        return Err(bad(
+            "This sign-in has expired already; copy a fresh one from printables.com.",
+            "token_expired",
+        ));
+    }
+    let token = Token::new(clean);
+    match s.models_web.printables.check_token(&token).await {
+        Ok(()) => {}
+        Err(WebError::TokenRejected(_)) => {
+            return Err(bad(
+                "Printables did not accept this sign-in; copy a fresh one.",
+                "token_rejected",
+            ))
+        }
+        Err(e) => return Err(web_err(e)),
+    }
+    let sealed = s.secrets.seal(token.expose())?;
+    printables_account::set(&s.foreman_db.pool, ctx.user_id, &sealed, expires_at).await?;
+    crate::models_web::clear_printables_item(&s, ctx.user_id).await;
+    tracing::info!(user_id = ctx.user_id, expires_at = ?expires_at, "models web: Printables sign-in saved");
+    Ok(Json(printables_view(&s, ctx.user_id).await?))
+}
+
+pub async fn printables_sign_out(
+    State(s): State<AppState>,
+    Extension(ctx): Extension<AuthCtx>,
+) -> ApiResult<StatusCode> {
+    printables_account::remove(&s.foreman_db.pool, ctx.user_id).await?;
+    crate::models_web::clear_printables_item(&s, ctx.user_id).await;
+    tracing::info!(user_id = ctx.user_id, "models web: Printables signed out");
+    Ok(StatusCode::NO_CONTENT)
 }

@@ -289,6 +289,12 @@ impl WebClient {
         let a = self
             .send(reqwest::Method::POST, url, Some(body), bearer)
             .await?;
+        if bearer.is_some() && a.status == 401 {
+            return Err(WebError::TokenRejected(format!(
+                "{} refused the sign-in",
+                host_of(url)?
+            )));
+        }
         let v = json_or_error(&host_of(url)?, &a)?;
         if let (Some(k), Some(t)) = (key, ttl) {
             self.store(k, t, v.clone());

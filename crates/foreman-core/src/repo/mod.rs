@@ -7,6 +7,7 @@ pub mod job;
 pub mod macro_favourite;
 pub mod maintenance;
 pub mod mcp_policy;
+pub mod printables_account;
 pub mod printer;
 pub mod printer_path;
 pub mod printer_spool;
