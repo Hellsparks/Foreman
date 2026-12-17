@@ -9,7 +9,7 @@ use std::{
 use foreman_desktop::{
     autostart, discover,
     lifecycle::{self, CloseAction, Local},
-    native_ui, probe, settings, store,
+    native_ui, printables_login, probe, settings, store,
 };
 use serde::Serialize;
 use tauri::{
@@ -360,6 +360,14 @@ fn open_in_browser(app: AppHandle, url: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// Printables sign-in window (doc 24 W6b): the person signs in on printables.com
+/// itself; the result is the sign-in token for the page to hand to the server, or
+/// `null` when they closed the window.
+#[tauri::command]
+async fn printables_sign_in(app: AppHandle) -> Result<Option<String>, String> {
+    printables_login::sign_in(&app).await
+}
+
 /// Remember a native-UI window's geometry after it moved or resized.
 fn remember_native_ui(window: &tauri::Window) {
     let Some(id) = native_ui::printer_of(window.label()) else {
@@ -594,6 +602,7 @@ fn main() {
             update_install,
             open_native_ui,
             open_in_browser,
+            printables_sign_in,
         ])
         .build(tauri::generate_context!());
     let app = match app {

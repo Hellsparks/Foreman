@@ -156,6 +156,9 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("PUT", "/api/settings/models-web", p(SettingsSystem)),
     // A person's own Bambu account: anyone signed in, for their own rows only (the
     // handlers answer 404 for anyone else's; a shared account still needs PrinterManage).
+    ("GET", "/api/me/printables", S),
+    ("PUT", "/api/me/printables", S),
+    ("DELETE", "/api/me/printables", S),
     ("GET", "/api/me/bambu/accounts", S),
     ("POST", "/api/me/bambu/accounts", S),
     ("DELETE", "/api/me/bambu/accounts/{id}", S),

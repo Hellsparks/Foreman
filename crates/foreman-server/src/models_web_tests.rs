@@ -906,3 +906,243 @@ async fn personal_accounts_and_my_makerworld() {
     let (s, b) = call(&app, "POST", "/api/models-web/import", &bob, Some(again)).await;
     assert_eq!(b["code"], "needs_sign_in", "{s} {b}");
 }
+
+/// A fake Printables GraphQL API that knows one good sign-in ("GOOD") until it is
+/// revoked; the download link points at a small file.
+struct FakePrintables {
+    file_url: String,
+    revoked: std::sync::atomic::AtomicBool,
+    auth: Mutex<Vec<(String, String)>>,
+}
+
+async fn printables_answer(
+    State(f): State<Arc<FakePrintables>>,
+    headers: HeaderMap,
+    body: String,
+) -> (StatusCode, Vec<u8>) {
+    use std::sync::atomic::Ordering;
+    let op = ["PrintablesMe", "PrintablesDetail", "PrintablesDownload"]
+        .into_iter()
+        .find(|op| body.contains(op))
+        .unwrap_or("other");
+    let auth = headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    if let Some(a) = &auth {
+        f.auth
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push((op.to_owned(), a.clone()));
+    }
+    let good = auth.as_deref() == Some("Bearer GOOD") && !f.revoked.load(Ordering::SeqCst);
+    if auth.is_some() && !good {
+        return (StatusCode::UNAUTHORIZED, b"Token is invalid".to_vec());
+    }
+    match op {
+        "PrintablesMe" if good => (
+            StatusCode::OK,
+            json!({ "data": { "me": { "id": "7" } } })
+                .to_string()
+                .into_bytes(),
+        ),
+        "PrintablesMe" => (
+            StatusCode::UNAUTHORIZED,
+            b"user_is_not_authenticated".to_vec(),
+        ),
+        "PrintablesDetail" => (StatusCode::OK, fixture("pr_detail.json")),
+        "PrintablesDownload" if good => (
+            StatusCode::OK,
+            json!({ "data": { "getDownloadLink": { "ok": true, "errors": [], "output": {
+                "files": [{ "id": "1760366", "link": f.file_url, "fileType": "stl" }] } } } })
+            .to_string()
+            .into_bytes(),
+        ),
+        "PrintablesDownload" => (StatusCode::OK, fixture("pr_download_turnstile.json")),
+        _ => (StatusCode::NOT_FOUND, b"no route".to_vec()),
+    }
+}
+
+/// A person's own Printables sign-in: checked before it is kept, never sent back, used
+/// for their imports only; a refused one raises "sign in again" for that person alone,
+/// and a new sign-in clears it. Without one, Printables is browse-only.
+#[tokio::test]
+async fn printables_sign_in_is_per_person() {
+    use base64::Engine;
+    use foreman_core::permissions::Role;
+
+    use crate::route_perms_tests::person;
+
+    let dir = tempfile::TempDir::new().expect("tmp");
+    let (file_base, _) = serve(HashMap::from([(
+        "/clip.stl".to_owned(),
+        (200, b"solid clip\nendsolid clip\n".to_vec()),
+    )]))
+    .await;
+    let fake = Arc::new(FakePrintables {
+        file_url: format!("{file_base}/clip.stl"),
+        revoked: std::sync::atomic::AtomicBool::new(false),
+        auth: Mutex::new(Vec::new()),
+    });
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let pr_base = format!("http://{}", l.local_addr().expect("addr"));
+    let router = Router::new()
+        .fallback(printables_answer)
+        .with_state(Arc::clone(&fake));
+    tokio::spawn(async move {
+        let _ = axum::serve(l, router).await;
+    });
+    // with_fakes points Printables at `<base>/graphql/`.
+    let (app, state) = with_fakes(&dir, &pr_base).await;
+    let (ann_id, ann) = person(&state, "ann", Role::Operator).await;
+    let ann = format!("Bearer {ann}");
+    let (_, bob) = person(&state, "bob", Role::Operator).await;
+    let bob = format!("Bearer {bob}");
+    let import = json!({ "site": "printables", "model_id": "359285",
+                         "variant_ids": ["stl:1760366"], "again": true });
+
+    // Signed out: browse-only, Import asks for a sign-in.
+    let (s, b) = call(&app, "GET", "/api/me/printables", &ann, None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(b["sign_in"].is_null() && b["usable"] == false, "{b}");
+    let (s, b) = call(
+        &app,
+        "POST",
+        "/api/models-web/import",
+        &ann,
+        Some(import.clone()),
+    )
+    .await;
+    assert_eq!(
+        (s, b["code"].as_str()),
+        (StatusCode::CONFLICT, Some("needs_sign_in")),
+        "{b}"
+    );
+
+    // Refused, malformed and expired tokens are not kept.
+    let put = |t: &str| json!({ "token": t });
+    let (s, b) = call(
+        &app,
+        "PUT",
+        "/api/me/printables",
+        &ann,
+        Some(put("Bearer%20BAD")),
+    )
+    .await;
+    assert_eq!(
+        (s, b["code"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("token_rejected"))
+    );
+    let (s, b) = call(
+        &app,
+        "PUT",
+        "/api/me/printables",
+        &ann,
+        Some(put("two words")),
+    )
+    .await;
+    assert_eq!(b["code"], "invalid_token", "{s} {b}");
+    let enc = |v: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(v);
+    let stale = format!("{}.{}.sig", enc("{}"), enc(r#"{"exp":1700000000}"#));
+    let (_, b) = call(&app, "PUT", "/api/me/printables", &ann, Some(put(&stale))).await;
+    assert_eq!(b["code"], "token_expired", "{b}");
+    let (_, b) = call(&app, "GET", "/api/me/printables", &ann, None).await;
+    assert!(b["sign_in"].is_null(), "{b}");
+
+    // A good one (pasted with its cookie prefix) is checked, kept and never returned.
+    let (s, b) = call(
+        &app,
+        "PUT",
+        "/api/me/printables",
+        &ann,
+        Some(put(" Bearer GOOD ")),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["usable"], true);
+    assert!(!b.to_string().contains("GOOD"));
+    let (_, b) = call(&app, "GET", "/api/me/printables", &bob, None).await;
+    assert!(b["sign_in"].is_null(), "Bob has his own (none): {b}");
+
+    // Ann's import downloads with her sign-in; Bob's still asks for one.
+    let (s, b) = call(
+        &app,
+        "POST",
+        "/api/models-web/import",
+        &ann,
+        Some(import.clone()),
+    )
+    .await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{b}");
+    let id = b["transfer"]["id"].as_str().expect("id").to_owned();
+    let t = wait_for(&state, &id, |t| t.state.is_finished()).await;
+    assert_eq!(t.state, TransferState::Done, "{t:?}");
+    let used = fake.auth.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    assert!(
+        used.iter()
+            .any(|(op, a)| op == "PrintablesDownload" && a == "Bearer GOOD"),
+        "{used:?}"
+    );
+    let (_, b) = call(
+        &app,
+        "POST",
+        "/api/models-web/import",
+        &bob,
+        Some(import.clone()),
+    )
+    .await;
+    assert_eq!(b["code"], "needs_sign_in", "{b}");
+
+    // Printables stops accepting it: the import fails, Ann alone gets "sign in again".
+    fake.revoked
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let (s, b) = call(
+        &app,
+        "POST",
+        "/api/models-web/import",
+        &ann,
+        Some(import.clone()),
+    )
+    .await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{b}");
+    let id = b["transfer"]["id"].as_str().expect("id").to_owned();
+    let t = wait_for(&state, &id, |t| t.state.is_finished()).await;
+    assert_ne!(t.state, TransferState::Done, "{t:?}");
+    let kind = format!("printables_sign_in:{ann_id}");
+    let kinds = |b: &Value| -> Vec<String> {
+        b.as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|i| i["kind"].as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let (_, b) = call(&app, "GET", "/api/attention", &ann, None).await;
+    assert!(kinds(&b).contains(&kind), "{b}");
+    let (_, b) = call(&app, "GET", "/api/attention", &bob, None).await;
+    assert!(!kinds(&b).contains(&kind), "{b}");
+    let (_, b) = call(&app, "GET", "/api/me/printables", &ann, None).await;
+    assert_eq!(b["usable"], false, "{b}");
+    assert!(!b["sign_in"]["rejected_at"].is_null(), "{b}");
+    let (s, b) = call(&app, "POST", "/api/models-web/import", &ann, Some(import)).await;
+    assert_eq!(
+        (s, b["code"].as_str()),
+        (StatusCode::CONFLICT, Some("printables_signed_out")),
+        "{b}"
+    );
+
+    // Signing in again clears the item; signing out forgets the token.
+    fake.revoked
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    let (s, _) = call(&app, "PUT", "/api/me/printables", &ann, Some(put("GOOD"))).await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, b) = call(&app, "GET", "/api/attention", &ann, None).await;
+    assert!(!kinds(&b).contains(&kind), "{b}");
+    let (s, _) = call(&app, "DELETE", "/api/me/printables", &ann, None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (_, b) = call(&app, "GET", "/api/me/printables", &ann, None).await;
+    assert!(b["sign_in"].is_null(), "{b}");
+}

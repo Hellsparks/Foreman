@@ -1360,6 +1360,13 @@ fn api_routes() -> Router<AppState> {
             "/api/settings/models-web",
             get(api::models_web::get_settings).put(api::models_web::put_settings),
         )
+        // A person's own Printables sign-in (doc 24 W6b); the token is never sent back.
+        .route(
+            "/api/me/printables",
+            get(api::models_web::printables_status)
+                .put(api::models_web::printables_sign_in)
+                .delete(api::models_web::printables_sign_out),
+        )
         // A person's own Bambu account (My account): the same handlers check the owner.
         .route(
             "/api/me/bambu/accounts",

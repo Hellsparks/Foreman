@@ -1,0 +1,7 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "identifier": "printables-login",
+  "description": "The Printables sign-in window shows printables.com itself (doc 24 W6b). It gets nothing: no Foreman commands, no window APIs. Remote pages have no IPC without a `remote` entry, and this file names none.",
+  "windows": ["printables-login"],
+  "permissions": []
+}

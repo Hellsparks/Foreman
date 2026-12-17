@@ -327,6 +327,10 @@ pub const MIGRATIONS: &[Migration] = &[
         id: "0038_makerworld_default",
         sql: include_str!("../migrations/0038_makerworld_default.sql"),
     },
+    Migration {
+        id: "0039_printables_account",
+        sql: include_str!("../migrations/0039_printables_account.sql"),
+    },
 ];
 
 /// `(old id, new id)`: migrations renumbered after they had already run somewhere.
@@ -569,6 +573,11 @@ pub(crate) async fn reset_to_pre_tracking(pool: &SqlitePool, version: u32) {
         .execute(pool)
         .await
         .expect("undo 0037 index");
+    // 0039_printables_account (references user)
+    sqlx::query("DROP TABLE IF EXISTS printables_account")
+        .execute(pool)
+        .await
+        .expect("undo 0039 table");
     // 0035_users (tables; the user_id columns are in UNDO_COLUMNS)
     for table in ["audit_event", "user_link"] {
         sqlx::query(sqlx::AssertSqlSafe(format!("DROP TABLE IF EXISTS {table}")))
