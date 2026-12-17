@@ -167,8 +167,16 @@ Facts come from the probe in [orca-probe.md](orca-probe.md) (Orca 2.5.3, Flatpak
 Job changes go out on `/ws/events` as `slice_job` events (topic `slice`) carrying the
 whole job, progress included.
 
+## The UI (as built)
+
+- **Slicer popup** (`frontend/src/slicer/SlicerWorkspace.tsx`), the approved mock. Prepare: a 400 px left panel (printer dropdown with fit note, nozzle sizes with the fitted one marked, part cards with copies and filament, Quality + Support / Strength / Adhesion tabs, an "All settings" drawer from the Orca schema) beside the bed drawn to scale (`prepareStage.ts`: lay on face, largest face down, X/Y/Z 90°, auto-arrange / auto-orient). Slicing: progress over the bed. Result: the G-code preview, time / grams / plates / layers, grams per spool, the changes, warnings; Back to edit, Discard, Save, Send…
+- **Doors:** Library "Slice" on STL / 3MF (desktop and phone), the Send dialog's "Slice first" (a model picked) and "Slice a model" link, models dropped on any page (uploaded to Library › Models).
+- **Settings → Slicing:** Orca status, search again, program path, copy / upload presets, each printer's profile per nozzle size.
+- **Tools → Swatches:** "Make swatch" (sliced on the server, then the Send dialog) and "Edit in Slicer".
+- **Not in the UI:** face tools on 3MF parts (their own orientation is kept); Z turns only change the preview (arrange places parts).
+- Check: `bash scripts/slicer-ui-check.sh` (scratch server, made-up printers, real Orca; shots in `.dev-logs/slicer-ui/`).
+
 ## Not in this PR
 
-- The UI: the popup, 3D face picking, G-code preview wiring and settings editor.
 - The remote worker.
 - Multi-filament painting.

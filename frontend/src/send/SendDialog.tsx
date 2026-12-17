@@ -25,6 +25,7 @@ import {
   fixTool,
   fleetQueue,
   GROUPS,
+  focusFirst,
   groupRows,
   outcome,
   plan,
@@ -35,6 +36,8 @@ import {
   materials,
   type SendMode,
 } from "./sendLogic";
+import { isModelName } from "../slicer/models";
+import { requestSlicer } from "../slicer/SlicerProvider";
 import "./SendDialog.css";
 
 export interface SendToast {
@@ -45,6 +48,8 @@ export interface SendToast {
 interface Props {
   /** Open straight on the printer step for this Library file. */
   fileId: number | null;
+  /** Put this printer first in its group and mark it (from the slicer). */
+  focusPrinter?: number | null;
   /** Live printer state per printer id (Shell's event stream). */
   stateOf: (printerId: number) => PrinterState | null;
   onClose: () => void;
@@ -61,7 +66,7 @@ function Thumb({ url, big }: { url: string | null | undefined; big?: boolean }) 
   return <img className={cls} src={src} alt="" loading="lazy" />;
 }
 
-export default function SendDialog({ fileId: initial, stateOf, onClose, onDone }: Props) {
+export default function SendDialog({ fileId: initial, focusPrinter = null, stateOf, onClose, onDone }: Props) {
   const phone = usePhone();
   const titleId = useId();
   const box = useRef<HTMLDivElement>(null);
@@ -95,7 +100,7 @@ export default function SendDialog({ fileId: initial, stateOf, onClose, onDone }
           {fileId == null ? (
             <FileStep onPick={setFileId} onClose={onClose} />
           ) : (
-            <PrinterStep fileId={fileId} stateOf={stateOf} onChangeFile={() => setFileId(null)} onClose={onClose} onDone={onDone} />
+            <PrinterStep fileId={fileId} focusPrinter={focusPrinter} stateOf={stateOf} onChangeFile={() => setFileId(null)} onClose={onClose} onDone={onDone} />
           )}
         </div>
       </div>
@@ -173,6 +178,16 @@ function FileStep({ onPick, onClose }: { onPick: (id: number) => void; onClose: 
       >
         Browse all folders in Library →
       </button>
+      <button
+        type="button"
+        className="sd-linkbtn"
+        onClick={() => {
+          onClose();
+          requestSlicer();
+        }}
+      >
+        Slice a model (STL / 3MF) →
+      </button>
     </div>
   );
 }
@@ -181,12 +196,14 @@ function FileStep({ onPick, onClose }: { onPick: (id: number) => void; onClose: 
 
 function PrinterStep({
   fileId,
+  focusPrinter,
   stateOf,
   onChangeFile,
   onClose,
   onDone,
 }: {
   fileId: number;
+  focusPrinter: number | null;
   stateOf: (id: number) => PrinterState | null;
   onChangeFile: () => void;
   onClose: () => void;
@@ -272,7 +289,7 @@ function PrinterStep({
     onClose();
   };
 
-  const groups = groupRows(rows ?? []);
+  const groups = focusFirst(groupRows(rows ?? []), focusPrinter);
   const fleet = fleetQueue(rows ?? []);
   const meta = details?.meta;
   const g = grams(tools);
@@ -344,6 +361,21 @@ function PrinterStep({
       </aside>
 
       <div className="sd-printers">
+        {details && isModelName(details.entry.name) && (
+          <div className="sd-warn" role="status">
+            <span>This is a 3D model, not a print file: slice it for a printer first.</span>
+            <button
+              type="button"
+              className="ui-btn ui-btn--primary"
+              onClick={() => {
+                requestSlicer({ libraryIds: [fileId] });
+                onClose();
+              }}
+            >
+              Slice first
+            </button>
+          </div>
+        )}
         {error && (
           <p className="sd-error" role="alert">
             {error}
@@ -373,6 +405,7 @@ function PrinterStep({
                   <PrinterRow
                     key={pid(r)}
                     r={r}
+                    focus={pid(r) === focusPrinter}
                     state={stateOf(pid(r))}
                     busy={busy}
                     plateOk={!!plateOk[pid(r)]}
@@ -425,6 +458,7 @@ const STATE_WORD: Partial<Record<PrinterState, string>> = {
 
 function PrinterRow({
   r,
+  focus = false,
   state,
   busy,
   plateOk,
@@ -435,6 +469,7 @@ function PrinterRow({
   fix,
 }: {
   r: CompatResult;
+  focus?: boolean;
   state: PrinterState | null;
   busy: boolean;
   plateOk: boolean;
@@ -448,9 +483,10 @@ function PrinterRow({
   const buttons = rowButtons(r);
   const fixText = r.group === "fix" ? fixLabel(r.verdict) : null;
   return (
-    <li className="sd-row" data-verdict={r.verdict}>
+    <li className={`sd-row${focus ? " sd-row--focus" : ""}`} data-verdict={r.verdict}>
       <div className="sd-row__head">
         <span className="sd-row__name">{r.printer_name}</span>
+        {focus && <span className="sd-row__state">Sliced for this printer</span>}
         <StatusChip tone={b.tone} symbol={b.tone === "ok" ? "●" : b.tone === "bad" ? "✖" : "○"} word={b.word} />
         {state && <span className="sd-row__state">{STATE_WORD[state] ?? state}</span>}
       </div>

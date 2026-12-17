@@ -12,6 +12,7 @@ import PhoneNav, { type SheetKey } from "./PhoneNav";
 import { NavSlotContext } from "./navSlot";
 import { useScrollMemory } from "./useScrollMemory";
 import SendProvider from "../send/SendProvider";
+import SlicerProvider from "../slicer/SlicerProvider";
 import { useEventStream } from "../hooks/useEventStream";
 import type { PrinterStatus } from "../api/types/PrinterStatus";
 import "./Shell.css";
@@ -98,6 +99,7 @@ export default function Shell() {
   };
 
   const stateOf = useCallback((id: number) => statuses[id]?.state ?? null, [statuses]);
+  const statusOf = useCallback((id: number) => statuses[id] ?? null, [statuses]);
 
   // Phone: the bottom bar's sheet, and where the page's section switcher goes.
   const [sheet, setSheet] = useState<{ key: SheetKey; open: boolean }>({ key: "more", open: false });
@@ -110,6 +112,7 @@ export default function Shell() {
   return (
     <FilamentProvider>
     <SendProvider stateOf={stateOf}>
+    <SlicerProvider statusOf={statusOf}>
     <NativeUiHost>
     <NavSlotContext.Provider value={navSlotValue}>
     <div className="shell">
@@ -141,6 +144,7 @@ export default function Shell() {
     </div>
     </NavSlotContext.Provider>
     </NativeUiHost>
+    </SlicerProvider>
     </SendProvider>
     </FilamentProvider>
   );

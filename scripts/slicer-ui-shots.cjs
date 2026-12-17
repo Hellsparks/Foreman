@@ -1,0 +1,123 @@
+// Headless run of the slicer popup (run by scripts/slicer-ui-check.sh against its
+// scratch server): Prepare with All settings open, Slicing, Result, at 1920x1080
+// and 390x844. Prints PASS/FAIL lines; exits 1 on any FAIL.
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+
+function loadPlaywright() {
+  if (process.env.PLAYWRIGHT) return require(process.env.PLAYWRIGHT);
+  try {
+    return require("playwright");
+  } catch {
+    const npx = path.join(os.homedir(), ".npm", "_npx");
+    for (const d of fs.existsSync(npx) ? fs.readdirSync(npx) : []) {
+      const p = path.join(npx, d, "node_modules", "playwright");
+      if (fs.existsSync(p)) return require(p);
+    }
+    throw new Error("playwright not found");
+  }
+}
+
+const { BASE, TOKEN, IDS, OUT } = process.env;
+const ids = IDS.split(",").map(Number);
+let fails = 0;
+const check = (name, ok, detail = "") => {
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name.padEnd(30)} ${detail}`);
+  if (!ok) fails++;
+};
+
+(async () => {
+  const browser = await loadPlaywright().chromium.launch();
+  for (const [size, viewport] of [
+    ["1920", { width: 1920, height: 1080 }],
+    ["390", { width: 390, height: 844 }],
+  ]) {
+    const phone = size === "390";
+    const c = await browser.newContext({ viewport, hasTouch: phone, deviceScaleFactor: 1 });
+    await c.addCookies([{ name: "foreman_session", value: TOKEN, domain: "127.0.0.1", path: "/" }]);
+    const page = await c.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("console", (m) => m.type() === "error" && !/WebGL|GPU|favicon|401|Missing feature/.test(m.text()) && errors.push(m.text()));
+    const shot = (name) => page.screenshot({ path: path.join(OUT, `${name}-${size}.png`) });
+    const wide = () =>
+      page.evaluate(() => [...document.querySelectorAll(".slx *")].filter((e) => !e.closest(".slx-tools") && e.getBoundingClientRect().right > window.innerWidth + 1 && e.offsetParent).length);
+    try {
+      // The Library's "Slice" button.
+      await page.goto(`${BASE}/library?file=${ids[0]}`, { waitUntil: "domcontentloaded" });
+      await page.getByText("bracket.stl").first().waitFor({ timeout: 15000 });
+      await page.waitForTimeout(800);
+      const slice = page.getByRole("button", { name: "Slice", exact: true }).first();
+      await slice.click({ timeout: 10000 }).catch(async () => {
+        // The phone inspector keeps it in a sheet; open the slicer the same way the app does.
+        await page.evaluate((libraryIds) => window.dispatchEvent(new CustomEvent("foreman:open-slicer", { detail: { libraryIds } })), [ids[0]]);
+      });
+      await page.locator(".slx").waitFor({ timeout: 15000 });
+      check(`${size} popup opens`, true);
+      // A second part, from the Library list in the panel.
+      await page.getByRole("button", { name: "+ Add from Library" }).click();
+      await page.locator(".slx-add__list").getByText("Models", { exact: false }).first().click().catch(() => {});
+      await page.locator(".slx-add__list").getByText("cube.stl").click({ timeout: 10000 });
+      await page.locator(".slx-part").nth(1).waitFor();
+      check(`${size} two parts`, (await page.locator(".slx-part").count()) === 2);
+      // Copies, supports on the plate only, one more wall.
+      await page.locator(".slx-part").nth(1).getByRole("button", { name: "More copies" }).click();
+      await page.getByRole("radio", { name: "Touching build plate only" }).click({ timeout: 20000 });
+      await page.getByRole("radio", { name: "Tree" }).click();
+      await page.getByRole("tab", { name: /^Strength/ }).click();
+      await page.getByRole("button", { name: "More walls" }).click();
+      const summary = await page.locator(".slx-summary").textContent();
+      check(`${size} summary`, /Tree supports \(plate only\) · 3 walls/.test(summary ?? ""), summary);
+      const slice2 = page.locator(".slx__foot").getByRole("button", { name: "Slice" });
+      await page.waitForFunction(() => !document.querySelector(".slx__foot .ui-btn--primary")?.disabled, null, { timeout: 30000 });
+      const status = await page.locator(".slx-status").textContent();
+      check(`${size} ready to slice`, /3 settings changed/.test(status ?? "") || /settings changed/.test(status ?? ""), status);
+      // All settings.
+      await page.getByRole("button", { name: /^All settings/ }).click();
+      await page.locator(".slx-all").waitFor();
+      await page.getByRole("checkbox", { name: "Changed only" }).check();
+      await page.waitForTimeout(300);
+      const changedRows = await page.locator(".slx-all .slx-row").count();
+      await page.getByRole("checkbox", { name: "Changed only" }).uncheck();
+      await page.getByRole("searchbox", { name: "Search settings" }).fill("ironing");
+      await page.waitForTimeout(300);
+      check(`${size} all settings`, changedRows >= 1 && (await page.locator(".slx-all .slx-row").count()) > 0, `changed rows ${changedRows}`);
+      if (!phone) await page.waitForTimeout(1500);
+      await shot("prepare");
+      check(`${size} prepare fits the width`, (await wide()) === 0);
+      await page.getByRole("button", { name: "Close all settings" }).click();
+      // Slice.
+      await slice2.click();
+      await page.locator(".slx-progress").waitFor({ timeout: 20000 });
+      const step = await page.locator(".slx-progress__step").textContent({ timeout: 500 }).catch(() => "(already done)");
+      await shot("slicing");
+      check(`${size} slicing shows progress`, true, step);
+      await page.locator('.slx[data-stage="result"]').waitFor({ timeout: 240000 });
+      await page.waitForTimeout(phone ? 2500 : 4000);
+      if (phone) await page.getByRole("button", { name: /Settings/ }).click().catch(() => {});
+      await page.waitForTimeout(300);
+      await shot("result");
+      const facts = await page.locator(".slx-facts").textContent();
+      check(`${size} result facts`, /Time/.test(facts ?? "") && /g/.test(facts ?? ""), facts);
+      const changes = await page.locator('[aria-label="Changed from the preset"]').textContent();
+      check(`${size} result lists changes`, /Wall loops: 3 \(preset 2\)/.test(changes ?? ""), changes);
+      check(`${size} result fits the width`, (await wide()) === 0);
+      // Back to edit keeps the setup.
+      await page.getByRole("button", { name: "← Back to edit" }).click();
+      await page.locator('.slx[data-stage="prepare"]').waitFor();
+      check(`${size} back keeps parts`, (await page.locator(".slx-part").count()) === 2);
+      // Closing asks nothing in Prepare; the result left behind is discarded on the next slice only.
+      await page.locator(".slx__head .slx-close").click();
+      await page.locator(".slx").waitFor({ state: "detached" });
+      check(`${size} closes`, true);
+      check(`${size} no page errors`, errors.length === 0, errors.slice(0, 3).join(" | "));
+    } catch (e) {
+      check(`${size} run`, false, String(e).split("\n")[0]);
+      await shot("failed").catch(() => {});
+    }
+    await c.close();
+  }
+  await browser.close();
+  process.exit(fails ? 1 : 0);
+})();

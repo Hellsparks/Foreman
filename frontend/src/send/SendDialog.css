@@ -459,3 +459,9 @@
   display: grid;
   gap: var(--fw-space-1, 0.25rem);
 }
+
+/* The printer a slice was made for (Send from the slicer). */
+.sd-row--focus {
+  border-color: var(--fw-accent);
+  box-shadow: inset 3px 0 0 var(--fw-accent);
+}

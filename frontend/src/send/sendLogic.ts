@@ -23,6 +23,17 @@ export function groupRows(rows: CompatResult[]): Record<SendGroup, CompatResult[
   return out;
 }
 
+/** The slicer's printer first in its group (Send from the slicer). */
+export function focusFirst(groups: Record<SendGroup, CompatResult[]>, printerId: number | null): Record<SendGroup, CompatResult[]> {
+  if (printerId == null) return groups;
+  const out = { ...groups };
+  for (const k of Object.keys(out) as SendGroup[]) {
+    const i = out[k].findIndex((r) => Number(r.printer_id) === printerId);
+    if (i > 0) out[k] = [out[k][i], ...out[k].slice(0, i), ...out[k].slice(i + 1)];
+  }
+  return out;
+}
+
 export type RowButton = "print_now" | "queue";
 
 /** Buttons on a printer row: exactly what `result.actions` allows; the `cannot`

@@ -1,0 +1,1437 @@
+/**
+ * The slicer workspace (approved mock "Slicer"): one near-fullscreen popup in three
+ * stages. Prepare: a 400 px left panel (printer, nozzle, parts and filament, print
+ * settings) beside the 3D view with the printer's bed to scale; Slicing: Orca's
+ * progress over the view; Result: the G-code preview, what it takes, Save / Send.
+ * Nothing goes to a printer unless Send is pressed (the normal Send dialog, with its
+ * guards). Phone: full screen, the panel becomes a bottom sheet.
+ */
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { api, getBytes, getGcode, latin1, type PrinterWithStatus } from "../api/client";
+import { lib, type LibraryEntry } from "../api/library";
+import { slicing, type MappingView, type ProcessList, type SettingsSchema, type SliceJobInfo } from "../api/slicing";
+import { spools as spoolsApi, type LoadedSlot, type SpoolRow } from "../api/spools";
+import type { PrinterStatus } from "../api/types/PrinterStatus";
+import { useEventStream } from "../hooks/useEventStream";
+import { usePhone } from "../hooks/useMediaQuery";
+import { useSend } from "../send/SendProvider";
+import { FilamentPicker, FilamentSwatch, ProgressBar, type FilamentOption } from "../ui";
+import { OverlayPortal } from "../ui/Popover";
+import { parseScene } from "../viewer/scene";
+import { isModelName, isStlName } from "./models";
+import { createPrepareStage, type PrepareStage } from "./prepareStage";
+import {
+  arrange,
+  bedOf,
+  changeList,
+  closeNeedsAsk,
+  COMMON,
+  duration,
+  effective,
+  filamentPicks,
+  fitProblem,
+  flatFaces,
+  gramsPerFilament,
+  groundOf,
+  IDENTITY,
+  largestFace,
+  layOn,
+  resetKeys,
+  rowChanged,
+  rowText,
+  sceneTriangles,
+  setValues,
+  sizeAfter,
+  sortPrinters,
+  stageOf,
+  stepValue,
+  summary,
+  tabChanges,
+  TABS,
+  text,
+  turn,
+  type Bed,
+  type CommonRow,
+  type FilChoice,
+  type PrinterChoice,
+  type Rot,
+  type Tab,
+  type Values,
+} from "./slicerLogic";
+import "./SlicerWorkspace.css";
+
+const GcodeView = lazy(() => import("../viewer/gcode/GcodeView"));
+
+interface Part {
+  key: number;
+  libraryId: number;
+  name: string;
+  stl: boolean;
+  tri: Float32Array | null;
+  colour: string | null;
+  rot: Rot;
+  /** "as modelled" / "on the face you clicked" / "largest face down". */
+  face: string;
+  copies: number;
+  fil: FilChoice;
+  error?: string;
+}
+
+interface Props {
+  start: { libraryIds?: number[]; printerId?: number | null };
+  /** Files dropped while open. */
+  more: { ids: number[]; n: number } | null;
+  statusOf: (id: number) => PrinterStatus | null;
+  onClose: () => void;
+  onToast: (text: string) => void;
+}
+
+const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+let partKey = 0;
+
+const STATE_WORD: Record<string, string> = { idle: "Idle", printing: "Printing", paused: "Paused", error: "Error", offline: "Offline" };
+
+function stateText(p: PrinterWithStatus, st: PrinterStatus | null): string {
+  const s = st ?? p.status;
+  const word = STATE_WORD[s?.state ?? "offline"] ?? s?.state ?? "Offline";
+  if (s && (s.state === "printing" || s.state === "paused") && s.remaining_time) return `${word} · free in ${duration(s.remaining_time)}`;
+  return word;
+}
+
+function slotColour(s: LoadedSlot): string[] {
+  const sp = s.spool;
+  if (sp) return sp.multi_color_hexes.length ? sp.multi_color_hexes : sp.color_hex ? [sp.color_hex] : [];
+  const c = s.tray?.color?.replace(/^#/, "").slice(0, 6);
+  return c ? [c] : [];
+}
+
+function slotName(s: LoadedSlot): string {
+  return s.spool?.name ?? s.tray?.material ?? "Empty";
+}
+
+export default function SlicerWorkspace({ start, more, statusOf, onClose, onToast }: Props) {
+  const phone = usePhone();
+  const titleId = useId();
+  const { openSend } = useSend();
+
+  // ── data ──
+  const [printers, setPrinters] = useState<PrinterWithStatus[]>([]);
+  const [mapped, setMapped] = useState<Set<number>>(new Set());
+  const [orca, setOrca] = useState<string>("");
+  const [schema, setSchema] = useState<SettingsSchema | null>(null);
+  const [printerId, setPrinterId] = useState<number | null>(start.printerId ?? null);
+  const [view, setView] = useState<MappingView | null>(null);
+  const [nozzle, setNozzle] = useState<number | null>(null);
+  const [procs, setProcs] = useState<ProcessList | null>(null);
+  const [process, setProcess] = useState<string | null>(null);
+  const [base, setBase] = useState<Values>({});
+  const [bed, setBed] = useState<Bed | null>(null);
+  const [slots, setSlots] = useState<LoadedSlot[]>([]);
+  const [stock, setStock] = useState<SpoolRow[] | null>(null);
+  const [error, setError] = useState("");
+
+  // ── edit state ──
+  const [parts, setParts] = useState<Part[]>([]);
+  const [sel, setSel] = useState(0);
+  const [overrides, setOverrides] = useState<Values>({});
+  const [tab, setTab] = useState<Tab>("support");
+  const [allOpen, setAllOpen] = useState(false);
+  const [faceTool, setFaceTool] = useState(false);
+  const [arrangeOn, setArrangeOn] = useState(true);
+  const [orient, setOrient] = useState(false);
+  const [sheetUp, setSheetUp] = useState(false);
+
+  // ── job ──
+  const [job, setJob] = useState<SliceJobInfo | null>(null);
+  const [plate, setPlate] = useState(1);
+  const [gcode, setGcode] = useState<string | null>(null);
+  const [gcodeErr, setGcodeErr] = useState("");
+  const [askClose, setAskClose] = useState(false);
+  const [busy, setBusy] = useState(false);
+  /** The result left by "Back to edit": replaced by the next slice. */
+  const editing = useRef<SliceJobInfo | null>(null);
+  const stage = stageOf(job);
+  /** The 3D bed stays up while Orca works (under the progress). */
+  const showPrep = stage !== "result";
+
+  // Printers, mappings, Orca, schema.
+  useEffect(() => {
+    api.listPrinters().then(setPrinters, (e) => setError(errText(e)));
+    slicing.mappings().then((m) => setMapped(new Set(m.map((x) => x.printer_id))), () => {});
+    slicing.status().then(
+      (s) => setOrca(s.orca.found ? `OrcaSlicer ${s.orca.version ?? ""} · found as ${s.orca.how ?? "?"}` : `OrcaSlicer not found${s.orca.reason ? `: ${s.orca.reason}` : ""}`),
+      () => {},
+    );
+    slicing.schema().then(setSchema, () => {});
+  }, []);
+
+  // Parts from the Library.
+  const addParts = useCallback((ids: number[]) => {
+    for (const id of ids) {
+      const key = ++partKey;
+      setParts((ps) => [...ps, { key, libraryId: id, name: `#${id}`, stl: true, tri: null, colour: null, rot: IDENTITY, face: "as modelled", copies: 1, fil: { kind: "auto" } }]);
+      lib.details(id).then(
+        (d) => setParts((ps) => ps.map((p) => (p.key === key ? { ...p, name: d.entry.name, stl: isStlName(d.entry.name) } : p))),
+        () => {},
+      );
+      getBytes(`/api/library/files/${id}/model`)
+        .then((b) => sceneTriangles(parseScene(b)))
+        .then(
+          ({ tri, colour }) => setParts((ps) => ps.map((p) => (p.key === key ? { ...p, tri, colour } : p))),
+          (e) => setParts((ps) => ps.map((p) => (p.key === key ? { ...p, error: errText(e) } : p))),
+        );
+    }
+  }, []);
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    addParts(start.libraryIds ?? []);
+  }, [addParts, start.libraryIds]);
+  useEffect(() => {
+    if (more) addParts(more.ids);
+  }, [more, addParts]);
+
+  // The printer list, best first.
+  const choices: PrinterChoice[] = useMemo(
+    () =>
+      sortPrinters(
+        printers.map((p) => {
+          const st = statusOf(p.id) ?? p.status;
+          return {
+            id: p.id,
+            name: p.name,
+            state: st?.state ?? "offline",
+            mapped: mapped.has(p.id),
+            match: false,
+            left: st?.remaining_time ?? null,
+          };
+        }),
+      ),
+    [printers, mapped, statusOf],
+  );
+  useEffect(() => {
+    if (printerId == null && choices.length && choices[0].mapped) setPrinterId(choices[0].id);
+  }, [choices, printerId]);
+
+  // Printer → its nozzles and slots.
+  useEffect(() => {
+    if (printerId == null) return;
+    setView(null);
+    setNozzle(null);
+    slicing.mapping(printerId).then(
+      (v) => {
+        setView(v);
+        setNozzle(v.current);
+      },
+      (e) => setError(errText(e)),
+    );
+    spoolsApi.slots(printerId).then(setSlots, () => setSlots([]));
+  }, [printerId]);
+
+  // Printer + nozzle → qualities.
+  useEffect(() => {
+    if (printerId == null || nozzle == null) return;
+    slicing.processes(printerId, nozzle).then(
+      (p) => {
+        setProcs(p);
+        setProcess((cur) => (cur && p.processes.includes(cur) ? cur : p.default_process ?? p.processes[0] ?? null));
+      },
+      (e) => setError(errText(e)),
+    );
+  }, [printerId, nozzle]);
+
+  // Printer + nozzle + quality → the preset's values and the bed.
+  const [loadingValues, setLoadingValues] = useState(false);
+  useEffect(() => {
+    if (printerId == null || nozzle == null || !procs?.mapped || !process) return;
+    let live = true;
+    setLoadingValues(true);
+    slicing
+      .settings({ printer_id: printerId, nozzle, machine: null, process, filaments: [], overrides: {} })
+      .then(
+        (vals) => {
+          if (!live) return;
+          const m: Values = {};
+          for (const v of vals) m[v.key] = v.value;
+          setBase(m);
+          setBed(bedOf(m));
+          setError("");
+        },
+        (e) => live && setError(errText(e)),
+      )
+      .finally(() => live && setLoadingValues(false));
+    return () => {
+      live = false;
+    };
+  }, [printerId, nozzle, process, procs?.mapped]);
+
+  // Slice progress.
+  const jobId = job?.id ?? null;
+  const onEvent = useCallback(
+    (e: { type: string; [k: string]: unknown }) => {
+      if (e.type !== "slice_job") return;
+      const j = e.job as SliceJobInfo;
+      if (j.id === jobId) setJob(j);
+    },
+    [jobId],
+  );
+  useEventStream(onEvent, ["slice"]);
+  // Fallback poll while slicing (the event stream may be reconnecting).
+  useEffect(() => {
+    if (stage !== "slicing" || !jobId) return;
+    const t = setInterval(() => slicing.job(jobId).then(setJob, () => {}), 2000);
+    return () => clearInterval(t);
+  }, [stage, jobId]);
+  useEffect(() => {
+    if (job?.state === "failed") setError(job.error ?? "Slicing failed.");
+  }, [job?.state, job?.error]);
+
+  // Result → G-code for the shown plate.
+  useEffect(() => {
+    if (stage !== "result" || !jobId) return;
+    const ctl = new AbortController();
+    setGcode(null);
+    setGcodeErr("");
+    getGcode(slicing.gcodePath(jobId, plate), ctl.signal).then(
+      (r) => setGcode(latin1(r.bytes)),
+      (e) => !ctl.signal.aborted && setGcodeErr(errText(e)),
+    );
+    return () => ctl.abort();
+  }, [stage, jobId, plate]);
+
+  // ── derived ──
+  const printer = printers.find((p) => p.id === printerId) ?? null;
+  const get = useCallback((k: string) => effective(base, overrides, k), [base, overrides]);
+  const sizes = parts.map((p) => (p.tri ? sizeAfter(p.tri, p.rot) : ([0, 0, 0] as [number, number, number])));
+  const tooBig = fitProblem(
+    parts.map((p, i) => ({ name: p.name, size: sizes[i] })),
+    bed,
+  );
+  const placed = useMemo(
+    () => (bed ? arrange(sizes.map((s) => [s[0], s[1]] as [number, number]), parts.map((p) => p.copies), bed) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [bed, parts],
+  );
+  const plates = placed.reduce((a, p) => Math.max(a, p.plate + 1), 0);
+  const anyFace = parts.some((p) => p.face !== "as modelled");
+  // A change made before the preset was read, or one a new quality already has, is no change.
+  useEffect(() => setOverrides((o) => setValues(base, {}, o)), [base]);
+  const changed = Object.keys(overrides).length;
+  const label = useCallback(
+    (k: string) => {
+      const d = schema?.settings.find((s) => s.key === k);
+      return d?.full_label || d?.label || k;
+    },
+    [schema],
+  );
+  const isBool = useCallback((k: string) => schema?.settings.find((s) => s.key === k)?.type === "bool", [schema]);
+  const installedOther = view?.installed != null && nozzle != null && Math.abs(view.installed - nozzle) > 0.001;
+
+  const block: string | null =
+    printerId == null
+      ? "Pick a printer."
+      : procs && !procs.mapped
+        ? `No slicing profile for a ${nozzle} mm nozzle on ${printer?.name ?? "this printer"}.`
+        : !parts.length
+          ? "Add a part to slice."
+          : parts.some((p) => p.error)
+            ? `${parts.find((p) => p.error)?.name} could not be read.`
+            : parts.some((p) => !p.tri)
+              ? "Loading the parts…"
+              : tooBig;
+
+  // ── 3D view (Prepare) ──
+  const host = useRef<HTMLDivElement>(null);
+  const view3d = useRef<PrepareStage | null>(null);
+  const [glError, setGlError] = useState("");
+  const selRef = useRef(sel);
+  selRef.current = sel;
+  const partsRef = useRef(parts);
+  partsRef.current = parts;
+  useEffect(() => {
+    if (!showPrep || !host.current) return;
+    try {
+      view3d.current = createPrepareStage(host.current, {
+        onSelect: (i) => setSel(i),
+        onFace: (i, n) => {
+          setParts((ps) => ps.map((p, j) => (j === i ? { ...p, rot: layOn(n), face: "on the face you clicked" } : p)));
+          setFaceTool(false);
+          setOrient(false);
+        },
+      });
+    } catch (e) {
+      setGlError(`No 3D view: ${errText(e)}`);
+    }
+    return () => {
+      view3d.current?.dispose();
+      view3d.current = null;
+    };
+  }, [showPrep]);
+  useEffect(() => {
+    if (bed) view3d.current?.setBed(bed);
+  }, [bed, stage]);
+  useEffect(() => {
+    view3d.current?.setParts(
+      parts.filter((p) => p.tri).map((p) => ({ tri: p.tri as Float32Array, rot: p.rot, colour: p.colour })),
+      placed,
+      0,
+    );
+  }, [parts, placed, stage]);
+  useEffect(() => {
+    view3d.current?.select(parts.length ? sel : null);
+  }, [sel, parts.length, stage, placed]);
+  useEffect(() => {
+    view3d.current?.setFaceTool(faceTool);
+  }, [faceTool, stage]);
+
+  // ── actions ──
+  const selPart = parts[sel] ?? null;
+  const setPart = (i: number, f: (p: Part) => Part) => setParts((ps) => ps.map((p, j) => (j === i ? f(p) : p)));
+  const rotate = (axis: "x" | "y" | "z") =>
+    selPart && setPart(sel, (p) => ({ ...p, rot: turn(p.rot, axis), face: axis === "z" && p.face !== "as modelled" ? p.face : "turned by hand" }));
+  const largest = () => {
+    if (!selPart?.tri) return;
+    const f = largestFace(flatFaces(selPart.tri));
+    if (f) setPart(sel, (p) => ({ ...p, rot: layOn(f.normal), face: "largest face down" }));
+    setOrient(false);
+  };
+
+  const slice = async () => {
+    if (block || busy || printerId == null) return;
+    setBusy(true);
+    setError("");
+    try {
+      // A previous unsaved result is replaced.
+      const prev = editing.current;
+      editing.current = null;
+      if (prev && prev.state === "done") await slicing.discard(prev.id).catch(() => {});
+      const { filaments, index } = filamentPicks(parts.map((p) => p.fil));
+      const j = await slicing.start({
+        printer_id: printerId,
+        nozzle,
+        machine: null,
+        process,
+        parts: parts.map((p, i) => ({
+          library_id: p.libraryId,
+          copies: p.copies,
+          filament: index[i],
+          ground: p.stl ? groundOf(p.rot) : null,
+        })),
+        filaments,
+        arrange: arrangeOn,
+        orient: orient && !anyFace,
+        overrides,
+        name: parts[0]?.name ?? null,
+      });
+      setPlate(1);
+      setJob(j);
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const cancelSlice = async () => {
+    if (!job) return;
+    try {
+      setJob(await slicing.cancel(job.id));
+    } catch (e) {
+      setError(errText(e));
+    }
+  };
+
+  const save = async (): Promise<SliceJobInfo | null> => {
+    if (!job) return null;
+    if (job.state === "saved") return job;
+    setBusy(true);
+    try {
+      const j = await slicing.save(job.id);
+      setJob(j);
+      onToast(`Saved ${j.name} to Library › Sliced.`);
+      return j;
+    } catch (e) {
+      setError(errText(e));
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const discard = async () => {
+    if (job && job.state === "done") await slicing.discard(job.id).catch(() => {});
+    setJob(null);
+  };
+
+  const send = async () => {
+    const j = await save();
+    if (j?.saved_entry_id != null) openSend(j.saved_entry_id, { printerId: j.printer_id });
+  };
+
+  const close = useCallback(() => {
+    if (closeNeedsAsk(job)) setAskClose(true);
+    else if (stage === "slicing") {
+      if (job) void slicing.cancel(job.id).catch(() => {});
+      onClose();
+    } else {
+      // A result left by "Back to edit" and never saved goes with the popup.
+      const prev = editing.current;
+      if (prev && prev.state === "done") void slicing.discard(prev.id).catch(() => {});
+      onClose();
+    }
+  }, [job, stage, onClose]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || document.querySelector(".sd-scrim")) return;
+      if (allOpen) setAllOpen(false);
+      else if (askClose) setAskClose(false);
+      else close();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [allOpen, askClose, close]);
+
+  // ── render ──
+  const STEPS: { id: typeof stage; label: string }[] = [
+    { id: "prepare", label: "1 Prepare" },
+    { id: "slicing", label: "2 Slicing" },
+    { id: "result", label: "3 Result" },
+  ];
+
+  const panel =
+    stage === "result" && job ? (
+      <ResultPanel job={job} printerName={printer?.name ?? "—"} slots={slots} picks={parts.map((p) => p.fil)} base={base} overrides={overrides} label={label} isBool={isBool} />
+    ) : (
+      <div className="slx-panel__body">
+        <PrinterPicker
+          choices={choices}
+          printers={printers}
+          value={printerId}
+          onChange={setPrinterId}
+          slots={slots}
+          bed={bed}
+          fit={tooBig}
+          statusOf={statusOf}
+        />
+        {view && <NozzleRow view={view} value={nozzle} onChange={setNozzle} warn={installedOther} />}
+        <section className="slx-sec" aria-label="Parts and filament">
+          <h3 className="slx-label">Parts and filament</h3>
+          {parts.map((p, i) => (
+            <PartCard
+              key={p.key}
+              part={p}
+              size={sizes[i]}
+              selected={i === sel}
+              onSelect={() => setSel(i)}
+              onCopies={(n) => setPart(i, (x) => ({ ...x, copies: n }))}
+              onRemove={() => {
+                setParts((ps) => ps.filter((_, j) => j !== i));
+                setSel((s) => Math.max(0, Math.min(s, parts.length - 2)));
+              }}
+              onFil={(f) => setPart(i, (x) => ({ ...x, fil: f }))}
+              slots={slots}
+              stock={stock}
+              loadStock={() => stock ?? spoolsApi.list().then(setStock, () => setStock([]))}
+              printerName={printer?.name ?? "the printer"}
+              guessed={job?.guessed ?? []}
+            />
+          ))}
+          <AddParts onAdd={addParts} />
+        </section>
+        <section className="slx-sec" aria-label="Print settings">
+          <div className="slx-sec__head">
+            <h3 className="slx-label">Print settings</h3>
+            <button type="button" className="ui-btn ui-btn--small" onClick={() => setAllOpen(true)} aria-expanded={allOpen}>
+              All settings{changed ? ` · ${changed} changed` : ""}
+            </button>
+          </div>
+          <label className="slx-field">
+            <span className="slx-field__label">Quality</span>
+            <select className="slx-select" value={process ?? ""} onChange={(e) => setProcess(e.target.value)} disabled={!procs?.processes.length}>
+              {(procs?.processes ?? []).map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="slx-summary" aria-live="polite">
+            {loadingValues && !Object.keys(base).length ? "Reading the preset…" : summary(get)}
+          </p>
+          <div className="slx-tabs" role="tablist" aria-label="Setting groups">
+            {TABS.map((t) => {
+              const n = tabChanges(t.id, overrides);
+              return (
+                <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className="slx-tab" onClick={() => setTab(t.id)}>
+                  {t.label}
+                  {n ? ` · ${n}` : ""}
+                </button>
+              );
+            })}
+          </div>
+          <div role="tabpanel" className="slx-rows">
+            {COMMON.filter((r) => r.tab === tab && (!r.visible || r.visible(get))).map((r) => (
+              <CommonRowView
+                key={r.id}
+                row={r}
+                get={get}
+                base={base}
+                changed={rowChanged(r, overrides)}
+                onSet={(vals) => setOverrides((o) => setValues(base, o, vals))}
+                onReset={() => setOverrides((o) => resetKeys(o, r.keys))}
+              />
+            ))}
+          </div>
+        </section>
+      </div>
+    );
+
+  const toolbar = stage === "prepare" && (
+    <div className="slx-tools" role="toolbar" aria-label="Part tools">
+      <button
+        type="button"
+        className="ui-btn ui-btn--small"
+        aria-pressed={faceTool}
+        disabled={!selPart?.stl || !selPart.tri}
+        title={selPart && !selPart.stl ? "Face tools work on STL parts" : undefined}
+        onClick={() => setFaceTool((f) => !f)}
+      >
+        Lay on face
+      </button>
+      <button type="button" className="ui-btn ui-btn--small" disabled={!selPart?.stl || !selPart.tri} onClick={largest}>
+        Largest face down
+      </button>
+      {(["x", "y", "z"] as const).map((a) => (
+        <button key={a} type="button" className="ui-btn ui-btn--small" disabled={!selPart?.stl || !selPart.tri} onClick={() => rotate(a)}>
+          {a.toUpperCase()} 90°
+        </button>
+      ))}
+      <span className="slx-tools__div" aria-hidden="true" />
+      <label className="slx-check">
+        <input type="checkbox" checked={arrangeOn} onChange={(e) => setArrangeOn(e.target.checked)} /> Auto-arrange
+      </label>
+      <label className="slx-check" title={anyFace ? "off: you picked a face" : undefined}>
+        <input type="checkbox" checked={orient && !anyFace} disabled={anyFace} onChange={(e) => setOrient(e.target.checked)} /> Auto-orient
+      </label>
+      <span className="slx-tools__sel">Selected: {selPart?.name ?? "—"}</span>
+    </div>
+  );
+  const hint =
+    stage === "prepare"
+      ? faceTool
+        ? `Click a flat face of ${selPart?.name ?? "the part"}: it goes down on the bed. Copies share it.`
+        : bed
+          ? `Bed ${Math.round(bed.width)} × ${Math.round(bed.depth)} mm${plates > 1 ? ` · about ${plates} plates` : ""} · click a part to select it`
+          : "Pick a printer to see its bed."
+      : null;
+
+  const status =
+    stage === "prepare"
+      ? block ?? `${parts.length} part${parts.length === 1 ? "" : "s"} · ${process ?? "—"} · ${changed} setting${changed === 1 ? "" : "s"} changed · nothing is sent until you press Send`
+      : stage === "slicing"
+        ? `Slicing for ${printer?.name ?? "the printer"}…`
+        : job?.state === "saved"
+          ? `Saved to Library › Sliced as ${job.name}.`
+          : "Not saved yet: Save keeps it in the Library, Send saves it first.";
+
+  const nPlates = job?.plates.length ?? 0;
+  // Desktop: over the left of the 3D view. Phone: over the whole popup.
+  const allSettings = allOpen && stage === "prepare" && (
+    <AllSettings
+      schema={schema}
+      base={base}
+      overrides={overrides}
+      title={`${process ?? "—"} on ${printer?.name ?? "—"}`}
+      onSet={(k, v) => setOverrides((o) => setValues(base, o, { [k]: v }))}
+      onReset={(k) => setOverrides((o) => resetKeys(o, [k]))}
+      onClose={() => setAllOpen(false)}
+    />
+  );
+
+  return (
+    <OverlayPortal>
+      <div className={`slx-scrim${phone ? " slx-scrim--phone" : ""}`} role="presentation">
+        <div role="dialog" aria-modal="true" aria-labelledby={titleId} className={`slx${phone ? " slx--phone" : ""}`} data-stage={stage}>
+          <header className="slx__head">
+            <h2 id={titleId} className="slx__title">
+              Slicer
+            </h2>
+            <ol className="slx-steps" aria-label="Steps">
+              {STEPS.map((s) => (
+                <li key={s.id} className="slx-step" aria-current={s.id === stage ? "step" : undefined}>
+                  {s.label}
+                </li>
+              ))}
+            </ol>
+            {!phone && <span className="slx__orca">{orca}</span>}
+            <button type="button" className="slx-close" aria-label="Close" onClick={close}>
+              ✕
+            </button>
+          </header>
+          {error && (
+            <p className="slx-error" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="slx__body">
+            <aside inert={stage === "slicing"} className={`slx-panel${phone && sheetUp ? " slx-panel--up" : ""}`} aria-label={stage === "result" ? "Result" : "Slicing setup"}>
+              {phone && (
+                <button type="button" className="slx-panel__handle" aria-expanded={sheetUp} onClick={() => setSheetUp((u) => !u)}>
+                  {sheetUp ? "▾ Show the view" : "▴ Settings"}
+                </button>
+              )}
+              {panel}
+            </aside>
+            <div className="slx-view">
+              {toolbar}
+              {hint && <p className="slx-hint">{hint}</p>}
+              {stage === "result" && nPlates > 1 && (
+                <div className="slx-plates" role="group" aria-label="Plates">
+                  {job?.plates.map((p) => (
+                    <button key={p.index} type="button" className="ui-btn ui-btn--small" aria-pressed={plate === p.index} onClick={() => setPlate(p.index)}>
+                      Plate {p.index}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="slx-view__stage">
+                {stage === "result" ? (
+                  <Suspense fallback={<p className="slx-note">Loading the G-code view…</p>}>
+                    <GcodeView text={gcode} error={gcodeErr || undefined} />
+                  </Suspense>
+                ) : (
+                  <div ref={host} className="slx-canvas" aria-label="3D view of the bed" />
+                )}
+                {glError && <p className="slx-note">{glError}</p>}
+                {stage === "slicing" && job && (
+                  <div className="slx-progress" role="status">
+                    <p className="slx-progress__title">Slicing for {printer?.name ?? "the printer"}…</p>
+                    <ProgressBar value={job.progress?.percent ?? 0} label="Slicing progress" height={8} />
+                    <p className="slx-progress__step">
+                      <span>{job.progress?.message ?? (job.state === "queued" ? "Waiting for the slicer…" : "Starting OrcaSlicer…")}</span>
+                      <span>{job.progress?.percent ?? 0} %</span>
+                    </p>
+                    <button type="button" className="ui-btn ui-btn--secondary" onClick={() => void cancelSlice()}>
+                      Cancel
+                    </button>
+                  </div>
+                )}
+                {!phone && allSettings}
+              </div>
+            </div>
+          </div>
+          {phone && allSettings}
+          <footer className="slx__foot">
+            <span className={`slx-status${stage === "prepare" && block ? " slx-status--warn" : ""}`} role="status">
+              {status}
+            </span>
+            {stage === "prepare" && (
+              <>
+                <button type="button" className="ui-btn ui-btn--secondary" onClick={close}>
+                  Cancel
+                </button>
+                <button type="button" className="ui-btn ui-btn--primary" disabled={!!block || busy} title={block ?? undefined} onClick={() => void slice()}>
+                  Slice
+                </button>
+              </>
+            )}
+            {stage === "result" && (
+              <>
+                <button type="button" className="ui-btn ui-btn--secondary" onClick={() => {
+                    editing.current = job;
+                    setJob(null);
+                  }}>
+                  ← Back to edit
+                </button>
+                <button type="button" className="ui-btn ui-btn--secondary" disabled={busy || job?.state === "saved"} onClick={() => void discard()}>
+                  Discard
+                </button>
+                <button type="button" className="ui-btn ui-btn--secondary" disabled={busy || job?.state === "saved"} onClick={() => void save()}>
+                  {job?.state === "saved" ? "Saved" : "Save"}
+                </button>
+                <button type="button" className="ui-btn ui-btn--primary" disabled={busy} onClick={() => void send()}>
+                  Send…
+                </button>
+              </>
+            )}
+          </footer>
+          {askClose && (
+            <div className="slx-ask" role="alertdialog" aria-labelledby={`${titleId}-ask`}>
+              <p id={`${titleId}-ask`} className="slx-ask__title">
+                Keep this slice?
+              </p>
+              <div className="slx-ask__row">
+                <button
+                  type="button"
+                  className="ui-btn ui-btn--primary"
+                  onClick={async () => {
+                    if (await save()) onClose();
+                  }}
+                >
+                  Save to Library
+                </button>
+                <button
+                  type="button"
+                  className="ui-btn ui-btn--secondary"
+                  onClick={async () => {
+                    await discard();
+                    onClose();
+                  }}
+                >
+                  Discard
+                </button>
+                <button type="button" className="ui-btn ui-btn--secondary" onClick={() => setAskClose(false)}>
+                  Stay
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </OverlayPortal>
+  );
+}
+
+// ── printer ─────────────────────────────────────────────────────────────────
+
+function PrinterPicker({
+  choices,
+  printers,
+  value,
+  onChange,
+  slots,
+  bed,
+  fit,
+  statusOf,
+}: {
+  choices: PrinterChoice[];
+  printers: PrinterWithStatus[];
+  value: number | null;
+  onChange: (id: number) => void;
+  slots: LoadedSlot[];
+  bed: Bed | null;
+  fit: string | null;
+  statusOf: (id: number) => PrinterStatus | null;
+}) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const off = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
+    window.addEventListener("mousedown", off);
+    return () => window.removeEventListener("mousedown", off);
+  }, [open]);
+  const cur = printers.find((p) => p.id === value) ?? null;
+  const shown = choices.filter((c) => c.name.toLowerCase().includes(q.trim().toLowerCase()));
+  return (
+    <section className="slx-sec slx-printer" aria-label="Printer" ref={box}>
+      <h3 className="slx-label">Printer</h3>
+      <button type="button" className="slx-printer__btn" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        <span className="slx-printer__name">{cur?.name ?? "Pick a printer"}</span>
+        {cur && <span className="slx-printer__state">{stateText(cur, statusOf(cur.id))}</span>}
+        <span className="slx-printer__slots" aria-label="Loaded filament">
+          {slots.slice(0, 8).map((s) => (
+            <FilamentSwatch key={s.tool} colours={slotColour(s)} size={12} />
+          ))}
+        </span>
+        <span className={`slx-printer__fit${fit ? " slx-printer__fit--bad" : ""}`}>
+          {bed ? (fit ? "a part is too big" : `Bed ${Math.round(bed.width)} × ${Math.round(bed.depth)} mm · everything fits`) : ""}
+        </span>
+        <span aria-hidden="true" className="slx-printer__caret">
+          ▾
+        </span>
+      </button>
+      {open && (
+        <div className="slx-printer__menu">
+          {choices.length > 6 && (
+            <input className="slx-input" type="search" placeholder="Search printers" aria-label="Search printers" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
+          )}
+          <ul role="listbox" aria-label="Printers" className="slx-printer__list">
+            {shown.map((c) => {
+              const p = printers.find((x) => x.id === c.id);
+              return (
+                <li key={c.id} role="option" aria-selected={c.id === value} aria-disabled={!c.mapped}>
+                  <button
+                    type="button"
+                    className="slx-printer__opt"
+                    disabled={!c.mapped}
+                    onClick={() => {
+                      onChange(c.id);
+                      setOpen(false);
+                    }}
+                  >
+                    <span className="slx-printer__name">{c.name}</span>
+                    <span className="slx-printer__state">{p ? stateText(p, statusOf(c.id)) : c.state}</span>
+                    {!c.mapped && <span className="slx-printer__why">No Orca profile yet</span>}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          <Link className="slx-link" to="/settings/slicing">
+            Map an Orca profile to more printers →
+          </Link>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function NozzleRow({ view, value, onChange, warn }: { view: MappingView; value: number | null; onChange: (n: number) => void; warn: boolean }) {
+  const sizes = view.nozzles.filter((n) => n.mapping || n.installed);
+  return (
+    <section className="slx-sec" aria-label="Nozzle">
+      <div className="slx-seg" role="radiogroup" aria-label="Nozzle size">
+        <span className="slx-field__label">Nozzle</span>
+        {sizes.map((n) => (
+          <button
+            key={n.nozzle}
+            type="button"
+            role="radio"
+            aria-checked={value != null && Math.abs(n.nozzle - value) < 0.001}
+            className="slx-seg__opt"
+            title={n.installed ? "Fitted (the printer reports it)" : undefined}
+            onClick={() => onChange(n.nozzle)}
+          >
+            {n.installed ? "● " : ""}
+            {n.nozzle}
+          </button>
+        ))}
+      </div>
+      {warn && view.installed != null && (
+        <p className="slx-warn">
+          Not installed ({view.installed} is). Send will ask you to swap first.
+        </p>
+      )}
+    </section>
+  );
+}
+
+// ── parts ───────────────────────────────────────────────────────────────────
+
+function PartCard({
+  part,
+  size,
+  selected,
+  onSelect,
+  onCopies,
+  onRemove,
+  onFil,
+  slots,
+  stock,
+  loadStock,
+  printerName,
+  guessed,
+}: {
+  part: Part;
+  size: [number, number, number];
+  selected: boolean;
+  onSelect: () => void;
+  onCopies: (n: number) => void;
+  onRemove: () => void;
+  onFil: (f: FilChoice) => void;
+  slots: LoadedSlot[];
+  stock: SpoolRow[] | null;
+  loadStock: () => void;
+  printerName: string;
+  guessed: string[];
+}) {
+  const [menu, setMenu] = useState(false);
+  const [other, setOther] = useState(false);
+  const slot = part.fil.kind === "slot" ? slots.find((s) => s.tool === (part.fil as { slot: number }).slot) : part.fil.kind === "auto" ? slots[0] : undefined;
+  const spool = part.fil.kind === "spool" ? stock?.find((s) => s.spool.id === (part.fil as { spoolId: number }).spoolId)?.spool : undefined;
+  const filName = spool ? `#${spool.id} ${spool.name}` : slot ? slotName(slot) : "Generic PLA";
+  const colours = spool ? (spool.color_hex ? [spool.color_hex] : []) : slot ? slotColour(slot) : [];
+  const isGuess = guessed.some((g) => g.includes(filName));
+  const badge = isGuess
+    ? { t: "guessed", tone: "warn" }
+    : part.fil.kind === "spool"
+      ? { t: "picked", tone: "info" }
+      : slot
+        ? { t: `from ${slot.label}`, tone: "ok" }
+        : { t: "generic", tone: "warn" };
+  const options: FilamentOption[] = (stock ?? [])
+    .filter((r) => !r.spool.archived)
+    .map((r) => ({
+      id: r.spool.id,
+      name: `#${r.spool.id} ${r.spool.name}`,
+      vendor: r.spool.vendor,
+      material: r.spool.material,
+      colours: r.spool.multi_color_hexes.length ? r.spool.multi_color_hexes : r.spool.color_hex ? [r.spool.color_hex] : [],
+      grams_left: r.spool.remaining_weight,
+    }));
+  return (
+    <div className={`slx-part${selected ? " slx-part--sel" : ""}`} onClick={onSelect}>
+      <div className="slx-part__row">
+        <span className="slx-part__name">{part.name}</span>
+        <button type="button" className="slx-x" aria-label={`Remove ${part.name}`} onClick={(e) => (e.stopPropagation(), onRemove())}>
+          ✕
+        </button>
+      </div>
+      <div className="slx-part__row slx-part__meta">
+        <span>
+          {part.error ? part.error : part.tri ? `${Math.round(size[0])} × ${Math.round(size[1])} × ${Math.round(size[2])} mm · ${part.face}` : "Loading…"}
+        </span>
+        <span className="slx-stepper" role="group" aria-label="Copies">
+          <button type="button" aria-label="Fewer copies" disabled={part.copies <= 1} onClick={(e) => (e.stopPropagation(), onCopies(part.copies - 1))}>
+            −
+          </button>
+          <output aria-live="polite">{part.copies}</output>
+          <button type="button" aria-label="More copies" disabled={part.copies >= 200} onClick={(e) => (e.stopPropagation(), onCopies(part.copies + 1))}>
+            +
+          </button>
+        </span>
+      </div>
+      <button type="button" className="slx-fil" aria-expanded={menu} onClick={(e) => (e.stopPropagation(), setMenu((m) => !m))}>
+        <FilamentSwatch colours={colours} size={14} />
+        <span className="slx-fil__name">{filName}</span>
+        <span className={`slx-badge slx-badge--${badge.tone}`}>{badge.t}</span>
+      </button>
+      {menu && (
+        <div className="slx-fil__menu" onClick={(e) => e.stopPropagation()}>
+          <p className="slx-note-sm">Loaded on {printerName} first. The Orca profile comes from the spool's filament.</p>
+          <ul className="slx-fil__list">
+            {slots.map((s) => (
+              <li key={s.tool}>
+                <button
+                  type="button"
+                  className="slx-fil__opt"
+                  onClick={() => {
+                    onFil({ kind: "slot", slot: s.tool });
+                    setMenu(false);
+                  }}
+                >
+                  <FilamentSwatch colours={slotColour(s)} size={14} />
+                  <span>{slotName(s)}</span>
+                  <span className="slx-note-sm">{s.label}</span>
+                </button>
+              </li>
+            ))}
+            <li>
+              <button
+                type="button"
+                className="slx-fil__opt"
+                onClick={() => {
+                  loadStock();
+                  setOther(true);
+                }}
+              >
+                Other spool from stock…
+              </button>
+            </li>
+          </ul>
+          {other && (
+            <FilamentPicker
+              options={options}
+              value={part.fil.kind === "spool" ? part.fil.spoolId : null}
+              label="Spool from stock"
+              placeholder={stock ? "Pick a spool" : "Loading spools…"}
+              onChange={(id) => {
+                onFil({ kind: "spool", spoolId: id });
+                setMenu(false);
+                setOther(false);
+              }}
+            />
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AddParts({ onAdd }: { onAdd: (ids: number[]) => void }) {
+  const [open, setOpen] = useState(false);
+  const [path, setPath] = useState("");
+  const [q, setQ] = useState("");
+  const [rows, setRows] = useState<LibraryEntry[] | null>(null);
+  const [drag, setDrag] = useState(false);
+  const [err, setErr] = useState("");
+  const file = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    setRows(null);
+    lib.list(path).then(
+      (r) => live && setRows(r.entries),
+      (e) => live && setErr(errText(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [open, path]);
+  const upload = (files: File[]) => {
+    const ok = files.filter((f) => isModelName(f.name));
+    if (!ok.length) return setErr("Drop STL or 3MF files.");
+    setErr("");
+    lib.upload("Models", ok).then(
+      (r) => onAdd(r.entries.filter((e) => isModelName(e.name)).map((e) => e.id)),
+      (e) => setErr(errText(e)),
+    );
+  };
+  const words = q.trim().toLowerCase();
+  const shown = (rows ?? []).filter((e) => (e.kind === "folder" || isModelName(e.name)) && (!words || e.name.toLowerCase().includes(words)));
+  const up = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+  return (
+    <div
+      className={`slx-add${drag ? " slx-add--drag" : ""}`}
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDrag(true);
+      }}
+      onDragLeave={() => setDrag(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDrag(false);
+        upload([...e.dataTransfer.files]);
+      }}
+    >
+      <p className="slx-add__line">
+        <button type="button" className="slx-linkbtn" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+          + Add from Library
+        </button>
+        <span className="slx-note-sm">, or drop STL / 3MF here (</span>
+        <button type="button" className="slx-linkbtn" onClick={() => file.current?.click()}>
+          browse
+        </button>
+        <span className="slx-note-sm">)</span>
+      </p>
+      <input ref={file} type="file" accept=".stl,.3mf" multiple hidden onChange={(e) => upload([...(e.target.files ?? [])])} />
+      {err && <p className="slx-warn">{err}</p>}
+      {open && (
+        <div className="slx-add__pick">
+          <div className="slx-add__bar">
+            {path && (
+              <button type="button" className="ui-btn ui-btn--small" onClick={() => setPath(up)}>
+                ← Up
+              </button>
+            )}
+            <span className="slx-note-sm">Library{path ? ` › ${path.split("/").join(" › ")}` : ""}</span>
+          </div>
+          <input className="slx-input" type="search" placeholder="Filter this folder" aria-label="Filter this folder" value={q} onChange={(e) => setQ(e.target.value)} />
+          <ul className="slx-add__list">
+            {rows == null && <li className="slx-note-sm">Loading…</li>}
+            {rows && shown.length === 0 && <li className="slx-note-sm">No folder, STL or 3MF here.</li>}
+            {shown.map((r) => (
+              <li key={r.id}>
+                <button
+                  type="button"
+                  className="slx-fil__opt"
+                  onClick={() => {
+                    if (r.kind === "folder") {
+                      setPath(r.path);
+                      setQ("");
+                    } else {
+                      onAdd([r.id]);
+                      setOpen(false);
+                    }
+                  }}
+                >
+                  <span>{r.kind === "folder" ? `▸ ${r.name}` : r.name}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── settings ────────────────────────────────────────────────────────────────
+
+function CommonRowView({
+  row,
+  get,
+  base,
+  changed,
+  onSet,
+  onReset,
+}: {
+  row: CommonRow;
+  get: (k: string) => unknown;
+  base: Values;
+  changed: boolean;
+  onSet: (v: Values) => void;
+  onReset: () => void;
+}) {
+  const baseGet = (k: string) => base[k];
+  const sub = changed ? `preset: ${rowText(row, baseGet)} · ${row.keys.join(" + ")}` : null;
+  return (
+    <div className={`slx-row${changed ? " slx-row--changed" : ""}`}>
+      <div className="slx-row__text">
+        <span className="slx-row__label">{row.label}</span>
+        {sub && <span className="slx-row__sub">{sub}</span>}
+      </div>
+      <div className="slx-row__ctl">
+        {row.kind === "seg" && (
+          <div className="slx-seg" role="radiogroup" aria-label={row.label}>
+            {row.options.map((o) => (
+              <button key={o.value} type="button" role="radio" aria-checked={row.read(get) === o.value} className="slx-seg__opt" onClick={() => onSet(row.write(o.value))}>
+                {o.label}
+              </button>
+            ))}
+          </div>
+        )}
+        {row.kind === "select" && (
+          <select className="slx-select" aria-label={row.label} value={row.read(get)} onChange={(e) => onSet(row.write(e.target.value))}>
+            {!row.options.some((o) => o.value === row.read(get)) && <option value={row.read(get)}>{row.read(get)}</option>}
+            {row.options.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        )}
+        {row.kind === "step" && (
+          <span className="slx-stepper" role="group" aria-label={row.label}>
+            <button type="button" aria-label={`Less ${row.label.toLowerCase()}`} onClick={() => onSet({ [row.key]: stepValue(row, get(row.key), -1) })}>
+              −
+            </button>
+            <output aria-live="polite">{rowText(row, get)}</output>
+            <button type="button" aria-label={`More ${row.label.toLowerCase()}`} onClick={() => onSet({ [row.key]: stepValue(row, get(row.key), 1) })}>
+              +
+            </button>
+          </span>
+        )}
+        {changed && (
+          <button type="button" className="slx-reset" onClick={onReset}>
+            Reset
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function AllSettings({
+  schema,
+  base,
+  overrides,
+  title,
+  onSet,
+  onReset,
+  onClose,
+}: {
+  schema: SettingsSchema | null;
+  base: Values;
+  overrides: Values;
+  title: string;
+  onSet: (k: string, v: string) => void;
+  onReset: (k: string) => void;
+  onClose: () => void;
+}) {
+  const [q, setQ] = useState("");
+  const [onlyChanged, setOnlyChanged] = useState(false);
+  const cats = useMemo(() => {
+    const seen: string[] = [];
+    for (const s of schema?.settings ?? []) if (s.category && s.preset === "process" && !seen.includes(s.category)) seen.push(s.category);
+    return seen;
+  }, [schema]);
+  const [cat, setCat] = useState<string | null>(null);
+  const curCat = cat ?? cats[0] ?? null;
+  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = (schema?.settings ?? []).filter(
+    (s) =>
+      s.category &&
+      s.preset === "process" &&
+      s.key in base &&
+      (onlyChanged
+        ? s.key in overrides
+        : words.length
+          ? words.every((w) => `${s.label ?? ""} ${s.key} ${s.category}`.toLowerCase().includes(w))
+          : s.category === curCat),
+  );
+  return (
+    <div className="slx-all" role="dialog" aria-label="All settings">
+      <div className="slx-all__head">
+        <p className="slx-all__title">
+          All settings <span className="slx-note-sm">{title}</span>
+        </p>
+        <button type="button" className="slx-close" aria-label="Close all settings" onClick={onClose}>
+          ✕
+        </button>
+      </div>
+      <div className="slx-all__bar">
+        <input className="slx-input" type="search" placeholder="Search every setting" aria-label="Search settings" value={q} onChange={(e) => setQ(e.target.value)} />
+        <label className="slx-check">
+          <input type="checkbox" checked={onlyChanged} onChange={(e) => setOnlyChanged(e.target.checked)} /> Changed only
+        </label>
+      </div>
+      {!words.length && !onlyChanged && (
+        <div className="slx-tabs slx-tabs--wrap" role="tablist" aria-label="Categories">
+          {cats.map((c) => {
+            const n = (schema?.settings ?? []).filter((s) => s.category === c && s.key in overrides).length;
+            return (
+              <button key={c} type="button" role="tab" aria-selected={c === curCat} className="slx-tab" onClick={() => setCat(c)}>
+                {c}
+                {n ? ` · ${n}` : ""}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      <ul className="slx-all__list">
+        {!schema && <li className="slx-note-sm">Loading the settings list…</li>}
+        {schema && shown.length === 0 && (
+          <li className="slx-note-sm">{onlyChanged ? 'Nothing changed yet. Untick "Changed only" to see every setting in this group.' : "No setting matches."}</li>
+        )}
+        {shown.map((s) => {
+          const changed = s.key in overrides;
+          const v = text(changed ? overrides[s.key] : base[s.key]);
+          return (
+            <li key={s.key} className={`slx-row${changed ? " slx-row--changed" : ""}`}>
+              <div className="slx-row__text">
+                <span className="slx-row__label" title={s.tooltip ?? undefined}>
+                  {s.label ?? s.key}
+                </span>
+                <span className="slx-row__sub">{changed ? `preset: ${text(base[s.key]) || "—"} · ${s.key}` : s.key}</span>
+              </div>
+              <div className="slx-row__ctl">
+                {s.type === "bool" ? (
+                  <input type="checkbox" aria-label={s.label ?? s.key} checked={v === "1"} onChange={(e) => onSet(s.key, e.target.checked ? "1" : "0")} />
+                ) : s.enum_values.length ? (
+                  <select className="slx-select" aria-label={s.label ?? s.key} value={v} onChange={(e) => onSet(s.key, e.target.value)}>
+                    {!s.enum_values.includes(v) && <option value={v}>{v}</option>}
+                    {s.enum_values.map((ev, i) => (
+                      <option key={ev} value={ev}>
+                        {s.enum_labels[i] || ev}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <ValueInput value={v} unit={s.sidetext} label={s.label ?? s.key} onCommit={(nv) => onSet(s.key, nv)} />
+                )}
+                {changed && (
+                  <button type="button" className="slx-reset" onClick={() => onReset(s.key)}>
+                    Reset
+                  </button>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+function ValueInput({ value, unit, label, onCommit }: { value: string; unit: string | null; label: string; onCommit: (v: string) => void }) {
+  const [v, setV] = useState(value);
+  useEffect(() => setV(value), [value]);
+  return (
+    <span className="slx-value">
+      <input
+        className="slx-input slx-input--short"
+        aria-label={label}
+        value={v}
+        onChange={(e) => setV(e.target.value)}
+        onBlur={() => v !== value && onCommit(v)}
+        onKeyDown={(e) => e.key === "Enter" && v !== value && onCommit(v)}
+      />
+      {unit && <span className="slx-note-sm">{unit}</span>}
+    </span>
+  );
+}
+
+// ── result ──────────────────────────────────────────────────────────────────
+
+function ResultPanel({
+  job,
+  printerName,
+  slots,
+  picks,
+  base,
+  overrides,
+  label,
+  isBool,
+}: {
+  job: SliceJobInfo;
+  printerName: string;
+  slots: LoadedSlot[];
+  picks: FilChoice[];
+  base: Values;
+  overrides: Values;
+  label: (k: string) => string;
+  isBool: (k: string) => boolean;
+}) {
+  const time = job.plates.reduce((a, p) => a + p.time_secs, 0);
+  const grams = job.plates.reduce((a, p) => a + p.weight_g, 0);
+  const layers = job.plates.reduce((a, p) => Math.max(a, p.layer_count), 0);
+  const per = gramsPerFilament(job);
+  const { filaments } = filamentPicks(picks);
+  const changes = changeList(base, overrides, label, isBool);
+  return (
+    <div className="slx-panel__body">
+      <p className="slx-result__for">
+        Sliced for {printerName} · {job.process}
+        {job.nozzle != null ? ` · ${job.nozzle} mm nozzle` : ""}
+      </p>
+      <dl className="slx-facts">
+        <dt>Time</dt>
+        <dd>{duration(time)}</dd>
+        <dt>Filament</dt>
+        <dd>{grams.toFixed(1)} g</dd>
+        <dt>Plates</dt>
+        <dd>{job.plates.length}</dd>
+        <dt>Layers</dt>
+        <dd>{layers}</dd>
+      </dl>
+      <section className="slx-sec" aria-label="Filament">
+        <h3 className="slx-label">Filament</h3>
+        <ul className="slx-uses">
+          {[...per.entries()].map(([id, g]) => {
+            const pick = filaments[id - 1];
+            const slot = pick?.slot != null ? slots.find((s) => s.tool === pick.slot) : undefined;
+            const left = slot?.spool?.remaining_weight ?? null;
+            const short = left != null && g > left;
+            return (
+              <li key={id} className={short ? "slx-uses--short" : undefined}>
+                {slot && <FilamentSwatch colours={slotColour(slot)} size={12} />}
+                <span>{job.filaments[id - 1] ?? `Filament ${id}`}</span>
+                <span>
+                  {g.toFixed(1)} g{left != null ? ` used of ${Math.round(left)} g left` : ""}
+                  {short ? " · not enough" : ""}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+      <section className="slx-sec" aria-label="Changed from the preset">
+        <h3 className="slx-label">Changed from the preset</h3>
+        {changes.length ? (
+          <ul className="slx-list">
+            {changes.map((c) => (
+              <li key={c}>{c}</li>
+            ))}
+          </ul>
+        ) : (
+          <p className="slx-note-sm">Nothing. Sliced with the preset as it is.</p>
+        )}
+      </section>
+      <section className="slx-sec" aria-label="Warnings">
+        <h3 className="slx-label">Warnings</h3>
+        {job.warnings.length || job.guessed.length ? (
+          <ul className="slx-list">
+            {job.warnings.map((w, i) => (
+              <li key={i} className="slx-warn">
+                {w.reason || w.message}
+              </li>
+            ))}
+            {job.guessed.map((g) => (
+              <li key={g} className="slx-warn">
+                {g}: no Orca profile matches this filament exactly, so its material's generic one was used. Check temperatures before printing.
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="slx-note-sm">None. Orca reported a clean slice.</p>
+        )}
+      </section>
+    </div>
+  );
+}

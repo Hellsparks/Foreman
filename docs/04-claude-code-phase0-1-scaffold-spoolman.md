@@ -140,7 +140,7 @@ Clients that must keep working: Moonraker `[spoolman]` (uses Spoolman's websocke
 (Claude Code: record any place where this brief disagreed with upstream source, and what you did.)
 
 ### Foreman now slices, with the OrcaSlicer CLI — 2026-12-17 (owner's decision)
-- "Foreman doesn't slice" (docs/08, the Calistar entry below) no longer holds. Foreman drives an installed OrcaSlicer (2.5.0 or newer, found however it is installed); it does not bundle one. Backend and API only for now: docs/slicer.md (plan and API), docs/orca-probe.md (what the CLI does).
+- "Foreman doesn't slice" (docs/08, the Calistar entry below) no longer holds. Foreman drives an installed OrcaSlicer (2.5.0 or newer, found however it is installed); it does not bundle one. Plan, API and UI: docs/slicer.md; what the CLI does: docs/orca-probe.md.
 - Calistar's "Print this star" still looks for an already sliced copy; slicing the STL there is left to the slicer UI PR.
 - Orca behaviour found while building, recorded in docs/slicer.md: user presets load only from `user/default/` in the datadir, and a user preset may inherit only a system preset, so Foreman flattens imported presets into its per-slice overlays.
 
