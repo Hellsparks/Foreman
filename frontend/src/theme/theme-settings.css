@@ -9,13 +9,27 @@
 .ths__actions { display: flex; flex-wrap: wrap; gap: var(--fw-space-2); }
 .ths__help { margin: 0; font-size: var(--fw-type-label); line-height: var(--fw-line-height); color: var(--fw-muted); max-width: 72ch; }
 .ths__help code, .ths__check code { font-family: var(--fw-font-mono); }
-.ths__check { display: flex; align-items: center; gap: var(--fw-space-2); min-height: var(--fw-control-h); font-size: var(--fw-font-size); cursor: pointer; }
-.ths__check input { width: 20px; height: 20px; accent-color: var(--fw-accent-hover); }
-.ths__check input:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: 3px; }
+.ths__check { font-size: var(--fw-font-size); }
 .ths__msg { padding: var(--fw-space-3) var(--fw-space-4); border: var(--fw-border-width) solid; font-size: var(--fw-font-size); }
 .ths__msg ul { margin: var(--fw-space-2) 0 0; padding-left: var(--fw-space-5); }
 .ths__msg--bad { color: var(--fw-danger); background: var(--fw-danger-bg); border-color: var(--fw-danger); }
+.ths__msg--ok { margin: 0; color: var(--fw-success); background: var(--fw-success-bg); border-color: var(--fw-success); }
 .ths__msg--warn { color: var(--fw-warning); background: var(--fw-warning-bg); border-color: var(--fw-warning); }
+
+/* Skin list */
+.ths__skins { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border: var(--fw-border-width) solid var(--fw-border); }
+.ths__skin { display: flex; flex-wrap: wrap; align-items: center; gap: var(--fw-space-2) var(--fw-space-3); padding: var(--fw-space-2) var(--fw-space-3); }
+.ths__skin + .ths__skin { border-top: var(--fw-border-width) solid var(--fw-border); }
+.ths__skin[data-active] { background: var(--fw-raised); box-shadow: inset 3px 0 0 var(--fw-accent-hover); }
+.ths__pick { flex: 1 1 320px; min-width: 0; align-items: center; }
+.ths__skin-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ths__skin-text b { overflow-wrap: anywhere; }
+.ths__skin-meta { font: var(--fw-type-label) var(--fw-font-mono); color: var(--fw-muted); }
+.ths__skin-desc { font-size: var(--fw-type-label); color: var(--fw-muted); max-width: 72ch; }
+.ths__skin-actions { display: flex; gap: var(--fw-space-2); flex: none; }
+.ths__skin-actions .ui-btn { min-width: 0; }
+.ths__preview { display: inline-flex; flex: none; border: var(--fw-border-width) solid var(--fw-border); }
+.ths__dot { width: 14px; height: 28px; }
 
 /* Longest labels */
 .ll { display: flex; flex-direction: column; gap: var(--fw-space-3); }

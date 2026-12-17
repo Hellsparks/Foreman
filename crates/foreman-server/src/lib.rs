@@ -70,6 +70,8 @@ mod state;
 mod theme_files;
 #[cfg(test)]
 mod theme_files_tests;
+#[cfg(test)]
+mod themes_tests;
 pub mod tracking;
 #[cfg(test)]
 mod transfer_tests;
@@ -944,6 +946,19 @@ fn api_routes() -> Router<AppState> {
         .route("/api/search", get(api::search::search))
         .route("/api/remote-access", get(api::remote_access::get))
         .route("/api/remote-access/check", post(api::remote_access::check))
+        // Saved skins (theme files + their custom CSS)
+        .route(
+            "/api/themes",
+            get(api::themes::list)
+                .post(api::themes::create)
+                .layer(DefaultBodyLimit::max(api::themes::BODY_LIMIT)),
+        )
+        .route(
+            "/api/themes/{id}",
+            put(api::themes::replace)
+                .delete(api::themes::remove)
+                .layer(DefaultBodyLimit::max(api::themes::BODY_LIMIT)),
+        )
         // Phone notifications (Web Push)
         .route("/api/push", get(api::push::overview))
         .route("/api/push/subscriptions", post(api::push::subscribe))

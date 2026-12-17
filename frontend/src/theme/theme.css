@@ -53,6 +53,14 @@
   accent-color: var(--fw-accent-hover);
   scrollbar-color: var(--fw-muted) transparent;
 }
+/* Plain links in body text: never the browser's blue/purple. */
+:where(a:link, a:visited) {
+  color: var(--fw-info);
+  text-underline-offset: 2px;
+}
+:where(a:hover) {
+  color: var(--fw-text);
+}
 :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="button"], [type="submit"]), textarea, select) {
   /* Colours and edges only: sizes stay with the component, so nothing shifts. */
   border: var(--fw-border-width) solid var(--fw-muted);
