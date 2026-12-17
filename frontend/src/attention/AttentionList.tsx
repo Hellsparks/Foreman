@@ -10,7 +10,8 @@ import { api, type AttentionItem } from "../api/client";
 import { FAIL_CATEGORIES, failLabel, jobs, type FailCategory, type JobOutcome } from "../api/jobs";
 import { queue } from "../api/queue";
 import { attributeJobOf, wideSpoolOf } from "../api/usage";
-import { StatusChip } from "../ui";
+import { CATEGORY_LABELS, categoryOf, notifyApi } from "../api/notify";
+import { Menu, StatusChip } from "../ui";
 import AmsRow from "./AmsRow";
 import AttributeRow from "./AttributeRow";
 import { relTime } from "../ui/relTime";
@@ -40,6 +41,7 @@ export default function AttentionList({ items, printerNames = {}, onResolved, on
   const [rated, setRated] = useState<Record<number, { outcome: JobOutcome; category?: FailCategory }>>({});
   const [reasonFor, setReasonFor] = useState<number | null>(null);
   const [error, setError] = useState("");
+  const [note, setNote] = useState("");
 
   const go = (to: string) => {
     onNavigate?.();
@@ -91,6 +93,29 @@ export default function AttentionList({ items, printerNames = {}, onResolved, on
     return acts;
   };
 
+  /** Change this printer's rule for the item's kind, from the item itself. */
+  const mute = async (item: AttentionItem, how: "inbox" | "off" | "watch") => {
+    const cat = categoryOf(item.kind);
+    if (item.printer_id == null || cat == null) return;
+    const name = printerNames[item.printer_id] ?? "this printer";
+    setError("");
+    try {
+      if (how === "watch") await notifyApi.setPreset(item.printer_id, "watch_only");
+      else await notifyApi.setLevel(item.printer_id, cat, how);
+      const label = CATEGORY_LABELS[cat];
+      setNote(
+        how === "inbox"
+          ? `${name} · ${label}: inbox only, no more pushes.`
+          : how === "off"
+            ? `${name} · ${label}: off. Change it back in Settings → Notifications.`
+            : `${name} set to Watch only.`,
+      );
+      if (how !== "inbox") onResolved(item.id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   if (items.length === 0) {
     return <EmptyState tone="ok" className="attn-empty">✓ Nothing needs you right now.</EmptyState>;
   }
@@ -100,6 +125,11 @@ export default function AttentionList({ items, printerNames = {}, onResolved, on
       {error && (
         <p className="attn-error" role="alert">
           {error}
+        </p>
+      )}
+      {note && (
+        <p className="attn-note" role="status">
+          {note}
         </p>
       )}
       <ul className="attn-list" role="list">
@@ -157,6 +187,24 @@ export default function AttentionList({ items, printerNames = {}, onResolved, on
                     {a.label}
                   </button>
                 ))}
+                {item.printer_id != null && categoryOf(item.kind) != null && (
+                  <Menu
+                    label={`Notifications for ${item.title}`}
+                    items={[
+                      { label: "Inbox only · no more pushes", onSelect: () => void mute(item, "inbox") },
+                      {
+                        label: `Stop ${CATEGORY_LABELS[categoryOf(item.kind) ?? "error"].toLowerCase()} for ${printer ?? "this printer"}`,
+                        onSelect: () => void mute(item, "off"),
+                      },
+                      { label: `Set ${printer ?? "this printer"} to Watch only`, onSelect: () => void mute(item, "watch") },
+                    ]}
+                    trigger={(t) => (
+                      <button {...t} type="button" className="attn-btn attn-more" aria-label={`Notification options for ${item.title}`}>
+                        ⋯
+                      </button>
+                    )}
+                  />
+                )}
               </div>
             </li>
           );

@@ -959,6 +959,12 @@ fn api_routes() -> Router<AppState> {
             patch(api::push::set_events).delete(api::push::remove),
         )
         .route("/api/push/subscriptions/{id}/test", post(api::push::test))
+        // Notification rules per printer (Notification Centre)
+        .route("/api/notifications", get(api::notify::overview))
+        .route(
+            "/api/printers/{id}/notifications",
+            get(api::notify::get).put(api::notify::set),
+        )
         // Library
         .route("/api/library", get(api::library::list))
         .route("/api/library/trash", get(api::library::list_trash))

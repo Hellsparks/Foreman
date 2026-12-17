@@ -129,7 +129,8 @@ async fn raise(
     title: &str,
 ) {
     match repo::attention::raise(pool, Some(printer_id), kind, title, None).await {
-        Ok(r) => {
+        Ok(None) => {}
+        Ok(Some(r)) => {
             let _ = bus.send(ServerEvent::attention_raised(
                 r.created,
                 AttentionItemEvent {

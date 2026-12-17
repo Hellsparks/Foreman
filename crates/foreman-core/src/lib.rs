@@ -21,6 +21,7 @@ pub mod klipper_macros;
 pub mod library;
 pub mod maintenance;
 pub mod materials;
+pub mod notify;
 pub mod projects;
 pub mod prusa_errors;
 pub mod remote_fs;

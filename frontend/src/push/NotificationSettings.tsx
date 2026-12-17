@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { pushApi, type PushDevice, type PushOverview } from "../api/push";
 import { Button, Checkbox, StatusChip, relTime } from "../ui";
 import { currentEndpoint, disable, enable, support, type Support } from "./device";
+import PrinterNotifySettings from "./PrinterNotifySettings";
 import "./push.css";
 
 export const EVENT_LABELS: [string, string][] = [
@@ -128,6 +129,8 @@ export default function NotificationSettings() {
           </div>
         </article>
       ))}
+
+      <PrinterNotifySettings />
     </section>
   );
 }

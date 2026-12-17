@@ -224,3 +224,7 @@
   }
   .attn-page__filters > * { flex: none; }
 }
+
+/* "⋯" on an item: mute this kind for this printer (Settings → Notifications). */
+.attn-more { flex: 0 0 var(--fw-control-h); min-width: var(--fw-control-h); padding: 0; font-size: 18px; line-height: 1; }
+.attn-note { margin: 0 0 var(--fw-space-2); color: var(--fw-muted); font: var(--fw-type-ui) var(--fw-sans); }

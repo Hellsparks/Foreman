@@ -315,6 +315,12 @@ impl Push {
         let Some(event) = event_of(&item.kind) else {
             return;
         };
+        // The printer's own rules: "inbox" keeps it off every phone.
+        match foreman_core::notify::level(&self.pool, item.printer_id, &item.kind).await {
+            Ok(foreman_core::notify::Level::Push) => {}
+            Ok(_) => return,
+            Err(e) => return warn!("push: notify rules: {e}"),
+        }
         let devices = match repo::push::list(&self.pool).await {
             Ok(d) => d,
             Err(e) => return warn!("push: list devices: {e}"),

@@ -711,7 +711,8 @@ impl CloudHub {
             r.body
         );
         match crate::repo::attention::raise(&self.pool, None, &kind, &title, Some(&body)).await {
-            Ok(raised) => {
+            Ok(None) => {}
+            Ok(Some(raised)) => {
                 let _ = self.bus_tx.send(ServerEvent::attention_raised(
                     raised.created,
                     AttentionItemEvent {
@@ -763,7 +764,8 @@ impl CloudHub {
              (Settings \u{2192} Integrations \u{2192} Bambu Cloud)."
         );
         match crate::repo::attention::raise(&self.pool, None, &kind, &title, Some(&body)).await {
-            Ok(raised) => {
+            Ok(None) => {}
+            Ok(Some(raised)) => {
                 let _ = self.bus_tx.send(ServerEvent::attention_raised(
                     raised.created,
                     AttentionItemEvent {

@@ -635,6 +635,9 @@ async fn raw_data_attention(
     let raised =
         repo::attention::raise(pool, Some(printer_id), RAW_KIND, &title, Some(body)).await?;
     repo::setting::set(pool, &flag, "1").await?;
+    let Some(raised) = raised else {
+        return Ok(());
+    };
     let item = raised.item;
     let _ = state
         .driver_manager
