@@ -11,6 +11,7 @@ import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { usePhone } from "../hooks/useMediaQuery";
 import FilterSheet from "./FilterSheet";
+import Select from "./Select";
 import { HeaderActions, HeaderSearch, PagePrimarySlot, usePageSearchSlot } from "./PhoneHeader";
 
 export type FilterDef =
@@ -92,13 +93,13 @@ function Control({ f }: { f: FilterDef }) {
       );
     case "select":
       return (
-        <select className="ui-fbar__select" aria-label={f.label} value={f.value} onChange={(e) => f.onChange(e.target.value)}>
-          {f.options.map(([v, label]) => (
-            <option key={v} value={v}>
-              {label}
-            </option>
-          ))}
-        </select>
+        <Select
+          className="ui-fbar__select"
+          aria-label={f.label}
+          value={f.value}
+          onChange={f.onChange}
+          options={f.options.map(([value, label]) => ({ value, label }))}
+        />
       );
     case "field": {
       const listId = f.suggestions ? `ui-fbar-${f.key}` : undefined;

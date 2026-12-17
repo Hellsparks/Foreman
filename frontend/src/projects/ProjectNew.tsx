@@ -24,6 +24,7 @@ import { leftLabel } from "../api/spools";
 import LibraryPicker from "./LibraryPicker";
 import { choicesFor, entrySlots, groupMaterials, groupSlots, memberId, type Assign, type PickedFile } from "./grouping";
 import Thumb, { Dot } from "./Thumb";
+import Select from "../ui/Select";
 
 const SHOW = 6;
 
@@ -368,18 +369,14 @@ export default function ProjectNew() {
                           {s.grams != null ? ` · ${Math.round(s.grams * 10) / 10} g` : ""}
                         </span>
                         <span aria-hidden="true">→</span>
-                        <select
-                          className="prj-input"
+                        <Select
+                          size="sm"
+                          className="prj-select"
                           aria-label={`Slot for ${f.name} ${s.label}`}
                           value={cur}
-                          onChange={(e) => setAssign({ ...assign, [id]: e.target.value })}
-                        >
-                          {choicesFor(groups, f, s).map((o) => (
-                            <option key={o.value} value={o.value}>
-                              {o.label}
-                            </option>
-                          ))}
-                        </select>
+                          onChange={(v) => setAssign({ ...assign, [id]: v })}
+                          options={choicesFor(groups, f, s).map((o) => ({ value: o.value, label: o.label }))}
+                        />
                       </div>
                     );
                   }),

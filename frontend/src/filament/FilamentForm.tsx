@@ -29,7 +29,7 @@ import {
 } from "../api/filaments";
 import { ColourSwatch } from "./SpoolSwatch";
 import CatalogueHits from "./CatalogueHits";
-import { Checkbox, ExternalLink, safeHref } from "../ui";
+import { Checkbox, ExternalLink, Select, safeHref } from "../ui";
 
 type SecId = "fil" | "col" | "prt" | "ext";
 const ORDER: SecId[] = ["fil", "col", "prt", "ext"];
@@ -205,24 +205,19 @@ export function FilamentSections({
         <div className="ff-row">
           <label className="fil-field">
             <span className="fil-field__label">Material</span>
-            <select
-              className="fil-input"
+            <Select
+              block
               value={d.material}
-              onChange={(e) => {
-                const m = mats.find((x) => x.name === e.target.value);
+              onChange={(name) => {
+                const m = mats.find((x) => x.name === name);
                 set(
                   m
                     ? { material: m.name, nozzle: String(m.nozzle_temp), bed: String(m.bed_temp), density: String(m.density) }
-                    : { material: e.target.value },
+                    : { material: name },
                 );
               }}
-            >
-              {matNames.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </select>
+              options={matNames.map((m) => ({ value: m, label: m }))}
+            />
           </label>
           <label className="fil-field">
             <span className="fil-field__label">Article no.</span>

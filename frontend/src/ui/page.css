@@ -107,7 +107,6 @@
   gap: var(--fw-space-2);
 }
 .ui-fbar__search,
-.ui-fbar__select,
 .ui-fbar__field input {
   min-height: var(--fw-control-h);
   border: var(--fw-border-width) solid var(--fw-muted);
@@ -160,7 +159,6 @@
   font: var(--fw-type-ui) var(--fw-sans);
 }
 .ui-fbar__search:focus-visible,
-.ui-fbar__select:focus-visible,
 .ui-fbar__field input:focus-visible,
 .ui-fbar__chip:focus-visible,
 .ui-fbar__clear:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: 1px; z-index: 1; }

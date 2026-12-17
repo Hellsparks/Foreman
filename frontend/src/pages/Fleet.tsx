@@ -15,7 +15,7 @@ import type { ShellContext } from "../shell/Shell";
 import { SPOOL_TOPICS, spools, type LoadedSlot } from "../api/spools";
 import LoadSpoolPanel from "../filament/LoadSpoolPanel";
 import { useFilament } from "../filament/policy";
-import { Checkbox, StatusChip, ProgressBar, Swatch, Menu, PageHeader } from "../ui";
+import { Checkbox, StatusChip, ProgressBar, Select, Swatch, Menu, PageHeader } from "../ui";
 import { useSignedUrl } from "../hooks/useSignedUrl";
 import { usePhone } from "../hooks/useMediaQuery";
 import { everyText, maintenanceApi, type TaskTemplate } from "../api/maintenance";
@@ -728,21 +728,22 @@ function AddPrinterForm({ onSubmit }: { onSubmit: (data: AddPrinterData) => Prom
         </div>
         <div className="fleet__form-field fleet__form-field--short">
           <label className="fleet__form-label" htmlFor="add-fw">Type</label>
-          <select
+          <Select
             id="add-fw"
-            className="fleet__form-input"
+            block
             value={firmware}
-            onChange={(e) => {
-              setFirmware(e.target.value as FirmwareKind);
+            onChange={(fw) => {
+              setFirmware(fw);
               setTest({ busy: false, checks: [] });
             }}
-          >
-            <option value="moonraker">Moonraker</option>
-            <option value="octoprint">OctoPrint</option>
-            <option value="prusalink">Prusa (PrusaLink)</option>
-            <option value="marlin_tcp">Marlin (TCP)</option>
-            <option value="bambu">Bambu</option>
-          </select>
+            options={[
+              { value: "moonraker" as FirmwareKind, label: "Moonraker" },
+              { value: "octoprint" as FirmwareKind, label: "OctoPrint" },
+              { value: "prusalink" as FirmwareKind, label: "Prusa (PrusaLink)" },
+              { value: "marlin_tcp" as FirmwareKind, label: "Marlin (TCP)" },
+              { value: "bambu" as FirmwareKind, label: "Bambu" },
+            ]}
+          />
         </div>
       </div>
       <div className="fleet__form-row">
