@@ -21,7 +21,8 @@
     <canvas id="view"></canvas>
     <div id="panel">
       <h1>gcode-gpu</h1>
-      <input id="file" type="file" accept=".gcode,.gco,.g" />
+      <input id="file" type="file" accept=".gcode,.gco,.g,.3mf" />
+      <label id="plateRow" hidden>Plate <select id="plate"></select></label>
       <label>Top <input id="top" type="range" min="0" max="0" value="0" /> <span id="topText"></span></label>
       <label>Printed <input id="progress" type="range" min="0" max="1000" value="1000" /> <span id="progressText"></span></label>
       <label>Colour

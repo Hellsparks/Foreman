@@ -10,10 +10,16 @@ repository = "https://github.com/Hellsparks/Foreman"
 [workspace]
 
 [dependencies]
+# The demo server only (reads `.gcode.3mf`); the library has no dependencies.
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"], optional = true }
+
+[features]
+demo = ["dep:zip"]
 
 [[bin]]
 name = "gcode-gpu-demo"
 path = "src/bin/demo.rs"
+required-features = ["demo"]
 
 [profile.release]
 debug = false

@@ -13,14 +13,23 @@ let toolpath: Toolpath | null = null;
 const result: Record<string, number | string> = {};
 (window as unknown as { demo: unknown }).demo = { result, viewer, load };
 
-async function load(file: Blob, name: string) {
+let current: { file: Blob; name: string } | null = null;
+
+async function load(file: Blob, name: string, plate?: string) {
+  current = { file, name };
   stats.textContent = `Loading ${name} …`;
   for (const k of Object.keys(result)) delete result[k];
   const t0 = performance.now();
-  const response = await fetch("/parse", { method: "POST", body: file });
+  const response = await fetch(plate ? `/parse?plate=${plate}` : "/parse", { method: "POST", body: file });
   if (!response.ok) throw new Error(`${response.status} ${await response.text()}`);
   const buffer = await response.arrayBuffer();
   const t1 = performance.now();
+  // A .gcode.3mf: the plates in it, the one shown first.
+  const plates = (response.headers.get("X-Plates") ?? "").split(",").filter(Boolean);
+  const plateSelect = $<HTMLSelectElement>("plate");
+  plateSelect.replaceChildren(...[...plates].sort((a, b) => +a - +b).map((p) => new Option(`Plate ${p}`, p)));
+  plateSelect.value = plates[0] ?? "";
+  $("plateRow").hidden = plates.length < 2;
   const timing = response.headers.get("Server-Timing") ?? "";
   const serverParse = Number(/parse;dur=([\d.]+)/.exec(timing)?.[1] ?? NaN);
   toolpath = decode(buffer);
@@ -82,6 +91,9 @@ const run = (p: Promise<void>) => p.catch((e) => (stats.textContent = String(e))
 $<HTMLInputElement>("file").addEventListener("change", (e) => {
   const f = (e.target as HTMLInputElement).files?.[0];
   if (f) run(load(f, f.name));
+});
+$<HTMLSelectElement>("plate").addEventListener("change", (e) => {
+  if (current) run(load(current.file, current.name, (e.target as HTMLSelectElement).value));
 });
 top.addEventListener("input", showTop);
 progress.addEventListener("input", showProgress);

@@ -2,6 +2,7 @@
 //! an uploaded G-code file into the binary toolpath. Standard library only.
 //!
 //!   gcode-gpu-demo [--port 9300]      serve http://127.0.0.1:9300
+//!   gcode-gpu-demo --lan              the same on every interface (other machines)
 //!   gcode-gpu-demo --bench FILE...    time parse + encode, print one line per file
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -21,20 +22,28 @@ fn main() {
         }
         return;
     }
-    let port = args
-        .iter()
-        .position(|a| a == "--port")
-        .and_then(|i| args.get(i + 1))
+    let value = |flag: &str| {
+        args.iter()
+            .position(|a| a == flag)
+            .and_then(|i| args.get(i + 1))
+    };
+    let port = value("--port")
         .and_then(|p| p.parse::<u16>().ok())
         .unwrap_or(9300);
-    let listener = match TcpListener::bind(("127.0.0.1", port)) {
+    // `--lan` listens on every interface, for a browser on another machine.
+    let host = if args.iter().any(|a| a == "--lan") {
+        "0.0.0.0"
+    } else {
+        "127.0.0.1"
+    };
+    let listener = match TcpListener::bind((host, port)) {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("can't listen on 127.0.0.1:{port}: {e}");
+            eprintln!("can't listen on {host}:{port}: {e}");
             std::process::exit(1);
         }
     };
-    println!("gcode-gpu demo on http://127.0.0.1:{port}");
+    println!("gcode-gpu demo on http://{host}:{port}");
     for stream in listener.incoming().flatten() {
         std::thread::spawn(move || {
             if let Err(e) = serve(stream) {
@@ -90,7 +99,8 @@ fn serve(stream: TcpStream) -> std::io::Result<()> {
         }
     }
     let mut out = stream;
-    match (method, target) {
+    let (route, query) = target.split_once('?').unwrap_or((target, ""));
+    match (method, route) {
         ("POST", "/parse") => {
             if length > MAX_BODY {
                 return reply(
@@ -104,16 +114,42 @@ fn serve(stream: TcpStream) -> std::io::Result<()> {
             let mut body = vec![0; length];
             reader.read_exact(&mut body)?;
             let t0 = Instant::now();
+            // A sliced 3MF (`.gcode.3mf`) holds one G-code file per plate.
+            let mut plates = String::new();
+            if body.starts_with(b"PK\x03\x04") {
+                let want = query
+                    .split('&')
+                    .find_map(|kv| kv.strip_prefix("plate="))
+                    .and_then(|v| v.parse::<usize>().ok());
+                match unzip_plate(&body, want) {
+                    Ok((gcode, names)) => {
+                        body = gcode;
+                        plates = names.join(",");
+                    }
+                    Err(e) => {
+                        return reply(
+                            &mut out,
+                            "422 Unprocessable Entity",
+                            "text/plain",
+                            &[],
+                            e.as_bytes(),
+                        )
+                    }
+                }
+            }
+            let unzip_ms = t0.elapsed().as_secs_f64() * 1e3;
             let toolpath = gcode_gpu::parse(&body);
-            let parse_ms = t0.elapsed().as_secs_f64() * 1e3;
+            let parse_ms = t0.elapsed().as_secs_f64() * 1e3 - unzip_ms;
             let bytes = gcode_gpu::encode(&toolpath);
             let total_ms = t0.elapsed().as_secs_f64() * 1e3;
-            let timing = format!("parse;dur={parse_ms:.1}, total;dur={total_ms:.1}");
+            let timing = format!(
+                "unzip;dur={unzip_ms:.1}, parse;dur={parse_ms:.1}, total;dur={total_ms:.1}"
+            );
             reply(
                 &mut out,
                 "200 OK",
                 "application/octet-stream",
-                &[("Server-Timing", &timing)],
+                &[("Server-Timing", &timing), ("X-Plates", &plates)],
                 &bytes,
             )
         }
@@ -137,6 +173,41 @@ fn serve(stream: TcpStream) -> std::io::Result<()> {
         }
         _ => reply(&mut out, "405 Method Not Allowed", "text/plain", &[], b""),
     }
+}
+
+/// The G-code of one plate of a sliced 3MF (`Metadata/plate_N.gcode`): plate
+/// `want`, else the first. Also every plate's number, in order.
+fn unzip_plate(bytes: &[u8], want: Option<usize>) -> Result<(Vec<u8>, Vec<String>), String> {
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes))
+        .map_err(|e| format!("not a readable 3MF: {e}"))?;
+    let mut plates: Vec<(usize, String)> = zip
+        .file_names()
+        .filter_map(|n| {
+            let n = n.ok()?;
+            let num = n
+                .strip_prefix("Metadata/plate_")?
+                .strip_suffix(".gcode")?
+                .parse::<usize>()
+                .ok()?;
+            Some((num, n.to_string()))
+        })
+        .collect();
+    plates.sort();
+    let names = plates.iter().map(|(n, _)| n.to_string()).collect();
+    let chosen = want
+        .and_then(|w| plates.iter().find(|(n, _)| *n == w))
+        .or(plates.first())
+        .ok_or("this 3MF has no sliced G-code in it (Metadata/plate_N.gcode): slice and export it as .gcode.3mf")?;
+    let mut file = zip.by_name(&chosen.1).map_err(|e| e.to_string())?;
+    let mut gcode = Vec::with_capacity(usize::try_from(file.size()).unwrap_or(0));
+    file.read_to_end(&mut gcode).map_err(|e| e.to_string())?;
+    // The chosen plate goes first in the list.
+    let mut names: Vec<String> = names;
+    if let Some(i) = names.iter().position(|n| *n == chosen.0.to_string()) {
+        let first = names.remove(i);
+        names.insert(0, first);
+    }
+    Ok((gcode, names))
 }
 
 /// A file under `demo/dist`, never outside it.
