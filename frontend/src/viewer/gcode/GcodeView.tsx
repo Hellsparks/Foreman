@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { decode, timeline, type Toolpath } from "gcode-gpu";
+import { getBytesWithHeaders } from "../../api/client";
 import { usePhone } from "../../hooks/useMediaQuery";
 import Range from "../../ui/Range";
 import Select from "../../ui/Select";
 import NavCube from "./NavCube";
-import { bedFrom, endOfLayer, filamentColours, layerAt, readLayers, type Bed } from "./meta";
-import { clock, duration, readPath, sample, timeAt } from "./playback";
+import { endOfLayer, layerAt, layersOf, type Bed, type Layers } from "./meta";
+import { clock, duration, sample, timeAt, type Path } from "./playback";
 import { createGcodeStage, type ColourMode, type Follow, type GcodeStage } from "./stage";
 import "./GcodeView.css";
 
@@ -18,31 +20,66 @@ const COLOURS: [ColourMode, string][] = [
 ];
 
 interface Props {
-  /** The G-code; null while it is being fetched. */
-  text: string | null;
+  /** Where the file's toolpath is (a `…/toolpath` endpoint); null while that isn't known. */
+  url: string | null;
+  /** A problem finding the file, shown instead of the view. */
   error?: string;
   /** Used when the file names no bed of its own. */
   bed?: Bed | null;
   /** Given for a running print: the view can follow it. */
   live?: Follow | null;
+  /** A Library 3MF's sliced plates, once its toolpath is in. */
+  onPlates?: (plates: number[]) => void;
 }
 
+interface Loaded {
+  url: string;
+  toolpath: Toolpath;
+  layers: Layers;
+  path: Path;
+}
+
+const NO_LAYERS: Layers = { heights: [], marks: [] };
+const NO_PATH: Path = { time: new Float64Array(), end: new Float64Array(), xyz: new Float32Array() };
+
 /** The G-code drawn layer by layer, with its controls. Fills its parent. */
-export default function GcodeView({ text, error: loadError, bed, live }: Props) {
+export default function GcodeView({ url, error: findError, bed, live, onPlates }: Props) {
   const phone = usePhone();
   const host = useRef<HTMLDivElement>(null);
   const stage = useRef<GcodeStage | null>(null);
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [loadError, setLoadError] = useState("");
   const [ready, setReady] = useState(false);
-  const [progress, setProgress] = useState(0);
   const [error, setError] = useState("");
   const [layer, setLayer] = useState<number | null>(null);
   const [travels, setTravels] = useState(false);
   const [follow, setFollow] = useState(true);
   const [colour, setColour] = useState<ColourMode>(() => (localStorage.getItem(COLOUR_KEY) as ColourMode) || "feature");
-  const read = useMemo(() => readLayers(text ?? ""), [text]);
+  const current = loaded && loaded.url === url ? loaded : null;
+  const toolpath = current?.toolpath ?? null;
+  const read = current?.layers ?? NO_LAYERS;
   const layers = read.heights;
-  const path = useMemo(() => readPath(text ?? ""), [text]);
+  const path = current?.path ?? NO_PATH;
+  const size = toolpath?.header.file_size ?? 0;
   const total = duration(path);
+
+  const platesRef = useRef(onPlates);
+  platesRef.current = onPlates;
+  useEffect(() => {
+    if (!url) return;
+    const abort = new AbortController();
+    setLoadError("");
+    getBytesWithHeaders(url, abort.signal)
+      .then(({ bytes, headers }) => {
+        const toolpath = decode(bytes);
+        platesRef.current?.((headers.get("x-plates") ?? "").split(",").filter(Boolean).map(Number));
+        setLoaded({ url, toolpath, layers: layersOf(toolpath.header.marks), path: timeline(toolpath) });
+      })
+      .catch((e: unknown) => {
+        if (!abort.signal.aborted) setLoadError(e instanceof Error ? e.message : String(e));
+      });
+    return () => abort.abort();
+  }, [url]);
   // Seconds into the played-back print; null shows the whole file.
   const [time, setTime] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -54,39 +91,33 @@ export default function GcodeView({ text, error: loadError, bed, live }: Props) 
   start.current = { colour, travels, bed };
 
   useEffect(() => {
-    if (text === null || !host.current) return;
+    // Not ready between files, so the next stage gets the view's state again.
+    if (!toolpath || !host.current) return setReady(false);
     let gone = false;
     setReady(false);
-    setProgress(0);
     setError("");
     setLayer(null);
     setTime(null);
     setPlaying(false);
-    createGcodeStage(host.current, text, {
-      bed: bedFrom(text) ?? start.current.bed ?? { x: [0, 250], y: [0, 250] },
-      filament: filamentColours(text),
-      colour: start.current.colour,
-      travels: start.current.travels,
-      phone: window.matchMedia("(max-width: 759px)").matches,
-      onProgress: (f) => !gone && setProgress(Math.round(f * 100)),
-      onView: (alpha, beta) =>
-        !gone && setView((v) => (Math.abs(v.alpha - alpha) + Math.abs(v.beta - beta) < 0.002 ? v : { alpha, beta })),
-    })
-      .then((s) => {
-        if (gone) return s.dispose();
-        stage.current = s;
-        setReady(true);
-      })
-      .catch((e: unknown) => {
-        console.error(e);
-        if (!gone) setError("The G-code could not be drawn. This needs a browser with WebGL.");
+    try {
+      stage.current = createGcodeStage(host.current, toolpath, {
+        bed: start.current.bed ?? null,
+        colour: start.current.colour,
+        travels: start.current.travels,
+        onView: (alpha, beta) =>
+          !gone && setView((v) => (Math.abs(v.alpha - alpha) + Math.abs(v.beta - beta) < 0.002 ? v : { alpha, beta })),
       });
+      setReady(true);
+    } catch (e) {
+      console.error(e);
+      setError("The G-code could not be drawn. This needs a browser with WebGL2.");
+    }
     return () => {
       gone = true;
       stage.current?.dispose();
       stage.current = null;
     };
-  }, [text]);
+  }, [toolpath]);
 
   useEffect(() => {
     if (!playing) return;
@@ -135,7 +166,7 @@ export default function GcodeView({ text, error: loadError, bed, live }: Props) 
 
   const pickLayer = (n: number) => {
     // While playing back, the slider moves through the print instead of cutting it.
-    if (time !== null) return seek(timeAt(path, endOfLayer(read, n, text?.length ?? 0)));
+    if (time !== null) return seek(timeAt(path, endOfLayer(read, n, size)));
     const next = n >= layers.length ? null : n;
     setLayer(next);
   };
@@ -143,14 +174,10 @@ export default function GcodeView({ text, error: loadError, bed, live }: Props) 
   const pickColour = (mode: ColourMode) => {
     setColour(mode);
     localStorage.setItem(COLOUR_KEY, mode);
-    if (!ready) return;
-    setReady(false);
-    setProgress(0);
-    const s = stage.current;
-    void s?.setColour(mode).then(() => stage.current === s && setReady(true));
+    stage.current?.setColour(mode);
   };
 
-  const problem = loadError || error;
+  const problem = findError || loadError || error;
   const printing = live ? layerAt(read, live.position) : 0;
   const shown = played ? Math.max(1, layerAt(read, played.position)) : (layer ?? layers.length);
   // Cut the view above the layer: the one picked, or the one being played back.
@@ -164,14 +191,14 @@ export default function GcodeView({ text, error: loadError, bed, live }: Props) 
     <div className={`gv${phone ? " gv--phone" : ""}`}>
       <div className="gv__stage">
         <div ref={host} className="gv__canvas" />
-        {ready && !problem && <NavCube alpha={view.alpha} beta={view.beta} onLook={(n) => stage.current?.look(n)} />}
+        {ready && current && !problem && <NavCube alpha={view.alpha} beta={view.beta} onLook={(n) => stage.current?.look(n)} />}
         {problem ? (
           <p className="gv__note" role="alert">
             {problem}
           </p>
-        ) : !ready ? (
+        ) : !ready || !current ? (
           <p className="gv__note" role="status">
-            {text === null ? "Loading G-code…" : `Drawing… ${progress}%`}
+            {toolpath ? "Drawing…" : "Loading G-code…"}
           </p>
         ) : null}
       </div>

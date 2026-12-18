@@ -8,7 +8,7 @@
  */
 import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, getBytes, getGcode, latin1, type PrinterWithStatus } from "../api/client";
+import { api, getBytes, type PrinterWithStatus } from "../api/client";
 import { lib, type LibraryEntry } from "../api/library";
 import { slicing, type MappingView, type ProcessList, type SettingsSchema, type SliceJobInfo } from "../api/slicing";
 import { spools as spoolsApi, type LoadedSlot, type SpoolRow } from "../api/spools";
@@ -165,8 +165,6 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
   const [plate, setPlate] = useState(1);
   /** Prepare: the plate to slice (0 = all). */
   const [slicePlate, setSlicePlate] = useState(0);
-  const [gcode, setGcode] = useState<string | null>(null);
-  const [gcodeErr, setGcodeErr] = useState("");
   const [askClose, setAskClose] = useState(false);
   const [busy, setBusy] = useState(false);
   /** The result left by "Back to edit": replaced by the next slice. */
@@ -354,19 +352,6 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
   useEffect(() => {
     if (job?.state === "failed") setError(job.error ?? "Slicing failed.");
   }, [job?.state, job?.error]);
-
-  // Result → G-code for the shown plate.
-  useEffect(() => {
-    if (stage !== "result" || !jobId) return;
-    const ctl = new AbortController();
-    setGcode(null);
-    setGcodeErr("");
-    getGcode(slicing.gcodePath(jobId, plate), ctl.signal).then(
-      (r) => setGcode(latin1(r.bytes)),
-      (e) => !ctl.signal.aborted && setGcodeErr(errText(e)),
-    );
-    return () => ctl.abort();
-  }, [stage, jobId, plate]);
 
   // ── derived ──
   const printer = printers.find((p) => p.id === printerId) ?? null;
@@ -845,7 +830,7 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
               <div className="slx-view__stage">
                 {stage === "result" ? (
                   <Suspense fallback={<p className="slx-note">Loading the G-code view…</p>}>
-                    <GcodeView text={gcode} error={gcodeErr || undefined} />
+                    <GcodeView url={jobId ? slicing.toolpathPath(jobId, plate) : null} />
                   </Suspense>
                 ) : (
                   <div ref={host} className="slx-canvas" aria-label="3D view of the bed" />

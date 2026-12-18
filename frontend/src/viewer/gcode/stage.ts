@@ -1,20 +1,22 @@
-/** The Babylon.js stage behind the G-code view: `@sindarius/gcodeviewer`, themed from Fieldwork. */
-import GCodeViewer from "@sindarius/gcodeviewer";
-import { angles, type Vec } from "./cube";
+/**
+ * The stage behind the G-code view: `gcode-gpu`'s WebGL2 viewer, themed from Fieldwork.
+ * The server reads the file into a binary toolpath (one record per move, arcs kept
+ * whole); everything here is uniforms on it, so no slider redraws the file.
+ */
+import { GcodeViewer, type ColourMode as GpuColour, type Toolpath } from "gcode-gpu";
+import type { Vec } from "./cube";
 import type { Bed } from "./meta";
 
-/** The library's colour modes. */
-export const COLOUR = { filament: 0, speed: 1, feature: 2 } as const;
-export type ColourMode = keyof typeof COLOUR;
+/** Foreman's names for the colour modes. */
+const COLOUR: Record<ColourMode, GpuColour> = { filament: "tool", speed: "speed", feature: "feature" };
+export type ColourMode = "filament" | "speed" | "feature";
 
 export interface Options {
-  bed: Bed;
-  filament: string[];
+  /** Used when the file names no bed of its own. */
+  bed: Bed | null;
   colour: ColourMode;
   travels: boolean;
-  phone: boolean;
-  onProgress: (fraction: number) => void;
-  /** The camera turned. */
+  /** The camera turned (Babylon's orbit angles, which the nav cube speaks). */
   onView: (alpha: number, beta: number) => void;
 }
 
@@ -27,16 +29,16 @@ export interface GcodeStage {
   /** Draw up to height `z` only; null draws everything. */
   setTop(z: number | null): void;
   setTravels(visible: boolean): void;
-  setColour(mode: ColourMode): Promise<void>;
+  setColour(mode: ColourMode): void;
   /** Show the print as far as `at` has got; null shows the whole file. */
   follow(at: Follow | null): void;
   resetView(): void;
-  /** Turn the camera to look from `normal`. */
+  /** Turn the camera to look from `normal` (the nav cube's world: Y up, front at -Z). */
   look(normal: Vec): void;
   dispose(): void;
 }
 
-/** A Fieldwork token as the `#rrggbb` the library takes. */
+/** A Fieldwork token as `#rrggbb`. */
 function token(host: HTMLElement, name: string): string {
   const probe = document.createElement("i");
   probe.style.color = `var(${name})`;
@@ -53,130 +55,78 @@ function hex(rgb: string): string {
   return "#" + parts.map((p) => Math.round(p * scale).toString(16).padStart(2, "0")).join("");
 }
 
-const brightness = (c: string) => parseInt(c.slice(1, 3), 16) + parseInt(c.slice(3, 5), 16) + parseInt(c.slice(5, 7), 16);
+const channels = (c: string) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+const brightness = (c: string) => channels(c).reduce((a, b) => a + b, 0);
+const toHex = (v: number[]) => "#" + v.map((x) => Math.round(Math.min(255, Math.max(0, x))).toString(16).padStart(2, "0")).join("");
+
+/** `a` moved `t` of the way to `b`. */
+const mix = (a: string, b: string, t: number) => {
+  const [x, y] = [channels(a), channels(b)];
+  return toHex(x.map((v, i) => v + (y[i] - v) * t));
+};
 
 /** Black filament would vanish on the dark stage: lift very dark colours a little. */
 function visible(c: string): string {
-  if (brightness(c) >= 150) return c;
-  return "#" + [1, 3, 5].map((i) => Math.min(255, parseInt(c.slice(i, i + 2), 16) + 64).toString(16).padStart(2, "0")).join("");
+  if (!/^#[0-9a-f]{6}$/i.test(c) || brightness(c) >= 150) return c;
+  return toHex(channels(c).map((v) => v + 64));
 }
 
-/** Throws when the browser has no WebGL. */
-export async function createGcodeStage(host: HTMLElement, text: string, options: Options): Promise<GcodeStage> {
+/** Throws when the browser has no WebGL2. */
+export function createGcodeStage(host: HTMLElement, toolpath: Toolpath, options: Options): GcodeStage {
   const canvas = document.createElement("canvas");
   host.appendChild(canvas);
-  const viewer = new GCodeViewer(canvas);
-  await viewer.init();
-  // Foreman draws its own view cube (NavCube): drop the library's.
-  viewer.scene.afterRender = undefined;
-  viewer.engine.scenes.slice(1).forEach((s) => s.dispose());
-  const camera = viewer.orbitCamera;
-  camera.onViewMatrixChangedObservable.add(() => options.onView(camera.alpha, camera.beta));
-  const processor = viewer.gcodeProcessor;
-
   // The stage is the theme's darker end in both modes, as a slicer's preview.
-  const ends = [token(host, "--fw-surface"), token(host, "--fw-text")].sort((a, b) => brightness(a) - brightness(b));
-  viewer.setBackgroundColor(ends[0]);
-  viewer.bed.setBedColor(token(host, "--fw-muted"));
-  viewer.setProgressColor(token(host, "--fw-accent"));
-  viewer.bed.buildVolume.x = { min: options.bed.x[0], max: options.bed.x[1] };
-  viewer.bed.buildVolume.y = { min: options.bed.y[0], max: options.bed.y[1] };
-  viewer.bed.setDelta(false);
-
+  const [dark, light] = [token(host, "--fw-surface"), token(host, "--fw-text")].sort((a, b) => brightness(a) - brightness(b));
+  const muted = token(host, "--fw-muted");
   const spare = ["--fw-accent", "--fw-info", "--fw-success", "--fw-warning", "--fw-danger"].map((n) => token(host, n));
-  processor.resetTools();
-  // At least five tools, so a `T4` in a file with fewer colours still has one.
-  for (let i = 0; i < Math.max(options.filament.length, spare.length); i++) {
-    processor.addTool(visible(options.filament[i] ?? spare[i % spare.length]), 0.4);
-  }
-  viewer.updateRenderQuality(options.phone ? 3 : 4);
-  processor.setColorMode(COLOUR[options.colour]);
-  processor.setAlpha(true); // what isn't printed yet stays as a ghost
-  processor.loadingProgressCallback = options.onProgress;
-
-  let disposed = false;
-  const dispose = () => {
-    if (disposed) return;
-    disposed = true;
-    processor.cancelLoad = true;
-    processor.loadingProgressCallback = null;
-    viewer.engine.stopRenderLoop();
-    viewer.engine.dispose();
-    canvas.remove();
-  };
-
-  let following: Follow | null = null;
-  let travels = options.travels;
-  let top: number | null = null;
-
-  let drawn = 0;
-  const draw = (jump: boolean) => {
-    const at = following ? following.position : viewer.fileSize;
-    processor.updateFilePosition(at);
-    // The library only takes segments away again when told to redraw.
-    if (jump || at < drawn) processor.forceRedraw();
-    drawn = at;
-    viewer.setCursorVisiblity(!!following?.xyz);
-    if (following?.xyz) {
-      const [x, y, z] = following.xyz;
-      viewer.updateToolPosition([
-        { axes: "X", position: x },
-        { axes: "Y", position: y },
-        { axes: "Z", position: z },
-      ]);
-    }
-    viewer.forceRender();
-  };
-  const restore = () => {
-    viewer.toggleTravels(travels);
-    viewer.setZClipPlane(top ?? 1_000_000, -1_000_000);
-    draw(true);
-  };
-
+  let viewer: GcodeViewer;
   try {
-    viewer.resetCamera();
-    await viewer.processFile(text);
-    restore();
+    viewer = new GcodeViewer(canvas, {
+      background: dark,
+      bedColour: muted,
+      gridColour: mix(dark, light, 0.12),
+      ghostColour: mix(dark, light, 0.55),
+      nozzleColour: token(host, "--fw-accent"),
+      travelColour: token(host, "--fw-info"),
+      toolColours: spare,
+      toolColour: visible,
+      bed: options.bed ?? undefined,
+      // yaw is Babylon's alpha (both turn around the up axis from +X); pitch is
+      // measured up from the bed, beta down from straight above.
+      onView: (yaw, pitch) => options.onView(yaw, Math.PI / 2 - pitch),
+    });
   } catch (e) {
-    dispose();
+    canvas.remove();
     throw e;
   }
-
-  const resize = new ResizeObserver(() => !disposed && viewer.engine.resize());
-  resize.observe(host);
+  viewer.load(toolpath);
+  viewer.setColourMode(COLOUR[options.colour]);
+  viewer.setTravels(options.travels);
 
   return {
     setTop(z) {
-      top = z === null ? null : z + 0.001;
-      viewer.setZClipPlane(top ?? 1_000_000, -1_000_000);
+      viewer.setLayerRange(null, z);
     },
     setTravels(on) {
-      travels = on;
-      viewer.toggleTravels(on);
+      viewer.setTravels(on);
     },
-    async setColour(mode) {
-      processor.setColorMode(COLOUR[mode]);
-      await viewer.reload();
-      if (!disposed) restore();
+    setColour(mode) {
+      viewer.setColourMode(COLOUR[mode]);
     },
     follow(at) {
-      const jump = !at !== !following;
-      following = at;
-      draw(jump);
+      viewer.setProgress(at ? at.position : null);
+      viewer.setNozzle(at?.xyz ?? null);
     },
     resetView() {
-      viewer.resetCamera();
-      viewer.forceRender();
+      viewer.resetView();
     },
-    look(normal) {
-      const { alpha, beta } = angles(normal);
-      camera.alpha = alpha;
-      camera.beta = beta;
-      viewer.forceRender();
+    look([x, y, z]) {
+      // The cube's world has Y up and the printer's Y at Z.
+      viewer.look([x, z, y]);
     },
     dispose() {
-      resize.disconnect();
-      dispose();
+      viewer.dispose();
+      canvas.remove();
     },
   };
 }

@@ -79,5 +79,7 @@ export const slicing = {
   save: (id: string, body: SaveRequest = { format: null, folder: null }) =>
     request<SliceJobInfo>("POST", `/api/slicing/jobs/${id}/save`, body),
   gcodePath: (id: string, plate: number) => `/api/slicing/jobs/${id}/gcode?plate=${plate}`,
+  /** A plate's G-code read into the G-code view's binary toolpath. */
+  toolpathPath: (id: string, plate: number) => `/api/slicing/jobs/${id}/toolpath?plate=${plate}`,
   swatch: (req: SwatchRequest) => request<SliceJobInfo>("POST", "/api/slicing/swatch", req),
 };

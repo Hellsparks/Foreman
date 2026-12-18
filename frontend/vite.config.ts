@@ -44,6 +44,8 @@ export default defineConfig(({ mode }) => {
             allowedHosts: [".ts.net"],
           }
         : {}),
+      // gcode-gpu is a git submodule in ../libs, linked into node_modules.
+      fs: { allow: [".", "../libs"] },
       // Dev: proxy API and WebSocket to the Rust server on port 9090.
       // In production the same server serves both the frontend and the API.
       proxy: {
