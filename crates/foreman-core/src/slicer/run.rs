@@ -319,11 +319,64 @@ pub fn slice_args(spec: &SliceSpec, out_dir: &Path, pipe: Option<&Path>) -> Vec<
         a.push(os("--pipe"));
         a.push(p.as_os_str().to_owned());
     }
+    // A 3MF saved by a newer Bambu Studio (most MakerWorld downloads) is refused
+    // with code -24 unless Orca may load it; settings it doesn't know are dropped.
+    if spec.models.iter().any(|m| is_3mf(m)) {
+        a.push(os("--allow-newer-file"));
+    }
     for m in &spec.models {
         a.push(m.as_os_str().to_owned());
     }
     a
 }
+
+fn is_3mf(p: &Path) -> bool {
+    p.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("3mf"))
+}
+
+/// Orca's log says a model came from a newer Bambu Studio than it knows
+/// ("Version Check: File Version … not supported by current cli version …").
+pub fn newer_file_in_log(log: &str) -> bool {
+    log.lines()
+        .any(|l| l.contains("Version Check:") && l.contains("not supported"))
+}
+
+/// "02.06.00.51" / "2.5.3" → [2, 6, 0, 51] / [2, 5, 3].
+fn version_parts(v: &str) -> Vec<u32> {
+    v.trim()
+        .split('.')
+        .map_while(|p| p.trim().parse::<u32>().ok())
+        .collect()
+}
+
+/// A project's saved app version is newer than this Orca's, as Orca's own "Version
+/// Check" compares them (major, then minor). Unknown versions count as not newer.
+pub fn newer_than(file: &str, orca: &str) -> bool {
+    let (f, o) = (version_parts(file), version_parts(orca));
+    if f.len() < 2 || o.len() < 2 {
+        return false;
+    }
+    (f[0], f[1]) > (o[0], o[1])
+}
+
+/// The app version a 3MF project was saved with (`version` in its project settings).
+fn project_version(path: &Path) -> Option<String> {
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(path).ok()?).ok()?;
+    let mut text = String::new();
+    std::io::Read::read_to_string(
+        &mut zip.by_name("Metadata/project_settings.config").ok()?,
+        &mut text,
+    )
+    .ok()?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    v.get("version")?.as_str().map(str::to_owned)
+}
+
+/// Shown with a slice of a 3MF made in a newer Bambu Studio.
+pub const NEWER_FILE_NOTE: &str =
+    "Made in a newer Bambu Studio than this OrcaSlicer: some of the project's own settings may not carry over.";
 
 /// Orca's last stdout/stderr lines, for an error message.
 fn tail(cwd: &Path, stdout: &str) -> String {
@@ -353,7 +406,12 @@ impl SlicerBackend for LocalCli {
         std::fs::create_dir_all(&out_dir).map_err(io)?;
         let fifo = spec.job_dir.join("progress.pipe");
         let use_pipe = cfg!(target_os = "linux");
-        let args = slice_args(spec, &out_dir, use_pipe.then_some(fifo.as_path()));
+        let mut args = slice_args(spec, &out_dir, use_pipe.then_some(fifo.as_path()));
+        // Developers: FOREMAN_ORCA_DEBUG=1 makes Orca write its full log (00000.log in
+        // the job folder), also when it crashes.
+        if std::env::var_os("FOREMAN_ORCA_DEBUG").is_some() {
+            args.splice(0..0, [os("--debug"), os("5")]);
+        }
         let started = std::time::Instant::now();
         let run = self
             .run(
@@ -375,7 +433,27 @@ impl SlicerBackend for LocalCli {
             "slicer: orca finished"
         );
         let result = match result {
-            Some(r) if r.ok() && three_mf.is_file() => r,
+            Some(mut r) if r.ok() && three_mf.is_file() => {
+                let log = std::fs::read_to_string(spec.job_dir.join("00000.log")).unwrap_or_default();
+                let orca = self.info.version.as_deref().unwrap_or("");
+                let newer = spec.models.iter().filter(|m| is_3mf(m)).any(|m| {
+                    project_version(m).is_some_and(|v| newer_than(&v, orca))
+                });
+                if newer || newer_file_in_log(&log) {
+                    r.warnings.push(output::SliceWarning {
+                        class: Some("foreman_newer_3mf".into()),
+                        message: NEWER_FILE_NOTE.into(),
+                        reason: NEWER_FILE_NOTE.into(),
+                    });
+                }
+                r
+            }
+            Some(r) if r.return_code == -24 => {
+                return Err(AppError::InvalidInput(format!(
+                    "This 3MF was made in a newer Bambu Studio than OrcaSlicer {} can open, even when told to try. Update OrcaSlicer, or slice the model in Bambu Studio (code -24)",
+                    self.info.version.as_deref().unwrap_or("")
+                )))
+            }
             Some(r) if !r.ok() => {
                 return Err(AppError::InvalidInput(format!(
                     "OrcaSlicer could not slice: {} (code {})",
@@ -384,11 +462,12 @@ impl SlicerBackend for LocalCli {
                 )))
             }
             _ => {
+                // Raw output after a "Details:" line: the Slicer shows it behind a toggle.
                 return Err(AppError::Internal(format!(
-                    "OrcaSlicer exited with {:?} and no result: {}",
+                    "OrcaSlicer stopped without finishing (it crashed while reading or slicing this file).\n\nDetails:\nexit {:?} · {}",
                     run.code,
                     tail(&spec.job_dir, &run.stdout)
-                )))
+                )));
             }
         };
         let gcode = output::plate_files(&out_dir, ".gcode")

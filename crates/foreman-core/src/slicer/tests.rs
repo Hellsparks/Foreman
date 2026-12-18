@@ -338,7 +338,8 @@ fn result_and_statistics_are_read() {
     std::fs::write(
         &r,
         r#"{"error_string":"Success.","return_code":0,"sliced_plates":[{"id":1,"warning_message":""},{"id":2,"warning_message":"floating"}],
-            "warnings":[{"class":"support_needed","message":"Object needs support"},"plain text warning"]}"#,
+            "warnings":[{"class":"support_needed","message":"Object needs support"},"plain text warning",
+              {"class":"config_value_substituted","file":"/j/m.3mf","key":"ensure_vertical_shell_thickness","new_value":"ensure_all","old_value":"enabled"}]}"#,
     )
     .expect("write");
     let res = output::read_result(&r).expect("result");
@@ -348,6 +349,11 @@ fn result_and_statistics_are_read() {
     assert_eq!(res.warnings[0].class.as_deref(), Some("support_needed"));
     assert!(res.warnings[0].reason.contains("support"));
     assert_eq!(res.warnings[1].message, "plain text warning");
+    // An unknown project setting says which one, not "without details".
+    assert_eq!(
+        res.warnings[2].reason,
+        "The project's setting ensure_vertical_shell_thickness = \"enabled\" is unknown to this OrcaSlicer; it used \"ensure_all\" instead."
+    );
 
     std::fs::write(
         dir.path().join("plate_2.statistics.json"),
@@ -621,4 +627,54 @@ fn nozzle_siblings_and_family() {
         vec![0.4]
     );
     assert_eq!(presets::nozzle_family("My printer", &ms), Vec::<f64>::new());
+}
+
+fn spec_with(models: &[&str]) -> super::SliceSpec {
+    use std::path::PathBuf;
+    super::SliceSpec {
+        job_dir: PathBuf::from("/j"),
+        models: models.iter().map(PathBuf::from).collect(),
+        machine: PathBuf::from("/m.json"),
+        process: PathBuf::from("/p.json"),
+        filaments: vec![],
+        filament_of: vec![],
+        copies: vec![1],
+        arrange: true,
+        orient: false,
+        align_to_y: None,
+        ground: None,
+        output_name: "out.gcode.3mf".into(),
+        timeout: std::time::Duration::from_secs(60),
+    }
+}
+
+#[test]
+fn a_3mf_may_come_from_a_newer_bambu_studio() {
+    let has = |models: &[&str]| {
+        super::run::slice_args(&spec_with(models), std::path::Path::new("/o"), None)
+            .iter()
+            .any(|a| a == "--allow-newer-file")
+    };
+    assert!(has(&["/j/models/01-Reindeer.3mf"]));
+    assert!(has(&["/j/models/01-a.stl", "/j/models/02-b.3MF"]));
+    assert!(!has(&["/j/models/01-a.stl"]));
+    // The flag goes before the model paths (Orca reads options first).
+    let args = super::run::slice_args(&spec_with(&["/j/m.3mf"]), std::path::Path::new("/o"), None);
+    assert_eq!(
+        args.last().map(|a| a.to_string_lossy().into_owned()),
+        Some("/j/m.3mf".into())
+    );
+
+    assert!(super::run::newer_file_in_log(
+        "[info] Version Check: File Version 2.6.0.51 not supported by current cli version 2.5.3\n"
+    ));
+    assert!(!super::run::newer_file_in_log("[info] Version Check: ok\n"));
+
+    // The project's own saved version, as the MakerWorld files carry it.
+    assert!(super::run::newer_than("02.06.00.51", "2.5.3"));
+    assert!(super::run::newer_than("02.09.01.70", "2.5.3"));
+    assert!(!super::run::newer_than("02.05.00.66", "2.5.3"));
+    assert!(!super::run::newer_than("01.10.02.76", "2.5.3"));
+    assert!(!super::run::newer_than("", "2.5.3"));
+    assert!(!super::run::newer_than("02.06.00.51", ""));
 }
