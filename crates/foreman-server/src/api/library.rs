@@ -223,18 +223,54 @@ pub async fn thumb(State(state): State<AppState>, Path(id): Path<i64>) -> ApiRes
 }
 
 /// `GET /api/library/files/{id}/model`: the meshes of an STL / 3MF for the 3D view
-/// (the binary layout of [`foreman_core::library::model`]).
-pub async fn model(State(state): State<AppState>, Path(id): Path<i64>) -> ApiResult<Response> {
+/// (the binary layout of [`foreman_core::library::model`]). Built once per file version
+/// and cached gzipped; sent gzipped to any client that takes it.
+pub async fn model(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    headers: axum::http::HeaderMap,
+) -> ApiResult<Response> {
     let path = state.library.file_path(id).await?;
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or_default();
     let format = parse::format_of(name);
-    let blob = tokio::task::spawn_blocking(move || scene::load(&path, format))
+    let cache = state.library.model_cache_dir().to_path_buf();
+    let gz = tokio::task::spawn_blocking(move || scene::load_cached(&path, format, &cache, id))
         .await
         .map_err(|e| AppError::Internal(format!("3d view: {e}")))??;
-    Ok(([(header::CONTENT_TYPE, "application/octet-stream")], blob).into_response())
+    let takes_gzip = headers
+        .get(header::ACCEPT_ENCODING)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.split(',').any(|e| e.trim().starts_with("gzip")));
+    if takes_gzip {
+        return Ok((
+            [
+                (header::CONTENT_TYPE, "application/octet-stream"),
+                (header::CONTENT_ENCODING, "gzip"),
+                (header::VARY, "accept-encoding"),
+            ],
+            gz,
+        )
+            .into_response());
+    }
+    let blob = tokio::task::spawn_blocking(move || {
+        let mut out = Vec::new();
+        std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&gz[..]), &mut out)
+            .map(|_| out)
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("3d view: {e}")))?
+    .map_err(|e| AppError::Internal(format!("3d view gunzip: {e}")))?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/octet-stream"),
+            (header::VARY, "accept-encoding"),
+        ],
+        blob,
+    )
+        .into_response())
 }
 
 #[derive(Deserialize)]

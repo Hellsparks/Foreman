@@ -4,19 +4,26 @@
 //! [`load`] returns one compact binary blob, so the browser never unzips or parses XML:
 //!
 //! ```text
-//! "FVM1" · u32 LE header length · JSON header ([`Scene`]) · f32/u32 LE buffers
+//! "FVM2" · u32 LE header length · JSON header ([`Scene`]) · buffers
 //! ```
 //!
-//! Offsets in the header count from the first byte after the header.
+//! Offsets in the header count from the first byte after the header. The buffers are laid
+//! out to gzip well, since the blob is cached and sent gzipped ([`load_cached`]):
+//!
+//! - positions: u16 per coordinate, `origin + q * step` per axis of the mesh; all the low
+//!   bytes, then all the high bytes (padded to 4 bytes).
+//! - indices: u32, as four byte planes (all byte 0, then byte 1, …).
 
 use std::{
     collections::{BTreeMap, HashMap},
     fs::File,
-    io::{BufReader, Read, Seek},
+    io::{BufReader, Read, Seek, Write},
     path::Path,
+    time::UNIX_EPOCH,
 };
 
 use quick_xml::events::{BytesStart, Event};
+use rustc_hash::FxHashMap;
 use serde::Serialize;
 
 use crate::error::AppError;
@@ -58,6 +65,9 @@ pub struct ScenePlate {
 pub struct SceneMesh {
     pub vertices: usize,
     pub positions_at: usize,
+    /// Position = `origin + q * step`, per axis.
+    pub origin: [f32; 3],
+    pub step: [f32; 3],
     pub groups: Vec<SceneGroup>,
 }
 
@@ -110,7 +120,7 @@ fn cluster(mesh: &Mesh, cells: f32) -> Mesh {
     }
     let size = (0..3).map(|a| hi[a] - lo[a]).fold(0.0_f32, f32::max);
     let step = (size / cells).max(f32::EPSILON);
-    let mut seen: HashMap<[i32; 3], u32> = HashMap::new();
+    let mut seen: FxHashMap<[i32; 3], u32> = FxHashMap::default();
     let mut out = Mesh::default();
     let remap: Vec<u32> = mesh
         .vertices
@@ -156,6 +166,42 @@ fn simplify(meshes: &mut [Mesh], budget: usize) -> bool {
     true
 }
 
+/// Quantize to u16 over the mesh's box and append as two byte planes, padded to 4 bytes.
+/// Returns `(origin, step)`; the error is at most half a step (about 4 µm on a 500 mm part).
+fn write_positions(buffers: &mut Vec<u8>, vertices: &[[f32; 3]]) -> ([f32; 3], [f32; 3]) {
+    let mut lo = [f32::MAX; 3];
+    let mut hi = [f32::MIN; 3];
+    for v in vertices {
+        for a in 0..3 {
+            lo[a] = lo[a].min(v[a]);
+            hi[a] = hi[a].max(v[a]);
+        }
+    }
+    if vertices.is_empty() {
+        lo = [0.0; 3];
+        hi = [0.0; 3];
+    }
+    let step = [0, 1, 2].map(|a| (hi[a] - lo[a]) / f32::from(u16::MAX));
+    let q: Vec<u16> = vertices
+        .iter()
+        .flat_map(|v| {
+            [0, 1, 2].map(|a| {
+                if step[a] > 0.0 {
+                    ((v[a] - lo[a]) / step[a]).round().clamp(0.0, 65535.0) as u16
+                } else {
+                    0
+                }
+            })
+        })
+        .collect();
+    buffers.extend(q.iter().map(|c| *c as u8));
+    buffers.extend(q.iter().map(|c| (c >> 8) as u8));
+    while !buffers.len().is_multiple_of(4) {
+        buffers.push(0);
+    }
+    (lo, step)
+}
+
 fn encode(
     mut meshes: Vec<Mesh>,
     mut parts: Vec<ScenePart>,
@@ -174,11 +220,7 @@ fn encode(
     let mut group_keys: Vec<Vec<Key>> = Vec::new();
     for mesh in &meshes {
         let positions_at = buffers.len();
-        for v in &mesh.vertices {
-            for c in v {
-                buffers.extend_from_slice(&c.to_le_bytes());
-            }
-        }
+        let (origin, step) = write_positions(&mut buffers, &mesh.vertices);
         let mut by_key: BTreeMap<Key, Vec<u32>> = BTreeMap::new();
         for (t, key) in mesh.triangles.iter().zip(&mesh.keys) {
             by_key.entry(*key).or_default().extend_from_slice(t);
@@ -189,8 +231,8 @@ fn encode(
                 indices_at: buffers.len(),
                 count: indices.len(),
             });
-            for i in indices {
-                buffers.extend_from_slice(&i.to_le_bytes());
+            for byte in 0..4 {
+                buffers.extend(indices.iter().map(|i| (i >> (8 * byte)) as u8));
             }
         }
         group_keys.push(by_key.keys().copied().collect());
@@ -198,6 +240,8 @@ fn encode(
         scene.meshes.push(SceneMesh {
             vertices: mesh.vertices.len(),
             positions_at,
+            origin,
+            step,
             groups,
         });
     }
@@ -216,7 +260,7 @@ fn encode(
         header.push(b' ');
     }
     let mut out = Vec::with_capacity(8 + header.len() + buffers.len());
-    out.extend_from_slice(b"FVM1");
+    out.extend_from_slice(b"FVM2");
     out.extend_from_slice(&(header.len() as u32).to_le_bytes());
     out.extend_from_slice(&header);
     out.extend_from_slice(&buffers);
@@ -274,6 +318,57 @@ pub fn load(path: &Path, format: &str) -> Result<Vec<u8>, AppError> {
     load_with_budget(path, format, VIEW_TRIANGLES)
 }
 
+/// Bumped whenever the blob's layout or contents change, so old cache files are rebuilt.
+const CACHE_VERSION: &str = "fvm2";
+
+/// [`load`], gzipped, from `cache` when the file is unchanged since it was built (same
+/// size and modification time); built and stored there otherwise. Library file `id`.
+pub fn load_cached(path: &Path, format: &str, cache: &Path, id: i64) -> Result<Vec<u8>, AppError> {
+    let meta = std::fs::metadata(path).map_err(|e| AppError::NotFound(format!("file: {e}")))?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    let name = format!("{id}-{}-{mtime}.{CACHE_VERSION}.gz", meta.len());
+    if let Ok(hit) = std::fs::read(cache.join(&name)) {
+        return Ok(hit);
+    }
+    let blob = load(path, format)?;
+    let mut gz = flate2::write::GzEncoder::new(
+        Vec::with_capacity(blob.len() / 2),
+        flate2::Compression::default(),
+    );
+    let gz = gz
+        .write_all(&blob)
+        .and_then(|()| gz.finish())
+        .map_err(|e| AppError::Internal(format!("3d view gzip: {e}")))?;
+    drop_cached(cache, id);
+    // Written aside, then renamed: a reader never sees half a file.
+    let tmp = cache.join(format!(".{name}.{}", std::process::id()));
+    let stored = std::fs::create_dir_all(cache)
+        .and_then(|()| std::fs::write(&tmp, &gz))
+        .and_then(|()| std::fs::rename(&tmp, cache.join(&name)));
+    if let Err(e) = stored {
+        let _ = std::fs::remove_file(&tmp);
+        tracing::warn!("3d view cache for file {id}: {e}");
+    }
+    Ok(gz)
+}
+
+/// Forget the cached views of Library file `id`.
+pub fn drop_cached(cache: &Path, id: i64) {
+    let prefix = format!("{id}-");
+    let Ok(entries) = std::fs::read_dir(cache) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry.file_name().to_string_lossy().starts_with(&prefix) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 fn load_with_budget(path: &Path, format: &str, budget: usize) -> Result<Vec<u8>, AppError> {
     let size = std::fs::metadata(path)
         .map_err(|e| AppError::NotFound(format!("file: {e}")))?
@@ -288,25 +383,70 @@ fn load_with_budget(path: &Path, format: &str, budget: usize) -> Result<Vec<u8>,
     }
 }
 
+/// A binary STL whose size matches its triangle count, its shared vertices merged.
+/// `None` for anything else (ASCII, odd sizes), which `stl_io` reads instead.
+fn read_binary_stl(data: &[u8]) -> Option<Result<Mesh, AppError>> {
+    let count = u32::from_le_bytes(data.get(80..84)?.try_into().ok()?) as usize;
+    if data.len() != 84 + count.checked_mul(50)? {
+        return None;
+    }
+    if count > MAX_TRIANGLES {
+        return Some(Err(invalid(
+            "This model has too many triangles to show in 3D",
+        )));
+    }
+    let mut seen: FxHashMap<[u32; 3], u32> =
+        FxHashMap::with_capacity_and_hasher(count / 2 + 16, Default::default());
+    let mut mesh = Mesh {
+        vertices: Vec::with_capacity(count / 2 + 16),
+        triangles: Vec::with_capacity(count),
+        keys: vec![Key::Part; count],
+    };
+    for record in data[84..].as_chunks::<50>().0 {
+        let mut t = [0u32; 3];
+        for (corner, slot) in t.iter_mut().enumerate() {
+            let at = 12 + corner * 12;
+            let v = [0, 1, 2].map(|a| {
+                let b = &record[at + a * 4..at + a * 4 + 4];
+                // + 0.0 folds -0.0 into 0.0, so both are one vertex.
+                f32::from_le_bytes([b[0], b[1], b[2], b[3]]) + 0.0
+            });
+            let next = mesh.vertices.len() as u32;
+            *slot = *seen.entry(v.map(f32::to_bits)).or_insert_with(|| {
+                mesh.vertices.push(v);
+                next
+            });
+        }
+        mesh.triangles.push(t);
+    }
+    Some(Ok(mesh))
+}
+
 fn load_stl(path: &Path, budget: usize) -> Result<Vec<u8>, AppError> {
-    let file = File::open(path).map_err(|e| AppError::NotFound(format!("file: {e}")))?;
-    let stl = stl_io::read_stl(&mut BufReader::new(file))
-        .map_err(|e| invalid(format!("Not a readable STL: {e}")))?;
-    if stl.faces.is_empty() {
+    let data = std::fs::read(path).map_err(|e| AppError::NotFound(format!("file: {e}")))?;
+    let mesh = match read_binary_stl(&data) {
+        Some(mesh) => mesh?,
+        None => {
+            let stl = stl_io::read_stl(&mut std::io::Cursor::new(&data))
+                .map_err(|e| invalid(format!("Not a readable STL: {e}")))?;
+            if stl.faces.len() > MAX_TRIANGLES {
+                return Err(invalid("This model has too many triangles to show in 3D"));
+            }
+            Mesh {
+                vertices: stl.vertices.iter().map(|v| v.0).collect(),
+                triangles: stl
+                    .faces
+                    .iter()
+                    .map(|f| f.vertices.map(|i| i as u32))
+                    .collect(),
+                keys: vec![Key::Part; stl.faces.len()],
+            }
+        }
+    };
+    drop(data);
+    if mesh.triangles.is_empty() {
         return Err(invalid("This STL has no triangles"));
     }
-    if stl.faces.len() > MAX_TRIANGLES {
-        return Err(invalid("This model has too many triangles to show in 3D"));
-    }
-    let mesh = Mesh {
-        vertices: stl.vertices.iter().map(|v| v.0).collect(),
-        triangles: stl
-            .faces
-            .iter()
-            .map(|f| f.vertices.map(|i| i as u32))
-            .collect(),
-        keys: vec![Key::Part; stl.faces.len()],
-    };
     let part = ScenePart {
         mesh: 0,
         plate: 1,
@@ -1077,10 +1217,128 @@ mod tests {
     use super::*;
 
     fn header(blob: &[u8]) -> Value {
-        assert_eq!(&blob[..4], b"FVM1");
+        assert_eq!(&blob[..4], b"FVM2");
         let len = u32::from_le_bytes(blob[4..8].try_into().unwrap()) as usize;
         assert_eq!((8 + len) % 4, 0);
         serde_json::from_slice(&blob[8..8 + len]).unwrap()
+    }
+
+    /// Mesh `m`'s positions and its groups' indices, decoded as the browser does.
+    fn decode(blob: &[u8], m: usize) -> (Vec<[f32; 3]>, Vec<Vec<u32>>) {
+        let h = header(blob);
+        let base = 8 + u32::from_le_bytes(blob[4..8].try_into().unwrap()) as usize;
+        let mesh = &h["meshes"][m];
+        let n = mesh["vertices"].as_u64().unwrap() as usize * 3;
+        let at = base + mesh["positions_at"].as_u64().unwrap() as usize;
+        let f = |v: &Value, a: usize| v[a].as_f64().unwrap() as f32;
+        let positions = (0..n / 3)
+            .map(|v| {
+                [0, 1, 2].map(|a| {
+                    let i = v * 3 + a;
+                    let q = u16::from(blob[at + i]) | u16::from(blob[at + n + i]) << 8;
+                    f(&mesh["origin"], a) + f32::from(q) * f(&mesh["step"], a)
+                })
+            })
+            .collect();
+        let groups = mesh["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|g| {
+                let count = g["count"].as_u64().unwrap() as usize;
+                let at = base + g["indices_at"].as_u64().unwrap() as usize;
+                (0..count)
+                    .map(|i| {
+                        (0..4)
+                            .map(|b| u32::from(blob[at + b * count + i]) << (8 * b))
+                            .sum()
+                    })
+                    .collect()
+            })
+            .collect();
+        (positions, groups)
+    }
+
+    fn binary_stl(triangles: &[[[f32; 3]; 3]]) -> Vec<u8> {
+        let mut out = vec![0u8; 80];
+        out.extend_from_slice(&(triangles.len() as u32).to_le_bytes());
+        for t in triangles {
+            out.extend_from_slice(&[0u8; 12]);
+            for c in t.iter().flatten() {
+                out.extend_from_slice(&c.to_le_bytes());
+            }
+            out.extend_from_slice(&[0u8; 2]);
+        }
+        out
+    }
+
+    #[test]
+    fn a_binary_stl_shares_its_vertices_and_survives_the_packing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.stl");
+        let (a, b, c, d) = (
+            [0.0, 0.0, 0.0],
+            [120.5, -0.0, 0.0],
+            [0.0, 80.25, 3.0],
+            [-10.0, 0.0, 42.125],
+        );
+        // -0.0 and 0.0 are one vertex.
+        let tris = [[a, c, b], [a, b, d], [a, d, c], [[120.5, 0.0, 0.0], c, d]];
+        std::fs::write(&path, binary_stl(&tris)).unwrap();
+        let blob = load(&path, "stl").unwrap();
+        let h = header(&blob);
+        assert_eq!(h["triangles"], 4);
+        assert_eq!(h["meshes"][0]["vertices"], 4);
+        let (positions, groups) = decode(&blob, 0);
+        assert_eq!(groups.len(), 1);
+        let step = h["meshes"][0]["step"].as_array().unwrap();
+        for (t, want) in groups[0].chunks(3).zip(&tris) {
+            for (i, v) in t.iter().zip(want) {
+                for a in 0..3 {
+                    let err = (positions[*i as usize][a] - v[a]).abs();
+                    assert!(err <= step[a].as_f64().unwrap() as f32, "{err} on axis {a}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_cache_is_used_until_the_file_changes() {
+        use std::io::Read;
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache");
+        let path = dir.path().join("t.stl");
+        let one = [[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]];
+        std::fs::write(&path, binary_stl(&one)).unwrap();
+
+        let gunzip = |gz: &[u8]| {
+            let mut out = Vec::new();
+            flate2::read::GzDecoder::new(gz)
+                .read_to_end(&mut out)
+                .unwrap();
+            out
+        };
+        let first = load_cached(&path, "stl", &cache, 7).unwrap();
+        assert_eq!(gunzip(&first), load(&path, "stl").unwrap());
+        assert_eq!(std::fs::read_dir(&cache).unwrap().count(), 1);
+        // A hit is served from the cache file, whatever is in it.
+        let entry = std::fs::read_dir(&cache)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        std::fs::write(&entry, b"cached").unwrap();
+        assert_eq!(load_cached(&path, "stl", &cache, 7).unwrap(), b"cached");
+
+        // A changed file is read again, and its old view dropped.
+        let two = [one[0], [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]];
+        std::fs::write(&path, binary_stl(&two)).unwrap();
+        let again = gunzip(&load_cached(&path, "stl", &cache, 7).unwrap());
+        assert_eq!(header(&again)["triangles"], 2);
+        assert_eq!(std::fs::read_dir(&cache).unwrap().count(), 1);
+        drop_cached(&cache, 7);
+        assert_eq!(std::fs::read_dir(&cache).unwrap().count(), 0);
     }
 
     fn zip_of(dir: &Path, entries: &[(&str, &str)]) -> std::path::PathBuf {
