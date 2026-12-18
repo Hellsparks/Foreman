@@ -34,13 +34,20 @@ let nextKey = 0;
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Library files a finished import wrote: the import folder's files added since it began. */
-async function importedEntries(t: TransferInfo): Promise<LibraryEntry[]> {
-  const listing = await lib.list(t.dest_path);
-  const since = Date.parse(t.created_at) - 10_000;
+/** The Library files a finished import brought in. The server names the first imported
+ *  file as the destination (`Models/<site>/<model>/<file>`), so its folder is listed and
+ *  every file added since the import began counts (several for a Printables import). */
+export async function importedEntries(t: Pick<TransferInfo, "dest_path" | "created_at">): Promise<LibraryEntry[]> {
+  const cut = t.dest_path.lastIndexOf("/");
+  const base = t.dest_path.slice(cut + 1);
+  const isFile = /\.[A-Za-z0-9]{1,6}$/.test(base);
+  const listing = await lib.list(isFile ? t.dest_path.slice(0, Math.max(cut, 0)) : t.dest_path);
   const files = listing.entries.filter((e) => e.kind === "file");
+  const since = Date.parse(t.created_at) - 10_000;
   const fresh = files.filter((e) => Date.parse(e.added_at) >= since);
-  // An import over files already there keeps their dates: the folder is the model's own.
-  return fresh.length ? fresh : files;
+  if (fresh.length) return fresh;
+  // An import over files already there keeps their dates.
+  return isFile ? files.filter((e) => e.name === base) : files;
 }
 
 export function useImports(onImported: (card: ModelCard) => void) {
