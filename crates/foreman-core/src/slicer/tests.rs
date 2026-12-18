@@ -666,6 +666,22 @@ fn every_plate_or_one_plate_is_sliced() {
 }
 
 #[test]
+fn a_3mf_project_keeps_its_own_filament_per_object() {
+    let ids = |models: &[&str]| {
+        let mut spec = spec_with(models);
+        spec.filaments = vec!["/f1.json".into(), "/f2.json".into()];
+        spec.filament_of = vec![1; models.len()];
+        super::run::slice_args(&spec, std::path::Path::new("/o"), None)
+            .iter()
+            .any(|a| a == "--load-filament-ids")
+    };
+    // Ids per loaded model would be refused (code -2): the project has more objects.
+    assert!(!ids(&["/j/models/01-Bolt.3mf"]));
+    assert!(ids(&["/j/models/01-a.stl", "/j/models/02-b.stl"]));
+    assert!(ids(&["/j/models/01-a.stl", "/j/models/02-b.3mf"]));
+}
+
+#[test]
 fn a_3mf_may_come_from_a_newer_bambu_studio() {
     let has = |models: &[&str]| {
         super::run::slice_args(&spec_with(models), std::path::Path::new("/o"), None)

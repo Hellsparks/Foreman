@@ -529,6 +529,79 @@ export function filamentPicks(choices: FilChoice[]): { filaments: Pick[]; index:
   return { filaments, index };
 }
 
+/** A process preset's layer height from its name ("0.20mm Standard @BBL A1" → 0.2). */
+export function layerOf(name: string): number | null {
+  const m = /^(\d+(?:\.\d+)?)\s*mm\b/i.exec(name.trim());
+  return m ? Number(m[1]) : null;
+}
+
+/**
+ * The quality a slice starts on: the person's last pick for this printer and nozzle, then
+ * the printer's set default, then "0.20mm Standard", then the layer height nearest 0.20 mm
+ * (never simply the first, which is the thinnest).
+ */
+export function pickQuality(list: string[], setDefault: string | null, last: string | null): string | null {
+  if (last && list.includes(last)) return last;
+  if (setDefault && list.includes(setDefault)) return setDefault;
+  // Small and large nozzles name their own "Standard" (0.10 mm on a 0.2, 0.30 on a 0.6).
+  const nearest = (among: string[]) => {
+    let best: string | null = null;
+    let gap = Infinity;
+    for (const p of among) {
+      const h = layerOf(p);
+      if (h == null) continue;
+      const g = Math.abs(h - 0.2);
+      if (g < gap - 1e-9) {
+        best = p;
+        gap = g;
+      }
+    }
+    return best;
+  };
+  return nearest(list.filter((p) => / Standard\b/i.test(p))) ?? nearest(list) ?? list[0] ?? null;
+}
+
+/** What a 3MF project's filament asks for, and what a printer slot holds. */
+export interface FilWant {
+  material: string | null;
+  colour: string | null;
+}
+
+const hexOf = (c: string | null | undefined) => (c ? c.replace(/^#/, "").slice(0, 6).toUpperCase() : null);
+
+function rgb(h: string): [number, number, number] {
+  return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) || 0) as [number, number, number];
+}
+
+/**
+ * A loaded slot for each filament of a 3MF project: same material first, then the nearest
+ * colour; nothing of that material loaded = "auto" (a generic profile of the material the
+ * server picks). Slots may repeat: two grey filaments can share one grey spool.
+ */
+export function matchFilaments(wants: FilWant[], loaded: { tool: number; material: string | null; colour: string | null }[]): FilChoice[] {
+  return wants.map((w) => {
+    const mat = w.material?.toUpperCase() ?? null;
+    const same = loaded.filter((s) => mat != null && s.material?.toUpperCase() === mat);
+    if (!same.length) return { kind: "auto" };
+    const want = hexOf(w.colour);
+    if (!want) return { kind: "slot", slot: same[0].tool };
+    const [r, g, b] = rgb(want);
+    const dist = (s: { colour: string | null }) => {
+      const h = hexOf(s.colour);
+      if (!h) return Number.MAX_SAFE_INTEGER;
+      const [r2, g2, b2] = rgb(h);
+      return (r - r2) ** 2 + (g - g2) ** 2 + (b - b2) ** 2;
+    };
+    const best = same.reduce((a, s) => (dist(s) < dist(a) ? s : a), same[0]);
+    return { kind: "slot", slot: best.tool };
+  });
+}
+
+/** Orca refuses filaments far apart in temperature on one plate (code -62). */
+export function isTempMixError(error: string | null | undefined): boolean {
+  return !!error && error.includes("code -62");
+}
+
 // ── result ──────────────────────────────────────────────────────────────────
 
 export function duration(secs: number): string {
@@ -574,9 +647,9 @@ interface SceneLike {
  * own; a 3MF's parts placed by their matrices, plate 1 or the off-plate objects), and
  * its first named colour.
  */
-export function sceneTriangles(scene: SceneLike): { tri: Float32Array; colour: string | null } {
+export function sceneTriangles(scene: SceneLike, only?: number): { tri: Float32Array; colour: string | null } {
   const plates = new Set(scene.parts.map((p) => p.plate));
-  const plate = plates.has(1) ? 1 : Math.min(...plates);
+  const plate = only != null && plates.has(only) ? only : plates.has(1) ? 1 : Math.min(...plates);
   const parts = scene.parts.filter((p) => p.plate === plate);
   let count = 0;
   for (const p of parts) for (const g of scene.meshes[p.mesh]?.groups ?? []) count += g.length;

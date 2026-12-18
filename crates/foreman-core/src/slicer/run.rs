@@ -279,7 +279,10 @@ pub fn slice_args(spec: &SliceSpec, out_dir: &Path, pipe: Option<&Path>) -> Vec<
         a.push(os("--load-filaments"));
         a.push(joined(&spec.filaments, ";"));
     }
-    if !spec.filament_of.is_empty() && spec.filaments.len() > 1 {
+    // A 3MF project already says which filament each of its objects uses; ids per loaded
+    // model would be refused (code -2) because the project has more objects than models.
+    let projects_only = !spec.models.is_empty() && spec.models.iter().all(|m| is_3mf(m));
+    if !spec.filament_of.is_empty() && spec.filaments.len() > 1 && !projects_only {
         a.push(os("--load-filament-ids"));
         a.push(os(list(&spec.filament_of)));
     }
