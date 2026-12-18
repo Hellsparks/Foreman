@@ -206,11 +206,36 @@ pub async fn details(
     Ok(Json(state.library.details(id).await?))
 }
 
-/// `GET /api/library/files/{id}/thumb` (URL-token aware for `<img src>`).
-pub async fn thumb(State(state): State<AppState>, Path(id): Path<i64>) -> ApiResult<Response> {
-    let bytes = tokio::fs::read(state.library.thumb_path(id))
-        .await
-        .map_err(|_| ApiError(StatusCode::NOT_FOUND, "no thumbnail".into()))?;
+#[derive(Deserialize)]
+pub struct ThumbQuery {
+    /// A plate of a multi-plate 3MF: that plate's own picture (the file's, else).
+    plate: Option<u32>,
+}
+
+/// `GET /api/library/files/{id}/thumb[?plate=N]` (URL-token aware for `<img src>`).
+pub async fn thumb(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Query(q): Query<ThumbQuery>,
+) -> ApiResult<Response> {
+    let own = match q.plate.filter(|n| *n > 1) {
+        Some(n) => {
+            let path = state.library.file_path(id).await?;
+            tokio::task::spawn_blocking(move || {
+                foreman_core::library::embed::plate_picture(&path, n)
+            })
+            .await
+            .ok()
+            .flatten()
+        }
+        None => None,
+    };
+    let bytes = match own {
+        Some(b) => b,
+        None => tokio::fs::read(state.library.thumb_path(id))
+            .await
+            .map_err(|_| ApiError(StatusCode::NOT_FOUND, "no thumbnail".into()))?,
+    };
     Ok((
         [
             (header::CONTENT_TYPE, "image/png"),

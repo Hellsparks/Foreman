@@ -37,6 +37,7 @@ import {
   grams,
   materials,
   partSize,
+  plateThumb,
   type SendMode,
 } from "./sendLogic";
 import { isModelName } from "../slicer/models";
@@ -311,7 +312,7 @@ function PrinterStep({
   return (
     <div className="sd__body sd-pick">
       <aside className="sd-facts" aria-label="File">
-        <Thumb url={details?.entry.thumb_url} big />
+        <Thumb url={plateThumb(details?.entry.thumb_url, isPlated ? plate : 1)} big />
         <p className="sd-facts__name">{details?.entry.name ?? "Loading…"}</p>
         <dl className="sd-facts__list">
           <dt>Material</dt>

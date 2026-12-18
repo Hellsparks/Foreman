@@ -399,7 +399,11 @@ pub async fn job_started(
         .or(queue_item.map(|q| q.file_name.clone()))
         .unwrap_or_else(|| "(unknown file)".into());
     let thumb_url = match file_id {
-        Some(id) => env.thumb_url(id).await,
+        // A queued plate of a multi-plate file: that plate's picture.
+        Some(id) => foreman_core::library::plate_thumb_url(
+            env.thumb_url(id).await,
+            queue_item.and_then(|q| q.plate),
+        ),
         None => None,
     };
     let swatch_filament_id = crate::exports::swatch_filament_of(&name);

@@ -1114,6 +1114,49 @@ fn source_picture(s: &AppState, sources: &Value) -> Option<Vec<u8>> {
         .find_map(|id| std::fs::read(s.library.thumb_path(id)).ok())
 }
 
+/// Each plate's own picture in the first source that is a 3MF project (plate → PNG).
+async fn source_plate_pictures(s: &AppState, sources: &Value) -> HashMap<u32, Vec<u8>> {
+    let ids: Vec<i64> = sources
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.get("library_id").and_then(Value::as_i64))
+                .collect()
+        })
+        .unwrap_or_default();
+    for id in ids {
+        let Ok(path) = s.library.file_path(id).await else {
+            continue;
+        };
+        if !path
+            .to_string_lossy()
+            .to_ascii_lowercase()
+            .ends_with(".3mf")
+        {
+            continue;
+        }
+        let pics = tokio::task::spawn_blocking(move || {
+            foreman_core::library::embed::plate_pictures(&path)
+        })
+        .await
+        .unwrap_or_default();
+        if !pics.is_empty() {
+            return pics;
+        }
+    }
+    HashMap::new()
+}
+
+/// N of Orca's `plate_N.gcode`.
+fn gcode_plate(path: &std::path::Path) -> Option<u32> {
+    path.file_name()?
+        .to_str()?
+        .strip_prefix("plate_")?
+        .strip_suffix(".gcode")?
+        .parse()
+        .ok()
+}
+
 /// Rewrites `path` in place with [`foreman_core::klipper_macros::use_printer_macros`].
 pub(crate) fn rename_macros_in(path: &std::path::Path, macros: &[String]) -> std::io::Result<()> {
     let text = std::fs::read_to_string(path)?;
@@ -2204,34 +2247,48 @@ pub async fn save(s: &AppState, id: &str, req: SaveRequest) -> Result<SliceJobIn
     // Library moves files in: hand it copies so the pending result stays whole.
     let stage = dir.join("save");
     std::fs::create_dir_all(&stage).map_err(io)?;
-    let mut files: Vec<(PathBuf, String)> = Vec::new();
+    // Each file with the plate it holds (None: a 3MF with all of them).
+    let mut files: Vec<(PathBuf, String, Option<u32>)> = Vec::new();
     if format == "3mf" {
         let p = stage.join(&info.name);
         tokio::fs::copy(&outcome.three_mf, &p).await.map_err(io)?;
-        files.push((p, info.name.clone()));
+        files.push((p, info.name.clone(), None));
     } else {
         let many = outcome.gcode.len() > 1;
         for (i, g) in outcome.gcode.iter().enumerate() {
+            // Orca's `plate_N.gcode`: N is the project's plate (plates it refused are gaps).
+            let plate = gcode_plate(g).unwrap_or(i as u32 + 1);
             let name = if many {
-                format!("{base}-plate{}.gcode", i + 1)
+                format!("{base}-plate{plate}.gcode")
             } else {
                 format!("{base}.gcode")
             };
             let p = stage.join(&name);
             tokio::fs::copy(g, &p).await.map_err(io)?;
-            files.push((p, name));
+            files.push((p, name, Some(plate)));
         }
     }
-    // Orca's command line renders no preview: the first part's picture goes in.
-    if let Some(png) = source_picture(s, &sources) {
-        for (p, _) in &files {
-            let (p, png) = (p.clone(), png.clone());
+    // Orca's command line renders no preview: each plate gets the project's own picture
+    // of that plate, else the first part's picture.
+    let fallback = source_picture(s, &sources);
+    let pictures = Arc::new(source_plate_pictures(s, &sources).await);
+    if fallback.is_some() || !pictures.is_empty() {
+        for (p, _, plate) in &files {
+            let (p, plate, pictures, fallback) =
+                (p.clone(), *plate, pictures.clone(), fallback.clone());
             let done = tokio::task::spawn_blocking(move || {
                 if format == "3mf" {
-                    foreman_core::library::embed::add_3mf_thumbnail(&p, &png)
+                    foreman_core::library::embed::add_3mf_thumbnails(
+                        &p,
+                        &pictures,
+                        fallback.as_deref(),
+                    )
                 } else {
-                    foreman_core::library::embed::add_gcode_thumbnail(&p, &png)
-                        .map_err(|e| e.to_string())
+                    match plate.and_then(|n| pictures.get(&n)).or(fallback.as_ref()) {
+                        Some(png) => foreman_core::library::embed::add_gcode_thumbnail(&p, png)
+                            .map_err(|e| e.to_string()),
+                        None => Ok(false),
+                    }
                 }
             })
             .await;
@@ -2241,7 +2298,7 @@ pub async fn save(s: &AppState, id: &str, req: SaveRequest) -> Result<SliceJobIn
         }
     }
     let mut saved = Vec::new();
-    for (p, name) in files {
+    for (p, name, _) in files {
         let entry = s.library.add_file(&folder, &name, &p).await?;
         repo::slicer::record_output(
             &s.foreman_db.pool,

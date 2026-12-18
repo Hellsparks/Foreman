@@ -891,6 +891,18 @@ body {
     border-bottom: var(--fw-border-width) solid var(--fw-border);
   }
 
+  /* A sheet entry that acts here (Start print's "Send a file…") looks like the links. */
+  button.phone-sheet__link {
+    width: 100%;
+    margin: 0;
+    font: inherit;
+    text-align: left;
+    background: none;
+    border-top: 0;
+    border-right: 0;
+    cursor: pointer;
+  }
+
   .phone-sheet__link[aria-current="page"] {
     background: var(--fw-background);
     border-left-color: var(--fw-accent);

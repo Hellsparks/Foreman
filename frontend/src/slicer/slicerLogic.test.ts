@@ -19,6 +19,7 @@ import {
   resetKeys,
   rowChanged,
   sceneTriangles,
+  viewColour,
   matchFilaments,
   isTempMixError,
   pickQuality,
@@ -272,6 +273,23 @@ describe("models", () => {
     expect(two[0]).toBe(300);
     // A plate that isn't there falls back to plate 1.
     expect(sceneTriangles(scene, 9).tri[0]).toBe(0);
+  });
+  it("knows each triangle's filament, painted groups included", () => {
+    const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+    const scene = {
+      meshes: [{ positions, groups: [new Uint32Array([0, 1, 2, 0, 2, 1]), new Uint32Array([1, 2, 0])] }],
+      parts: [
+        { mesh: 0, plate: 1, matrix: [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0], colours: [null, null], filaments: [1, 3] },
+        { mesh: 0, plate: 1, matrix: [1, 0, 0, 0, 1, 0, 0, 0, 1, 9, 0, 0], colours: [null, null] },
+      ],
+    };
+    expect([...sceneTriangles(scene).fils]).toEqual([1, 1, 3, 0, 0, 0]);
+  });
+  it("keeps very dark and very white filaments visible on the dark bed", () => {
+    expect(viewColour("ff0000")).toBe("ff0000");
+    expect(viewColour("#000000")).toBe("292929");
+    expect(viewColour("ffffff")).toBe("e6e6e6");
+    expect(viewColour("2b6cb0")).toBe("2b6cb0");
   });
 });
 

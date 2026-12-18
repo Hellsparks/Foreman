@@ -52,6 +52,7 @@ import {
   rowChanged,
   rowText,
   sceneTriangles,
+  viewColour,
   setValues,
   sizeAfter,
   sortPrinters,
@@ -97,6 +98,9 @@ interface Part {
   plateNames?: Record<number, string>;
   /** Per plate, the file's filaments it prints with (1-based; supports included). */
   plateFils?: Record<number, number[]>;
+  /** Per triangle of `tri` (and of each plate's triangles), the file filament it prints with. */
+  triFils?: Uint8Array;
+  plateTriFils?: Record<number, Uint8Array>;
   /** A 3MF project's own filaments (more than one), and what the person picked for each. */
   projWants?: FilWant[];
   projFils?: FilChoice[];
@@ -246,18 +250,26 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
           const plateTris: Record<number, Float32Array> = {};
           const plateNames: Record<number, string> = {};
           const plateFils: Record<number, number[]> = {};
+          const plateTriFils: Record<number, Uint8Array> = {};
           if (real.length > 1) {
-            for (const n of real) plateTris[n] = sceneTriangles(scene, n).tri;
+            for (const n of real) {
+              const t = sceneTriangles(scene, n);
+              plateTris[n] = t.tri;
+              plateTriFils[n] = t.fils;
+            }
             for (const pl of scene.plates) if (pl.index > 0 && pl.name) plateNames[pl.index] = pl.name;
           }
           for (const pl of scene.plates) if (pl.index > 0 && pl.filaments?.length) plateFils[pl.index] = pl.filaments;
-          return { ...sceneTriangles(scene), plates, plateTris: real.length > 1 ? plateTris : undefined, plateNames, plateFils };
+          const all = sceneTriangles(scene);
+          return { tri: all.tri, colour: all.colour, triFils: all.fils, plates, plateTris: real.length > 1 ? plateTris : undefined, plateTriFils, plateNames, plateFils };
         })
         .then(
-          ({ tri, colour, plates, plateTris, plateNames, plateFils }) => {
+          ({ tri, colour, triFils, plates, plateTris, plateTriFils, plateNames, plateFils }) => {
             // A project laid out on several plates keeps its layout: no auto-arrange by default.
             if (plateTris) setArrangeOn(false);
-            setParts((ps) => ps.map((p) => (p.key === key ? { ...p, tri, colour, plates, plateTris, plateNames, plateFils } : p)));
+            setParts((ps) =>
+              ps.map((p) => (p.key === key ? { ...p, tri, colour, triFils, plates, plateTris, plateTriFils, plateNames, plateFils } : p)),
+            );
           },
           (e) => setParts((ps) => ps.map((p) => (p.key === key ? { ...p, error: errText(e) } : p))),
         );
@@ -432,6 +444,32 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
     });
   // A multi-plate 3MF shows the plate picked in the tabs.
   const triOf = (p: Part) => (viewPlate && p.plateTris?.[viewPlate]) || p.tri;
+  const triFilsOf = (p: Part) => (viewPlate && p.plateTris?.[viewPlate] ? p.plateTriFils?.[viewPlate] : p.triFils);
+  /** What a filament pick prints with: its colour and name ("auto" = the first slot, as Slice does). */
+  const lookOf = (c: FilChoice): { hex: string | null; name: string; where: string } | null => {
+    const spool = c.kind === "spool" ? stock?.find((r) => r.spool.id === c.spoolId)?.spool : undefined;
+    if (spool) return { hex: spool.color_hex ?? null, name: `#${spool.id} ${spool.name}`, where: "from stock" };
+    const slot = c.kind === "slot" ? slots.find((s) => s.tool === c.slot) : c.kind === "auto" ? slots[0] : undefined;
+    return slot ? { hex: slotColour(slot)[0] ?? null, name: slotName(slot), where: slot.label } : null;
+  };
+  /**
+   * How each part shows in the 3D view, and the legend: a project's filaments in the
+   * colours of the slots or spools they're mapped to (the file's own colour while
+   * nothing is), any other part in its filament's colour.
+   */
+  const looks = parts.map((p) => {
+    if (p.projWants && !p.modelOnly) {
+      const picks = projFilsOf(p);
+      const fils = p.projWants.map((w, i) => {
+        const l = lookOf(picks[i]);
+        return { n: i + 1, hex: (l?.hex ?? w.colour)?.replace(/^#/, "") ?? null, name: l?.name ?? "the file's colour", where: l?.where ?? "", material: w.material };
+      });
+      return { colour: p.colour, fils };
+    }
+    const l = lookOf(p.fil);
+    const hex = (l?.hex ?? p.colour)?.replace(/^#/, "") ?? null;
+    return { colour: hex, fils: [{ n: 0, hex, name: l?.name ?? "the file's colour", where: l?.where ?? "", material: null as string | null }] };
+  });
   const sizes = parts.map((p) => {
     const t = triOf(p);
     return t ? sizeAfter(t, p.rot) : ([0, 0, 0] as [number, number, number]);
@@ -484,6 +522,8 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
   const host = useRef<HTMLDivElement>(null);
   const view3d = useRef<PrepareStage | null>(null);
   const [glError, setGlError] = useState("");
+  /** The part and filament under the pointer in the 3D view. */
+  const [tip, setTip] = useState<{ part: number; fil: number; x: number; y: number } | null>(null);
   const selRef = useRef(sel);
   selRef.current = sel;
   const partsRef = useRef(parts);
@@ -498,6 +538,7 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
           setFaceTool(false);
           setOrient(false);
         },
+        onHover: setTip,
       });
     } catch (e) {
       setGlError(`No 3D view: ${errText(e)}`);
@@ -510,14 +551,55 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
   useEffect(() => {
     view3d.current?.setBed(bed ?? PREVIEW_BED);
   }, [bed, stage]);
+  // The legend: the filaments on the plate in view (a project) or each part's filament.
+  const legend = parts.flatMap((p, i) => {
+    const look = looks[i];
+    if (!look || !p.tri) return [];
+    if (p.projWants && !p.modelOnly) {
+      // The plate in view: the one picked, else the one the view starts on (1, or the first).
+      const real = (p.plates ?? []).filter((n) => n > 0);
+      const shown = viewPlate || (real.includes(1) ? 1 : real[0]);
+      const on = shown && p.plateFils?.[shown]?.length ? p.plateFils[shown] : look.fils.map((f) => f.n);
+      return look.fils
+        .filter((f) => on.includes(f.n))
+        .map((f) => ({
+          key: `${p.key}:${f.n}`,
+          hex: f.hex,
+          label: `Filament ${f.n}${f.material ? ` ${f.material}` : ""}`,
+          to: missing.includes(f.n - 1) ? "not loaded" : `${f.name}${f.where ? ` · ${f.where}` : ""}`,
+        }));
+    }
+    const f = look.fils[0];
+    return [{ key: `${p.key}`, hex: f.hex, label: p.name, to: `${f.name}${f.where ? ` · ${f.where}` : ""}` }];
+  });
+  const tipText = (() => {
+    const p = tip ? parts[tip.part] : undefined;
+    const look = tip ? looks[tip.part] : undefined;
+    if (!tip || !p || !look) return null;
+    const f = p.projWants && !p.modelOnly ? look.fils[tip.fil - 1] : look.fils[0];
+    if (!f) return p.name;
+    const to = f.n > 0 && missing.includes(f.n - 1) ? "not loaded" : `${f.name}${f.where ? ` · ${f.where}` : ""}`;
+    return f.n > 0 ? `${p.name} · Filament ${f.n}${f.material ? ` ${f.material}` : ""} → ${to}` : `${p.name} · ${to}`;
+  })();
+  // Redrawn when a filament is remapped (slot loaded, spool picked) too.
+  const looksKey = JSON.stringify(looks);
   useEffect(() => {
     view3d.current?.setParts(
-      parts.filter((p) => triOf(p)).map((p) => ({ tri: triOf(p) as Float32Array, rot: p.rot, colour: p.colour })),
+      parts
+        .map((p, i) => ({ p, look: looks[i] }))
+        .filter(({ p }) => triOf(p))
+        .map(({ p, look }) => ({
+          tri: triOf(p) as Float32Array,
+          rot: p.rot,
+          colour: look.colour ? viewColour(look.colour) : null,
+          fils: triFilsOf(p),
+          palette: Object.fromEntries(look.fils.filter((f) => f.n > 0 && f.hex).map((f) => [f.n, viewColour(f.hex as string)])),
+        })),
       placed,
       0,
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [parts, placed, stage, viewPlate]);
+  }, [parts, placed, stage, viewPlate, looksKey]);
   useEffect(() => {
     view3d.current?.select(parts.length ? sel : null);
   }, [sel, parts.length, stage, placed]);
@@ -1063,6 +1145,22 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
                   </Suspense>
                 ) : (
                   <div ref={host} className="slx-canvas" aria-label="3D view of the bed" />
+                )}
+                {stage !== "result" && legend.length > 0 && (
+                  <ul className="slx-legend" aria-label="Colours in the 3D view">
+                    {legend.map((l) => (
+                      <li key={l.key}>
+                        <FilamentSwatch colours={l.hex ? [l.hex] : []} size={12} />
+                        <span className="slx-legend__name">{l.label}</span>
+                        <span className="slx-legend__to">{l.to}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {stage !== "result" && tip && tipText && (
+                  <div className="slx-tip" role="tooltip" style={{ left: tip.x + 14, top: tip.y + 14 }}>
+                    {tipText}
+                  </div>
                 )}
                 {glError && <p className="slx-note">{glError}</p>}
                 {stage === "slicing" && job && (

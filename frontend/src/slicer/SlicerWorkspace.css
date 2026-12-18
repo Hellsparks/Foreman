@@ -306,6 +306,39 @@
 .slx-view__stage { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; background: var(--fw-surface); }
 .slx-canvas { position: absolute; inset: 0; overflow: hidden; touch-action: none; }
 .slx-canvas canvas { display: block; }
+/* Which colour in the 3D view is which filament. */
+.slx-legend {
+  position: absolute;
+  left: var(--fw-space-3);
+  bottom: var(--fw-space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--fw-space-1);
+  max-width: min(420px, 60%);
+  max-height: 45%;
+  overflow: auto;
+  margin: 0;
+  padding: var(--fw-space-2) var(--fw-space-3);
+  list-style: none;
+  background: var(--fw-raised);
+  border: 1px solid var(--fw-border);
+  font-size: 12px;
+  pointer-events: auto;
+}
+.slx-legend li { display: flex; align-items: center; gap: var(--fw-space-2); min-width: 0; }
+.slx-legend__name { white-space: nowrap; }
+.slx-legend__to { color: var(--fw-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slx-tip {
+  position: absolute;
+  z-index: 2;
+  max-width: 360px;
+  padding: var(--fw-space-1) var(--fw-space-2);
+  background: var(--fw-raised);
+  border: 1px solid var(--fw-border);
+  box-shadow: var(--fw-shadow-overlay);
+  font-size: 12px;
+  pointer-events: none;
+}
 
 .slx-progress {
   position: absolute;
