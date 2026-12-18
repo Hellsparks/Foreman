@@ -110,6 +110,7 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("GET", "/api/library/files/{id}/thumb", p(LibraryView)),
     ("GET", "/api/library/files/{id}/model", p(LibraryView)),
     ("GET", "/api/library/files/{id}/gcode", p(LibraryView)),
+    ("GET", "/api/library/files/{id}/toolpath", p(LibraryView)),
     ("GET", "/api/library/files/{id}/download", p(LibraryView)),
     ("POST", "/api/library/upload", p(LibraryUpload)),
     ("POST", "/api/library/folders", p(LibraryUpload)),
@@ -397,6 +398,7 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("GET", "/api/printers/{id}/storage", p(LibraryView)),
     ("GET", "/api/printers/{id}/storage/thumb", p(LibraryView)),
     ("GET", "/api/printers/{id}/storage/download", p(LibraryView)),
+    ("GET", "/api/printers/{id}/storage/toolpath", p(LibraryView)),
     (
         "POST",
         "/api/printers/{id}/storage/folders",
@@ -444,6 +446,7 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("POST", "/api/slicing/jobs/{id}/save", p(SlicerUse)),
     ("POST", "/api/slicing/jobs/{id}/queue-plates", p(PrintStart)),
     ("GET", "/api/slicing/jobs/{id}/gcode", p(SlicerUse)),
+    ("GET", "/api/slicing/jobs/{id}/toolpath", p(SlicerUse)),
     ("GET", "/api/slicing/jobs/{id}/file", p(SlicerUse)),
     ("POST", "/api/slicing/swatch", p(SlicerUse)),
     // Saved skins (#114): one shared list; everyone reads it, admins change it.

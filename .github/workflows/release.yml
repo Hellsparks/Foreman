@@ -146,6 +146,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true # libs/gcode-gpu
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -292,6 +294,8 @@ jobs:
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true # libs/gcode-gpu
 
       - name: Check the signing key is configured
         shell: bash

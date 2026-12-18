@@ -3,6 +3,9 @@
 ## Dev quick-start (fish shell)
 
 ```fish
+# Once per clone: the G-code view's library (Hellsparks/gcode-gpu) is a submodule
+git submodule update --init
+
 # Headless server (port 9090)
 cargo server
 

@@ -1,0 +1,3 @@
+[submodule "libs/gcode-gpu"]
+	path = libs/gcode-gpu
+	url = https://github.com/Hellsparks/gcode-gpu

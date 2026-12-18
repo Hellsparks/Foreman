@@ -9,7 +9,7 @@ use std::{
 use crate::error::AppError;
 
 /// Largest G-code handed to the browser.
-const MAX_BYTES: u64 = 200 << 20;
+pub const MAX_BYTES: u64 = 200 << 20;
 
 #[derive(Debug)]
 pub struct PlateGcode {

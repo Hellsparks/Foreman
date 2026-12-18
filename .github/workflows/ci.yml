@@ -48,6 +48,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true # libs/gcode-gpu
 
       # foreman-desktop (Tauri) links WebKitGTK + the tray's appindicator on Linux.
       # Windows needs nothing extra. Retries ride out flaky Ubuntu mirrors.
@@ -98,6 +100,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true # libs/gcode-gpu
 
       - name: Set up Node
         uses: actions/setup-node@v4
