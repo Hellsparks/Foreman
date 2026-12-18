@@ -347,6 +347,13 @@
   padding: var(--fw-space-3) var(--fw-space-4);
   border-bottom: var(--fw-border-width) solid var(--fw-border);
 }
+.slx-spill {
+  margin: 0;
+  padding: var(--fw-space-2) var(--fw-space-4);
+  border-bottom: var(--fw-border-width) solid var(--fw-border);
+  color: var(--fw-info);
+  font-size: 13px;
+}
 .slx-facts dt { grid-row: 1; color: var(--fw-muted); font: var(--fw-type-label) var(--fw-mono); }
 .slx-facts dd { grid-row: 2; margin: 0; font: 700 16px/1.3 var(--fw-mono); }
 .slx-uses { display: flex; flex-direction: column; gap: var(--fw-space-1); margin: 0; padding: 0; list-style: none; font-size: 13px; }
@@ -364,6 +371,7 @@
   padding: var(--fw-space-2) var(--fw-space-4);
   border-top: var(--fw-border-width) solid var(--fw-border);
 }
+.slx__foot .ui-btn { flex: none; white-space: nowrap; }
 .slx-status { flex: 1; min-width: 0; color: var(--fw-muted); font-size: 13px; }
 .slx-status--warn { color: var(--fw-warning); }
 

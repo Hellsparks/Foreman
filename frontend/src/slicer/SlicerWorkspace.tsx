@@ -1631,7 +1631,7 @@ function ResultPanel({
         <dd>{layers}</dd>
       </dl>
       {spilled && job.plates.length > 1 && (
-        <p className="slx-note" role="status">
+        <p className="slx-spill" role="status">
           The parts didn&apos;t fit on one bed, so they were spread over {job.plates.length} plates. Each plate prints on its own.
         </p>
       )}
