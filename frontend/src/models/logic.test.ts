@@ -8,6 +8,7 @@ import {
   compact,
   duration,
   fitVerdict,
+  modelFits,
   htmlToParagraphs,
   licenceShort,
   licenceTone,
@@ -95,10 +96,23 @@ describe("fleet fit", () => {
     expect(modelFromSerial(null)).toBeNull();
   });
   it("fits, wrong nozzle, other printer", () => {
-    expect(fitVerdict(profile("A1", 0.4), fleet)).toMatchObject({ tone: "ok", fits: true, text: "✔ Fits A1 #1" });
-    expect(fitVerdict(profile("P1S", 0.4, ["X1C"]), fleet)).toMatchObject({ tone: "ok", text: "✔ Fits HellX" });
+    expect(fitVerdict(profile("A1", 0.4), fleet)).toMatchObject({ tone: "ok", fits: true, text: "✔ Fits A1" });
+    expect(fitVerdict(profile("P1S", 0.4, ["X1C"]), fleet)).toMatchObject({ tone: "ok", text: "✔ Fits X1 Carbon" });
     expect(fitVerdict(profile("A1", 0.2), fleet)).toMatchObject({ tone: "bad", fits: false });
     expect(fitVerdict(profile("H2D", 0.4), fleet)).toMatchObject({ tone: "warn", text: "⚠ Made for H2D. Slice for your printer." });
+  });
+  it("lists every printer it fits, its own model first", () => {
+    const home = [
+      { name: "X2D", model: "X2D", nozzle: 0.4 },
+      { name: "bambu", model: "A1", nozzle: 0.4 },
+    ];
+    const v = fitVerdict(profile("A1", 0.4, ["X2D", "P1S"]), home);
+    expect(v).toMatchObject({ fits: true, text: "✔ Fits A1 · X2D", printers: ["bambu (A1)", "X2D"] });
+    // The model: X2D through both profiles, the A1 through one.
+    expect(modelFits([profile("X2D", 0.4), profile("A1", 0.4, ["X2D"])], home)).toEqual([
+      { printer: "X2D", profiles: 2 },
+      { printer: "bambu (A1)", profiles: 1 },
+    ]);
   });
 });
 

@@ -144,13 +144,27 @@ export function modelKey(name: string): string {
 export interface FitVerdict {
   tone: Tone;
   text: string;
-  /** Prints on a fleet printer as sliced. */
+  /** Prints on a fleet printer (its own printer, or one MakerWorld lists it for). */
   fits: boolean;
+  /** Every fleet printer it fits, as `printerLabel` names them (its own printer first). */
+  printers: string[];
 }
 
 const sameNozzle = (a: number | null, b: number | null) => a == null || b == null || Math.abs(a - b) < 0.01;
 
-/** Whether a MakerWorld profile prints on the fleet as it was sliced. */
+/** A fleet printer as fit lists name it: "X2D", or "bambu (A1)" when its name doesn't say the model. */
+export function printerLabel(f: FleetPrinter): string {
+  return modelKey(f.name).includes(modelKey(f.model)) ? f.name : `${f.name} (${f.model})`;
+}
+
+/** The printer models, each once with how many there are: "A1 · P1S ×2 · X2D". */
+function byModels(fs: FleetPrinter[]): string {
+  const n = new Map<string, number>();
+  for (const f of fs) n.set(f.model, (n.get(f.model) ?? 0) + 1);
+  return [...n].map(([m, c]) => (c > 1 ? `${m} ×${c}` : m)).join(" · ");
+}
+
+/** Whether a MakerWorld profile prints on the fleet: every printer it fits, not only the first. */
 export function fitVerdict(p: ProfileVariant, fleet: FleetPrinter[]): FitVerdict | null {
   const made = p.printer;
   if (!made) return null;
@@ -158,14 +172,26 @@ export function fitVerdict(p: ProfileVariant, fleet: FleetPrinter[]): FitVerdict
   const byModel = fleet.filter((f) => targets.some((t) => modelKey(t.name || t.code) === modelKey(f.model)));
   const ok = byModel.filter((f) => sameNozzle(made.nozzle, f.nozzle));
   if (ok.length) {
-    const names = [...new Set(ok.map((f) => f.name))];
-    const shown = names.slice(0, 2).join(", ") + (names.length > 2 ? ` +${names.length - 2}` : "");
-    return { tone: "ok", text: `✔ Fits ${shown}`, fits: true };
+    // Its own printer model first, then the others MakerWorld lists it for.
+    const own = (f: FleetPrinter) => (modelKey(made.name || made.code) === modelKey(f.model) ? 0 : 1);
+    const sorted = [...ok].sort((a, b) => own(a) - own(b));
+    const names = [...new Set(sorted.map(printerLabel))];
+    return { tone: "ok", text: `✔ Fits ${byModels(sorted)}`, fits: true, printers: names };
   }
   if (byModel.length && made.nozzle != null) {
-    return { tone: "bad", text: `✖ No ${made.nozzle} mm nozzle on a ${made.name || made.code}`, fits: false };
+    return { tone: "bad", text: `✖ No ${made.nozzle} mm nozzle on a ${made.name || made.code}`, fits: false, printers: [] };
   }
-  return { tone: "warn", text: `⚠ Made for ${made.name || made.code}. Slice for your printer.`, fits: false };
+  return { tone: "warn", text: `⚠ Made for ${made.name || made.code}. Slice for your printer.`, fits: false, printers: [] };
+}
+
+/**
+ * The whole model: every fleet printer at least one of its profiles fits, with how many
+ * profiles fit each ("X2D" 3, "bambu (A1)" 1), most first.
+ */
+export function modelFits(profiles: ProfileVariant[], fleet: FleetPrinter[]): { printer: string; profiles: number }[] {
+  const n = new Map<string, number>();
+  for (const p of profiles) for (const name of fitVerdict(p, fleet)?.printers ?? []) n.set(name, (n.get(name) ?? 0) + 1);
+  return [...n].map(([printer, profiles]) => ({ printer, profiles })).sort((a, b) => b.profiles - a.profiles);
 }
 
 // ── MakerWorld account in use ──────────────────────────────────────────────────

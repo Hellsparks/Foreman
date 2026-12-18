@@ -23,6 +23,7 @@ import {
   compact,
   duration,
   fitVerdict,
+  modelFits,
   grams,
   htmlToParagraphs,
   licenceShort,
@@ -165,6 +166,8 @@ export default function ModelInspector({ target, card, fleet, accounts, imports,
   const ps = detail ? profiles(detail) : [];
   const fs = detail ? files(detail) : [];
   const listed = onlyFits ? ps.filter((p) => verdicts.get(p.id)?.fits || p.id === profile) : ps;
+  // The whole model: every printer of the fleet some profile fits.
+  const fitsAll = isMw && fleet.length ? modelFits(ps, fleet) : [];
   const chosen = ps.find((p) => p.id === profile) ?? null;
   const lic = detail?.licence ?? null;
   const allow = (v: boolean | null, label: string) => (
@@ -464,6 +467,13 @@ export default function ModelInspector({ target, card, fleet, accounts, imports,
               )}
             </div>
             {ps.length === 0 && <p className="mdl-muted">This model has no print profiles to download.</p>}
+            {ps.length > 0 && fleet.length > 0 && (
+              <p className="mdl-small" aria-label="Fits your printers">
+                {fitsAll.length
+                  ? `Fits ${fitsAll.map((f) => `${f.printer} (${f.profiles} profile${f.profiles === 1 ? "" : "s"})`).join(" · ")}`
+                  : "No profile fits your printers as it is: slice one for your printer."}
+              </p>
+            )}
             <div role="radiogroup" aria-label="Print profiles" className="mdl-variants">
               {listed.map((p) => {
                 const v = verdicts.get(p.id) ?? null;
@@ -485,7 +495,11 @@ export default function ModelInspector({ target, card, fleet, accounts, imports,
                           <span className="mdl-mono mdl-muted">{p.rating != null ? `★ ${p.rating.toFixed(1)}` : ""}</span>
                         </span>
                         <span className="mdl-mono mdl-muted mdl-xs">{profileMeta(p)}</span>
-                        {v && <Badge tone={v.tone}>{v.text}</Badge>}
+                        {v && (
+                          <span title={v.printers.length ? `Fits ${v.printers.join(", ")}` : undefined}>
+                            <Badge tone={v.tone}>{v.text}</Badge>
+                          </span>
+                        )}
                         {p.imported_at && <Badge tone="ok">✔ IMPORTED {new Date(p.imported_at).toLocaleDateString()}</Badge>}
                       </span>
                     </Radio>
