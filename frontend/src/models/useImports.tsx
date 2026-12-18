@@ -80,7 +80,12 @@ export function useImports(onImported: (card: ModelCard) => void) {
       rememberImport(job.card);
       onImportedRef.current(job.card);
       const models = entries.filter((e) => isModelName(e.name)).map((e) => e.id);
-      if (job.slice && models.length) openSlicer({ libraryIds: models });
+      // "Slice": the Slicer is the answer, no toast on top of it (owner, 2026-12-18). The
+      // toast stays up only while the file downloads.
+      if (job.slice && models.length) {
+        setJobs((prev) => prev.filter((j) => j.key !== job.key));
+        openSlicer({ libraryIds: models });
+      }
     },
     [patch, openSlicer],
   );
@@ -173,7 +178,10 @@ export function useImports(onImported: (card: ModelCard) => void) {
         rememberImport(card);
         onImportedRef.current(card);
         const models = out.entries.filter((e) => isModelName(e.name)).map((e) => e.id);
-        if (slice && models.length) openSlicer({ libraryIds: models });
+        if (slice && models.length) {
+          setJobs((prev) => prev.filter((j) => j.key !== job.key));
+          openSlicer({ libraryIds: models });
+        }
       } catch (e) {
         patch(job.key, { state: "failed", note: errText(e) });
       }

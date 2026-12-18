@@ -285,7 +285,7 @@ export default function ModelInspector({ target, card, fleet, accounts, imports,
             )}
             {!imported ? (
               <Button disabled={busy || !chosen || !canImport} title={locked.title} onClick={() => void start(true)}>
-                Import &amp; slice
+                Slice
               </Button>
             ) : (
               <Button disabled={busy || !canImport} title={locked.title} onClick={() => void start(false, true)}>
