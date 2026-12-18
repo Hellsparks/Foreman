@@ -16,13 +16,15 @@ import type { PrinterStatus } from "../api/types/PrinterStatus";
 import { useEventStream } from "../hooks/useEventStream";
 import { usePhone } from "../hooks/useMediaQuery";
 import { useSend } from "../send/SendProvider";
-import { FilamentPicker, FilamentSwatch, ProgressBar, type FilamentOption } from "../ui";
+import { FilamentSwatch, ProgressBar } from "../ui";
 import { OverlayPortal } from "../ui/Popover";
 import Checkbox from "../ui/Checkbox";
 import Select from "../ui/Select";
 import { parseScene } from "../viewer/scene";
 import { isModelName, isStlName } from "./models";
 import RemapPanel from "./RemapPanel";
+import SpoolSearch from "./SpoolSearch";
+import type { PrinterLimits, SpoolWant } from "./spoolSearch";
 import type { SlicerOpen } from "./SlicerProvider";
 import { createPrepareStage, type PrepareStage } from "./prepareStage";
 import {
@@ -185,7 +187,21 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
   const [bed, setBed] = useState<Bed | null>(null);
   const [slots, setSlots] = useState<LoadedSlot[]>([]);
   const [stock, setStock] = useState<SpoolRow[] | null>(null);
+  /** The printer's hottest nozzle (°C), for the spool search: what it can print. */
+  const [maxNozzleTemp, setMaxNozzleTemp] = useState<number | null>(null);
   const [error, setError] = useState("");
+  useEffect(() => {
+    let live = true;
+    setMaxNozzleTemp(null);
+    if (printerId != null)
+      api.getCapabilities(Number(printerId)).then(
+        (c) => live && setMaxNozzleTemp(c.max_nozzle_temp ?? null),
+        () => {},
+      );
+    return () => {
+      live = false;
+    };
+  }, [printerId]);
 
   // ── edit state ──
   const [parts, setParts] = useState<Part[]>([]);
@@ -198,7 +214,26 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
   const [faceTool, setFaceTool] = useState(false);
   const [arrangeOn, setArrangeOn] = useState(true);
   const [orient, setOrient] = useState(false);
-  const [sheetUp, setSheetUp] = useState(false);
+  // Phone: the page ends at the on-screen keyboard, and a field that gets focus scrolls
+  // into the part left free.
+  const body = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const v = window.visualViewport;
+    if (!phone || !v) return;
+    const root = document.documentElement;
+    const fit = () => {
+      root.style.setProperty("--slx-vvh", `${Math.round(v.height)}px`);
+      const el = document.activeElement;
+      if (el instanceof HTMLElement && body.current?.contains(el) && el.matches("input, textarea, [contenteditable]"))
+        el.scrollIntoView({ block: "center" });
+    };
+    fit();
+    v.addEventListener("resize", fit);
+    return () => {
+      v.removeEventListener("resize", fit);
+      root.style.removeProperty("--slx-vvh");
+    };
+  }, [phone]);
 
   // ── job ──
   const [job, setJob] = useState<SliceJobInfo | null>(null);
@@ -424,7 +459,8 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
 
   // ── derived ──
   const printer = printers.find((p) => p.id === printerId) ?? null;
-  const get = useCallback((k: string) => effective(base, overrides, k), [base, overrides]);
+  const limits = useMemo<PrinterLimits>(() => ({ hardened: !!printer?.hardened_nozzle, maxNozzleTemp }), [printer?.hardened_nozzle, maxNozzleTemp]);
+  const get =useCallback((k: string) => effective(base, overrides, k), [base, overrides]);
   // A multi-colour 3MF: each of its filaments on the loaded slot that matches best,
   // until the person picks another.
   const loadedLike = slots.map((s) => ({ tool: s.tool, material: s.spool?.material ?? s.tray?.material ?? null, colour: slotColour(s)[0] ?? null }));
@@ -834,6 +870,7 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
               loadStock={() => stock ?? spoolsApi.list().then(setStock, () => setStock([]))}
               printerName={printer?.name ?? "the printer"}
               guessed={job?.guessed ?? []}
+              limits={limits}
             />
           ))}
           <AddParts onAdd={addParts} />
@@ -1050,13 +1087,8 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
               }}
             />
           )}
-          <div className="slx__body">
-            <aside inert={stage === "slicing"} className={`slx-panel${phone && sheetUp ? " slx-panel--up" : ""}`} aria-label={stage === "result" ? "Result" : "Slicing setup"}>
-              {phone && (
-                <button type="button" className="slx-panel__handle" aria-expanded={sheetUp} onClick={() => setSheetUp((u) => !u)}>
-                  {sheetUp ? "▾ Show the view" : "▴ Settings"}
-                </button>
-              )}
+          <div className="slx__body" ref={body}>
+            <aside inert={stage === "slicing"} className="slx-panel" aria-label={stage === "result" ? "Result" : "Slicing setup"}>
               {panel}
             </aside>
             <div className="slx-view">
@@ -1487,6 +1519,7 @@ function PartCard({
   loadStock,
   printerName,
   guessed,
+  limits,
 }: {
   part: Part;
   size: [number, number, number];
@@ -1506,8 +1539,9 @@ function PartCard({
   loadStock: () => void;
   printerName: string;
   guessed: string[];
+  limits: PrinterLimits;
 }) {
-  const fil = { slots, stock, loadStock, printerName, guessed };
+  const fil = { slots, stock, loadStock, printerName, guessed, limits };
   return (
     <div className={`slx-part${selected ? " slx-part--sel" : ""}`} onClick={onSelect}>
       <div className="slx-part__row">
@@ -1545,7 +1579,7 @@ function PartCard({
                 <FilamentSwatch colours={w.colour ? [w.colour.replace(/^#/, "")] : []} size={12} />
                 <span className="slx-note-sm">{w.material ?? "?"}</span>
               </span>
-              <FilRow choice={projFils[i] ?? { kind: "auto" }} onFil={(f) => onProjFil(i, f)} {...fil} />
+              <FilRow choice={projFils[i] ?? { kind: "auto" }} onFil={(f) => onProjFil(i, f)} want={w} {...fil} />
               {missing.includes(i) && (
                 <span className="slx-projfils__missing">
                   No {w.material ?? "such"} loaded on {printerName}.
@@ -1565,7 +1599,7 @@ function PartCard({
           ))}
         </ul>
       ) : (
-        <FilRow choice={part.fil} onFil={onFil} {...fil} />
+        <FilRow choice={part.fil} onFil={onFil} want={{ colour: part.colour }} {...fil} />
       )}
     </div>
   );
@@ -1580,6 +1614,8 @@ function FilRow({
   loadStock,
   printerName,
   guessed,
+  limits,
+  want,
 }: {
   choice: FilChoice;
   onFil: (f: FilChoice) => void;
@@ -1588,6 +1624,9 @@ function FilRow({
   loadStock: () => void;
   printerName: string;
   guessed: string[];
+  limits: PrinterLimits;
+  /** The file's filament this pick is for (sorts the spool search). */
+  want: SpoolWant;
 }) {
   const [menu, setMenu] = useState(false);
   const [other, setOther] = useState(false);
@@ -1603,16 +1642,6 @@ function FilRow({
       : slot
         ? { t: `from ${slot.label}`, tone: "ok" }
         : { t: "generic", tone: "warn" };
-  const options: FilamentOption[] = (stock ?? [])
-    .filter((r) => !r.spool.archived)
-    .map((r) => ({
-      id: r.spool.id,
-      name: `#${r.spool.id} ${r.spool.name}`,
-      vendor: r.spool.vendor,
-      material: r.spool.material,
-      colours: r.spool.multi_color_hexes.length ? r.spool.multi_color_hexes : r.spool.color_hex ? [r.spool.color_hex] : [],
-      grams_left: r.spool.remaining_weight,
-    }));
   return (
     <div className="slx-filrow">
       <button type="button" className="slx-fil" aria-expanded={menu} onClick={(e) => (e.stopPropagation(), setMenu((m) => !m))}>
@@ -1653,20 +1682,22 @@ function FilRow({
               </button>
             </li>
           </ul>
-          {other && (
-            <FilamentPicker
-              options={options}
-              value={choice.kind === "spool" ? choice.spoolId : null}
-              label="Spool from stock"
-              placeholder={stock ? "Pick a spool" : "Loading spools…"}
-              onChange={(id) => {
-                onFil({ kind: "spool", spoolId: id });
-                setMenu(false);
-                setOther(false);
-              }}
-            />
-          )}
         </div>
+      )}
+      {other && (
+        <SpoolSearch
+          stock={stock}
+          want={want}
+          limits={limits}
+          printerName={printerName}
+          current={choice.kind === "spool" ? choice.spoolId : null}
+          onPick={(id) => {
+            onFil({ kind: "spool", spoolId: id });
+            setMenu(false);
+            setOther(false);
+          }}
+          onClose={() => setOther(false)}
+        />
       )}
     </div>
   );

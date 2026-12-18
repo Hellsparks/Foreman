@@ -441,32 +441,25 @@
 .slx-projfils__missing { display: flex; flex-wrap: wrap; align-items: center; gap: var(--fw-space-1); color: var(--fw-warning); font-size: 12px; }
 .slx-ask__row { display: flex; flex-wrap: wrap; gap: var(--fw-space-2); }
 
-/* ── phone: full screen, the panel is a bottom sheet ── */
-.slx-scrim--phone { top: 0; padding: 0; z-index: 60; }
+/*
+ * ── phone: full screen, one scrolling column ──
+ * The toolbar, plate tabs and the view (a fixed height) scroll away; the setup sits
+ * below it, open. A drag on the 3D view turns the model, a drag anywhere else scrolls.
+ * The whole thing ends at the keyboard (--slx-vvh follows the visual viewport).
+ */
+.slx-scrim--phone { top: 0; bottom: auto; height: var(--slx-vvh, 100dvh); padding: 0; z-index: 60; }
 .slx--phone { border: 0; padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); }
 .slx--phone .slx__head { gap: var(--fw-space-2); padding: var(--fw-space-1) var(--fw-space-2); }
 .slx--phone .slx-step { padding: 2px var(--fw-space-1); }
-.slx--phone .slx__body { flex-direction: column-reverse; }
+.slx--phone .slx__body { flex-direction: column; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+.slx--phone .slx-view { flex: none; overflow: visible; }
+.slx--phone .slx-view__stage { flex: none; height: 45vh; min-height: 220px; }
 .slx--phone .slx-panel {
+  flex: none;
   width: auto;
-  max-height: 42%;
+  overflow: visible;
   border-right: 0;
   border-top: var(--fw-border-width) solid var(--fw-border);
-  box-shadow: var(--fw-shadow-overlay);
-}
-.slx--phone .slx-panel--up { max-height: 82%; }
-.slx-panel__handle {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  min-height: 40px;
-  background: var(--fw-raised);
-  color: var(--fw-text);
-  border: 0;
-  border-bottom: var(--fw-border-width) solid var(--fw-border);
-  font: inherit;
-  font-size: 13px;
-  cursor: pointer;
 }
 .slx--phone .slx-tools { gap: var(--fw-space-1); padding: var(--fw-space-1) var(--fw-space-2); }
 .slx--phone .slx-tools__sel,
@@ -486,3 +479,25 @@
 @media (max-width: 767px) {
   .slx-toasts .ui-toast-stack { bottom: 150px; }
 }
+
+/* "Other spool from stock": the spool search popup (phone: a bottom sheet above the keyboard). */
+.slx-ss__scrim { position: fixed; inset: 64px 0 0 0; z-index: 80; display: flex; align-items: flex-start; justify-content: center; padding: 10vh var(--fw-space-4) var(--fw-space-4); background: var(--fw-scrim); }
+.slx-ss { display: flex; flex-direction: column; gap: var(--fw-space-2); width: min(520px, 100%); max-height: 75vh; padding: var(--fw-space-3); background: var(--fw-raised); border: var(--fw-border-width) solid var(--fw-border); box-shadow: var(--fw-shadow-overlay); }
+.slx-ss__head { display: flex; align-items: center; justify-content: space-between; }
+.slx-ss__title { margin: 0; font-size: 15px; }
+.slx-ss__bar { display: flex; align-items: center; justify-content: space-between; gap: var(--fw-space-2); }
+.slx-ss__list { flex: 1; min-height: 0; margin: 0; padding: 0; overflow-y: auto; list-style: none; overscroll-behavior: contain; }
+.slx-ss__opt { display: flex; align-items: center; gap: var(--fw-space-2); width: 100%; min-height: 44px; padding: var(--fw-space-1) var(--fw-space-2); background: none; color: var(--fw-text); border: 0; border-bottom: var(--fw-border-width) solid var(--fw-border); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.slx-ss__opt:hover, .slx-ss__opt:focus-visible { background: var(--fw-surface); }
+.slx-ss__opt[aria-current="true"] { box-shadow: inset 3px 0 0 var(--fw-accent); }
+.slx-ss__opt[data-blocked="true"] { opacity: 0.6; }
+.slx-ss__name { display: flex; flex: 1; min-width: 0; flex-direction: column; }
+.slx-ss__name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slx-ss__grams { flex-shrink: 0; }
+.slx-ss__none { padding: var(--fw-space-2); }
+.slx-ss__scrim--phone { top: 0; align-items: flex-end; padding: 0; }
+.slx-ss--phone { position: fixed; left: 0; right: 0; bottom: 0; width: 100%; max-height: 85dvh; padding-bottom: calc(var(--fw-space-3) + env(safe-area-inset-bottom, 0px)); border-width: var(--fw-border-width) 0 0; }
+.slx-ss--phone .ui-input { font-size: 16px; }
+/* Phone: the view first, the setup under it. */
+.slx--phone .slx-view { order: -1; }
+.slx-ss__bar > :last-child { flex-shrink: 0; white-space: nowrap; }
