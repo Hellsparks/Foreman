@@ -31,4 +31,8 @@ overrides: Record<string, unknown>,
 /**
  * Name for the result (without extension); default: the first part's name.
  */
-name: string | null, };
+name: string | null, 
+/**
+ * Slice one plate of a multi-plate project (1-based); null = every plate.
+ */
+plate: number | null, };

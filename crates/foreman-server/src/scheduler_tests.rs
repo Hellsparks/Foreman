@@ -31,6 +31,8 @@ struct Mock {
     files: HashMap<i64, FileMeta>,
     uploads: Vec<(i64, i64)>,
     starts: Vec<(i64, String)>,
+    /// The plate each start asked for, in start order.
+    start_plates: Vec<Option<u32>>,
     fail_upload: bool,
     /// Uploads are stored under another path than their name (PrusaLink 8.3).
     short_names: bool,
@@ -122,8 +124,15 @@ impl SchedEnv for MockEnv {
             name,
         })
     }
-    async fn start(&self, printer_id: i64, _file_id: i64, name: &str) -> Result<(), AppError> {
+    async fn start(
+        &self,
+        printer_id: i64,
+        _file_id: i64,
+        plate: Option<u32>,
+        name: &str,
+    ) -> Result<(), AppError> {
         self.lock().starts.push((printer_id, name.to_owned()));
+        self.lock().start_plates.push(plate);
         let sched = self
             .report_on_start
             .lock()
@@ -398,6 +407,22 @@ async fn fleet_order_first_item_picks_first() {
         "head of the fleet queue goes first"
     );
     assert_eq!(r.status_of(b).await, QueueStatus::Waiting);
+}
+
+#[tokio::test]
+async fn a_queued_plate_reaches_the_printer() {
+    let r = rig(None).await;
+    r.file(10, file("PLA", "#FFFFFF"));
+    let a = r.add(10, Some(1)).await;
+    repo::queue::set_plate(&r.pool, a, Some(3))
+        .await
+        .expect("plate");
+    r.env.set_state(2, PrinterState::Printing);
+    r.tick().await;
+    assert_eq!(r.status_of(a).await, QueueStatus::Printing);
+    assert_eq!(r.env.lock().start_plates, vec![Some(3)]);
+    let item = repo::queue::get(&r.pool, a).await.expect("item");
+    assert_eq!(item.plate, Some(3));
 }
 
 #[tokio::test]
@@ -2094,8 +2119,20 @@ mod jobs {
                 due_date: None,
                 slots: vec![("PRIMARY".into(), None, None, Some(7))],
                 plates: vec![
-                    ("A".into(), 10, 1, tools.clone()),
-                    ("B".into(), 11, 2, tools),
+                    repo::project::NewPlate {
+                        name: "A".into(),
+                        file_id: 10,
+                        plate: None,
+                        copies: 1,
+                        tools: tools.clone(),
+                    },
+                    repo::project::NewPlate {
+                        name: "B".into(),
+                        file_id: 11,
+                        plate: None,
+                        copies: 2,
+                        tools,
+                    },
                 ],
             },
         )

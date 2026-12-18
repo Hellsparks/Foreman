@@ -179,7 +179,12 @@ export interface UpNextRow {
 /** Head of the fleet queue (up to 2), then each printer's next job; at most `max`. */
 export function upNext(board: QueueBoard | null, max = 5): UpNextRow[] {
   if (!board) return [];
-  const row = (c: QueueCard, where: string): UpNextRow => ({ id: c.item.id, file: c.item.file_name, where, card: c });
+  const row = (c: QueueCard, where: string): UpNextRow => ({
+    id: c.item.id,
+    file: c.item.plate != null ? `${c.item.file_name} · plate ${c.item.plate}` : c.item.file_name,
+    where,
+    card: c,
+  });
   const fleet = waitingIn(laneOf(board, null)).slice(0, 2).map((c) => row(c, "Fleet queue"));
   const perPrinter = board.lanes
     .filter((l) => l.printer_id != null)

@@ -30,4 +30,8 @@ error: string | null, updated_at: string,
 /**
  * The project plate this print belongs to (W9), if any.
  */
-project_plate_id: number | null, };
+project_plate_id: number | null, 
+/**
+ * Plate of a multi-plate file to print (1-based); null = plate 1.
+ */
+plate: number | null, };

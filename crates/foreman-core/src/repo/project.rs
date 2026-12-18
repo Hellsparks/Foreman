@@ -178,6 +178,8 @@ pub struct PlateRow {
     pub printed: i64,
     pub tools: Vec<ToolSlot>,
     pub position: i64,
+    /// Plate of a multi-plate file (1-based); None = plate 1.
+    pub plate: Option<u32>,
 }
 
 fn plate_row(r: &sqlx::sqlite::SqliteRow) -> Result<PlateRow, AppError> {
@@ -191,6 +193,11 @@ fn plate_row(r: &sqlx::sqlite::SqliteRow) -> Result<PlateRow, AppError> {
         tools: serde_json::from_str(&r.try_get::<String, _>("tools_json").map_err(db)?)
             .unwrap_or_default(),
         position: r.try_get("position").map_err(db)?,
+        plate: r
+            .try_get::<Option<i64>, _>("plate")
+            .map_err(db)?
+            .and_then(|p| u32::try_from(p).ok())
+            .filter(|p| *p > 0),
     })
 }
 
@@ -206,8 +213,18 @@ pub struct NewProject<'a> {
     pub due_date: Option<&'a str>,
     /// (key, label, hex, spool_id)
     pub slots: Vec<NewSlot>,
-    /// (name, file_id, copies, tools)
-    pub plates: Vec<(String, i64, u32, Vec<ToolSlot>)>,
+    pub plates: Vec<NewPlate>,
+}
+
+/// A new project plate: a Library file (and which of its plates), its prints and tools.
+#[derive(Debug, Clone)]
+pub struct NewPlate {
+    pub name: String,
+    pub file_id: i64,
+    /// Plate of a multi-plate file (1-based); None = plate 1.
+    pub plate: Option<u32>,
+    pub copies: u32,
+    pub tools: Vec<ToolSlot>,
 }
 
 pub async fn create_project(pool: &SqlitePool, p: &NewProject<'_>) -> Result<i64, AppError> {
@@ -242,17 +259,18 @@ pub async fn create_project(pool: &SqlitePool, p: &NewProject<'_>) -> Result<i64
         .await
         .map_err(db)?;
     }
-    for (i, (name, file_id, copies, tools)) in p.plates.iter().enumerate() {
+    for (i, pl) in p.plates.iter().enumerate() {
         sqlx::query(
-            "INSERT INTO project_plate (project_id, name, file_id, copies, printed, tools_json, position) \
-             VALUES (?, ?, ?, ?, 0, ?, ?)",
+            "INSERT INTO project_plate (project_id, name, file_id, copies, printed, tools_json, position, plate) \
+             VALUES (?, ?, ?, ?, 0, ?, ?, ?)",
         )
         .bind(id)
-        .bind(name)
-        .bind(file_id)
-        .bind(*copies as i64)
-        .bind(serde_json::to_string(tools).unwrap_or_else(|_| "[]".into()))
+        .bind(&pl.name)
+        .bind(pl.file_id)
+        .bind(pl.copies as i64)
+        .bind(serde_json::to_string(&pl.tools).unwrap_or_else(|_| "[]".into()))
         .bind(i as i64)
+        .bind(pl.plate.map(i64::from))
         .execute(&mut *tx)
         .await
         .map_err(db)?;

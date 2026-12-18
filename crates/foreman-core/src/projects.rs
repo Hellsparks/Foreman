@@ -58,6 +58,10 @@ pub struct TemplatePlate {
     pub copies: u32,
     #[serde(default)]
     pub tools: Vec<ToolSlot>,
+    /// Plate of a multi-plate file (1-based); null = plate 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number | null")]
+    pub plate: Option<u32>,
 }
 
 /// What the template editor saves (and reads back with ids and facts filled in).
@@ -330,6 +334,7 @@ mod tests {
                     tool: 0,
                     slot: "PRIMARY".into(),
                 }],
+                plate: None,
             }],
         };
         assert_eq!(

@@ -109,6 +109,8 @@ pub struct SliceSpec {
     pub ground: Option<Ground>,
     /// Name of the exported `.gcode.3mf` (inside `job_dir/out`).
     pub output_name: String,
+    /// The plate to slice (`--slice N`, 1-based); 0 = every plate.
+    pub plate: u32,
     /// Wall-clock limit for the whole run.
     pub timeout: std::time::Duration,
 }

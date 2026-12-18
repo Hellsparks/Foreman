@@ -1048,6 +1048,9 @@ pub struct QueueItem {
     /// The project plate this print belongs to (W9), if any.
     #[ts(type = "number | null")]
     pub project_plate_id: Option<i64>,
+    /// Plate of a multi-plate file to print (1-based); null = plate 1.
+    #[ts(type = "number | null")]
+    pub plate: Option<u32>,
 }
 
 // ---------------------------------------------------------------------------

@@ -1561,6 +1561,10 @@ fn api_routes() -> Router<AppState> {
         )
         .route("/api/slicing/jobs/{id}/cancel", post(api::slicing::cancel))
         .route("/api/slicing/jobs/{id}/save", post(api::slicing::save))
+        .route(
+            "/api/slicing/jobs/{id}/queue-plates",
+            post(api::slicing::queue_plates),
+        )
         .route("/api/slicing/jobs/{id}/gcode", get(api::slicing::gcode))
         .route("/api/slicing/jobs/{id}/file", get(api::slicing::file))
         .route("/api/slicing/swatch", post(api::slicing::swatch))

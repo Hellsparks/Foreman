@@ -161,6 +161,7 @@ async fn slices_a_cube_for_the_a1_and_klipper_generic() {
             align_to_y: Some(false),
             ground: Some(Ground::Largest),
             output_name: format!("{tag}.gcode.3mf"),
+            plate: 0,
             timeout: Duration::from_secs(300),
         };
         let progress = std::sync::Mutex::new(Vec::new());

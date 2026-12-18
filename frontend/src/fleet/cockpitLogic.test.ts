@@ -176,6 +176,7 @@ const card = (id: number, printer_id: number | null, status: QueueCard["item"]["
     error: null,
     updated_at: "2026-12-02T10:00:00Z",
     project_plate_id: null,
+    plate: null,
   },
   thumb_url: null,
   material: "PLA",

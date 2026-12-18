@@ -112,6 +112,9 @@ pub struct AddBody {
     /// The file swaps filament by hand (M600); queue it anyway.
     #[serde(default)]
     pub accept_manual_swaps: bool,
+    /// Plate of a multi-plate file (1-based; default 1).
+    #[serde(default)]
+    pub plate: Option<u32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -184,6 +187,18 @@ pub(crate) async fn enqueue(
     source: QueueSource,
     added_by: &str,
 ) -> Result<QueuePositions, AppError> {
+    enqueue_plate(state, file_id, None, printer_id, source, added_by).await
+}
+
+/// [`enqueue`] one plate of a multi-plate file (`plate` None = plate 1).
+pub(crate) async fn enqueue_plate(
+    state: &AppState,
+    file_id: i64,
+    plate: Option<u32>,
+    printer_id: Option<i64>,
+    source: QueueSource,
+    added_by: &str,
+) -> Result<QueuePositions, AppError> {
     let entry = state.library.get(file_id).await?;
     if entry.format.as_deref() == Some("stl") {
         return Err(AppError::InvalidInput(
@@ -200,7 +215,10 @@ pub(crate) async fn enqueue(
         added_by,
     )
     .await?;
-    tracing::info!(item = item.id, file = %entry.name, ?printer_id, source = source.as_str(), "queued");
+    if plate.is_some() {
+        repo::queue::set_plate(&state.foreman_db.pool, item.id, plate).await?;
+    }
+    tracing::info!(item = item.id, file = %entry.name, ?plate, ?printer_id, source = source.as_str(), "queued");
     let item_ids: Vec<i64> = repo::queue::list_waiting(&state.foreman_db.pool, printer_id)
         .await?
         .iter()
@@ -374,9 +392,10 @@ pub async fn add(
             ));
         }
     }
-    let p = enqueue(
+    let p = enqueue_plate(
         &state,
         body.file_id,
+        body.plate,
         body.printer_id,
         QueueSource::Manual,
         &ctx.username,

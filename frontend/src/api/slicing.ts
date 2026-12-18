@@ -10,6 +10,8 @@ import type { PresetEntry } from "./types/PresetEntry";
 import type { PrinterMapping } from "./types/PrinterMapping";
 import type { ProcessList } from "./types/ProcessList";
 import type { SaveRequest } from "./types/SaveRequest";
+import type { QueuePlatesRequest } from "./types/QueuePlatesRequest";
+import type { QueuePlatesResult } from "./types/QueuePlatesResult";
 import type { SettingsRequest } from "./types/SettingsRequest";
 import type { SettingsSchema } from "./types/SettingsSchema";
 import type { SettingValue } from "./types/SettingValue";
@@ -71,6 +73,9 @@ export const slicing = {
   start: (req: SliceRequest) => request<SliceJobInfo>("POST", "/api/slicing/jobs", req),
   cancel: (id: string) => request<SliceJobInfo>("POST", `/api/slicing/jobs/${id}/cancel`),
   discard: (id: string) => request<SliceJobInfo>("DELETE", `/api/slicing/jobs/${id}`),
+  /** Every plate as its own print (saves first), optionally as a Project. */
+  queuePlates: (id: string, body: QueuePlatesRequest) =>
+    request<QueuePlatesResult>("POST", `/api/slicing/jobs/${id}/queue-plates`, body),
   save: (id: string, body: SaveRequest = { format: null, folder: null }) =>
     request<SliceJobInfo>("POST", `/api/slicing/jobs/${id}/save`, body),
   gcodePath: (id: string, plate: number) => `/api/slicing/jobs/${id}/gcode?plate=${plate}`,

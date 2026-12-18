@@ -27,6 +27,7 @@ struct QueueRow {
     error: Option<String>,
     updated_at: String,
     project_plate_id: Option<i64>,
+    plate: Option<i64>,
 }
 
 impl QueueRow {
@@ -45,6 +46,10 @@ impl QueueRow {
             error: self.error,
             updated_at: self.updated_at,
             project_plate_id: self.project_plate_id,
+            plate: self
+                .plate
+                .and_then(|p| u32::try_from(p).ok())
+                .filter(|p| *p > 0),
         }
     }
 }
@@ -54,7 +59,7 @@ macro_rules! select_items {
     ($rest:literal) => {
         concat!(
             "SELECT id, file_id, file_name, source, added_by, added_at, status, printer_id, \
-             from_fleet, position, error, updated_at, project_plate_id FROM queue_item ",
+             from_fleet, position, error, updated_at, project_plate_id, plate FROM queue_item ",
             $rest
         )
     };
@@ -103,6 +108,17 @@ pub async fn add(
     .map_err(db)?
     .last_insert_rowid();
     get(pool, id).await
+}
+
+/// Which plate of a multi-plate file the item prints (None = plate 1).
+pub async fn set_plate(pool: &SqlitePool, id: i64, plate: Option<u32>) -> Result<(), AppError> {
+    sqlx::query("UPDATE queue_item SET plate = ? WHERE id = ?")
+        .bind(plate.map(i64::from))
+        .bind(id)
+        .execute(pool)
+        .await
+        .map_err(db)?;
+    Ok(())
 }
 
 pub async fn get(pool: &SqlitePool, id: i64) -> Result<QueueItem, AppError> {

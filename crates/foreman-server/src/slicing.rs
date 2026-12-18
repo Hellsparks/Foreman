@@ -16,7 +16,7 @@ use std::{
 };
 
 use foreman_core::{
-    domain::FirmwareKind,
+    domain::{FirmwareKind, QueueSource},
     error::AppError,
     events::ServerEvent,
     exports::orca_profile,
@@ -144,6 +144,10 @@ pub struct SliceRequest {
     pub overrides: Map<String, Value>,
     /// Name for the result (without extension); default: the first part's name.
     pub name: Option<String>,
+    /// Slice one plate of a multi-plate project (1-based); null = every plate.
+    #[serde(default)]
+    #[ts(type = "number | null")]
+    pub plate: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
@@ -1787,6 +1791,7 @@ async fn start_inner(
         align_to_y: Some(false),
         ground,
         output_name: format!("{base}.gcode.3mf"),
+        plate: req.plate.unwrap_or(0),
         timeout: SLICE_TIMEOUT,
     };
     let info = SliceJobInfo {
@@ -1807,6 +1812,8 @@ async fn start_inner(
         nozzle: presets.nozzle,
         guessed: presets.guessed.clone(),
         saved_entry_id: None,
+        saved_entry_ids: Vec::new(),
+        saved_format: None,
         created_at: now(),
         finished_at: None,
     };
@@ -2100,7 +2107,7 @@ pub async fn save(s: &AppState, id: &str, req: SaveRequest) -> Result<SliceJobIn
             }
         }
     }
-    let mut first = None;
+    let mut saved = Vec::new();
     for (p, name) in files {
         let entry = s.library.add_file(&folder, &name, &p).await?;
         repo::slicer::record_output(
@@ -2111,16 +2118,217 @@ pub async fn save(s: &AppState, id: &str, req: SaveRequest) -> Result<SliceJobIn
             &settings,
         )
         .await?;
-        first.get_or_insert(entry.id);
+        saved.push(entry.id);
     }
     let _ = std::fs::remove_dir_all(&stage);
     s.slicing
         .update(id, |j| {
             j.info.state = SliceState::Saved;
-            j.info.saved_entry_id = first;
+            j.info.saved_entry_id = saved.first().copied();
+            j.info.saved_entry_ids = saved;
+            j.info.saved_format = Some(format.to_owned());
         })
         .await
         .ok_or_else(|| AppError::NotFound(format!("slice job {id}")))
+}
+
+// ---------------------------------------------------------------------------
+// Queue every plate
+// ---------------------------------------------------------------------------
+
+/// `POST /api/slicing/jobs/{id}/queue-plates`: every plate of a slice as its own print.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct QueuePlatesRequest {
+    /// A printer's queue; null = the fleet queue.
+    #[serde(default)]
+    #[ts(type = "number | null")]
+    pub printer_id: Option<i64>,
+    /// Make a Project whose rows are the plates, each tracked on its own, and put
+    /// its prints on the fleet queue.
+    #[serde(default)]
+    pub as_project: bool,
+    /// The file swaps filament by hand (M600); queue it anyway.
+    #[serde(default)]
+    pub accept_manual_swaps: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct QueuePlatesResult {
+    pub queued: u32,
+    #[ts(type = "number | null")]
+    pub project_id: Option<i64>,
+    /// The saved slice (saved first if it wasn't).
+    pub job: SliceJobInfo,
+}
+
+/// One print of a saved slice: a Library file and, for a `.gcode.3mf`, its plate.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlatePrint {
+    pub file_id: i64,
+    pub plate: Option<u32>,
+    pub name: String,
+}
+
+/// The prints a saved slice makes: one `.gcode.3mf` printed once per plate, or one
+/// G-code file per plate.
+pub fn plate_prints(info: &SliceJobInfo) -> Vec<PlatePrint> {
+    let base = stem(&info.name);
+    let indexes: Vec<u32> = if info.plates.is_empty() {
+        vec![1]
+    } else {
+        info.plates.iter().map(|p| p.index).collect()
+    };
+    let named = |n: u32| {
+        if indexes.len() > 1 {
+            format!("{base} · plate {n}")
+        } else {
+            base.clone()
+        }
+    };
+    if info.saved_format.as_deref() == Some("gcode") {
+        info.saved_entry_ids
+            .iter()
+            .zip(&indexes)
+            .map(|(id, n)| PlatePrint {
+                file_id: *id,
+                plate: None,
+                name: named(*n),
+            })
+            .collect()
+    } else {
+        let Some(id) = info
+            .saved_entry_ids
+            .first()
+            .copied()
+            .or(info.saved_entry_id)
+        else {
+            return Vec::new();
+        };
+        indexes
+            .iter()
+            .map(|n| PlatePrint {
+                file_id: id,
+                plate: Some(*n),
+                name: named(*n),
+            })
+            .collect()
+    }
+}
+
+pub async fn queue_plates(
+    s: &AppState,
+    id: &str,
+    req: QueuePlatesRequest,
+    user: &str,
+) -> Result<QueuePlatesResult, AppError> {
+    let mut info = s.slicing.job(id).await?;
+    if info.state != SliceState::Saved {
+        info = save(s, id, SaveRequest::default()).await?;
+    }
+    let prints = plate_prints(&info);
+    if prints.is_empty() {
+        return Err(AppError::InvalidInput(
+            "The slice has no saved file to queue.".into(),
+        ));
+    }
+    if !req.accept_manual_swaps {
+        if let Some(n) = crate::projects::manual_swap_colours(s, prints[0].file_id).await {
+            return Err(AppError::InvalidInput(format!(
+                "{} changes filament by hand ({n} colours, M600): someone has to change filament during each print. Queue again and accept that.",
+                info.name
+            )));
+        }
+    }
+    let pool = &s.foreman_db.pool;
+    if req.as_project {
+        // One colour slot per filament of the slice; each plate uses the ones it needs.
+        let mut slots: Vec<repo::project::NewSlot> = Vec::new();
+        let mut plates = Vec::new();
+        for p in &prints {
+            let meta = s
+                .library
+                .meta(p.file_id)
+                .await?
+                .map(|m| m.for_plate(p.plate))
+                .unwrap_or_default();
+            let mut tools = Vec::new();
+            for f in &meta.slots {
+                let key = format!("FILAMENT {}", f.index + 1);
+                if !slots.iter().any(|(k, ..)| *k == key) {
+                    let hex = f
+                        .colour
+                        .as_deref()
+                        .map(|c| {
+                            c.trim_start_matches('#')
+                                .chars()
+                                .take(6)
+                                .collect::<String>()
+                        })
+                        .filter(|c| c.len() == 6);
+                    slots.push((key.clone(), Some(f.label.clone()), hex, None));
+                }
+                tools.push(foreman_core::projects::ToolSlot {
+                    tool: f.index,
+                    slot: key,
+                });
+            }
+            plates.push(repo::project::NewPlate {
+                name: p.name.clone(),
+                file_id: p.file_id,
+                plate: p.plate,
+                copies: 1,
+                tools,
+            });
+        }
+        slots.sort_by(|a, b| a.0.cmp(&b.0));
+        let name = stem(&info.name);
+        let project_id = repo::project::create_project(
+            pool,
+            &repo::project::NewProject {
+                name: &name,
+                template_id: None,
+                template_name: None,
+                sets: 1,
+                due_date: None,
+                slots,
+                plates,
+            },
+        )
+        .await?;
+        let queued = crate::projects::print_all_remaining(s, project_id, user).await?;
+        info!(
+            job = id,
+            project = project_id,
+            queued,
+            "slice plates: project queued"
+        );
+        return Ok(QueuePlatesResult {
+            queued,
+            project_id: Some(project_id),
+            job: info,
+        });
+    }
+    let mut queued = 0;
+    for p in &prints {
+        crate::api::queue::enqueue_plate(
+            s,
+            p.file_id,
+            p.plate,
+            req.printer_id,
+            QueueSource::Slicer,
+            user,
+        )
+        .await?;
+        queued += 1;
+    }
+    info!(job = id, queued, printer_id = ?req.printer_id, "slice plates queued");
+    Ok(QueuePlatesResult {
+        queued,
+        project_id: None,
+        job: info,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -2253,6 +2461,7 @@ pub async fn swatch(s: &AppState, req: SwatchRequest) -> Result<SliceJobInfo, Ap
             orient: false,
             overrides: Map::new(),
             name: Some(stem(&name)),
+            plate: None,
         },
         Some((SWATCH_FOLDER.to_owned(), None)),
     )

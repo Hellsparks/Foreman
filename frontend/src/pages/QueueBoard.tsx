@@ -359,7 +359,10 @@ export function QueueBoard({
                       ⋮⋮
                     </span>
                     <Thumb path={c.thumb_url} colour={c.colour} />
-                    <span className="jobs-card__file">{c.item.file_name}</span>
+                    <span className="jobs-card__file">
+                      {c.item.file_name}
+                      {c.item.plate != null ? ` · plate ${c.item.plate}` : ""}
+                    </span>
                     {c.item.status !== "printing" && (
                       <Menu
                         label={`Actions for ${c.item.file_name}`}

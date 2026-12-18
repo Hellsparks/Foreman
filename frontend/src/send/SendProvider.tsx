@@ -11,6 +11,8 @@ import SendDialog, { type SendToast } from "./SendDialog";
 export interface SendOptions {
   /** Put this printer first and mark it (the slicer's printer). */
   printerId?: number | null;
+  /** Start on this plate of a multi-plate file (the Slicer's shown plate). */
+  plate?: number;
 }
 
 interface SendApi {
@@ -32,12 +34,12 @@ export default function SendProvider({
   children: ReactNode;
 }) {
   // `n` remounts the dialog on every open, so it always starts fresh.
-  const [open, setOpen] = useState<{ fileId: number | null; printerId: number | null; n: number } | null>(null);
+  const [open, setOpen] = useState<{ fileId: number | null; printerId: number | null; plate: number; n: number } | null>(null);
   const { toasts, addToast, removeToast } = useToasts();
 
   const openSend = useCallback(
     (fileId?: number | null, opts?: SendOptions) =>
-      setOpen((o) => ({ fileId: fileId ?? null, printerId: opts?.printerId ?? null, n: (o?.n ?? 0) + 1 })),
+      setOpen((o) => ({ fileId: fileId ?? null, printerId: opts?.printerId ?? null, plate: opts?.plate ?? 1, n: (o?.n ?? 0) + 1 })),
     [],
   );
   const close = useCallback(() => setOpen(null), []);
@@ -47,7 +49,7 @@ export default function SendProvider({
   return (
     <Ctx.Provider value={api}>
       {children}
-      {open && <SendDialog key={open.n} fileId={open.fileId} focusPrinter={open.printerId} stateOf={stateOf} onClose={close} onDone={done} />}
+      {open && <SendDialog key={open.n} fileId={open.fileId} focusPrinter={open.printerId} startPlate={open.plate} stateOf={stateOf} onClose={close} onDone={done} />}
       <ToastStack toasts={toasts} onDismiss={removeToast} />
     </Ctx.Provider>
   );

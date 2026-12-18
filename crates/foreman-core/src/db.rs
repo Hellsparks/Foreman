@@ -331,6 +331,10 @@ pub const MIGRATIONS: &[Migration] = &[
         id: "0039_printables_account",
         sql: include_str!("../migrations/0039_printables_account.sql"),
     },
+    Migration {
+        id: "0040_plate_number",
+        sql: include_str!("../migrations/0040_plate_number.sql"),
+    },
 ];
 
 /// `(old id, new id)`: migrations renumbered after they had already run somewhere.
@@ -625,6 +629,9 @@ pub(crate) async fn reset_to_pre_tracking(pool: &SqlitePool, version: u32) {
         // 0037_bambu_account_owner
         ("bambu_account", "user_id"),
         ("attention_item", "user_id"),
+        // 0040_plate_number
+        ("queue_item", "plate"),
+        ("project_plate", "plate"),
     ];
     for (table, column) in UNDO_COLUMNS {
         let present: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(

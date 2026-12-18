@@ -8,4 +8,8 @@ export type TemplatePlate = { name: string, file_id: number,
 /**
  * Copies per set.
  */
-copies: number, tools: Array<ToolSlot>, };
+copies: number, tools: Array<ToolSlot>, 
+/**
+ * Plate of a multi-plate file (1-based); null = plate 1.
+ */
+plate?: number | null, };
