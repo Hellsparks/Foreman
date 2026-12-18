@@ -3,7 +3,10 @@
 How a model found on MakerWorld or Printables becomes a tracked Project in Foreman: what the
 sites give us, what Foreman already does, the workflows, the gaps, and a build order.
 Research only: nothing here is built yet beyond what "Today" lists. UI look goes to the
-design artifacts; this doc is about the steps.
+design artifacts; this doc is about the steps. This is the one version: it folds in the
+coordinator's parallel draft (project files, `28-models-to-projects.md`): P0 entry points,
+the prefilled New Project screen with a fleet check per row, the per-type slice cache (P5),
+edge cases and the data sketch.
 
 ## 1. Today (what already exists)
 
@@ -84,17 +87,68 @@ source, so when the model changes on the site (doc 24 W8 "Check for update") the
 "New version on MakerWorld" with Import new version / Keep. Later Shopify orders (doc 99) start
 from the template.
 
-### P5. Mixed fleet (A1 + P1S + Klipper)
+### P5. Mixed fleet (A1 + P1S + Klipper): slice once per printer type, cached
 A sliced Bambu 3MF only runs on the printer model it was sliced for; G-code is per printer too.
-A Project slices once for one printer, so its rows only fit that printer type.
-Options:
-- **a) One printer type per project** (today): simple; the other printers sit idle for it.
-- **b) Slice per printer type**: "Slice for A1 and P1S" makes one file per type for every row;
-  the scheduler picks the file matching the free printer. Uses the whole fleet; more slicing and
-  disk; rows need "files per printer type".
-- **c) Slice late**: rows keep the unsliced plate; Foreman slices when a printer takes it. Best
-  fleet use, but a slice failure shows up at print time and settings can drift between copies.
-Recommended: a) now, b) as the next step. c) stays out.
+Today a Project slices once for one printer, so its rows only fit that printer type.
+
+Decision (2026-12-18, merged with the coordinator's draft): **a row is an unsliced plate plus
+a cache of sliced files, one per printer type.** The queue picks the cached file that matches
+the printer that is free.
+- **Cache key**: source file (hash) + plate + machine preset + process preset + filament map
+  (which spool/preset feeds which filament). Same key = same file, so 10 copies of a plate on
+  three A1s slice once.
+- **Filling the cache**: on New Project, "Slice for" lists the printer types in the fleet
+  that fit (ticked by default where the fleet check passes); those slice up front. A type that
+  wasn't sliced yet is sliced when a printer of that type takes the row (at dispatch), with the
+  same key. That's the same cache, filled later; not a separate mode.
+- **A slice that fails at dispatch** keeps the row waiting for other printer types and raises
+  an Attention item ("Plate 'Head' won't slice for the P1S: <Orca message>").
+- **Settings changes** (another process preset, other spools) make a new key; old cached
+  files stay until the project ends, then go with it.
+- Rows show which types are ready: "A1 ✔ · P1S ✔ · V0 slices when needed".
+
+### P0. Where "Make a project" starts
+- **Models**: on a print profile row (MakerWorld) or the file list (Printables), beside Import
+  and Slice.
+- **Library**: on an imported model folder or a project 3MF / STL selection, beside Slice.
+  Same flow from step 2 on (the file is already there, so no download).
+- **Slicer result**: "As a project" (#123) becomes "Set up as a project…", which opens the
+  same prefilled screen.
+
+### New Project screen, prefilled (draft)
+Top to bottom:
+1. Name (model title), source line with licence (NC warning), sets, due date.
+2. **Rows**: one per plate: thumbnail, plate name, parts on it (×N), time, grams, colours.
+3. **Fleet check per row**: which printer types can print it (bed size, nozzle, AMS / tool
+   count for the colours, material loaded or in stock). ✔ "A1, P1S", ⚠ "Needs 4 colours:
+   only the P1S AMS", ✖ "Too big for every printer". A ✖ row blocks Create until it is
+   removed or re-sliced.
+4. **Colour slots**: grouped by material + colour across rows; spool suggestions; grams needed
+   against grams left ("not enough" in red, as in the Slicer).
+5. **Slice for**: printer types (see P5), with an estimate of the slicing time.
+6. Create (queue all) / Create paused.
+
+### Edge cases
+- A profile made for a printer not in the fleet: the Slicer re-slices for the chosen type;
+  the row keeps the profile's plate layout; a plate that no longer fits the bed is split by
+  Orca (overflow, #123) and becomes extra rows, named "Head (2)".
+- A plate needs more colours than any printer has: ✖ in the fleet check; offer "single colour"
+  (map all to one slot) or another profile.
+- The same model imported twice (two profiles): rows keep which profile they came from.
+- The source model is deleted on the site: the project and its files stay (they are local).
+- The download limit is reached mid-way: the project isn't created; "Try again after <time>".
+- A spool runs out mid-project: the normal runout/attention path; remaining rows wait.
+- An NC licence: warn, never block (doc 24 W9).
+
+### Data sketch
+- `project.source_id` → `library_source` (site, model, licence) for the header line.
+- `project_plate`: `file_id` (the unsliced source file), `plate` (#123), `copies`,
+  `tools_json`.
+- New `plate_slice` (cache): `project_plate_id`, `cache_key`, `printer_model` (or machine
+  preset), `file_id` (the sliced file), `state` (ready / slicing / failed), `error`,
+  `created_at`.
+- `queue_item`: keeps `file_id` + `plate`; for a project row the file is chosen from
+  `plate_slice` at dispatch by the free printer's type.
 
 ### P6. Reprint a failed part
 In a Project, a failed row → **Reprint** (already counts remaining). For "One row per part"
@@ -111,23 +165,26 @@ only the failed parts" (opens the Slicer with those parts).
 | Source on Project | none | Project keeps the `library_source` it came from; header line + NC warning |
 | Copies from names | none | Suggest counts from Printables file names |
 | Per-part vs packed | packed only | Choice in P2 |
-| Mixed fleet | one printer type | P5 b) |
+| Mixed fleet | one printer type | P5: per-type slice cache, picked at dispatch |
+| Fleet check per row | none on New Project | P0 screen, item 3 |
 | Parts per row | not shown | "×14 parts" on a row (from the slice's copies) |
 | Download limit | per import | A kit import = one profile download; tell the person before importing several profiles |
 
 ## 5. Build order (suggested)
 1. Row names and thumbnails from the 3MF plates; source line on the Project (small, uses
    data we already have).
-2. "As a project" opens ProjectNew prefilled; plate support in the from-files request.
-3. **Make a project** on a MakerWorld profile row (P1), chaining Import → Slicer → prefill.
+2. "As a project" opens ProjectNew prefilled (P0 screen, with the fleet check per row); plate
+   support in the from-files request.
+3. **Make a project** on a MakerWorld profile row and in the Library (P0, P1), chaining
+   Import → Slicer → prefill.
 4. Save as template with source + update check (P4).
 5. Printables kit flow (P2), once Printables is back on.
-6. Per-printer-type slices (P5 b).
+6. Per-printer-type slice cache, filled up front or at dispatch (P5).
 
 ## 6. Questions for the owner
 1. Should "Make a project" queue right away, or create the project paused until you press
    Print all? (Suggested: ask on the prefill screen, queue by default.)
 2. Packed or one row per part as the Printables default?
-3. Mixed fleet: is "one printer type per project" fine for now?
+3. Mixed fleet: until step 6 lands, is "one printer type per project" fine?
 4. For a kit with several MakerWorld profiles (e.g. "body" and "accessories"), one Project with
    both, or one Project per profile?
