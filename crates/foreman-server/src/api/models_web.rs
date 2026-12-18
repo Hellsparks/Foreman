@@ -495,6 +495,98 @@ pub async fn start_import(
     ))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct HandDownloadQuery {
+    pub model_id: String,
+}
+
+/// What a hand download brought into the Library.
+#[derive(Debug, Serialize, TS)]
+#[ts(export, rename = "ModelHandImport")]
+pub struct HandImport {
+    pub folder: String,
+    pub entries: Vec<foreman_core::domain::LibraryEntry>,
+}
+
+/// `POST /api/models-web/printables/hand-import?model_id=<id>` (multipart `file` parts;
+/// doc 24 W6d): files the person downloaded from the model's page on printables.com in
+/// the desktop app's window. They go where a Printables import goes, with the model's
+/// source and licence; a "Download all" `.zip` is unpacked. No Printables sign-in is
+/// needed: Foreman downloaded nothing itself.
+pub async fn printables_hand_import(
+    State(s): State<AppState>,
+    Query(q): Query<HandDownloadQuery>,
+    mp: axum::extract::Multipart,
+) -> ApiResult<(StatusCode, Json<HandImport>)> {
+    let detail = s
+        .models_web
+        .source(Site::Printables)
+        .detail(&q.model_id)
+        .await
+        .map_err(web_err)?;
+    let uploaded = super::library::spool_files(&s, mp)
+        .await
+        .map_err(|e| ApiError::new(e.0, e.1))?;
+    if uploaded.is_empty() {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "no file in the upload",
+        ));
+    }
+    // Unpack archives; everything else is taken as it is.
+    let mut files: Vec<(String, std::path::PathBuf)> = Vec::new();
+    let mut failed: Option<ApiError> = None;
+    for (name, tmp) in uploaded {
+        if failed.is_some() || !name.to_ascii_lowercase().ends_with(".zip") {
+            files.push((name, tmp));
+            continue;
+        }
+        let into = s.library.tmp_dir().to_path_buf();
+        let zip = tmp.clone();
+        let unpacked = tokio::task::spawn_blocking(move || import::unpack_zip(&zip, &into)).await;
+        let _ = tokio::fs::remove_file(&tmp).await;
+        match unpacked {
+            Ok(Ok(inner)) => files.extend(inner),
+            Ok(Err(e)) => failed = Some(e.into()),
+            Err(e) => failed = Some(AppError::Internal(e.to_string()).into()),
+        }
+    }
+    if let Some(e) = failed {
+        for (_, p) in &files {
+            let _ = tokio::fs::remove_file(p).await;
+        }
+        return Err(e);
+    }
+    let folder = import::folder_for(Site::Printables, &detail.card.title);
+    let mut entries = Vec::new();
+    let mut pending = files.into_iter();
+    while let Some((name, tmp)) = pending.next() {
+        let size = tokio::fs::metadata(&tmp).await.ok().map(|m| m.len());
+        let variant = import::variant_for_file(&detail, &name, size);
+        let file_name = import::file_name_for(&name, "printables-file");
+        let added = s.library.add_file(&folder, &file_name, &tmp).await;
+        let entry = match added {
+            Ok(e) => e,
+            Err(e) => {
+                let _ = tokio::fs::remove_file(&tmp).await;
+                for (_, rest) in pending {
+                    let _ = tokio::fs::remove_file(&rest).await;
+                }
+                return Err(e.into());
+            }
+        };
+        import::record_source(
+            &s.foreman_db.pool,
+            entry.id,
+            &import::NewSource::from_detail(&detail, &variant),
+        )
+        .await?;
+        tracing::info!(path = %entry.path, "models web: hand-downloaded file imported");
+        entries.push(entry);
+    }
+    Ok((StatusCode::CREATED, Json(HandImport { folder, entries })))
+}
+
 /// `GET /api/models-web/makerworld/usage`: the caller's own accounts, the MakerWorld
 /// default (named by its owner when it is someone's personal account), and every shared
 /// account for people who manage them. Other people's accounts never show.

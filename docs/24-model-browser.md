@@ -238,6 +238,47 @@ import waits in the transfer list as "Waiting for sign-in", resumes after.
 - **Open.** With two-hour tokens, people will sign in again often. Renewing needs the
   site's refresh flow, which is not built: Foreman would have to act as printables.com's
   own client. Check the real lifetime with the first live sign-in.
+- **The sign-in is now optional** (W6d). A sign-in only adds direct import of the files
+  picked in Foreman.
+
+#### W6d Printables without a sign-in: the download window (built)
+- **Re-probe 2026-12-18 (signed out, read-only, 3 requests; `scripts/printables-anon-probe.sh`).**
+  - `getDownloadLink` with no token answers `ok: false`, `turnstile_verification_failed`.
+  - The model's file list carries no file links, only preview images.
+  - In a browser anyone can download, because the page passes Cloudflare Turnstile first.
+    Foreman must not imitate or solve that check.
+- **The owner chose (2026-12-18): a download window in the desktop app.**
+  1. With no usable sign-in, the Printables footer shows "Download on Printables" and
+     "Download & slice".
+  2. The desktop app opens the model's files page
+     (`https://www.printables.com/model/<id>/files`) in its own window,
+     `printables-download`.
+  3. The person presses Download there themselves. Printables runs its check in that
+     real browser.
+  4. Foreman catches the downloads (Tauri `on_download`) into
+     `<app cache>/printables-downloads/<run>/`.
+  5. Once no more downloads come for 3 s, it closes the window.
+  6. The page reads each file once (`printables_take`, which deletes it) and sends them
+     to `POST /api/models-web/printables/hand-import?model_id=<id>` (multipart; permission
+     Upload to the Library).
+- **Foreman automates nothing in the page.** It doesn't click, read cookies, or solve the
+  check.
+  - The window is incognito, loads https pages only, and closes after 15 minutes without a
+    download.
+  - Its capability file `capabilities/printables-download.json` grants nothing.
+    `default.json` is untouched: app commands need no capability entry.
+- **Hand import (server).**
+  - The model's detail is fetched as for a normal import, and the files go to
+    `Models/Printables/<title>/` with the model's source and licence (W8).
+  - Each file is matched to its Printables file by name (case ignored), else by a unique
+    size, else `upload:<name>`.
+  - A "Download all" `.zip` is unpacked: folders dropped, system junk skipped, at most 500
+    files and 4 GiB.
+  - No Printables token is used.
+- **Web and phone** have no such window. The footer offers "Open on Printables" and sign-in
+  (paste fallback), plus a hint that the desktop app imports without an account.
+- **Not seen live:** a real download through the window. That needs a person pressing
+  Download, which Foreman must not do itself.
 
 ### W7 Paste or drop a link
 Paste a MakerWorld/Printables model URL into the Models search field, the command palette, or

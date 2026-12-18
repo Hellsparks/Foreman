@@ -4,8 +4,8 @@
  * or authenticator app, same form), or paste an existing access token. The browser never
  * sees the token, only "connected until <date>".
  */
-import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { bambuApi, type BambuAccountView, type DeviceRow, type Region } from "../api/bambu";
+import { createContext, useCallback, useContext, useEffect, useState, type FormEvent } from "react";
+import { bambuApi, myBambuApi, type AccountCalls, type BambuAccountView, type DeviceRow, type Region } from "../api/bambu";
 import { Button, Radio, Select, StatusChip } from "../ui";
 import { canListDevices, codePrompt, deviceAction, isSixDigits, removeWarning, stateChip } from "./bambuLogic";
 import "./BambuCloud.css";
@@ -16,37 +16,92 @@ function errText(e: unknown): string {
 
 type Method = "password" | "token";
 
-export default function BambuCloudSettings() {
+/** Shared accounts (Integrations) or the person's own (Model sites): same forms, other calls. */
+/** Where a Bambu access token is, for accounts without a password (Google or Apple
+ *  sign-in). The way community tools use; not an official Bambu route. */
+export const BAMBU_TOKEN_STEPS = [
+  "Sign in at makerworld.com in your browser.",
+  "Open the developer tools (F12) → Storage (Firefox) or Application (Chrome) → Cookies → https://makerworld.com.",
+  "Copy the value of the cookie named token and paste it above. It lasts a few months.",
+];
+
+const Calls = createContext<AccountCalls>(bambuApi);
+/** A person's own account: no printers, no device list. */
+const Personal = createContext(false);
+
+interface Props {
+  /** The signed-in person's own account (Settings → Model sites) instead of the shared ones. */
+  personal?: boolean;
+  /** Told after any change (sign-in, removal), e.g. to refresh what Models shows. */
+  onChanged?: () => void;
+}
+
+export default function BambuCloudSettings({ personal = false, onChanged }: Props) {
+  return (
+    <Calls.Provider value={personal ? myBambuApi : bambuApi}>
+      <Personal.Provider value={personal}>
+        <AccountList personal={personal} onChanged={onChanged} />
+      </Personal.Provider>
+    </Calls.Provider>
+  );
+}
+
+/** Add a person's own Bambu account in place (the Models footer when MakerWorld needs one). */
+export function AddMyBambuAccount({ onCancel, onAdded }: { onCancel: () => void; onAdded: () => void }) {
+  return (
+    <Calls.Provider value={myBambuApi}>
+      <Personal.Provider value>
+        <AddAccount onCancel={onCancel} onAdded={onAdded} />
+      </Personal.Provider>
+    </Calls.Provider>
+  );
+}
+
+function AccountList({ personal, onChanged }: Props) {
+  const api = useContext(Calls);
   const [accounts, setAccounts] = useState<BambuAccountView[] | null>(null);
   const [error, setError] = useState("");
   const [adding, setAdding] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      setAccounts(await bambuApi.list());
+      setAccounts(await api.list());
       setError("");
     } catch (e) {
       setError(errText(e));
     }
-  }, []);
+  }, [api]);
   useEffect(() => {
     void load();
   }, [load]);
+  const reload = useCallback(async () => {
+    await load();
+    onChanged?.();
+  }, [load, onChanged]);
 
-  const replace = (a: BambuAccountView) =>
+  const replace = (a: BambuAccountView) => {
     setAccounts((prev) => (prev ?? []).map((x) => (x.id === a.id ? a : x)));
+    onChanged?.();
+  };
 
   return (
     <div className="bc">
-      <h3 className="auth__cap bc__cap">Bambu Cloud</h3>
+      <h3 className="auth__cap bc__cap">{personal ? "Bambu account · MakerWorld" : "Bambu Cloud"}</h3>
       <p className="auth__hint bc__intro">
-        Sign in to one or more Bambu Lab accounts. Each account is independent: one failing or expiring never
-        affects another. Your password is used once to get a token and is never stored.
+        {personal
+          ? "Your own Bambu account, for your MakerWorld downloads and your MakerWorld lists. Only you can use it. Your password is used once to get a token and is never stored."
+          : "Sign in to one or more Bambu Lab accounts. Each account is independent: one failing or expiring never affects another. Your password is used once to get a token and is never stored."}
       </p>
 
       {error && <p className="auth__hint bc__err" role="alert">{error}</p>}
       {accounts === null && !error && <p className="auth__hint">Loading…</p>}
-      {accounts?.length === 0 && !adding && <p className="auth__hint">No Bambu accounts yet.</p>}
+      {accounts?.length === 0 && !adding && (
+        <p className="auth__hint">
+          {personal
+            ? "Not signed in. MakerWorld imports use the server's default account if an admin set one."
+            : "No Bambu accounts yet."}
+        </p>
+      )}
 
       <div className="bc__list">
         {accounts?.map((a) => (
@@ -54,8 +109,11 @@ export default function BambuCloudSettings() {
             key={a.id}
             account={a}
             onChange={replace}
-            onRemoved={() => setAccounts((prev) => (prev ?? []).filter((x) => x.id !== a.id))}
-            onReload={load}
+            onRemoved={() => {
+              setAccounts((prev) => (prev ?? []).filter((x) => x.id !== a.id));
+              onChanged?.();
+            }}
+            onReload={reload}
           />
         ))}
       </div>
@@ -65,12 +123,12 @@ export default function BambuCloudSettings() {
           onCancel={() => setAdding(false)}
           onAdded={() => {
             setAdding(false);
-            void load();
+            void reload();
           }}
         />
       ) : (
         <Button variant="secondary" onClick={() => setAdding(true)} style={{ marginTop: "var(--fw-space-3)" }}>
-          Add account…
+          {personal ? (accounts?.length ? "Add another Bambu account…" : "Sign in with Bambu…") : "Add account…"}
         </Button>
       )}
     </div>
@@ -82,7 +140,9 @@ export default function BambuCloudSettings() {
 // ---------------------------------------------------------------------------
 
 function AddAccount({ onCancel, onAdded }: { onCancel: () => void; onAdded: () => void }) {
-  const [label, setLabel] = useState("");
+  const api = useContext(Calls);
+  const personal = useContext(Personal);
+  const [label, setLabel] = useState(personal ? "My Bambu account" : "");
   const [region, setRegion] = useState<Region>("global");
   const [email, setEmail] = useState("");
   const [method, setMethod] = useState<Method>("password");
@@ -95,10 +155,10 @@ function AddAccount({ onCancel, onAdded }: { onCancel: () => void; onAdded: () =
     setBusy(true);
     setErr("");
     try {
-      const a = await bambuApi.create({ label, region, email });
+      const a = await api.create({ label, region, email });
       // The account exists now; a failed sign-in shows on its card, not here.
       try {
-        await (method === "password" ? bambuApi.signin(a.id, secret) : bambuApi.token(a.id, secret));
+        await (method === "password" ? api.signin(a.id, secret) : api.token(a.id, secret));
       } catch {
         /* recorded on the account */
       }
@@ -204,6 +264,18 @@ function SecretFields({
           <span className="auth__hint">Checked against your Bambu profile before it is saved.</span>
         </label>
       )}
+      {method === "token" && (
+        <div className="auth__hint">
+          <p style={{ margin: "0 0 var(--fw-space-1)" }}>
+            Easier: set a password on your Bambu account (Bambu Handy app or bambulab.com), then use Password.
+          </p>
+          <ol style={{ paddingLeft: 20, margin: 0 }}>
+            {BAMBU_TOKEN_STEPS.map((s) => (
+              <li key={s}>{s}</li>
+            ))}
+          </ol>
+        </div>
+      )}
     </>
   );
 }
@@ -224,6 +296,7 @@ function AccountCard({
   onReload: () => Promise<void>;
 }) {
   const chip = stateChip(a);
+  const personal = useContext(Personal);
   const [reauth, setReauth] = useState(false);
   const [removing, setRemoving] = useState(false);
   // Bumped after each successful sign-in so the device list is fetched again.
@@ -232,7 +305,8 @@ function AccountCard({
     setSignins((n) => n + 1);
     onChange(next);
   };
-  const live = canListDevices(a);
+  // A person's own account serves no printers: nothing to list.
+  const live = !personal && canListDevices(a);
 
   return (
     <div className="bc__card" aria-label={`Bambu account ${a.label}`}>
@@ -292,6 +366,7 @@ function SigninForm({
   onFailed: () => void;
   onCancel: () => void;
 }) {
+  const api = useContext(Calls);
   const [method, setMethod] = useState<Method>("password");
   const [secret, setSecret] = useState("");
   const [busy, setBusy] = useState(false);
@@ -302,7 +377,7 @@ function SigninForm({
     setBusy(true);
     setErr("");
     try {
-      const next = method === "password" ? await bambuApi.signin(account.id, secret) : await bambuApi.token(account.id, secret);
+      const next = method === "password" ? await api.signin(account.id, secret) : await api.token(account.id, secret);
       setSecret("");
       onDone(next);
     } catch (e2) {
@@ -337,6 +412,7 @@ function CodeForm({
   onDone: (a: BambuAccountView) => void;
   onRestart: () => void;
 }) {
+  const api = useContext(Calls);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -346,7 +422,7 @@ function CodeForm({
     setBusy(true);
     setErr("");
     try {
-      onDone(await bambuApi.code(account.id, code.trim()));
+      onDone(await api.code(account.id, code.trim()));
     } catch (e2) {
       setErr(errText(e2));
       setBusy(false);
@@ -512,13 +588,15 @@ function RemoveConfirm({
   onCancel: () => void;
   onRemoved: () => void;
 }) {
+  const api = useContext(Calls);
+  const personal = useContext(Personal);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const remove = async () => {
     setBusy(true);
     setErr("");
     try {
-      await bambuApi.remove(account.id);
+      await api.remove(account.id);
       onRemoved();
     } catch (e) {
       setErr(errText(e));
@@ -529,7 +607,10 @@ function RemoveConfirm({
     <div className="bc__inner bc__remove" role="group" aria-label={`Remove ${account.label}`}>
       <div className="bc__remove-text">
         <strong>Remove “{account.label}”?</strong>
-        <div className="auth__hint">{removeWarning(account)} The stored token is deleted.</div>
+        <div className="auth__hint">
+          {personal ? "MakerWorld imports then use the server's default account, if there is one." : removeWarning(account)} The stored
+          token is deleted.
+        </div>
       </div>
       {err && <p className="auth__hint bc__err" role="alert">{err}</p>}
       <div className="bc__actions">

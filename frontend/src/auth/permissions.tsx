@@ -54,6 +54,7 @@ export const PAGE_NEEDS: Record<string, readonly string[]> = {
   "/printer": ["fleet.view"],
   "/jobs": ["queue.view"],
   "/library": ["library.view"],
+  "/models": ["library.view"],
   "/projects": ["library.view"],
   "/filament": ["filament.view"],
   "/service": ["fleet.view"],

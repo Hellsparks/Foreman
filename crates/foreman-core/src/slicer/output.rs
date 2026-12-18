@@ -74,7 +74,10 @@ pub struct PlateStats {
 pub fn warning_reason(class: Option<&str>, message: &str) -> String {
     let text = format!("{} {}", class.unwrap_or(""), message).to_ascii_lowercase();
     let pick = |keys: &[&str]| keys.iter().any(|k| text.contains(k));
-    if pick(&["support"]) {
+    if class == Some("config_value_substituted") && !message.trim().is_empty() {
+        // Already plain words (and a setting's name may contain "support" etc.).
+        message.trim().to_owned()
+    } else if pick(&["support"]) {
         "Parts of the model hang in the air and support is off: turn on support or lay the part on another face.".into()
     } else if pick(&["float", "empty_layer", "empty layer"]) {
         "Some layers are empty or a part floats above the bed: check how the part lies on the bed."
@@ -126,13 +129,23 @@ pub fn read_result(path: &Path) -> Option<SliceResult> {
         .map(|a| {
             a.iter()
                 .map(|w| {
-                    let (class, message) = match w {
+                    let (class, mut message) = match w {
                         Value::String(s) => (None, s.clone()),
                         _ => (
                             str_of(w, &["class", "type", "code"]),
                             str_of(w, &["message", "msg", "text", "string"]).unwrap_or_default(),
                         ),
                     };
+                    // A setting Orca did not know, from the 3MF project: say which.
+                    if class.as_deref() == Some("config_value_substituted") && message.is_empty() {
+                        if let Some(key) = str_of(w, &["key"]) {
+                            message = format!(
+                                "The project's setting {key} = \"{}\" is unknown to this OrcaSlicer; it used \"{}\" instead.",
+                                str_of(w, &["old_value"]).unwrap_or_default(),
+                                str_of(w, &["new_value"]).unwrap_or_default()
+                            );
+                        }
+                    }
                     SliceWarning {
                         reason: warning_reason(class.as_deref(), &message),
                         class,

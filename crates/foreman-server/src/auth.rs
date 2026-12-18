@@ -264,6 +264,8 @@ pub fn url_token_path_allowed(path: &str) -> bool {
             .is_some_and(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()))
     };
     path == "/ws/events"
+        // Models: site pictures through Foreman's proxy (site CDNs only, read-only).
+        || path == "/api/models-web/img"
         || printer_tail("/api/printers/", "/snapshot")
         || printer_tail("/api/printers/", "/files/download")
         || printer_tail("/ws/printers/", "/terminal")
@@ -1024,6 +1026,8 @@ mod tests {
     #[test]
     fn url_token_paths() {
         assert!(url_token_path_allowed("/ws/events"));
+        assert!(url_token_path_allowed("/api/models-web/img"));
+        assert!(!url_token_path_allowed("/api/models-web/search"));
         assert!(url_token_path_allowed("/ws/printers/3/terminal"));
         assert!(url_token_path_allowed("/api/printers/12/snapshot"));
         assert!(url_token_path_allowed("/api/printers/12/files/download"));

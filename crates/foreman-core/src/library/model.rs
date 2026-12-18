@@ -881,7 +881,99 @@ impl<R: Read + Seek> Builder<R> {
     }
 }
 
+/// A 3MF walked down to its printed parts (modifiers and cut-outs left out).
+struct Walked {
+    meshes: Vec<Mesh>,
+    parts: Vec<ScenePart>,
+    colours: Vec<PartColour>,
+    config: Config,
+    palette: Palette,
+}
+
 fn load_3mf(path: &Path, budget: usize) -> Result<Vec<u8>, AppError> {
+    let Walked {
+        meshes,
+        parts,
+        colours,
+        config,
+        palette,
+    } = walk_3mf(path)?;
+    let mut plates: Vec<ScenePlate> = config
+        .plates
+        .iter()
+        .map(|p| ScenePlate {
+            index: p.index,
+            name: p.name.clone(),
+        })
+        .collect();
+    plates.sort_by_key(|p| p.index);
+    if plates.is_empty() {
+        plates.push(ScenePlate {
+            index: 1,
+            name: String::new(),
+        });
+    } else if parts.iter().any(|p| p.plate == 0) {
+        plates.push(ScenePlate {
+            index: 0,
+            name: String::new(),
+        });
+    }
+    encode(meshes, parts, plates, colours, &palette, budget)
+}
+
+/// One triangle, three corners in millimetres.
+pub type Triangle = [[f64; 3]; 3];
+
+/// The printed geometry of one plate of a 3MF (default: the first plate with parts), in
+/// millimetres, every part placed as the project lays it out, with the plates that have
+/// parts. Only geometry: the project's settings, painting and modifiers are left behind.
+pub fn plate_triangles(
+    path: &Path,
+    plate: Option<u32>,
+) -> Result<(Vec<Triangle>, Vec<u32>), AppError> {
+    let w = walk_3mf(path)?;
+    let mut plates: Vec<u32> = w.parts.iter().map(|p| p.plate).collect();
+    plates.sort_unstable();
+    plates.dedup();
+    let want = match plate {
+        Some(p) if plates.contains(&p) => p,
+        Some(p) => return Err(invalid(format!("This 3MF has no parts on plate {p}."))),
+        // As the Slicer's preview: plate 1, else the lowest.
+        None if plates.contains(&1) => 1,
+        None => *plates
+            .first()
+            .ok_or_else(|| invalid("This 3MF has no printable parts."))?,
+    };
+    let place = |m: &[f32; 12], v: [f32; 3]| -> [f64; 3] {
+        let mut out = [0.0; 3];
+        for (col, o) in out.iter_mut().enumerate() {
+            *o = f64::from(v[0] * m[col] + v[1] * m[3 + col] + v[2] * m[6 + col] + m[9 + col]);
+        }
+        out
+    };
+    let mut tris = Vec::new();
+    for part in w.parts.iter().filter(|p| p.plate == want) {
+        let Some(mesh) = w.meshes.get(part.mesh) else {
+            continue;
+        };
+        for t in &mesh.triangles {
+            let v = |i: u32| mesh.vertices.get(i as usize).copied();
+            if let (Some(a), Some(b), Some(c)) = (v(t[0]), v(t[1]), v(t[2])) {
+                tris.push([
+                    place(&part.matrix, a),
+                    place(&part.matrix, b),
+                    place(&part.matrix, c),
+                ]);
+            }
+        }
+    }
+    if tris.is_empty() {
+        return Err(invalid("This 3MF has no printable parts."));
+    }
+    Ok((tris, plates))
+}
+
+fn walk_3mf(path: &Path) -> Result<Walked, AppError> {
     let file = File::open(path).map_err(|e| AppError::NotFound(format!("file: {e}")))?;
     let zip = zip::ZipArchive::new(BufReader::new(file))
         .map_err(|e| invalid(format!("Not a readable 3MF: {e}")))?;
@@ -962,35 +1054,13 @@ fn load_3mf(path: &Path, budget: usize) -> Result<Vec<u8>, AppError> {
         )?;
     }
 
-    let mut plates: Vec<ScenePlate> = config
-        .plates
-        .iter()
-        .map(|p| ScenePlate {
-            index: p.index,
-            name: p.name.clone(),
-        })
-        .collect();
-    plates.sort_by_key(|p| p.index);
-    if plates.is_empty() {
-        plates.push(ScenePlate {
-            index: 1,
-            name: String::new(),
-        });
-    } else if builder.parts.iter().any(|p| p.plate == 0) {
-        plates.push(ScenePlate {
-            index: 0,
-            name: String::new(),
-        });
-    }
-
-    encode(
-        builder.meshes,
-        builder.parts,
-        plates,
-        builder.colours,
-        &palette,
-        budget,
-    )
+    Ok(Walked {
+        meshes: builder.meshes,
+        parts: builder.parts,
+        colours: builder.colours,
+        config,
+        palette,
+    })
 }
 
 #[cfg(test)]
@@ -1071,6 +1141,46 @@ mod tests {
             parts[0]["colours"],
             serde_json::json!(["#00ff00", "#0000ff"])
         );
+    }
+
+    #[test]
+    fn a_plate_gives_its_placed_geometry_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = r#"<model unit="millimeter" xmlns:p="x"><resources>
+            <object id="2"><components><component p:path="/3D/Objects/a.model" objectid="1"
+              transform="1 0 0 0 1 0 0 0 1 5 0 0"/></components></object></resources>
+            <build><item objectid="2" transform="1 0 0 0 1 0 0 0 1 100 0 0"/>
+              <item objectid="2" transform="1 0 0 0 1 0 0 0 1 400 0 0"/></build></model>"#;
+        let settings = r#"<config><object id="2"><metadata key="name" value="Knob"/></object>
+            <plate><metadata key="plater_id" value="1"/><model_instance>
+              <metadata key="object_id" value="2"/><metadata key="instance_id" value="0"/></model_instance></plate>
+            <plate><metadata key="plater_id" value="2"/><model_instance>
+              <metadata key="object_id" value="2"/><metadata key="instance_id" value="1"/></model_instance></plate>
+            </config>"#;
+        let path = zip_of(
+            dir.path(),
+            &[
+                (ROOT_MODEL, root),
+                ("3D/Objects/a.model", TETRA),
+                ("Metadata/model_settings.config", settings),
+            ],
+        );
+        // Default: plate 1, the tetrahedron moved by component (5) and item (100).
+        let (tris, plates) = plate_triangles(&path, None).unwrap();
+        assert_eq!(plates, vec![1, 2]);
+        assert_eq!(tris.len(), 4);
+        let min_x = tris.iter().flatten().map(|v| v[0]).fold(f64::MAX, f64::min);
+        assert_eq!(min_x, 105.0);
+        // Plate 2 holds the other copy.
+        let (tris2, _) = plate_triangles(&path, Some(2)).unwrap();
+        let min_x2 = tris2
+            .iter()
+            .flatten()
+            .map(|v| v[0])
+            .fold(f64::MAX, f64::min);
+        assert_eq!(min_x2, 405.0);
+        // A plate with nothing on it is an error, not an empty file.
+        assert!(plate_triangles(&path, Some(7)).is_err());
     }
 
     #[test]

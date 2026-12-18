@@ -9,6 +9,7 @@ const NAV_PATHS: Record<string, string> = {
   Fleet:    "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
   Jobs:     "M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01",
   Library:  "M3 6h6l2 2h10v11H3z",
+  Models:   "M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9",
   Projects: "M12 3l9 5-9 5-9-5 9-5zM3 13l9 5 9-5",
   Filament: "M12 3a9 9 0 100 18 9 9 0 000-18zM12 9a3 3 0 100 6 3 3 0 000-6z",
   Service:  "M14 7a4 4 0 00-5 5l-6 6 3 3 6-6a4 4 0 005-5l-3 3-3-3z",
@@ -45,6 +46,8 @@ const NAV_ITEMS: NavItem[] = [
   { to: "/fleet",    label: "Fleet" },
   { to: "/jobs",     label: "Jobs" },
   { to: "/library",  label: "Library" },
+  // MakerWorld + Printables (doc 24); its own section below Library (owner, 2026-12-17).
+  { to: "/models",   label: "Models" },
   { to: "/projects", label: "Projects" },
   { to: "/filament", label: "Filament", spools: true },
   { to: "/service",  label: "Service" },

@@ -4,6 +4,7 @@ import Fleet from "./pages/Fleet";
 import Printer from "./pages/Printer";
 import Jobs from "./pages/Jobs";
 import Library from "./pages/Library";
+import Models from "./pages/Models";
 import Projects from "./pages/Projects";
 import Filament from "./pages/Filament";
 import { RequireSpools } from "./filament/policy";
@@ -30,6 +31,7 @@ export default function App() {
           <Route path="printer/:id" element={<Printer />} />
           <Route path="jobs/*" element={<Jobs />} />
           <Route path="library/*" element={<Library />} />
+          <Route path="models/*" element={<Models />} />
           <Route path="projects/*" element={<Projects />} />
           <Route path="filament/*" element={<RequireSpools><Filament /></RequireSpools>} />
           <Route path="service/*" element={<Service />} />

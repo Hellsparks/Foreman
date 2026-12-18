@@ -82,6 +82,11 @@ interface Part {
   copies: number;
   fil: FilChoice;
   error?: string;
+  /** 3MF plates that have parts (from the preview). */
+  plates?: number[];
+  /** Slice only the geometry of `plate`: OrcaSlicer can't open the project. */
+  modelOnly?: boolean;
+  plate?: number;
 }
 
 interface Props {
@@ -190,9 +195,12 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
         () => {},
       );
       getBytes(`/api/library/files/${id}/model`)
-        .then((b) => sceneTriangles(parseScene(b)))
+        .then((b) => {
+          const scene = parseScene(b);
+          return { ...sceneTriangles(scene), plates: [...new Set(scene.parts.map((p) => p.plate))].sort((a, b) => a - b) };
+        })
         .then(
-          ({ tri, colour }) => setParts((ps) => ps.map((p) => (p.key === key ? { ...p, tri, colour } : p))),
+          ({ tri, colour, plates }) => setParts((ps) => ps.map((p) => (p.key === key ? { ...p, tri, colour, plates } : p))),
           (e) => setParts((ps) => ps.map((p) => (p.key === key ? { ...p, error: errText(e) } : p))),
         );
     }
@@ -459,7 +467,7 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
     setOrient(false);
   };
 
-  const slice = async () => {
+  const slice = async (use: Part[] = parts) => {
     if (block || busy || printerId == null) return;
     setBusy(true);
     setError("");
@@ -468,23 +476,25 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
       const prev = editing.current;
       editing.current = null;
       if (prev && prev.state === "done") await slicing.discard(prev.id).catch(() => {});
-      const { filaments, index } = filamentPicks(parts.map((p) => p.fil));
+      const { filaments, index } = filamentPicks(use.map((p) => p.fil));
       const j = await slicing.start({
         printer_id: printerId,
         nozzle,
         machine: null,
         process,
-        parts: parts.map((p, i) => ({
+        parts: use.map((p, i) => ({
           library_id: p.libraryId,
           copies: p.copies,
           filament: index[i],
           ground: p.stl ? groundOf(p.rot) : null,
+          model_only: !!p.modelOnly,
+          plate: p.modelOnly ? (p.plate ?? null) : null,
         })),
         filaments,
         arrange: arrangeOn,
         orient: orient && !anyFace,
         overrides,
-        name: parts[0]?.name ?? null,
+        name: use[0]?.name ?? null,
       });
       setPlate(1);
       setJob(j);
@@ -747,9 +757,26 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
             </button>
           </header>
           {error && (
-            <p className="slx-error" role="alert">
-              {error}
-            </p>
+            <div className="slx-error" role="alert">
+              {error.split("\n\nDetails:\n")[0].replace(/^(internal error|invalid input): /, "")}
+              {error.includes("\n\nDetails:\n") && (
+                <details className="slx-error__details">
+                  <summary>Details</summary>
+                  <code>{error.split("\n\nDetails:\n")[1]}</code>
+                </details>
+              )}
+            </div>
+          )}
+          {error && job?.state === "failed" && parts.some((p) => !p.stl && !p.modelOnly) && (
+            <ModelOnlyOffer
+              parts={parts}
+              busy={busy}
+              onSlice={(plates) => {
+                const next = parts.map((p) => (!p.stl && !p.modelOnly ? { ...p, modelOnly: true, plate: plates[p.key] } : p));
+                setParts(next);
+                void slice(next);
+              }}
+            />
           )}
           <div className="slx__body">
             <aside inert={stage === "slicing"} className={`slx-panel${phone && sheetUp ? " slx-panel--up" : ""}`} aria-label={stage === "result" ? "Result" : "Slicing setup"}>
@@ -1009,6 +1036,38 @@ function PrinterPicker({
         </div>
       )}
     </section>
+  );
+}
+
+/** OrcaSlicer refused a 3MF project: slice its geometry only, with the picked presets. */
+function ModelOnlyOffer({ parts, busy, onSlice }: { parts: Part[]; busy: boolean; onSlice: (plates: Record<number, number>) => void }) {
+  const projects = parts.filter((p) => !p.stl && !p.modelOnly);
+  const first = (p: Part) => (p.plates?.includes(1) ? 1 : (p.plates?.[0] ?? 1));
+  const [plates, setPlates] = useState<Record<number, number>>(() => Object.fromEntries(projects.map((p) => [p.key, first(p)])));
+  return (
+    <div className="slx-modelonly" role="region" aria-label="Slice the model only">
+      <p>
+        <strong>Slice the model only, with your settings?</strong> OrcaSlicer couldn't use {projects.length === 1 ? "this 3MF as a project" : "these 3MFs as projects"}. Foreman can
+        take just the shapes and slice them with the printer, quality and filament picked here. Left behind: the project's own print settings, colour
+        painting, modifiers and its other plates.
+      </p>
+      {projects
+        .filter((p) => (p.plates?.length ?? 0) > 1)
+        .map((p) => (
+          <label key={p.key} className="slx-modelonly__plate">
+            <span>{p.name}: plate</span>
+            <Select
+              aria-label={`Plate of ${p.name}`}
+              value={plates[p.key] ?? first(p)}
+              onChange={(v) => setPlates((m) => ({ ...m, [p.key]: v }))}
+              options={(p.plates ?? []).map((n) => ({ value: n, label: n === 0 ? "Off the plates" : `Plate ${n}` }))}
+            />
+          </label>
+        ))}
+      <button type="button" className="ui-btn ui-btn--primary" disabled={busy} onClick={() => onSlice(plates)}>
+        Slice the model only, with my settings
+      </button>
+    </div>
   );
 }
 

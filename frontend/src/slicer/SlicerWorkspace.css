@@ -58,6 +58,22 @@
   color: var(--fw-danger);
 }
 
+.slx-error__details summary { cursor: pointer; font-size: 12px; margin-top: 4px; }
+.slx-error__details code { display: block; font: 11px/1.4 var(--fw-mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fw-text); }
+
+/* A refused 3MF project: offer its geometry only. */
+.slx-modelonly {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--fw-space-2) var(--fw-space-4);
+  padding: var(--fw-space-2) var(--fw-space-4);
+  background: var(--fw-surface);
+  border-bottom: var(--fw-border-width) solid var(--fw-border);
+}
+.slx-modelonly p { margin: 0; flex: 1 1 420px; font-size: 13px; line-height: 1.45; }
+.slx-modelonly__plate { display: flex; align-items: center; gap: var(--fw-space-2); font-size: 13px; }
+
 /* ── body ── */
 .slx__body { position: relative; display: flex; flex: 1; min-height: 0; }
 .slx-panel {

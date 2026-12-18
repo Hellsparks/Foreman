@@ -190,6 +190,71 @@ pub fn set_3mf_filament_colours(path: &Path, colours: &[Option<String>]) -> Resu
     Ok(changed)
 }
 
+/// Per-filament settings that newer Bambu Studio (2.6+) saves as one plain string while
+/// OrcaSlicer 2.5.3 reads them as a list per filament: `"filament_notes": ""` becomes an
+/// empty list there, and Orca aborts (`vector::front()` on an empty list) as soon as a
+/// filament preset is loaded over the project.
+const PER_FILAMENT_STRINGS: &[&str] = &["filament_notes"];
+
+/// Makes a Bambu project 3MF readable for OrcaSlicer (the slice job's own copy, never the
+/// Library's file): each key in [`PER_FILAMENT_STRINGS`] saved as a plain string becomes a
+/// list with that string once per filament. Returns whether anything changed.
+pub fn fix_project_for_orca(path: &Path) -> Result<bool, String> {
+    let err = |e: zip::result::ZipError| e.to_string();
+    let mut src =
+        zip::ZipArchive::new(File::open(path).map_err(|e| e.to_string())?).map_err(err)?;
+    let name = "Metadata/project_settings.config";
+    let text = match src.by_name(name) {
+        Ok(mut f) => {
+            let mut t = String::new();
+            f.read_to_string(&mut t).map_err(|e| e.to_string())?;
+            t
+        }
+        Err(zip::result::ZipError::FileNotFound) => return Ok(false),
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut v: serde_json::Value = match serde_json::from_str(&text) {
+        Ok(v) => v,
+        Err(_) => return Ok(false),
+    };
+    let filaments = v
+        .get("filament_settings_id")
+        .and_then(|a| a.as_array())
+        .map_or(1, |a| a.len().max(1));
+    let Some(obj) = v.as_object_mut() else {
+        return Ok(false);
+    };
+    let mut changed = false;
+    for key in PER_FILAMENT_STRINGS {
+        if let Some(serde_json::Value::String(s)) = obj.get(*key) {
+            let list = vec![serde_json::Value::String(s.clone()); filaments];
+            obj.insert((*key).to_string(), serde_json::Value::Array(list));
+            changed = true;
+        }
+    }
+    if !changed {
+        return Ok(false);
+    }
+    let new = serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension("orcafix.tmp");
+    let mut out = zip::ZipWriter::new(File::create(&tmp).map_err(|e| e.to_string())?);
+    for i in 0..src.len() {
+        let raw = src.by_index_raw(i).map_err(err)?;
+        if raw.name().map_err(err)? == name {
+            drop(raw);
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            out.start_file(name, opts).map_err(err)?;
+            out.write_all(new.as_bytes()).map_err(|e| e.to_string())?;
+        } else {
+            out.raw_copy_file(raw).map_err(err)?;
+        }
+    }
+    out.finish().map_err(err)?;
+    fs::rename(&tmp, path).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -237,6 +302,41 @@ mod tests {
         assert_eq!(read("Metadata/plate_1.gcode"), "G28\n");
         // Nothing to write: unchanged.
         assert!(!set_3mf_filament_colours(&p, &[None]).unwrap());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_bambu_2_6_project_gets_per_filament_lists() {
+        let dir = std::env::temp_dir().join(format!("foreman-orcafix-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let p = dir.join("project.3mf");
+        {
+            let mut z = zip::ZipWriter::new(File::create(&p).unwrap());
+            let o = zip::write::SimpleFileOptions::default();
+            z.start_file("Metadata/project_settings.config", o).unwrap();
+            // As Bambu Studio 2.6 / 2.9 saves it (MakerWorld projects).
+            z.write_all(br#"{"filament_settings_id":["Bambu PLA Matte @BBL A1","Bambu PLA Basic @BBL A1"],"filament_notes":"","filament_map_mode":"Auto For Flush","wall_loops":"4"}"#)
+                .unwrap();
+            z.start_file("3D/3dmodel.model", o).unwrap();
+            z.write_all(b"<model/>").unwrap();
+            z.finish().unwrap();
+        }
+        assert!(fix_project_for_orca(&p).unwrap());
+        let mut z = zip::ZipArchive::new(File::open(&p).unwrap()).unwrap();
+        let mut read = |n: &str| {
+            let mut s = String::new();
+            z.by_name(n).unwrap().read_to_string(&mut s).unwrap();
+            s
+        };
+        let ps: serde_json::Value =
+            serde_json::from_str(&read("Metadata/project_settings.config")).unwrap();
+        assert_eq!(ps["filament_notes"], serde_json::json!(["", ""]));
+        // A real single-value setting stays as it is.
+        assert_eq!(ps["filament_map_mode"], "Auto For Flush");
+        assert_eq!(ps["wall_loops"], "4");
+        assert_eq!(read("3D/3dmodel.model"), "<model/>");
+        // Already lists: left alone.
+        assert!(!fix_project_for_orca(&p).unwrap());
         let _ = fs::remove_dir_all(&dir);
     }
 

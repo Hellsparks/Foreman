@@ -14,6 +14,8 @@ import RerunSetup from "../setup/RerunSetup";
 import RemoteAccess from "../remote/RemoteAccess";
 import NotificationSettings from "../push/NotificationSettings";
 import BambuCloudSettings from "../integrations/BambuCloudSettings";
+import MakerworldDefaultSettings from "../integrations/MakerworldDefaultSettings";
+import ModelSitesSection from "../settings/ModelSitesSection";
 import { AboutSettings, AppSettings } from "../desktop/AboutSettings";
 import AppearanceSection from "../settings/AppearanceSection";
 import PrintersSection from "../settings/PrintersSection";
@@ -36,6 +38,8 @@ export interface SettingsSection {
 
 export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: "appearance", label: "Appearance", render: () => <AppearanceSection /> },
+  // Each person's own MakerWorld (Bambu) and Printables sign-ins for Models (doc 24 W6).
+  { id: "model-sites", label: "Model sites", render: () => <ModelSitesSection /> },
   {
     id: "printers",
     label: "Printers",
@@ -61,6 +65,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
           Integrations
         </h2>
         <BambuCloudSettings />
+        <MakerworldDefaultSettings />
       </section>
     ),
   },

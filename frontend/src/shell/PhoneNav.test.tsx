@@ -123,7 +123,7 @@ describe("bottom bar sheets", () => {
   it("More lists the other sections and their pages; the backdrop closes it", () => {
     mount("/settings/appearance");
     click(button("More"));
-    expect(entries()).toEqual(["Library", "Projects", "Service", "Tools", "Calistar", "Resonance", "Swatches", "Import", "Export", "Settings", "Appearance"]);
+    expect(entries()).toEqual(["Library", "Models", "Projects", "Service", "Tools", "Calistar", "Resonance", "Swatches", "Import", "Export", "Settings", "Appearance"]);
     expect([...sheet().querySelectorAll('[aria-current="page"]')].map((a) => a.textContent)).toEqual(["Settings", "Appearance"]);
     click(document.querySelector(".phone-sheet__scrim")!);
     expect(sheet().dataset.open).toBe("false");

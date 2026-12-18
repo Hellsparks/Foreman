@@ -97,6 +97,15 @@ pub struct SlicePart {
     /// The face that lies on the bed. `normal` works per part (STL only);
     /// `point` and `largest` only when the slice has one part.
     pub ground: Option<Ground>,
+    /// A 3MF this OrcaSlicer can't open as a project: slice only its geometry (one
+    /// plate, laid out as the project has it) with the picked presets. The project's
+    /// own settings, colour painting, modifiers and other plates are left behind.
+    #[serde(default)]
+    pub model_only: bool,
+    /// The 3MF plate for `model_only` (default: the first plate with parts).
+    #[serde(default)]
+    #[ts(type = "number | null")]
+    pub plate: Option<u32>,
 }
 
 fn one() -> u32 {
@@ -1285,6 +1294,10 @@ struct RunPresets {
 
 impl RunPresets {
     fn remove(&self) {
+        // Developers: FOREMAN_ORCA_DEBUG keeps a job's presets, to rerun Orca by hand.
+        if std::env::var_os("FOREMAN_ORCA_DEBUG").is_some() {
+            return;
+        }
         for p in &self.written {
             let _ = std::fs::remove_file(p);
         }
@@ -1583,11 +1596,47 @@ async fn stage_models(
             )));
         }
         let ext = lower.rsplit('.').next().unwrap_or("stl");
+        let model_only = part.model_only && ext == "3mf";
         let dest = models.join(format!(
-            "{:02}-{}.{ext}",
+            "{:02}-{}.{}",
             i + 1,
-            presets::safe_name(&stem(&entry.name))
+            presets::safe_name(&stem(&entry.name)),
+            if model_only { "stl" } else { ext }
         ));
+        if model_only {
+            if part.ground.is_some() {
+                return Err(AppError::InvalidInput(
+                    "Slicing only the model keeps the project's own placement; no bed face.".into(),
+                ));
+            }
+            let (src2, dest2, plate) = (src.clone(), dest.clone(), part.plate);
+            tokio::task::spawn_blocking(move || {
+                let (tris, _) = foreman_core::library::model::plate_triangles(&src2, plate)?;
+                let mut m = Mesh { tris };
+                // On the bed, as the project lays the plate out.
+                let (lo, _) = m.bbox();
+                for t in &mut m.tris {
+                    for v in t.iter_mut() {
+                        v[2] -= lo[2];
+                    }
+                }
+                m.write(&dest2)
+            })
+            .await
+            .map_err(|e| AppError::Internal(e.to_string()))??;
+            sources.push(json!({
+                "library_id": part.library_id,
+                "name": entry.name,
+                "hash": entry.hash,
+                "copies": part.copies,
+                "filament": part.filament,
+                "ground": null,
+                "model_only": true,
+                "plate": part.plate,
+            }));
+            out.push(dest);
+            continue;
+        }
         match &part.ground {
             Some(Ground::Normal { normal }) => {
                 if ext != "stl" {
@@ -1616,6 +1665,20 @@ async fn stage_models(
             }
             None => {
                 tokio::fs::copy(&src, &dest).await.map_err(io)?;
+            }
+        }
+        if ext == "3mf" && !model_only {
+            // The job's copy only: OrcaSlicer 2.5.3 aborts on some settings newer Bambu
+            // Studio saves in another shape (see fix_project_for_orca).
+            let dest2 = dest.clone();
+            match tokio::task::spawn_blocking(move || {
+                foreman_core::library::embed::fix_project_for_orca(&dest2)
+            })
+            .await
+            {
+                Ok(Err(e)) => tracing::warn!("slicer: could not tidy {}: {e}", entry.name),
+                Err(e) => tracing::warn!("slicer: could not tidy {}: {e}", entry.name),
+                Ok(Ok(_)) => {}
             }
         }
         sources.push(json!({
@@ -1796,12 +1859,20 @@ async fn start_inner(
     );
     let _ = s.bus_tx.send(ServerEvent::SliceJob { job: info.clone() });
     let state = s.clone();
+    let model_only = req.parts.iter().any(|p| p.model_only);
     tokio::spawn(async move {
-        run_job(&state, &id, backend, spec, presets, cancel, auto_save).await;
+        run_job(
+            &state, &id, backend, spec, presets, cancel, auto_save, model_only,
+        )
+        .await;
     });
     Ok(info)
 }
 
+/// Shown with a slice made from a 3MF's geometry only.
+const MODEL_ONLY_NOTE: &str = "Sliced the model only, with the settings picked here: the 3MF project's own settings, colour painting, modifiers and other plates were left behind.";
+
+#[allow(clippy::too_many_arguments)]
 async fn run_job(
     s: &AppState,
     id: &str,
@@ -1810,6 +1881,7 @@ async fn run_job(
     presets: RunPresets,
     cancel: CancellationToken,
     auto_save: Option<(String, Option<String>)>,
+    model_only: bool,
 ) {
     let sl = &s.slicing;
     let permit = tokio::select! {
@@ -1858,6 +1930,13 @@ async fn run_job(
         Ok(outcome) => {
             let plates = outcome.plates.clone();
             let mut warnings = outcome.result.warnings.clone();
+            if model_only {
+                warnings.push(SliceWarning {
+                    class: Some("foreman_model_only".into()),
+                    message: MODEL_ONLY_NOTE.into(),
+                    reason: MODEL_ONLY_NOTE.into(),
+                });
+            }
             let printer_id = sl.job(id).await.ok().and_then(|j| j.printer_id);
             if let Some(w) = adapt_macros(s, printer_id, &outcome.gcode).await {
                 warnings.push(w);
@@ -2166,6 +2245,8 @@ pub async fn swatch(s: &AppState, req: SwatchRequest) -> Result<SliceJobInfo, Ap
                 copies: 1,
                 filament: 1,
                 ground: None,
+                model_only: false,
+                plate: None,
             }],
             filaments: vec![req.filament],
             arrange: false,

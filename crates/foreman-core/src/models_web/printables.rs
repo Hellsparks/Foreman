@@ -728,6 +728,65 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_hand_downloaded_file_finds_its_model_file() {
+        use crate::models_web::import::variant_for_file;
+        let (_site, p) = fake().await;
+        let d = p.detail("359285").await.expect("detail");
+        let small = d
+            .variants
+            .iter()
+            .find(|v| v.title() == "klamma-cable-clip-small.stl")
+            .expect("stl file");
+        assert_eq!(
+            variant_for_file(&d, "KLAMMA-cable-clip-small.STL", None),
+            small.id()
+        );
+        assert_eq!(
+            variant_for_file(&d, "something-else.stl", None),
+            "upload:something-else.stl"
+        );
+    }
+
+    #[test]
+    fn a_download_all_zip_is_unpacked_safely() {
+        use std::io::Write as _;
+        let dir = tempfile::tempdir().expect("tmp");
+        let zip_path = dir.path().join("all.zip");
+        {
+            let mut z = zip::ZipWriter::new(std::fs::File::create(&zip_path).expect("zip"));
+            let o = zip::write::SimpleFileOptions::default();
+            z.add_directory("files/", o).expect("dir");
+            z.start_file("files/clip.stl", o).expect("f");
+            z.write_all(b"solid a\nendsolid a\n").expect("w");
+            z.start_file("../../evil.3mf", o).expect("f");
+            z.write_all(b"PK").expect("w");
+            z.start_file("__MACOSX/files/._clip.stl", o).expect("f");
+            z.write_all(b"junk").expect("w");
+            z.start_file("files/.DS_Store", o).expect("f");
+            z.write_all(b"junk").expect("w");
+            z.finish().expect("finish");
+        }
+        let out = crate::models_web::import::unpack_zip(&zip_path, dir.path()).expect("unpack");
+        let names: Vec<&str> = out.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["clip.stl", "evil.3mf"]);
+        for (_, p) in &out {
+            assert_eq!(
+                p.parent(),
+                Some(dir.path()),
+                "temp files stay in the folder"
+            );
+        }
+        assert_eq!(
+            std::fs::read(&out[0].1).expect("read"),
+            b"solid a\nendsolid a\n"
+        );
+        assert!(
+            crate::models_web::import::unpack_zip(&dir.path().join("none.zip"), dir.path())
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
     async fn signed_out_download_needs_an_account() {
         let (_site, p) = fake().await;
         let d = p.detail("359285").await.expect("detail");

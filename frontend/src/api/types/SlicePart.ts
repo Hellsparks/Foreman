@@ -21,4 +21,14 @@ filament: number,
  * The face that lies on the bed. `normal` works per part (STL only);
  * `point` and `largest` only when the slice has one part.
  */
-ground: Ground | null, };
+ground: Ground | null, 
+/**
+ * A 3MF this OrcaSlicer can't open as a project: slice only its geometry (one
+ * plate, laid out as the project has it) with the picked presets. The project's
+ * own settings, colour painting, modifiers and other plates are left behind.
+ */
+model_only: boolean, 
+/**
+ * The 3MF plate for `model_only` (default: the first plate with parts).
+ */
+plate: number | null, };
