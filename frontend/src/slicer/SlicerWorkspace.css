@@ -454,6 +454,12 @@
 .slx--phone .slx__body { flex-direction: column; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
 .slx--phone .slx-view { flex: none; overflow: visible; }
 .slx--phone .slx-view__stage { flex: none; height: 45vh; min-height: 220px; }
+/* Result: the G-code view brings its own controls (layer, playback, colour modes) under its
+   canvas. The stage grows to hold them; only the canvas gets the fixed height, so nothing spills
+   over the result panel below. */
+.slx--phone[data-stage="result"] .slx-view__stage { height: auto; min-height: 0; }
+.slx--phone[data-stage="result"] .gv { flex: none; }
+.slx--phone[data-stage="result"] .gv__stage { flex: none; height: 45vh; min-height: 220px; }
 .slx--phone .slx-panel {
   flex: none;
   width: auto;
