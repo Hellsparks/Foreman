@@ -19,6 +19,9 @@ import {
   resetKeys,
   rowChanged,
   sceneTriangles,
+  matchFilaments,
+  isTempMixError,
+  pickQuality,
   setValues,
   sizeAfter,
   sortPrinters,
@@ -246,6 +249,74 @@ describe("models", () => {
     const { tri, colour } = sceneTriangles(scene);
     expect([...tri]).toEqual([10, 20, 0, 11, 20, 0, 10, 21, 0]);
     expect(colour).toBe("FF0000");
+  });
+  it("shows one plate of a multi-plate project at a time", () => {
+    const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+    const at = (x: number) => [1, 0, 0, 0, 1, 0, 0, 0, 1, x, 0, 0];
+    const scene = {
+      meshes: [{ positions, groups: [new Uint32Array([0, 1, 2])] }],
+      parts: [
+        { mesh: 0, plate: 1, matrix: at(0), colours: [null] },
+        { mesh: 0, plate: 2, matrix: at(300), colours: [null] },
+        { mesh: 0, plate: 2, matrix: at(310), colours: [null] },
+      ],
+    };
+    expect(sceneTriangles(scene).tri.length).toBe(9);
+    const two = sceneTriangles(scene, 2).tri;
+    expect(two.length).toBe(18);
+    expect(two[0]).toBe(300);
+    // A plate that isn't there falls back to plate 1.
+    expect(sceneTriangles(scene, 9).tri[0]).toBe(0);
+  });
+});
+
+describe("the quality a slice starts on", () => {
+  const a1 = ["0.08mm Extra Fine @BBL A1", "0.12mm Fine @BBL A1", "0.16mm Optimal @BBL A1", "0.20mm Standard @BBL A1", "0.24mm Draft @BBL A1"];
+  it("is 0.20mm Standard, not the thinnest", () => {
+    expect(pickQuality(a1, null, null)).toBe("0.20mm Standard @BBL A1");
+  });
+  it("keeps the person's last pick, then the printer's set default", () => {
+    expect(pickQuality(a1, "0.16mm Optimal @BBL A1", "0.24mm Draft @BBL A1")).toBe("0.24mm Draft @BBL A1");
+    expect(pickQuality(a1, "0.16mm Optimal @BBL A1", "gone")).toBe("0.16mm Optimal @BBL A1");
+  });
+  it("takes a small nozzle's own Standard, else the layer nearest 0.20 mm", () => {
+    expect(pickQuality(["0.06mm Fine @X 0.2 nozzle", "0.10mm Standard @X 0.2 nozzle", "0.14mm Draft @X 0.2 nozzle"], null, null)).toBe(
+      "0.10mm Standard @X 0.2 nozzle",
+    );
+    expect(pickQuality(["0.08mm Fine @V", "0.18mm Mine @V", "0.28mm Fast @V"], null, null)).toBe("0.18mm Mine @V");
+  });
+});
+
+describe("a 3MF project's filaments", () => {
+  const loaded = [
+    { tool: 0, material: "PLA", colour: "0A2CA0" },
+    { tool: 1, material: "PLA", colour: "FFFFFF" },
+    { tool: 2, material: "PLA", colour: "C12E1F" },
+    { tool: 3, material: "PETG", colour: "000000" },
+  ];
+  it("puts each on the loaded slot of its material with the nearest colour", () => {
+    const picks = matchFilaments(
+      [
+        { material: "PLA", colour: "#AFB1AE" },
+        { material: "PETG", colour: "#FFFFFF" },
+        { material: "PLA", colour: "#BB3D43" },
+        { material: "pla", colour: null },
+      ],
+      loaded,
+    );
+    expect(picks).toEqual([
+      { kind: "slot", slot: 1 },
+      { kind: "slot", slot: 3 },
+      { kind: "slot", slot: 2 },
+      { kind: "slot", slot: 0 },
+    ]);
+  });
+  it("leaves a material nobody loaded to the server", () => {
+    expect(matchFilaments([{ material: "ABS", colour: "#000000" }], loaded)).toEqual([{ kind: "auto" }]);
+  });
+  it("knows Orca's temperature-mix refusal", () => {
+    expect(isTempMixError("OrcaSlicer could not slice: The temperature difference … (code -62)")).toBe(true);
+    expect(isTempMixError("code -2")).toBe(false);
   });
 });
 
