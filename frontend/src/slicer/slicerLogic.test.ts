@@ -22,6 +22,8 @@ import {
   matchFilaments,
   isTempMixError,
   pickQuality,
+  missingFilaments,
+  materialBase,
   setValues,
   sizeAfter,
   sortPrinters,
@@ -311,8 +313,29 @@ describe("a 3MF project's filaments", () => {
       { kind: "slot", slot: 0 },
     ]);
   });
-  it("leaves a material nobody loaded to the server", () => {
-    expect(matchFilaments([{ material: "ABS", colour: "#000000" }], loaded)).toEqual([{ kind: "auto" }]);
+  it("falls back to the nearest colour when the material isn't loaded, and calls it missing", () => {
+    const wants = [
+      { material: "PLA", colour: "#FFFFFF" },
+      { material: "ABS", colour: "#C02020" },
+    ];
+    const picks = matchFilaments(wants, loaded);
+    expect(picks).toEqual([
+      { kind: "slot", slot: 1 },
+      { kind: "slot", slot: 2 },
+    ]);
+    expect(missingFilaments(wants, picks, loaded, [false, false])).toEqual([1]);
+    // Accepted (remapped by hand) or a spool picked from stock: not missing.
+    expect(missingFilaments(wants, picks, loaded, [false, true])).toEqual([]);
+    expect(missingFilaments(wants, [picks[0], { kind: "spool", spoolId: 9 }], loaded, [false, false])).toEqual([]);
+    expect(matchFilaments(wants, [])).toEqual([{ kind: "auto" }, { kind: "auto" }]);
+    // A printer that reports no materials can't be checked: nothing is "missing".
+    expect(missingFilaments(wants, [{ kind: "auto" }, { kind: "auto" }], [], [false, false])).toEqual([]);
+  });
+  it("matches material families, not exact names", () => {
+    expect(materialBase("PLA+")).toBe("PLA");
+    expect(materialBase("PETG-CF")).toBe("PETG");
+    expect(materialBase(" pla silk")).toBe("PLA");
+    expect(materialBase("")).toBeNull();
   });
   it("knows Orca's temperature-mix refusal", () => {
     expect(isTempMixError("OrcaSlicer could not slice: The temperature difference … (code -62)")).toBe(true);
