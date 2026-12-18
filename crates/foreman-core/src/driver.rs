@@ -106,6 +106,11 @@ pub enum PrinterCommand {
     Cancel,
     /// Set extruder target temperature.
     SetNozzleTemp { target: f64 },
+    /// Set one nozzle's target on a multi-nozzle printer (Bambu X2D / H2D: 0 right,
+    /// 1 left).
+    SetToolTemp { tool: u32, target: f64 },
+    /// Set the chamber heater's target (0: off).
+    SetChamberTemp { target: f64 },
     /// Set bed target temperature.
     SetBedTemp { target: f64 },
     /// Home axes. Empty = home all.
@@ -124,7 +129,16 @@ pub enum PrinterCommand {
     /// Extrude or retract filament (relative E move).
     Extrude { length: f64, speed: f64 },
     /// Toggle light (output_pin or LED named "light").
-    SetLight { brightness: f64 },
+    SetLight {
+        brightness: f64,
+        /// Which light, where a printer has several (Bambu `chamber_light`,
+        /// `work_light`). None: the printer's main one.
+        #[serde(default)]
+        node: Option<String>,
+        /// RGB lights: the colour, `RRGGBB`, scaled by `brightness`.
+        #[serde(default)]
+        color: Option<String>,
+    },
     /// Execute a named macro.
     Macro { name: String },
     /// Send raw G-code.

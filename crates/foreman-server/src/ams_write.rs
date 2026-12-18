@@ -123,7 +123,7 @@ pub fn slot_write(
     queued: bool,
 ) -> Option<SlotWrite> {
     // The external holder is never written: nothing tells whether it holds anything.
-    if !can_write(printer) || slot == EXTERNAL_SLOT {
+    if !can_write(printer) || slot >= EXTERNAL_SLOT {
         return None;
     }
     if queued {
@@ -145,7 +145,7 @@ async fn planned(
     slot: u32,
     spool: &SpoolFacts,
 ) -> Result<Option<(AmsSlotSetting, bool)>, String> {
-    if !can_write(printer) || slot == EXTERNAL_SLOT {
+    if !can_write(printer) || slot >= EXTERNAL_SLOT {
         return Ok(None);
     }
     let Some(status) = state.driver_manager.get_status(printer.id).await else {
@@ -213,7 +213,7 @@ pub async fn write_slot(
     user: Option<&str>,
 ) -> PrinterWrite {
     drop_queued(&state.foreman_db.pool, printer.id, slot).await;
-    if !can_write(printer) || slot == EXTERNAL_SLOT {
+    if !can_write(printer) || slot >= EXTERNAL_SLOT {
         return PrinterWrite::Unchanged;
     }
     let done = match planned(state, printer, slot, spool).await {
@@ -238,7 +238,7 @@ pub async fn restore(
     user: Option<&str>,
 ) -> PrinterWrite {
     drop_queued(&state.foreman_db.pool, printer.id, slot).await;
-    if !can_write(printer) || slot == EXTERNAL_SLOT {
+    if !can_write(printer) || slot >= EXTERNAL_SLOT {
         return PrinterWrite::Unchanged;
     }
     let status = state.driver_manager.get_status(printer.id).await;

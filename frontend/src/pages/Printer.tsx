@@ -24,11 +24,13 @@ import { useSwipeBack } from "../ui/useSheetDismiss";
 import "./Printer.css";
 import { liveSections, noCameraText } from "./liveSections";
 import LiveWatch from "./LiveWatch";
+import { AmsClimate, ExtraHeaterControls, ExtraHeaterRows, LightControls } from "./MachineTemps";
 import ResonanceCard from "../calibration/ResonanceCard";
 import { homeButton, moveButton, PositionReadout } from "./motion";
 import { nativeUiTarget, useOpenNativeUi } from "../nativeUi/NativeUiHost";
 import { chipState, statusSymbol, statusTone, statusWord, streamedNote } from "../fleet/cardParts";
 import PrinterDialogBanner from "./PrinterDialogBanner";
+import H264View from "./H264View";
 import { LockIcon, useLock } from "../auth/Locked";
 import { needsText, usePerms } from "../auth/permissions";
 
@@ -174,9 +176,13 @@ export default function Printer() {
   const [camTs, setCamTs] = useState(Date.now());
   // A Bambu over LAN streams (the server holds the one camera session); others refresh a snapshot.
   const liveCam = printer?.firmware === "bambu" && printer.reach === "lan";
+  // X1 / X2D / H2D: H.264 over RTSPS, decoded in the browser.
+  const videoCam = liveCam && caps?.camera_type === "rtsp";
   const camSrc = useSignedUrl(
     printerId && printer?.capabilities.webcam
-      ? liveCam
+      ? videoCam
+        ? api.videoPath(printerId)
+        : liveCam
         ? api.streamPath(printerId)
         : api.snapshotPath(printerId, camTs)
       : null,
@@ -497,7 +503,9 @@ export default function Printer() {
                 )}
               </div>
               <div className="webcam-view">
-                {can?.webcam && webcams.length > 0 ? (
+                {can?.webcam && webcams.length > 0 && videoCam ? (
+                  <H264View src={camSrc} label={`${webcams[activeCam]?.name ?? "Webcam"} live view`} />
+                ) : can?.webcam && webcams.length > 0 ? (
                   <img
                     src={camSrc ?? undefined}
                     alt={`${webcams[activeCam]?.name ?? "Webcam"} live view`}
@@ -630,16 +638,20 @@ export default function Printer() {
             {!can?.setTemps ? (
               <section className="live-panel" aria-label="Temperatures">
                 <SectionLabel as="h2">Temps</SectionLabel>
+                {!liveStatus?.machine?.nozzles.length && (
                 <div className="heater-row">
                   <span className="heater-row__name">Nozzle</span>
                   <span className="heater-row__now">{nozzleActual.toFixed(0)}°</span>
                   {nozzleTarget > 0 && <span className="heater-row__target">→ {nozzleTarget.toFixed(0)}°</span>}
                 </div>
+                )}
                 <div className="heater-row">
                   <span className="heater-row__name">Bed</span>
                   <span className="heater-row__now">{bedActual.toFixed(0)}°</span>
                   {bedTarget > 0 && <span className="heater-row__target">→ {bedTarget.toFixed(0)}°</span>}
                 </div>
+                <ExtraHeaterRows machine={liveStatus?.machine} />
+                <AmsClimate machine={liveStatus?.machine} />
               </section>
             ) : (
             <section className="live-panel" aria-label="Temperatures">
@@ -660,9 +672,11 @@ export default function Printer() {
                 ))}
               </div>
 
-              {/* Nozzle */}
+              {/* Nozzle (on a multi-nozzle printer: the active one) */}
               <div className="heater-row">
-                <span className="heater-row__name">Nozzle</span>
+                <span className="heater-row__name">
+                  {liveStatus?.machine?.nozzles.find((n) => n.active)?.label ?? ""} Nozzle
+                </span>
                 <span
                   className="heater-row__now"
                   style={{ color: nozzleActual > 50 ? "var(--fw-danger)" : undefined }}
@@ -743,8 +757,14 @@ export default function Printer() {
                   Off
                 </button>
               </div>
+              {/* The nozzle row above sets the active nozzle; the idle one and the chamber here. */}
+              <ExtraHeaterControls machine={liveStatus?.machine} cmd={cmd} />
+              <AmsClimate machine={liveStatus?.machine} />
             </section>
             )}
+
+            {/* Lights (Bambu): one switch per light the printer reports */}
+            {can?.printControl && <LightControls machine={liveStatus?.machine} cmd={cmd} />}
 
             {/* Toolhead */}
             {can?.toolhead && (

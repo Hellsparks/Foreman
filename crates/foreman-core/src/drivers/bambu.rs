@@ -37,8 +37,9 @@ use crate::driver::{
 use crate::drivers::bambu_control as ctl;
 use crate::error::AppError;
 use crate::events::{
-    AmsTray, ConnectionEvent, ConnectionEventKind, FanSpeeds, HmsCode, Motion, PrintEnd,
-    PrinterState, PrinterStatus, ServerEvent, TempReading, TrayIdentity,
+    AmsTray, AmsUnitReading, ConnectionEvent, ConnectionEventKind, FanSpeeds, HmsCode,
+    LightReading, MachineReadings, Motion, NozzleReading, PrintEnd, PrinterState, PrinterStatus,
+    ServerEvent, TempReading, TrayIdentity,
 };
 
 // ---------------------------------------------------------------------------
@@ -72,6 +73,9 @@ type Pending = Arc<Mutex<HashMap<String, oneshot::Sender<ctl::CmdReply>>>>;
 
 /// How long a published command waits for the printer's echo.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// Largest MQTT packet accepted (same as the cloud path).
+const MAX_PACKET: usize = 512 * 1024;
 
 /// How long a start with no echo waits for the printer to leave IDLE.
 const JOB_START_TIMEOUT: Duration = Duration::from_secs(90);
@@ -155,6 +159,8 @@ pub fn model_from_serial(serial: &str) -> Option<&'static str> {
         "01P" => Some("P1S"),
         "030" => Some("A1 Mini"),
         "039" => Some("A1"),
+        // Seen on the owner's X2D (get_version: "Bambu Lab X2D"), 2026-12-17.
+        "20P" => Some("X2D"),
         _ => None,
     }
 }
@@ -172,7 +178,7 @@ fn bed_size_from_model(model: &str) -> Option<(f64, f64)> {
 /// Is the model's build chamber enclosed? (A1 / A1 Mini / P1P are open-frame.)
 fn enclosed_from_model(model: &str) -> Option<bool> {
     match model {
-        "X1 Carbon" | "X1" | "X1E" | "P1S" => Some(true),
+        "X1 Carbon" | "X1" | "X1E" | "P1S" | "X2D" => Some(true),
         "A1" | "A1 Mini" | "P1P" => Some(false),
         _ => None,
     }
@@ -258,16 +264,57 @@ pub(crate) struct CachedStatus {
     ams_count: u32,
     // Camera info extracted from ipcam report.
     camera_resolution: Option<String>,
+    /// The camera is an RTSPS H.264 stream (`ipcam.rtsp_url`), not JPEG on 6000.
+    rtsp: bool,
+    /// Per-nozzle readings from `device.extruder` / `device.nozzle` (X2D, H2D), by index.
+    nozzles: BTreeMap<u32, NozzleReading>,
+    /// Chamber: `device.ctc` (packed) or `chamber_temper` (X1).
+    chamber: Option<TempReading>,
+    /// An X1: its top-level `chamber_temper` is a real sensor.
+    chamber_sensor: bool,
+    /// AMS climate, by unit.
+    ams_climate: BTreeMap<u32, AmsUnitReading>,
+    /// External spool holders the printer listed in `vir_slot` (254, 255).
+    external_slots: std::collections::BTreeSet<u32>,
+    /// `lights_report`: node → mode.
+    lights: BTreeMap<String, String>,
+}
+
+/// Bambu's packed temperature: low 16 bits now, high 16 bits target.
+fn unpack_temp(v: &Value) -> Option<TempReading> {
+    let n = v.as_u64()?;
+    Some(TempReading {
+        actual: (n & 0xFFFF) as f64,
+        target: ((n >> 16) & 0xFFFF) as f64,
+    })
+}
+
+/// A number that may come as a JSON number or a string.
+fn num(v: Option<&Value>) -> Option<f64> {
+    let v = v?;
+    v.as_f64()
+        .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
 }
 
 impl CachedStatus {
     pub(crate) fn to_printer_status(&self) -> PrinterStatus {
         PrinterStatus {
             state: self.state.clone(),
-            nozzle: Some(TempReading {
-                actual: self.nozzle_actual,
-                target: self.nozzle_target,
-            }),
+            // A multi-nozzle printer's top-level nozzle fields follow the active nozzle,
+            // so read it from its own entry.
+            nozzle: Some(
+                self.nozzles
+                    .values()
+                    .find(|n| n.active)
+                    .map(|n| TempReading {
+                        actual: n.actual,
+                        target: n.target,
+                    })
+                    .unwrap_or(TempReading {
+                        actual: self.nozzle_actual,
+                        target: self.nozzle_target,
+                    }),
+            ),
             bed: Some(TempReading {
                 actual: self.bed_actual,
                 target: self.bed_target,
@@ -285,7 +332,7 @@ impl CachedStatus {
                 .iter()
                 .cloned()
                 .map(|mut t| {
-                    if self.ams_lite || t.slot == EXTERNAL_SLOT {
+                    if self.ams_lite || is_external(t.slot) {
                         t.remaining = None;
                     }
                     t
@@ -321,12 +368,138 @@ impl CachedStatus {
                         homed: Some(homed),
                     })
                 }),
+            machine: self.machine_readings().map(Box::new),
+        }
+    }
+
+    /// Nozzles (when more than one), chamber and AMS climate; None if none reported.
+    fn machine_readings(&self) -> Option<MachineReadings> {
+        let m = MachineReadings {
+            nozzles: if self.nozzles.len() > 1 {
+                self.nozzles.values().cloned().collect()
+            } else {
+                Vec::new()
+            },
+            chamber: self.chamber.clone(),
+            ams_units: self.ams_climate.values().cloned().collect(),
+            external_slots: self.external_slots.iter().copied().collect(),
+            lights: self
+                .lights
+                .iter()
+                .map(|(node, mode)| LightReading {
+                    label: match node.as_str() {
+                        "chamber_light" => "Chamber light".to_owned(),
+                        "work_light" => "Work light".to_owned(),
+                        other => other.replace('_', " "),
+                    },
+                    node: node.clone(),
+                    mode: mode.clone(),
+                    ..Default::default()
+                })
+                .collect(),
+        };
+        (m != MachineReadings::default()).then_some(m)
+    }
+
+    /// The `device` block of newer firmware (X2D, H2D): per-nozzle and chamber
+    /// temperatures, packed, and each nozzle's size and type. ha-bambulab
+    /// `pybambu/models.py` reads it the same way.
+    fn merge_device(&mut self, device: &Value) {
+        if let Some(t) = device.pointer("/bed/info/temp").and_then(unpack_temp) {
+            self.bed_actual = t.actual;
+            self.bed_target = t.target;
+        }
+        if let Some(t) = device.pointer("/ctc/info/temp").and_then(unpack_temp) {
+            self.chamber = Some(t);
+        }
+        let extruder = device.get("extruder");
+        // `extruder.state`: low 4 bits the nozzle count, the next 4 the active one.
+        let active = extruder
+            .and_then(|e| e.get("state"))
+            .and_then(Value::as_u64)
+            .map(|s| ((s >> 4) & 0xF) as u32);
+        for e in extruder
+            .and_then(|e| e.get("info"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let Some(index) = e.get("id").and_then(Value::as_u64).map(|i| i as u32) else {
+                continue;
+            };
+            let n = self.nozzles.entry(index).or_insert_with(|| NozzleReading {
+                index,
+                label: match index {
+                    0 => "Right".to_owned(),
+                    1 => "Left".to_owned(),
+                    i => format!("Nozzle {}", i + 1),
+                },
+                ..Default::default()
+            });
+            if let Some(t) = e.get("temp").and_then(unpack_temp) {
+                n.actual = t.actual;
+                n.target = t.target;
+            }
+        }
+        if let Some(a) = active {
+            for n in self.nozzles.values_mut() {
+                n.active = n.index == a;
+            }
+        }
+        for info in device
+            .pointer("/nozzle/info")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let Some(index) = info.get("id").and_then(Value::as_u64).map(|i| i as u32) else {
+                continue;
+            };
+            if let Some(n) = self.nozzles.get_mut(&index) {
+                n.diameter = num(info.get("diameter")).or(n.diameter);
+                if let Some(k) = info.get("type").and_then(Value::as_str) {
+                    n.kind = Some(k.to_owned()).filter(|k| !k.is_empty());
+                }
+            }
+        }
+    }
+
+    /// An AMS unit's climate: `humidity_raw` (%), `humidity` (level), `temp`,
+    /// `dry_time` (minutes left). Fields absent from a delta stay as they were.
+    fn merge_ams_climate(&mut self, unit_id: u32, unit: &Value) {
+        let c = self
+            .ams_climate
+            .entry(unit_id)
+            .or_insert_with(|| AmsUnitReading {
+                unit: unit_id,
+                ..Default::default()
+            });
+        if let Some(h) = num(unit.get("humidity_raw")).filter(|h| (1.0..=100.0).contains(h)) {
+            c.humidity = Some(h as u8);
+        }
+        if let Some(h) = num(unit.get("humidity")).filter(|h| (1.0..=5.0).contains(h)) {
+            c.humidity_level = Some(h as u8);
+        }
+        if let Some(t) = num(unit.get("temp")).filter(|t| (0.0..=100.0).contains(t)) {
+            c.temp = Some(t);
+        }
+        if let Some(d) = num(unit.get("dry_time")).filter(|d| *d >= 0.0) {
+            c.drying_minutes_left = Some(d as u32);
+        }
+        if *c
+            == (AmsUnitReading {
+                unit: unit_id,
+                ..Default::default()
+            })
+        {
+            self.ams_climate.remove(&unit_id);
         }
     }
 
     /// Which printer this is: decides what its AMS can tell.
     pub(crate) fn set_serial(&mut self, serial: &str) {
         self.ams_lite = matches!(model_from_serial(serial), Some("A1" | "A1 Mini"));
+        self.chamber_sensor = matches!(model_from_serial(serial), Some("X1 Carbon" | "X1" | "X1E"));
     }
 
     /// Take the print state from a status another path reported (the printer's
@@ -356,7 +529,16 @@ impl CachedStatus {
             c.ams_slot_count = Some(self.ams_count * 4);
         }
         if self.has_camera == Some(true) {
-            c.camera_type = Some(if self.has_xcam { "ai" } else { "basic" }.to_owned());
+            c.camera_type = Some(
+                if self.rtsp {
+                    "rtsp"
+                } else if self.has_xcam {
+                    "ai"
+                } else {
+                    "basic"
+                }
+                .to_owned(),
+            );
         }
     }
 
@@ -426,6 +608,21 @@ impl CachedStatus {
         if let Some(t) = print.get("bed_target_temper").and_then(|v| v.as_f64()) {
             self.bed_target = t;
         }
+        // X1: the chamber at the top level (no target). Newer firmware: `device.ctc`.
+        // P1 / A1 send the field too, but have no chamber sensor.
+        if let Some(t) = print
+            .get("chamber_temper")
+            .and_then(Value::as_f64)
+            .filter(|_| self.chamber_sensor)
+        {
+            self.chamber = Some(TempReading {
+                actual: t,
+                target: 0.0,
+            });
+        }
+        if let Some(device) = print.get("device") {
+            self.merge_device(device);
+        }
 
         // Progress.
         if let Some(p) = print.get("mc_percent").and_then(|v| v.as_u64()) {
@@ -477,6 +674,9 @@ impl CachedStatus {
             self.merge_ams(ams);
         }
         // The external spool holder is its own object at the top of the report.
+        if let Some(list) = print.get("vir_slot") {
+            self.merge_vir_slots(list);
+        }
         if let Some(vt) = print.get("vt_tray") {
             self.merge_vt_tray(vt);
         }
@@ -487,6 +687,16 @@ impl CachedStatus {
                 .iter()
                 .find_map(|x| x.get("node").and_then(|n| n.as_str()))
                 .map(str::to_owned);
+            // Every light and its mode (`on`, `off`, `flashing`), for the UI.
+            for x in l {
+                let (Some(node), Some(mode)) = (
+                    x.get("node").and_then(Value::as_str),
+                    x.get("mode").and_then(Value::as_str),
+                ) else {
+                    continue;
+                };
+                self.lights.insert(node.to_owned(), mode.to_owned());
+            }
         }
 
         // (HMS error codes are parsed at the top of merge_report.)
@@ -505,6 +715,10 @@ impl CachedStatus {
             }
             if let Some(res) = ipcam.get("resolution").and_then(|v| v.as_str()) {
                 self.camera_resolution = Some(res.to_owned());
+            }
+            // X1 / X2D / H2D: H.264 over RTSPS on 322 ("disable" when LAN live view is off).
+            if let Some(url) = ipcam.get("rtsp_url").and_then(Value::as_str) {
+                self.rtsp = url.starts_with("rtsps://");
             }
         }
         if let Some(xcam) = print.get("xcam") {
@@ -535,6 +749,7 @@ impl CachedStatus {
         {
             let unit_id = id_of(unit);
             unit_count = unit_count.max(unit_id + 1);
+            self.merge_ams_climate(unit_id, unit);
             for tray in unit
                 .get("tray")
                 .and_then(Value::as_array)
@@ -602,25 +817,42 @@ impl CachedStatus {
             self.tray_identity.push(identity);
             self.ams_trays.push(tray);
         }
-        // The external spool (slot 254) is reported apart from the AMS units: keep it
-        // across AMS-only reports.
+        // The external spools (254, and 255 on a two-nozzle printer) are reported apart
+        // from the AMS units: keep them across AMS-only reports.
         self.ams_trays
-            .extend(before_trays.into_iter().filter(|t| t.slot == EXTERNAL_SLOT));
+            .extend(before_trays.into_iter().filter(|t| is_external(t.slot)));
         self.tray_identity
-            .extend(before_ids.into_iter().filter(|i| i.slot == EXTERNAL_SLOT));
+            .extend(before_ids.into_iter().filter(|i| is_external(i.slot)));
     }
 
     /// The external spool holder (`vt_tray`, slot 254): replaces the previous one.
     fn merge_vt_tray(&mut self, vt: &Value) {
-        self.ams_trays.retain(|t| t.slot != EXTERNAL_SLOT);
-        self.tray_identity.retain(|i| i.slot != EXTERNAL_SLOT);
+        self.merge_external(EXTERNAL_SLOT, vt);
+    }
+
+    /// `vir_slot` (X2D, H2D): one entry per external spool holder, `id` 255 the main
+    /// (right) nozzle's, 254 the left one's (ha-bambulab `models.py`).
+    fn merge_vir_slots(&mut self, list: &Value) {
+        for v in list.as_array().into_iter().flatten() {
+            let slot = id_of(v);
+            if is_external(slot) {
+                self.external_slots.insert(slot);
+                self.merge_external(slot, v);
+            }
+        }
+    }
+
+    /// One external spool holder: replaces what was reported for `slot` before.
+    fn merge_external(&mut self, slot: u32, vt: &Value) {
+        self.ams_trays.retain(|t| t.slot != slot);
+        self.tray_identity.retain(|i| i.slot != slot);
         let Some(raw) = vt.as_object() else {
             return;
         };
         let Some(material) = text(raw, "tray_type") else {
             return;
         };
-        let (identity, tray) = tray_of(EXTERNAL_SLOT, material, raw);
+        let (identity, tray) = tray_of(slot, material, raw);
         self.tray_identity.push(identity);
         self.ams_trays.push(tray);
     }
@@ -628,6 +860,11 @@ impl CachedStatus {
 
 /// Slot number of the external spool holder.
 const EXTERNAL_SLOT: u32 = ctl::EXTERNAL_SLOT;
+
+/// An external spool holder's slot (254; 255 is the second on two-nozzle printers).
+fn is_external(slot: u32) -> bool {
+    slot == 254 || slot == 255
+}
 
 /// A numeric `id` field (a string in Bambu reports).
 fn id_of(v: &Value) -> u32 {
@@ -1181,6 +1418,9 @@ impl BambuDriver {
         let mut opts = MqttOptions::new(&client_id, mqtt_host, mqtt_port);
         opts.set_credentials("bblp", access_code);
         opts.set_keep_alive(Duration::from_secs(30));
+        // A full report from newer printers (X2D: ~14 kB) is above rumqttc's 10 kB
+        // default; a larger packet drops the connection.
+        opts.set_max_packet_size(MAX_PACKET, MAX_PACKET);
 
         let (tls_config, captured_fp) = build_tls_config();
         opts.set_transport(Transport::tls_with_config(tls_config));
@@ -1412,11 +1652,22 @@ impl BambuDriver {
                                     s.update_caps(caps);
                                     // The chamber camera is proxied by Foreman (JPEG on TCP 6000):
                                     // the paths below answer from the printer's own address.
-                                    if s.has_camera == Some(true) && caps.webcams.is_empty() {
+                                    // X1 / X2D / H2D: H.264 over RTSPS, decoded by the browser.
+                                    let video = s.rtsp;
+                                    if s.has_camera == Some(true)
+                                        && (caps.webcams.is_empty()
+                                            || caps.webcams[0].snapshot_url.is_some() == video)
+                                    {
                                         caps.webcams = vec![crate::driver::WebcamInfo {
                                             name: "Chamber camera".into(),
-                                            stream_url: Some(format!("/api/printers/{printer_id}/stream")),
-                                            snapshot_url: Some(format!("/api/printers/{printer_id}/snapshot")),
+                                            stream_url: Some(if video {
+                                                format!("/api/printers/{printer_id}/video")
+                                            } else {
+                                                format!("/api/printers/{printer_id}/stream")
+                                            }),
+                                            snapshot_url: (!video).then(|| {
+                                                format!("/api/printers/{printer_id}/snapshot")
+                                            }),
                                         }];
                                     }
                                     drop(caps_guard);
@@ -1498,6 +1749,26 @@ impl PrinterDriver for BambuDriver {
         let payloads = ctl::payloads_for(&cmd, &node)?;
         for (payload, qos1) in payloads {
             self.publish(payload, qos1).await?;
+        }
+        // The A1 and P1 send `lights_report` only in a full report, not in the
+        // updates after a switch: show the state the printer accepted.
+        if let PrinterCommand::SetLight {
+            brightness,
+            node: light,
+            ..
+        } = &cmd
+        {
+            let ps = {
+                let mut s = self.status.write().await;
+                let mode = if *brightness > 0.0 { "on" } else { "off" };
+                s.lights
+                    .insert(light.clone().unwrap_or(node), mode.to_owned());
+                s.to_printer_status()
+            };
+            let _ = self.bus_tx.send(ServerEvent::PrinterStatus {
+                printer_id: self.config.printer_id,
+                status: ps,
+            });
         }
         Ok(())
     }
@@ -1679,6 +1950,121 @@ mod end_state_tests {
         assert_eq!(m.homed, Some([true, true, false]));
         c.merge_report(&json!({"home_flag": 0}));
         assert_eq!(c.to_printer_status().motion, None);
+    }
+
+    #[test]
+    fn x2d_device_block_gives_both_nozzles_chamber_and_bed() {
+        let mut c = CachedStatus::default();
+        c.set_serial("20P00000000000");
+        // Shape of the owner's X2D report (2026-12-17), with heaters set: packed
+        // temps are target << 16 | now. `extruder.state` 0x12: 2 nozzles, left active.
+        c.merge_report(&json!({
+            "nozzle_temper": 999.0, "nozzle_target_temper": 999.0,
+            "device": {
+                "bed": {"info": {"temp": (60 << 16) | 41}},
+                "ctc": {"info": {"temp": (45 << 16) | 33}},
+                "extruder": {"state": 0x12, "info": [
+                    {"id": 0, "temp": 28},
+                    {"id": 1, "temp": (220 << 16) | 180}
+                ]},
+                "nozzle": {"info": [
+                    {"id": 0, "diameter": 0.4, "type": "HS01"},
+                    {"id": 1, "diameter": 0.6, "type": "HH01"}
+                ]}
+            }
+        }));
+        let s = c.to_printer_status();
+        assert_eq!(
+            s.nozzle,
+            Some(TempReading {
+                actual: 180.0,
+                target: 220.0
+            })
+        );
+        assert_eq!(
+            s.bed,
+            Some(TempReading {
+                actual: 41.0,
+                target: 60.0
+            })
+        );
+        let m = s.machine.expect("machine readings");
+        assert_eq!(
+            m.chamber,
+            Some(TempReading {
+                actual: 33.0,
+                target: 45.0
+            })
+        );
+        assert_eq!(m.nozzles.len(), 2);
+        assert_eq!(
+            (m.nozzles[0].label.as_str(), m.nozzles[0].active),
+            ("Right", false)
+        );
+        assert_eq!(m.nozzles[0].actual, 28.0);
+        assert_eq!(m.nozzles[0].kind.as_deref(), Some("HS01"));
+        assert_eq!(
+            (m.nozzles[1].label.as_str(), m.nozzles[1].active),
+            ("Left", true)
+        );
+        assert_eq!(m.nozzles[1].diameter, Some(0.6));
+        assert_eq!(model_from_serial("20P00000000000"), Some("X2D"));
+    }
+
+    #[test]
+    fn x2d_vir_slot_gives_two_external_spools() {
+        let mut c = CachedStatus::default();
+        let empty = |id: &str| json!({"id": id, "tray_type": "", "tray_color": "00000000"});
+        c.merge_report(&json!({"vir_slot": [empty("254"), empty("255")]}));
+        let s = c.to_printer_status();
+        assert_eq!(s.machine.expect("machine").external_slots, vec![254, 255]);
+        assert!(s.ams_trays.is_empty());
+        // The right holder gets PETG; an AMS-only delta keeps it.
+        c.merge_report(&json!({"vir_slot": [empty("254"),
+            {"id": "255", "tray_type": "PETG", "tray_color": "112233FF"}]}));
+        c.merge_report(&json!({"ams": {"ams": []}}));
+        let trays = c.to_printer_status().ams_trays;
+        assert_eq!(trays.len(), 1);
+        assert_eq!(
+            (trays[0].slot, trays[0].material.as_deref()),
+            (255, Some("PETG"))
+        );
+        assert_eq!(trays[0].color.as_deref(), Some("112233"));
+    }
+
+    #[test]
+    fn chamber_temper_counts_on_an_x1_only_and_ams_climate_merges() {
+        let mut p1s = CachedStatus::default();
+        p1s.set_serial("01P00000000000");
+        p1s.merge_report(&json!({"chamber_temper": 5.0}));
+        assert_eq!(p1s.to_printer_status().machine, None);
+
+        let mut x1 = CachedStatus::default();
+        x1.set_serial("00M00000000000");
+        x1.merge_report(&json!({"chamber_temper": 31.0, "ams": {"ams": [
+            {"id": "0", "humidity": "4", "humidity_raw": "23", "temp": "26.5", "dry_time": 0, "tray": []}
+        ]}}));
+        // A delta without climate keeps it.
+        x1.merge_report(&json!({"ams": {"ams": [{"id": "0", "tray": []}]}}));
+        let m = x1.to_printer_status().machine.expect("machine readings");
+        assert_eq!(
+            m.chamber,
+            Some(TempReading {
+                actual: 31.0,
+                target: 0.0
+            })
+        );
+        assert!(m.nozzles.is_empty());
+        assert_eq!(
+            m.ams_units,
+            vec![AmsUnitReading {
+                unit: 0,
+                humidity: Some(23),
+                humidity_level: Some(4),
+                temp: Some(26.5),
+                drying_minutes_left: Some(0),
+            }]
+        );
     }
 
     #[test]

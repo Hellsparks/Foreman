@@ -37,8 +37,14 @@ pub struct CommandBody {
     // Dialog (Prusa, Foreman Connect): which dialog and which button
     pub dialog_id: Option<u32>,
     pub button: Option<String>,
-    // SetNozzleTemp / SetBedTemp
+    // SetNozzleTemp / SetToolTemp / SetChamberTemp / SetBedTemp
     pub target: Option<f64>,
+    // SetToolTemp: which nozzle
+    pub tool: Option<u32>,
+    // SetLight: which light (Bambu `chamber_light` / `work_light`)
+    pub node: Option<String>,
+    // SetLight on an RGB light: RRGGBB
+    pub color: Option<String>,
     // Home
     pub axes: Option<Vec<String>>,
     // Jog
@@ -81,6 +87,13 @@ pub async fn send_command(
         "set_nozzle_temp" => PrinterCommand::SetNozzleTemp {
             target: body.target.unwrap_or(0.0),
         },
+        "set_tool_temp" => PrinterCommand::SetToolTemp {
+            tool: body.tool.unwrap_or(0),
+            target: body.target.unwrap_or(0.0),
+        },
+        "set_chamber_temp" => PrinterCommand::SetChamberTemp {
+            target: body.target.unwrap_or(0.0),
+        },
         "set_bed_temp" => PrinterCommand::SetBedTemp {
             target: body.target.unwrap_or(0.0),
         },
@@ -102,6 +115,8 @@ pub async fn send_command(
         },
         "set_light" => PrinterCommand::SetLight {
             brightness: body.brightness.unwrap_or(1.0),
+            node: body.node.clone(),
+            color: body.color.clone(),
         },
         "set_speed_level" => PrinterCommand::SetSpeedLevel {
             level: body.level.unwrap_or(2),

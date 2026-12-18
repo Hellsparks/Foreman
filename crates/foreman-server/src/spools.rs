@@ -267,6 +267,16 @@ async fn slots_raw(
             let mut slots: Vec<LoadedSlot> = Vec::new();
             let mut numbers: Vec<u32> = (0..n).collect();
             numbers.extend(trays.iter().map(|t| t.slot).filter(|s| *s >= n));
+            // A two-nozzle printer lists both external holders, loaded or not, so a
+            // spool can be assigned to an empty one too.
+            let externals: Vec<u32> = status
+                .as_ref()
+                .and_then(|s| s.machine.as_ref())
+                .map(|m| m.external_slots.clone())
+                .unwrap_or_default();
+            numbers.extend(externals.iter().copied());
+            numbers.sort_unstable();
+            numbers.dedup();
             for slot in numbers {
                 let tray = trays.iter().find(|t| t.slot == slot).cloned();
                 let spool_id = assigned.iter().find(|(t, _)| *t == slot).map(|(_, s)| *s);
@@ -278,6 +288,13 @@ async fn slots_raw(
                     _ => None,
                 };
                 let mut loaded = bambu_slot(printer, slot, tray, spool_id, spool);
+                if externals.len() > 1 {
+                    loaded.label = match slot {
+                        255 => "External spool · right nozzle".into(),
+                        254 => "External spool · left nozzle".into(),
+                        _ => loaded.label,
+                    };
+                }
                 loaded.printer_write = crate::ams_write::slot_write(
                     printer,
                     status.as_ref(),

@@ -30,11 +30,12 @@ use tracing::{debug, error, info, warn};
 use crate::driver::{
     PrinterCapabilities, PrinterCommand, PrinterDriver, PrinterFile, ShakeTuneCaps, WebcamInfo,
 };
+use crate::drivers::klipper_lights::{self, KlipperLight};
 use crate::drivers::moonraker_files::MoonrakerFiles;
 use crate::error::AppError;
 use crate::events::{
-    ConnectionEvent, ConnectionEventKind, GcodeProgress, Motion, PrintEnd, PrinterState,
-    PrinterStatus, ServerEvent, TempReading,
+    ConnectionEvent, ConnectionEventKind, GcodeProgress, MachineReadings, Motion, PrintEnd,
+    PrinterState, PrinterStatus, ServerEvent, TempReading,
 };
 use crate::storage::PrinterStorage;
 
@@ -164,12 +165,15 @@ fn filament_sensors(objects_list: &Value) -> Vec<String> {
 }
 
 /// A subscribe replaces the connection's earlier one, so this repeats the fixed
-/// objects along with the sensors.
-fn subscription_objects_with(sensors: &[String]) -> Value {
+/// objects along with the sensors and lights.
+fn subscription_objects_with(sensors: &[String], lights: &[String]) -> Value {
     let mut objects = subscription_objects();
     if let Some(map) = objects.as_object_mut() {
         for name in sensors {
             map.insert(name.clone(), json!(["filament_detected", "enabled"]));
+        }
+        for name in lights {
+            map.insert(name.clone(), json!(klipper_lights::fields(name)));
         }
     }
     objects
@@ -216,6 +220,8 @@ struct CachedStatus {
     absolute_coordinates: Option<bool>,
     /// `toolhead.homed_axes`, e.g. `"xy"`; `""` = none.
     homed_axes: Option<String>,
+    /// Lights by Klipper object name (`neopixel caselight`, `output_pin light`).
+    lights: std::collections::BTreeMap<String, KlipperLight>,
 }
 
 /// The first three numbers of a Klipper coordinate list.
@@ -311,6 +317,16 @@ impl CachedStatus {
             dialog: None,
             printer_material: None,
             gcode: self.gcode_progress(),
+            machine: (!self.lights.is_empty()).then(|| {
+                Box::new(MachineReadings {
+                    lights: self
+                        .lights
+                        .iter()
+                        .map(|(name, l)| klipper_lights::reading(name, l))
+                        .collect(),
+                    ..Default::default()
+                })
+            }),
             motion: self.motion(),
         }
     }
@@ -435,6 +451,11 @@ impl CachedStatus {
                         }
                         if let Some(e) = val.get("enabled").and_then(Value::as_bool) {
                             sensor.1 = Some(e);
+                        }
+                    }
+                    name if self.lights.contains_key(name) => {
+                        if let Some(l) = self.lights.get_mut(name) {
+                            l.merge(val);
                         }
                     }
                     _ => {}
@@ -911,13 +932,23 @@ impl MoonrakerDriver {
                         // Parse macro names from printer.objects.list.
                         Self::parse_macros(&result, capabilities).await;
                         let sensors = filament_sensors(&result);
-                        status.write().await.sensors.clear();
-                        if !sensors.is_empty() {
+                        let lights = klipper_lights::light_objects(&result);
+                        {
+                            let mut st = status.write().await;
+                            st.sensors.clear();
+                            st.lights = lights
+                                .iter()
+                                .map(|l| (l.clone(), KlipperLight::default()))
+                                .collect();
+                        }
+                        if !sensors.is_empty() || !lights.is_empty() {
                             ws_send_rpc(
                                 &mut ws_tx,
                                 sensor_subscribe_id,
                                 "printer.objects.subscribe",
-                                Some(json!({ "objects": subscription_objects_with(&sensors) })),
+                                Some(json!({
+                                    "objects": subscription_objects_with(&sensors, &lights)
+                                })),
                             )
                             .await?;
                         }
@@ -1205,7 +1236,21 @@ impl PrinterDriver for MoonrakerDriver {
                 // Relative extrude: switch to relative E, extrude, switch back.
                 format!("M83\nG1 E{length:.1} F{speed:.0}\nM82")
             }
-            PrinterCommand::SetLight { brightness } => {
+            // A light Foreman found in the object list, by its object name.
+            PrinterCommand::SetLight {
+                brightness,
+                node: Some(node),
+                color,
+            } => {
+                let known = self.status.read().await.lights.get(&node).cloned();
+                if known.is_none() {
+                    return Err(AppError::InvalidInput(format!(
+                        "this printer has no light {node:?}"
+                    )));
+                }
+                klipper_lights::gcode(&node, brightness, color.as_deref(), known.as_ref())?
+            }
+            PrinterCommand::SetLight { brightness, .. } => {
                 let value = brightness.clamp(0.0, 1.0);
                 format!("SET_PIN PIN=light VALUE={value:.2}")
             }
@@ -1215,6 +1260,11 @@ impl PrinterDriver for MoonrakerDriver {
             PrinterCommand::SetSpeedLevel { .. } | PrinterCommand::SetFan { .. } => {
                 return Err(AppError::NotImplemented(
                     "speed levels and named fans are Bambu commands".into(),
+                ))
+            }
+            PrinterCommand::SetToolTemp { .. } | PrinterCommand::SetChamberTemp { .. } => {
+                return Err(AppError::NotImplemented(
+                    "per-nozzle and chamber targets are Bambu commands; use the console".into(),
                 ))
             }
             PrinterCommand::DialogAction { .. } => {
@@ -1443,7 +1493,8 @@ mod tests {
                                       "filament_switch_sensor door", "gcode_macro PAUSE"]});
         let sensors = filament_sensors(&list);
         assert_eq!(sensors.len(), 2);
-        let subscribed = subscription_objects_with(&sensors);
+        let subscribed = subscription_objects_with(&sensors, &["neopixel case".to_owned()]);
+        assert_eq!(subscribed["neopixel case"], json!(["color_data"]));
         assert!(subscribed.get("print_stats").is_some());
         assert!(subscribed.get("filament_switch_sensor door").is_some());
 

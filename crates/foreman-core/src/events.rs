@@ -219,6 +219,79 @@ pub struct PrinterStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub motion: Option<Box<Motion>>,
+    /// What a printer reports beyond one nozzle and a bed: each nozzle of a
+    /// multi-nozzle printer, the chamber, AMS units (Bambu X2D / H2D / X1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub machine: Option<Box<MachineReadings>>,
+}
+
+/// Readings past one nozzle and a bed. Empty parts: the printer doesn't report them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MachineReadings {
+    /// Every nozzle, when the printer has more than one. `PrinterStatus::nozzle`
+    /// stays the active one.
+    pub nozzles: Vec<NozzleReading>,
+    /// Chamber temperature; `target` 0 when the chamber isn't heated.
+    pub chamber: Option<TempReading>,
+    /// One entry per AMS unit that reports its climate.
+    pub ams_units: Vec<AmsUnitReading>,
+    /// External spool holders the printer lists, loaded or not (Bambu `vir_slot`:
+    /// 255 the right nozzle's, 254 the left's).
+    pub external_slots: Vec<u32>,
+    /// The printer's lights (Bambu `lights_report`).
+    pub lights: Vec<LightReading>,
+}
+
+/// One light on the printer.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct LightReading {
+    /// What `set_light` takes as `node` (`chamber_light`, `work_light`).
+    pub node: String,
+    pub label: String,
+    /// `on`, `off` or `flashing`, as the printer says.
+    pub mode: String,
+    /// An RGB light (Klipper `neopixel`, `led`, `dotstar`, ...): it takes a colour.
+    #[serde(default)]
+    pub rgb: bool,
+    /// Its colour now, `RRGGBB` (first LED of the chain), when it reports one.
+    #[serde(default)]
+    pub color: Option<String>,
+}
+
+/// One nozzle of a multi-nozzle printer.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct NozzleReading {
+    /// The printer's index (Bambu: 0 right, 1 left).
+    pub index: u32,
+    /// How the printer names it (`Right`, `Left`).
+    pub label: String,
+    pub actual: f64,
+    pub target: f64,
+    /// The nozzle printing now.
+    pub active: bool,
+    pub diameter: Option<f64>,
+    /// Bambu nozzle code (e.g. `HS01`: hardened steel, high flow).
+    pub kind: Option<String>,
+}
+
+/// The climate of one AMS unit.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AmsUnitReading {
+    /// The unit's index (its slots are `unit * 4 ..`).
+    pub unit: u32,
+    /// Relative humidity, %.
+    pub humidity: Option<u8>,
+    /// Bambu's coarse humidity level (1-5), for units that don't report a %.
+    pub humidity_level: Option<u8>,
+    /// Temperature inside the unit, °C.
+    pub temp: Option<f64>,
+    /// Minutes of drying left; None or 0 when not drying.
+    pub drying_minutes_left: Option<u32>,
 }
 
 /// Where the toolhead is and which axes are homed, as far as the printer says.

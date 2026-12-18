@@ -101,7 +101,10 @@ impl CameraHub {
 }
 
 /// Host and access code of a Bambu printer reached over LAN, or why not.
-async fn lan_login(state: &AppState, id: i64) -> Result<(String, String), Box<Response>> {
+pub(crate) async fn lan_login(
+    state: &AppState,
+    id: i64,
+) -> Result<(String, String), Box<Response>> {
     let fail = |code: StatusCode, msg: &str| {
         Box::new((code, Json(serde_json::json!({ "error": msg }))).into_response())
     };
@@ -130,6 +133,17 @@ async fn lan_login(state: &AppState, id: i64) -> Result<(String, String), Box<Re
 /// (the caller then tries the other camera sources). `Some(Err)`: the camera failed.
 pub async fn snapshot(state: &AppState, id: i64) -> Option<Response> {
     let (host, code) = lan_login(state, id).await.ok()?;
+    // X1 / X2D / H2D: video only (`/video`); Foreman decodes no frames.
+    let caps = state.driver_manager.get_capabilities(id).await;
+    if caps.and_then(|c| c.camera_type).as_deref() == Some("rtsp") {
+        return Some(
+            (
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({ "error": "this camera only streams video" })),
+            )
+                .into_response(),
+        );
+    }
     let frame = match HUB.fresh_frame(id) {
         Some(f) => Ok((*f).clone()),
         None => bambu_camera::snapshot(&host, &code).await,

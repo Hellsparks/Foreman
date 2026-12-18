@@ -13,6 +13,7 @@ mod backup_tests;
 mod bambu_accounts_tests;
 mod bambu_camera;
 mod bambu_send;
+mod bambu_video;
 mod calibration;
 #[cfg(test)]
 mod calibration_tests;
@@ -1572,6 +1573,7 @@ fn api_routes() -> Router<AppState> {
         )
         .route("/api/printers/{id}/snapshot", get(api::printers::snapshot))
         .route("/api/printers/{id}/stream", get(bambu_camera::stream))
+        .route("/api/printers/{id}/video", get(bambu_video::video))
         .route(
             "/api/printers/{id}/trust-new-cert",
             post(api::printers::trust_new_cert),

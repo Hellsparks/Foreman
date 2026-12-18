@@ -371,6 +371,7 @@ impl MarlinState {
             dialog: None,
             printer_material: None,
             gcode: None,
+            machine: None,
             motion: None,
         }
     }
@@ -441,6 +442,8 @@ pub fn command_gcode(cmd: &PrinterCommand) -> Option<Result<Vec<String>, AppErro
         | PrinterCommand::SetLight { .. }
         | PrinterCommand::SetSpeedLevel { .. }
         | PrinterCommand::SetFan { .. }
+        | PrinterCommand::SetToolTemp { .. }
+        | PrinterCommand::SetChamberTemp { .. }
         | PrinterCommand::Macro { .. }
         | PrinterCommand::DialogAction { .. } => return None,
     }))

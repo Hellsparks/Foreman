@@ -167,7 +167,10 @@ pub fn led(node: &str, on: bool) -> Result<Value, AppError> {
     Ok(json!({"system": {
         "sequence_id": "0", "command": "ledctrl", "led_node": node,
         "led_mode": if on { "on" } else { "off" },
-        "led_on_time": 500, "led_off_time": 500, "loop_times": 1, "interval_time": 1000
+        // A steady on/off, as ha-bambulab sends it (commands.py CHAMBER_LIGHT_ON/OFF).
+        // `loop_times: 1, interval_time: 1000` was answered "success" by the A1 but the
+        // light did not change (owner test 2026-12-18).
+        "led_on_time": 500, "led_off_time": 500, "loop_times": 0, "interval_time": 0
     }}))
 }
 
@@ -232,6 +235,25 @@ pub fn payloads_for(
             range("nozzle temperature", *target, 0.0, 300.0)?;
             g(format!("M104 S{:.0}", target))
         }
+        // Bambu Studio's X2D / H2D end G-code: `M104 S0 T0`, `M104 S0 T1`.
+        PrinterCommand::SetToolTemp { tool, target } => {
+            if *tool > 1 {
+                return Err(AppError::InvalidInput(format!("no nozzle {tool}")));
+            }
+            range("nozzle temperature", *target, 0.0, 350.0)?;
+            g(format!("M104 S{:.0} T{tool}", target))
+        }
+        // M141 sets the heater; M145 picks the air duct: P1 heating (closed), P0
+        // cooling. Above 40 °C the duct closes first (ha-bambulab `utils.py`,
+        // Bambu Studio's end G-code turns it back with `M141 S0` + `M145 P0`).
+        PrinterCommand::SetChamberTemp { target } => {
+            range("chamber temperature", *target, 0.0, 65.0)?;
+            if *target > 40.0 {
+                g(format!("M145 P1\nM141 S{:.0}", target))
+            } else {
+                g(format!("M141 S{:.0}\nM145 P0", target))
+            }
+        }
         PrinterCommand::SetBedTemp { target } => {
             range("bed temperature", *target, 0.0, 120.0)?;
             g(format!("M140 S{:.0}", target))
@@ -268,7 +290,12 @@ pub fn payloads_for(
             range("extrude speed", *speed, 30.0, 600.0)?;
             g(format!("M83\nG1 E{length:.1} F{speed:.0}\nM82"))
         }
-        PrinterCommand::SetLight { brightness } => one(led(light_node, *brightness > 0.0)?),
+        PrinterCommand::SetLight {
+            brightness, node, ..
+        } => one(led(
+            node.as_deref().unwrap_or(light_node),
+            *brightness > 0.0,
+        )?),
         PrinterCommand::Gcode { command } => g(command.clone()),
         PrinterCommand::SetSpeedLevel { level } => one(print_speed(*level)?),
         PrinterCommand::SetFan { fan, percent } => {
@@ -1049,6 +1076,27 @@ mod tests {
             "M104 S215\n"
         );
         assert_eq!(g(PrinterCommand::SetBedTemp { target: 60.0 }), "M140 S60\n");
+        assert_eq!(
+            g(PrinterCommand::SetToolTemp {
+                tool: 1,
+                target: 220.0
+            }),
+            "M104 S220 T1\n"
+        );
+        assert!(p(PrinterCommand::SetToolTemp {
+            tool: 2,
+            target: 200.0
+        })
+        .is_err());
+        assert_eq!(
+            g(PrinterCommand::SetChamberTemp { target: 50.0 }),
+            "M145 P1\nM141 S50\n"
+        );
+        assert_eq!(
+            g(PrinterCommand::SetChamberTemp { target: 0.0 }),
+            "M141 S0\nM145 P0\n"
+        );
+        assert!(p(PrinterCommand::SetChamberTemp { target: 70.0 }).is_err());
         assert_eq!(g(PrinterCommand::Home { axes: vec![] }), "G28\n");
         assert_eq!(
             g(PrinterCommand::Home {
@@ -1080,9 +1128,38 @@ mod tests {
             "M106 P2 S255\n"
         );
         // The light goes through ledctrl, on the node the printer reports.
-        let l = payloads_for(&PrinterCommand::SetLight { brightness: 1.0 }, "work_light").unwrap();
+        let l = payloads_for(
+            &PrinterCommand::SetLight {
+                brightness: 1.0,
+                node: None,
+                color: None,
+            },
+            "work_light",
+        )
+        .unwrap();
         assert_eq!(l[0].0["system"]["led_node"], "work_light");
         assert_eq!(l[0].0["system"]["led_mode"], "on");
+        // A named light wins over the printer's main one (X2D: two lights).
+        let l = payloads_for(
+            &PrinterCommand::SetLight {
+                brightness: 0.0,
+                node: Some("chamber_light".into()),
+                color: None,
+            },
+            "work_light",
+        )
+        .unwrap();
+        assert_eq!(l[0].0["system"]["led_node"], "chamber_light");
+        assert_eq!(l[0].0["system"]["led_mode"], "off");
+        assert!(payloads_for(
+            &PrinterCommand::SetLight {
+                brightness: 1.0,
+                node: Some("laser".into()),
+                color: None,
+            },
+            "work_light",
+        )
+        .is_err());
         // Nonsense is refused before it reaches the printer.
         for bad in [
             PrinterCommand::SetNozzleTemp { target: 900.0 },
@@ -1138,7 +1215,8 @@ mod tests {
         assert!(print_speed(0).is_err() && print_speed(5).is_err());
         let l = led("chamber_light", false).unwrap();
         assert_eq!(l["system"]["led_mode"], "off");
-        assert_eq!(l["system"]["loop_times"], 1);
+        assert_eq!(l["system"]["loop_times"], 0);
+        assert_eq!(l["system"]["interval_time"], 0);
         assert!(led("lamp", true).is_err());
         assert_eq!(gcode_line("G28").unwrap()["print"]["param"], "G28\n");
         assert!(gcode_line("  ").is_err());

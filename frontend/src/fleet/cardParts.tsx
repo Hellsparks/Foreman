@@ -2,6 +2,7 @@
 import { api, type PrinterWithStatus } from "../api/client";
 import { leftLabel, type LoadedSlot } from "../api/spools";
 import type { PrinterStatus } from "../api/types/PrinterStatus";
+import { machineTempsLine } from "../pages/MachineTemps";
 import type { MenuItem, Tone } from "../ui";
 import { nativeUiTarget } from "../nativeUi/NativeUiHost";
 import type { NativeUiTarget } from "../nativeUi/panels";
@@ -73,7 +74,8 @@ export function statusWord(state: string): string {
 export function tempsLine(status: PrinterStatus | null | undefined): string {
   if (!status) return "—";
   const parts: string[] = [];
-  if (status.nozzle) {
+  // A multi-nozzle printer lists every nozzle in machineTempsLine instead.
+  if (status.nozzle && !(status.machine && status.machine.nozzles.length > 1)) {
     const t = status.nozzle.target > 0 ? ` / ${status.nozzle.target.toFixed(0)}` : "";
     parts.push(`Nozzle ${status.nozzle.actual.toFixed(0)}${t} °C`);
   }
@@ -81,6 +83,7 @@ export function tempsLine(status: PrinterStatus | null | undefined): string {
     const t = status.bed.target > 0 ? ` / ${status.bed.target.toFixed(0)}` : "";
     parts.push(`Bed ${status.bed.actual.toFixed(0)}${t} °C`);
   }
+  parts.push(...machineTempsLine(status.machine));
   return parts.length > 0 ? parts.join(" · ") : "—";
 }
 

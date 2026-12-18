@@ -375,6 +375,7 @@ impl OctoState {
             dialog: None,
             printer_material: None,
             gcode: None,
+            machine: None,
             motion: None,
         }
     }
@@ -1018,6 +1019,8 @@ pub fn command_request(cmd: &PrinterCommand) -> Option<(&'static str, Value)> {
         | PrinterCommand::SetLight { .. }
         | PrinterCommand::SetSpeedLevel { .. }
         | PrinterCommand::SetFan { .. }
+        | PrinterCommand::SetToolTemp { .. }
+        | PrinterCommand::SetChamberTemp { .. }
         | PrinterCommand::Macro { .. }
         | PrinterCommand::DialogAction { .. } => return None,
     })
