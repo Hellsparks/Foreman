@@ -1,0 +1,19 @@
+[package]
+name = "gcode-gpu"
+description = "G-code to a compact binary toolpath that a GPU draws directly: one record per move, arcs kept as true arcs"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/Hellsparks/Foreman"
+
+# Standalone for now: its own workspace, so trying it out touches nothing in Foreman's.
+[workspace]
+
+[dependencies]
+
+[[bin]]
+name = "gcode-gpu-demo"
+path = "src/bin/demo.rs"
+
+[profile.release]
+debug = false
