@@ -17,6 +17,14 @@ function errText(e: unknown): string {
 type Method = "password" | "token";
 
 /** Shared accounts (Integrations) or the person's own (Model sites): same forms, other calls. */
+/** Where a Bambu access token is, for accounts without a password (Google or Apple
+ *  sign-in). The way community tools use; not an official Bambu route. */
+export const BAMBU_TOKEN_STEPS = [
+  "Sign in at makerworld.com in your browser.",
+  "Open the developer tools (F12) → Storage (Firefox) or Application (Chrome) → Cookies → https://makerworld.com.",
+  "Copy the value of the cookie named token and paste it above. It lasts a few months.",
+];
+
 const Calls = createContext<AccountCalls>(bambuApi);
 /** A person's own account: no printers, no device list. */
 const Personal = createContext(false);
@@ -255,6 +263,18 @@ function SecretFields({
           />
           <span className="auth__hint">Checked against your Bambu profile before it is saved.</span>
         </label>
+      )}
+      {method === "token" && (
+        <div className="auth__hint">
+          <p style={{ margin: "0 0 var(--fw-space-1)" }}>
+            Easier: set a password on your Bambu account (Bambu Handy app or bambulab.com), then use Password.
+          </p>
+          <ol style={{ paddingLeft: 20, margin: 0 }}>
+            {BAMBU_TOKEN_STEPS.map((s) => (
+              <li key={s}>{s}</li>
+            ))}
+          </ol>
+        </div>
       )}
     </>
   );
