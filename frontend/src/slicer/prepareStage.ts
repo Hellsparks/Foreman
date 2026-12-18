@@ -37,6 +37,10 @@ export interface StagePart {
   rot: Rot;
   /** `RRGGBB` or null. */
   colour: string | null;
+  /** Per triangle, the filament it prints with (1-based, 0 = the part's `colour`). */
+  fils?: Uint8Array;
+  /** Filament → `RRGGBB`; filaments missing here take the part's `colour`. */
+  palette?: Record<number, string>;
 }
 
 export interface PrepareStage {
@@ -53,6 +57,8 @@ export interface PrepareOptions {
   onSelect: (part: number) => void;
   /** A face of `part` was clicked with the face tool on: its model-space outward normal. */
   onFace: (part: number, normal: [number, number, number]) => void;
+  /** The pointer is over `part`, on a triangle printed with filament `fil` (0 = none named); null = off the parts. */
+  onHover?: (at: { part: number; fil: number; x: number; y: number } | null) => void;
 }
 
 function token(host: HTMLElement, name: string): Color {
@@ -127,26 +133,47 @@ export function createPrepareStage(host: HTMLElement, opts: PrepareOptions): Pre
       const g = new BufferGeometry();
       g.setAttribute("position", new BufferAttribute(p.tri, 3));
       g.computeVertexNormals();
-      return g;
+      const own = p.colour ? new Color(`#${p.colour.replace(/^#/, "")}`) : muted.clone();
+      const used = p.fils ? new Set(p.fils) : new Set<number>();
+      // Several filaments: each triangle in its filament's colour.
+      if (p.fils && p.palette && used.size > 1) {
+        const byFil = new Map<number, Color>();
+        const rgb = new Float32Array(p.fils.length * 9);
+        p.fils.forEach((f, t) => {
+          let c = byFil.get(f);
+          if (!c) {
+            const hex = p.palette?.[f];
+            c = hex ? new Color(`#${hex.replace(/^#/, "")}`) : own;
+            byFil.set(f, c);
+          }
+          for (let v = 0; v < 3; v++) rgb.set([c.r, c.g, c.b], t * 9 + v * 3);
+        });
+        g.setAttribute("color", new BufferAttribute(rgb, 3));
+      }
+      return { g, own: used.size === 1 && p.palette?.[[...used][0]] ? new Color(`#${p.palette[[...used][0]].replace(/^#/, "")}`) : own };
     });
+    // With one part there's nothing to tell apart: no tint over its filament colour.
+    const tint = parts.length > 1;
     for (const at of placed.filter((p) => p.plate === plate)) {
       const p = parts[at.part];
       if (!p) continue;
-      const colour = p.colour ? new Color(`#${p.colour.replace(/^#/, "")}`) : muted.clone();
+      const { g, own } = geoms[at.part];
+      const painted = !!g.getAttribute("color");
       const mat = new MeshStandardMaterial({
-        color: colour,
+        vertexColors: painted,
+        color: painted ? new Color(0xffffff) : own,
         flatShading: true,
         side: DoubleSide,
-        emissive: at.part === selected ? accent : new Color(0),
-        emissiveIntensity: at.part === selected ? 0.25 : 0,
+        emissive: tint && at.part === selected ? accent : new Color(0),
+        emissiveIntensity: tint && at.part === selected ? 0.25 : 0,
       });
-      const mesh = new Mesh(geoms[at.part], mat);
+      const mesh = new Mesh(g, mat);
       const m = rotMatrix(p.rot);
       // Stand it on the bed, centred on its placement.
       mesh.applyMatrix4(m);
       mesh.updateMatrixWorld();
-      geoms[at.part].computeBoundingBox();
-      const box = geoms[at.part].boundingBox;
+      g.computeBoundingBox();
+      const box = g.boundingBox;
       if (box) {
         const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((i) =>
           new Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z).applyMatrix4(m),
@@ -202,7 +229,33 @@ export function createPrepareStage(host: HTMLElement, opts: PrepareOptions): Pre
     return faces[part].find((f) => f.tris.includes(tri)) ?? null;
   };
   let hovered = "";
+  // What's under the pointer, at most once a frame (a big model is slow to ray-cast).
+  let tipEvent: PointerEvent | null = null;
+  let tipFrame = 0;
+  let tipShown = false;
+  const tipNow = () => {
+    tipFrame = 0;
+    const e = tipEvent;
+    if (!e || !opts.onHover) return;
+    const h = hit(e);
+    if (!h && !tipShown) return;
+    tipShown = !!h;
+    opts.onHover(h ? { part: h.part, fil: parts[h.part]?.fils?.[h.tri] ?? 0, x: e.offsetX, y: e.offsetY } : null);
+  };
+  const onLeave = () => {
+    tipEvent = null;
+    if (tipShown) opts.onHover?.(null);
+    tipShown = false;
+  };
   const onMove = (e: PointerEvent) => {
+    if (opts.onHover) {
+      // Dragging turns the view: no tip meanwhile.
+      if (e.buttons !== 0) onLeave();
+      else {
+        tipEvent = e;
+        tipFrame ||= requestAnimationFrame(tipNow);
+      }
+    }
     if (!faceTool || selected == null) return;
     const h = hit(e);
     const f = h && h.part === selected ? faceAt(h.part, h.tri) : null;
@@ -239,6 +292,7 @@ export function createPrepareStage(host: HTMLElement, opts: PrepareOptions): Pre
   };
   const el = renderer.domElement;
   el.addEventListener("pointermove", onMove);
+  el.addEventListener("pointerleave", onLeave);
   el.addEventListener("pointerdown", onDown);
   el.addEventListener("pointerup", onUp);
 
@@ -283,6 +337,8 @@ export function createPrepareStage(host: HTMLElement, opts: PrepareOptions): Pre
     dispose() {
       ro.disconnect();
       el.removeEventListener("pointermove", onMove);
+      el.removeEventListener("pointerleave", onLeave);
+      if (tipFrame) cancelAnimationFrame(tipFrame);
       el.removeEventListener("pointerdown", onDown);
       el.removeEventListener("pointerup", onUp);
       controls.dispose();

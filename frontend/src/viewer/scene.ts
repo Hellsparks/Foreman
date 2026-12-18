@@ -21,6 +21,8 @@ export interface ScenePart {
   matrix: number[];
   /** One per mesh group; null = the file names no colour. */
   colours: (string | null)[];
+  /** One per mesh group: the project filament (1-based) it prints with; null = none. */
+  filaments?: (number | null)[];
 }
 
 export interface Scene {

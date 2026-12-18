@@ -708,21 +708,23 @@ export function gramsPerFilament(job: SliceJobInfo): Map<number, number> {
 
 interface SceneLike {
   meshes: { positions: Float32Array; groups: Uint32Array[] }[];
-  parts: { mesh: number; plate: number; matrix: number[]; colours: (string | null)[] }[];
+  parts: { mesh: number; plate: number; matrix: number[]; colours: (string | null)[]; filaments?: (number | null)[] }[];
 }
 
 /**
  * A Library model (`/model` scene) as one triangle soup in file coordinates (an STL's
- * own; a 3MF's parts placed by their matrices, plate 1 or the off-plate objects), and
- * its first named colour.
+ * own; a 3MF's parts placed by their matrices, plate 1 or the off-plate objects), its
+ * first named colour, and per triangle the project filament it prints with (1-based,
+ * painted faces included; 0 = none named).
  */
-export function sceneTriangles(scene: SceneLike, only?: number): { tri: Float32Array; colour: string | null } {
+export function sceneTriangles(scene: SceneLike, only?: number): { tri: Float32Array; colour: string | null; fils: Uint8Array } {
   const plates = new Set(scene.parts.map((p) => p.plate));
   const plate = only != null && plates.has(only) ? only : plates.has(1) ? 1 : Math.min(...plates);
   const parts = scene.parts.filter((p) => p.plate === plate);
   let count = 0;
   for (const p of parts) for (const g of scene.meshes[p.mesh]?.groups ?? []) count += g.length;
   const out = new Float32Array(count * 3);
+  const fils = new Uint8Array(count / 3);
   let o = 0;
   let colour: string | null = null;
   for (const p of parts) {
@@ -730,7 +732,8 @@ export function sceneTriangles(scene: SceneLike, only?: number): { tri: Float32A
     if (!mesh) continue;
     const m = p.matrix;
     colour ??= p.colours.find((c): c is string => !!c) ?? null;
-    for (const g of mesh.groups) {
+    for (const [gi, g] of mesh.groups.entries()) {
+      fils.fill(Math.min(255, p.filaments?.[gi] ?? 0), o / 9, o / 9 + g.length / 3);
       for (const idx of g) {
         const x = mesh.positions[idx * 3], y = mesh.positions[idx * 3 + 1], z = mesh.positions[idx * 3 + 2];
         // 3MF row vectors: p' = p · M (m00 m01 m02 / m10 … / m30 m31 m32).
@@ -740,7 +743,26 @@ export function sceneTriangles(scene: SceneLike, only?: number): { tri: Float32A
       }
     }
   }
-  return { tri: out, colour };
+  return { tri: out, colour, fils };
+}
+
+/**
+ * A colour that stays readable on the dark bed: near-black is lifted and near-white
+ * toned down a little (the legend keeps the true colour). `RRGGBB` in and out.
+ */
+export function viewColour(hex: string): string {
+  const h = hex.replace(/^#/, "").slice(0, 6);
+  if (!/^[0-9a-f]{6}$/i.test(h)) return h;
+  const c = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const lum = (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / 255;
+  const lo = 0.16;
+  const hi = 0.9;
+  const t = lum < lo ? (lo - lum) / (1 - lum) : 0;
+  const k = lum > hi ? hi / lum : 1;
+  return c
+    .map((v) => Math.round((v + (255 - v) * t) * k))
+    .map((v) => v.toString(16).padStart(2, "0"))
+    .join("");
 }
 
 // ── setting a printer up ────────────────────────────────────────────────────

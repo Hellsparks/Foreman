@@ -89,6 +89,9 @@ pub struct ScenePart {
     pub matrix: [f32; 12],
     /// One per mesh group; `None` = the file names no colour.
     pub colours: Vec<Option<String>>,
+    /// One per mesh group: the project filament (1-based) it prints with, painted
+    /// triangles included; `None` = not a filament (an STL, or a 3MF colour property).
+    pub filaments: Vec<Option<u32>>,
 }
 
 // ── meshes ─────────────────────────────────────────────────────────────────
@@ -253,6 +256,16 @@ fn encode(
             .iter()
             .map(|k| palette.colour(*k, colour))
             .collect();
+        // A file with no filaments of its own (STL, core 3MF) names none.
+        part.filaments = group_keys[part.mesh]
+            .iter()
+            .map(|k| match k {
+                _ if palette.filaments.is_empty() => None,
+                Key::Filament(n) => Some(*n),
+                Key::Part => colour.filament,
+                Key::Property(..) => None,
+            })
+            .collect();
     }
     scene.parts = parts;
 
@@ -322,7 +335,7 @@ pub fn load(path: &Path, format: &str) -> Result<Vec<u8>, AppError> {
 }
 
 /// Bumped whenever the blob's layout or contents change, so old cache files are rebuilt.
-const CACHE_VERSION: &str = "fvm2";
+const CACHE_VERSION: &str = "fvm2b";
 
 /// [`load`], gzipped, from `cache` when the file is unchanged since it was built (same
 /// size and modification time); built and stored there otherwise. Library file `id`.
@@ -456,6 +469,7 @@ fn load_stl(path: &Path, budget: usize) -> Result<Vec<u8>, AppError> {
         name: String::new(),
         matrix: IDENTITY,
         colours: Vec::new(),
+        filaments: Vec::new(),
     };
     encode(
         vec![mesh],
@@ -1044,6 +1058,7 @@ impl<R: Read + Seek> Builder<R> {
                         name: name.clone(),
                         matrix,
                         colours: Vec::new(),
+                        filaments: Vec::new(),
                     });
                     self.colours.push(PartColour {
                         // Core 3MF files have no filaments: their own colour shows.
@@ -1506,6 +1521,8 @@ mod tests {
             parts[0]["colours"],
             serde_json::json!(["#00ff00", "#0000ff"])
         );
+        // …and the filaments they print with, for the Slicer to colour by slot.
+        assert_eq!(parts[0]["filaments"], serde_json::json!([2, 3]));
     }
 
     #[test]
