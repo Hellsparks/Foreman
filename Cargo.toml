@@ -7,6 +7,8 @@ members = [
     "crates/foreman-swatch",
     "xtask",
 ]
+# A submodule with its own workspace (its demo, its lock file).
+exclude = ["libs/gcode-gpu"]
 resolver = "2"
 
 [workspace.package]
@@ -24,7 +26,12 @@ tokio = { version = "1", features = ["full"] }
 # Web framework
 axum = { version = "0.8", features = ["ws", "multipart"] }
 tower = "0.5"
-tower-http = { version = "0.6", features = ["fs", "cors", "trace"] }
+tower-http = { version = "0.6", features = ["fs", "cors", "trace", "compression-gzip"] }
+
+# G-code view: G-code to the binary toolpath the browser draws. Hellsparks/gcode-gpu as
+# a git submodule (`git submodule update --init`), so the Rust and the TypeScript halves
+# (frontend's `gcode-gpu` dependency) always come from the same commit.
+gcode-gpu = { path = "libs/gcode-gpu" }
 
 # Serialisation
 serde = { version = "1", features = ["derive"] }

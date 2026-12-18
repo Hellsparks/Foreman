@@ -317,6 +317,10 @@ fe() (
 printf '%-18s %-4s %7s  %s\n' STEP RESULT TIME DETAIL
 
 step stop-server stop_server
+# libs/gcode-gpu (the G-code view) is a submodule: fetch it in a clone made without.
+if [ ! -f libs/gcode-gpu/Cargo.toml ]; then
+  step submodules git submodule update --init
+fi
 step fmt "${NICE[@]}" cargo fmt --all -- --check
 step clippy "${NICE[@]}" cargo clippy "${WS_FLAGS[@]}" --all-targets -- -D warnings
 step test "${NICE[@]}" cargo test --all "${WS_FLAGS[@]}"

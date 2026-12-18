@@ -112,6 +112,7 @@ use tokio::{
     sync::{broadcast, oneshot, watch},
 };
 use tower_http::{
+    compression::{CompressionLayer, CompressionLevel},
     cors::CorsLayer,
     services::{ServeDir, ServeFile},
     trace::TraceLayer,
@@ -120,6 +121,17 @@ use tracing::{info, warn};
 
 use driver_manager::DriverManager;
 use state::AppState;
+
+/// G-code view toolpaths are tens of MB and halve gzipped; over Wi-Fi the transfer
+/// is the slow part, so gzip at the fastest level.
+fn toolpath_gzip() -> CompressionLayer {
+    CompressionLayer::new()
+        .gzip(true)
+        .no_br()
+        .no_deflate()
+        .no_zstd()
+        .quality(CompressionLevel::Fastest)
+}
 
 /// Start the Foreman HTTP server and serve until a shutdown signal is received.
 ///
@@ -1039,6 +1051,10 @@ fn api_routes() -> Router<AppState> {
         .route("/api/library/files/{id}/model", get(api::library::model))
         .route("/api/library/files/{id}/gcode", get(api::library::gcode))
         .route(
+            "/api/library/files/{id}/toolpath",
+            get(api::toolpath::library).layer(toolpath_gzip()),
+        )
+        .route(
             "/api/library/files/{id}/download",
             get(api::library::download),
         )
@@ -1472,6 +1488,10 @@ fn api_routes() -> Router<AppState> {
             get(api::storage::download),
         )
         .route(
+            "/api/printers/{id}/storage/toolpath",
+            get(api::toolpath::printer).layer(toolpath_gzip()),
+        )
+        .route(
             "/api/printers/{id}/storage/folders",
             post(api::storage::new_folder),
         )
@@ -1566,6 +1586,10 @@ fn api_routes() -> Router<AppState> {
             post(api::slicing::queue_plates),
         )
         .route("/api/slicing/jobs/{id}/gcode", get(api::slicing::gcode))
+        .route(
+            "/api/slicing/jobs/{id}/toolpath",
+            get(api::toolpath::slicing_job).layer(toolpath_gzip()),
+        )
         .route("/api/slicing/jobs/{id}/file", get(api::slicing::file))
         .route("/api/slicing/swatch", post(api::slicing::swatch))
         .route("/api/slicers", get(api::slicers::overview))

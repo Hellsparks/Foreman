@@ -1,9 +1,13 @@
-/** Playing a file through: where the nozzle is after so many seconds of moves. */
+/**
+ * Playing a file through: where the nozzle is after so many seconds of moves. The
+ * moves come from the toolpath (`timeline` in gcode-gpu): timed by length and feed,
+ * without acceleration or heating, so it runs a little faster than a printer.
+ */
 
 export interface Path {
   /** Seconds of moving done when each move ends. */
   time: Float64Array;
-  /** Byte position in the file just past each move's line. */
+  /** A byte position past each move's line start: read this far, the move is done. */
   end: Float64Array;
   /** Where each move ends: x, y, z. */
   xyz: Float32Array;
@@ -12,52 +16,6 @@ export interface Path {
 export interface Sample {
   position: number;
   xyz: [number, number, number];
-}
-
-/**
- * Every G0–G3 move, timed by its distance and feed rate. Acceleration and heating
- * are left out, so it runs a little faster than a printer; an arc counts as its chord.
- */
-export function readPath(text: string): Path {
-  const time: number[] = [];
-  const end: number[] = [];
-  const xyz: number[] = [];
-  const at = [0, 0, 0];
-  let relative = false;
-  let feed = 3000; // mm/min until the file says
-  let elapsed = 0;
-  let start = 0;
-  while (start < text.length) {
-    let stop = text.indexOf("\n", start);
-    if (stop < 0) stop = text.length;
-    if (text[start] === "G") {
-      const line = text.slice(start, stop).split(";")[0];
-      if (/^G9[01]\b/.test(line)) {
-        relative = line[2] === "1";
-      } else if (/^G[0-3] /.test(line)) {
-        let square = 0;
-        let moves = false;
-        for (let axis = 0; axis < 3; axis++) {
-          const word = [/ X(-?[\d.]+)/, / Y(-?[\d.]+)/, / Z(-?[\d.]+)/][axis].exec(line);
-          if (!word) continue;
-          const to = relative ? at[axis] + Number(word[1]) : Number(word[1]);
-          square += (to - at[axis]) ** 2;
-          at[axis] = to;
-          moves = true;
-        }
-        const f = / F([\d.]+)/.exec(line);
-        if (f && Number(f[1]) > 0) feed = Number(f[1]);
-        if (moves) {
-          elapsed += Math.sqrt(square) / (feed / 60);
-          time.push(elapsed);
-          end.push(stop + 1);
-          xyz.push(at[0], at[1], at[2]);
-        }
-      }
-    }
-    start = stop + 1;
-  }
-  return { time: Float64Array.from(time), end: Float64Array.from(end), xyz: Float32Array.from(xyz) };
 }
 
 export const duration = (path: Path) => (path.time.length ? path.time[path.time.length - 1] : 0);

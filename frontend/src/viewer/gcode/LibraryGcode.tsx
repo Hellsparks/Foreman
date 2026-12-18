@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { getGcode, latin1 } from "../../api/client";
 import { usePhone } from "../../hooks/useMediaQuery";
 import { useSheetDismiss } from "../../ui/useSheetDismiss";
 import { OverlayPortal } from "../../ui";
@@ -12,31 +11,14 @@ interface Props {
   onClose: () => void;
 }
 
-/** Full-window G-code view of a Library file. Loaded on demand (it carries Babylon.js). */
+/** Full-window G-code view of a Library file. Loaded on demand (it carries the viewer). */
 export default function LibraryGcode({ fileId, name, onClose }: Props) {
   const phone = usePhone();
   const dismiss = useSheetDismiss(phone, onClose);
   const [plate, setPlate] = useState<number | null>(null);
   const [plates, setPlates] = useState<number[]>([]);
-  const [text, setText] = useState<string | null>(null);
-  const [error, setError] = useState("");
   const close = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    const abort = new AbortController();
-    setText(null);
-    setError("");
-    const query = plate === null ? "" : `?plate=${plate}`;
-    getGcode(`/api/library/files/${fileId}/gcode${query}`, abort.signal)
-      .then((g) => {
-        setPlates(g.plates);
-        setText(latin1(g.bytes));
-      })
-      .catch((e: unknown) => {
-        if (!abort.signal.aborted) setError(e instanceof Error ? e.message : String(e));
-      });
-    return () => abort.abort();
-  }, [fileId, plate]);
+  const url = `/api/library/files/${fileId}/toolpath${plate === null ? "" : `?plate=${plate}`}`;
 
   // Escape closes the view, not the file panel under it.
   const closeRef = useRef(onClose);
@@ -75,7 +57,7 @@ export default function LibraryGcode({ fileId, name, onClose }: Props) {
               ))}
             </div>
           )}
-          <GcodeView text={text} error={error} />
+          <GcodeView url={url} onPlates={setPlates} />
         </div>
       </div>
     </OverlayPortal>
