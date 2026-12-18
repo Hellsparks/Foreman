@@ -87,7 +87,9 @@ export function createPrepareStage(host: HTMLElement, opts: PrepareOptions): Pre
   camera.add(light);
   scene.add(camera, new HemisphereLight(0xffffff, 0x555555, 1.3));
   const controls = new OrbitControls(camera, renderer.domElement);
-  const render = () => renderer.render(scene, camera);
+  // Never under the bed: from below, the parts hide behind it and it looks empty.
+  controls.maxPolarAngle = Math.PI / 2 - 0.05;
+  const render =() => renderer.render(scene, camera);
   controls.addEventListener("change", render);
 
   const muted = token(host, "--fw-muted");
