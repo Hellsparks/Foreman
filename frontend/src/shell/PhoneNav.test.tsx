@@ -102,6 +102,19 @@ describe("bottom bar sheets", () => {
     expect(sheet().dataset.open).toBe("false");
   });
 
+  it("swipe up on Start print offers Models, which navigates", async () => {
+    mount("/fleet");
+    await swipeUp(button("Start print"));
+    click(button("Start print")); // the click a browser may send after the gesture
+    expect(sheet().dataset.open).toBe("true");
+    expect(sheet().getAttribute("aria-label")).toBe("Start print");
+    expect(sheet().textContent).toContain("Send a file…");
+    expect(entries()).toEqual(["Models"]);
+    click(sheet().querySelector("a")!);
+    expect(where).toBe("/models");
+    expect(sheet().dataset.open).toBe("false");
+  });
+
   it("long press opens the same sheet", () => {
     vi.useFakeTimers();
     mount("/fleet");
@@ -123,7 +136,7 @@ describe("bottom bar sheets", () => {
   it("More lists the other sections and their pages; the backdrop closes it", () => {
     mount("/settings/appearance");
     click(button("More"));
-    expect(entries()).toEqual(["Library", "Models", "Projects", "Service", "Tools", "Calistar", "Resonance", "Swatches", "Import", "Export", "Settings", "Appearance"]);
+    expect(entries()).toEqual(["Library", "Projects", "Service", "Tools", "Calistar", "Resonance", "Swatches", "Import", "Export", "Settings", "Appearance"]);
     expect([...sheet().querySelectorAll('[aria-current="page"]')].map((a) => a.textContent)).toEqual(["Settings", "Appearance"]);
     click(document.querySelector(".phone-sheet__scrim")!);
     expect(sheet().dataset.open).toBe("false");

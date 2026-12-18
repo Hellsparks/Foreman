@@ -32,9 +32,9 @@ function Icon({ name, size = 22, sw = 1.8 }: { name: string; size?: number; sw?:
   );
 }
 
+// Models is under Start print (swipe up on it), not here.
 const MORE_ITEMS = [
   { to: "/library", label: "Library" },
-  { to: "/models", label: "Models" },
   { to: "/projects", label: "Projects" },
   { to: "/service", label: "Service" },
   { to: "/tools", label: "Tools" },
@@ -42,9 +42,9 @@ const MORE_ITEMS = [
 ];
 
 /** The bottom-bar buttons that have a sheet. */
-export type SheetKey = "fleet" | "jobs" | "filament" | "library" | "more";
+export type SheetKey = "fleet" | "jobs" | "start" | "filament" | "library" | "more";
 
-const TITLES: Record<SheetKey, string> = { fleet: "Fleet", jobs: "Jobs", filament: "Filament", library: "Library", more: "More" };
+const TITLES: Record<SheetKey, string> = { fleet: "Fleet", jobs: "Jobs", start: "Start print", filament: "Filament", library: "Library", more: "More" };
 
 const under = (pathname: string, to: string) => pathname === to || pathname.startsWith(to + "/");
 
@@ -183,6 +183,26 @@ export default function PhoneNav({ sheet, onSheet, slotRef }: Props) {
     rows = under(pathname, "/jobs") ? <li>{slot}</li> : tabLinks("/jobs", JOBS_TABS);
   } else if (key === "filament") {
     rows = under(pathname, "/filament") ? <li>{slot}</li> : tabLinks("/filament", FILAMENT_TABS);
+  } else if (key === "start") {
+    // What to print: a file (the Send dialog), or a model to slice first.
+    rows = [
+      <li key="send">
+        <button
+          type="button"
+          className="phone-sheet__link"
+          onClick={() => {
+            close();
+            openSend();
+          }}
+          {...startLock}
+        >
+          <Icon name="Start" />
+          <span>Send a file…</span>
+        </button>
+      </li>,
+      perms.canAny(pageNeeds("/models")) && row("/models", "Models", "Models", under(pathname, "/models")),
+      under(pathname, "/models") && <li key="slot">{slot}</li>,
+    ];
   } else if (key === "library") {
     rows = under(pathname, "/library") ? <li>{slot}</li> : row("/library", "Library", "Library");
   } else {
@@ -217,6 +237,8 @@ export default function PhoneNav({ sheet, onSheet, slotRef }: Props) {
           type="button"
           className="phone-nav__btn phone-nav__btn--start"
           aria-haspopup="dialog"
+          aria-current={under(pathname, "/models") ? "page" : undefined}
+          {...gesture("start")}
           onClick={() => openSend()}
           {...startLock}
         >
