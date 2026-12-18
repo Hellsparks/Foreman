@@ -402,7 +402,7 @@ fn read_binary_stl(data: &[u8]) -> Option<Result<Mesh, AppError>> {
         triangles: Vec::with_capacity(count),
         keys: vec![Key::Part; count],
     };
-    for record in data[84..].chunks_exact(50) {
+    for record in data[84..].as_chunks::<50>().0 {
         let mut t = [0u32; 3];
         for (corner, slot) in t.iter_mut().enumerate() {
             let at = 12 + corner * 12;
