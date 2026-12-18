@@ -10,7 +10,8 @@
   display: flex;
   flex-direction: column;
 }
-.mdl-top { display: flex; flex-direction: column; gap: var(--fw-space-3); padding: var(--fw-space-4) var(--fw-space-8) var(--fw-space-3); }
+/* One row: site chips, search, filters, usage (owner, 2026-12-18); wraps only when narrow. */
+.mdl-top { padding: var(--fw-space-2) var(--fw-space-8); }
 
 .mdl-mono { font-family: var(--fw-mono); }
 .mdl-muted { color: var(--fw-muted); }
@@ -64,10 +65,17 @@
 .mdl-note--bad { color: var(--fw-danger); background: var(--fw-danger-bg); }
 
 /* ── tools: site chips, search, filters ───────────────────────────────────── */
-.mdl-tools { display: flex; flex-wrap: wrap; gap: var(--fw-space-3); align-items: center; }
+.mdl-tools { display: flex; flex-wrap: wrap; gap: var(--fw-space-2); align-items: center; }
 .mdl-site { display: inline-flex; align-items: center; gap: var(--fw-space-2); }
-.mdl-search { flex: 1 1 360px; display: flex; gap: var(--fw-space-2); align-items: center; min-width: 0; }
-.mdl-search__field { flex: 1; min-width: 0; max-width: 560px; }
+.mdl-search { flex: 1 1 280px; display: flex; gap: var(--fw-space-2); align-items: center; min-width: 0; }
+.mdl-search__field { flex: 1; min-width: 0; }
+.mdl-tools > .mdl-filters { margin: 0; }
+.mdl-usage { margin-left: auto; white-space: nowrap; }
+/* Wide screens: one row; the search field gives way first. */
+@media (min-width: 1200px) {
+  .mdl-tools { flex-wrap: nowrap; }
+  .mdl-search { flex-basis: 200px; }
+}
 .mdl-search__field .ui-input { width: 100%; box-sizing: border-box; }
 
 /* ── results ──────────────────────────────────────────────────────────────── */
@@ -204,7 +212,8 @@
     margin: calc(-1 * var(--fw-space-2)) calc(-1 * var(--fw-space-4)) calc(-1 * var(--fw-space-6));
     height: calc(100% + var(--fw-space-2) + var(--fw-space-6));
   }
-  .mdl-top { padding: var(--fw-space-2) var(--fw-space-4) var(--fw-space-2); }
+  .mdl-top { padding: var(--fw-space-2) var(--fw-space-4); }
+  .mdl-usage { margin-left: 0; white-space: normal; }
   .mdl-results { padding: 0 var(--fw-space-4) var(--fw-space-16); }
   .mdl-tools { gap: var(--fw-space-2); }
   .mdl-sites { overflow-x: auto; flex-wrap: nowrap; max-width: 100%; }

@@ -55,6 +55,8 @@ async function context(browser, opts) {
   ok(tiles >= 5, `MakerWorld home rows show cards (${tiles})`);
   const imgs = await page.locator(".mdl-card__img[src]").count();
   ok(imgs >= 3, `card images load through the proxy (${imgs})`);
+  const bar = await page.locator(".mdl-top").boundingBox().catch(() => null);
+  ok(bar && bar.height <= 80, `top bar is one row (${bar ? Math.round(bar.height) : "?"} px high)`);
   await shot(page, "01-home-makerworld");
 
   // Open the first card: inspector with licence, profiles and footer.

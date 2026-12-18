@@ -18,7 +18,7 @@ import {
 } from "../api/modelsWeb";
 import { usePerms } from "../auth/permissions";
 import { OVERLAY_INSPECTOR_QUERY, usePhone } from "../hooks/useMediaQuery";
-import { Button, EdgePanel, ExternalLink, FilterBar, PageHeader, type FilterDef } from "../ui";
+import { Button, EdgePanel, ExternalLink, FilterBar, type FilterDef } from "../ui";
 import {
   categoryOptions,
   commercialCodes,
@@ -190,7 +190,7 @@ export default function Models() {
       onChange: (v) => browse({ category: v }),
     });
   }
-  filters.push({ kind: "toggle", key: "commercial", label: "✔ Commercial use OK", pressed: commercial, onChange: setCommercial });
+  filters.push({ kind: "toggle", key: "commercial", label: "Commercial use OK", pressed: commercial, onChange: setCommercial });
   if (siteInfo && siteInfo.search_sorts.length) {
     filters.push({
       kind: "select",
@@ -252,16 +252,8 @@ export default function Models() {
 
   return (
     <div className="mdl-page">
+      <h1 className="ui-sr">Models</h1>
       <div className="mdl-top">
-      <PageHeader
-        title="Models"
-        stats={
-          <>
-            MakerWorld + Printables · imports land in the Library
-            {u ? ` · MakerWorld: ${usageText(u)}` : accounts.loaded ? " · MakerWorld: not signed in" : ""}
-          </>
-        }
-      />
       <div className="mdl-tools">
         <div role="group" aria-label="Site" className="ui-fbar__chips mdl-sites">
           {PICKS.map(([p, label]) => (
@@ -296,8 +288,16 @@ export default function Models() {
           </Button>
           {view.kind !== "home" && <Button onClick={goHome}>Back to home</Button>}
         </form>
+        <FilterBar className="mdl-filters" label="Model filters" filters={filters} onClear={() => { setCategory(""); setSort(""); setCommercial(false); }} />
+        {accounts.loaded && (
+          <span
+            className="mdl-label mdl-usage"
+            title={u ? `MakerWorld: ${usageText(u)}` : "MakerWorld: not signed in"}
+          >
+            {u ? `MakerWorld · ${u.limit != null ? `${u.today}/${u.limit}` : u.today} today` : "MakerWorld: signed out"}
+          </span>
+        )}
       </div>
-      <FilterBar className="mdl-filters" label="Model filters" filters={filters} onClear={() => { setCategory(""); setSort(""); setCommercial(false); }} />
       </div>
 
       <div className="mdl-body" data-inspector={target != null}>

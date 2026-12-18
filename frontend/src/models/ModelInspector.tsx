@@ -96,7 +96,11 @@ export default function ModelInspector({ target, card, fleet, accounts, imports,
         if (!live) return;
         setDetail(d);
         const ps = profiles(d);
-        const byLink = target.profileId ? ps.find((p) => p.profile_id === target.profileId) : undefined;
+        // A MakerWorld link's #profileId-<n> carries the print profile's id (the variant id);
+        // the profile's own setting id is accepted too.
+        const byLink = target.profileId
+          ? ps.find((p) => p.id === target.profileId) ?? ps.find((p) => p.profile_id === target.profileId)
+          : undefined;
         setProfile(byLink?.id ?? d.default_variant ?? ps[0]?.id ?? null);
         setOpenProfile(null);
         // Printables: model files picked, G-code left out (it is for someone else's printer).
@@ -272,8 +276,13 @@ export default function ModelInspector({ target, card, fleet, accounts, imports,
               title={locked.title}
               onClick={() => void start(false)}
             >
-              {busy ? "Starting…" : imported ? "In Library · Open" : chosen ? `Import '${chosen.title}' (3MF)` : "Pick a print profile"}
+              {busy ? "Starting…" : imported ? "In Library" : chosen ? `Import '${chosen.title}' (3MF)` : "Pick a print profile"}
             </Button>
+            {imported && (
+              <Button disabled={busy || !canImport} title={locked.title} onClick={() => void start(true)}>
+                Slice
+              </Button>
+            )}
             {!imported ? (
               <Button disabled={busy || !chosen || !canImport} title={locked.title} onClick={() => void start(true)}>
                 Import &amp; slice
@@ -315,8 +324,8 @@ export default function ModelInspector({ target, card, fleet, accounts, imports,
           <Button variant="primary" className="mdl-foot__main" disabled={busy || n === 0 || !canImport} title={locked.title} onClick={() => void start(false)}>
             {busy ? "Starting…" : allIn ? "In Library · Open" : n === 0 ? "Pick files to import" : `Import ${n} file${n === 1 ? "" : "s"}`}
           </Button>
-          <Button disabled={busy || n === 0 || !canImport} title={locked.title} onClick={() => void start(true, allIn)}>
-            {allIn ? "Import again & slice" : "Import & slice"}
+          <Button disabled={busy || n === 0 || !canImport} title={locked.title} onClick={() => void start(true)}>
+            {allIn ? "Slice" : "Import & slice"}
           </Button>
         </div>
         <div className="mdl-foot__sub">

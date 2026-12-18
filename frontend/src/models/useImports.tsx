@@ -36,7 +36,10 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 async function importedEntries(t: TransferInfo): Promise<LibraryEntry[]> {
   const listing = await lib.list(t.dest_path);
   const since = Date.parse(t.created_at) - 10_000;
-  return listing.entries.filter((e) => e.kind === "file" && Date.parse(e.added_at) >= since);
+  const files = listing.entries.filter((e) => e.kind === "file");
+  const fresh = files.filter((e) => Date.parse(e.added_at) >= since);
+  // An import over files already there keeps their dates: the folder is the model's own.
+  return fresh.length ? fresh : files;
 }
 
 export function useImports(onImported: (card: ModelCard) => void) {
@@ -45,6 +48,7 @@ export function useImports(onImported: (card: ModelCard) => void) {
   jobsRef.current = jobs;
   const { openSlicer } = useSlicer();
   const nav = useNavigate();
+  const early = useRef(new Map<string, TransferInfo>());
   const onImportedRef = useRef(onImported);
   onImportedRef.current = onImported;
 
@@ -78,6 +82,8 @@ export function useImports(onImported: (card: ModelCard) => void) {
       if (!ev.type.startsWith("transfer_")) return;
       const t = ev.transfer as TransferInfo;
       const job = jobsRef.current.find((j) => j.transferId === t.id);
+      // A fast import can finish before `start` has its transfer id: keep the news for it.
+      if (!job && ev.type === "transfer_finished") early.current.set(t.id, t);
       if (!job || job.state === "done" || job.state === "failed") return;
       if (ev.type === "transfer_finished") {
         void finish(job, t);
@@ -107,16 +113,27 @@ export function useImports(onImported: (card: ModelCard) => void) {
       };
       if (out.outcome === "already_in_library") {
         const entries = await Promise.all(out.entries.map((e) => lib.details(e.entry_id).then((d) => d.entry).catch(() => null)));
-        setJobs((prev) => [...prev.slice(-2), { ...job, state: "already", pct: 100, entries: entries.filter((e): e is LibraryEntry => e !== null) }]);
+        const have = entries.filter((e): e is LibraryEntry => e !== null);
+        // Already here: "Import & slice" goes straight to the Slicer, over Models (no
+        // "already in the Library" toast on top of it).
+        const models = have.filter((e) => isModelName(e.name)).map((e) => e.id);
+        if (slice && models.length) {
+          openSlicer({ libraryIds: models });
+          return;
+        }
+        setJobs((prev) => [...prev.slice(-2), { ...job, state: "already", pct: 100, entries: have }]);
         return;
       }
       const t = out.transfer;
       const skipped = out.skipped.length ? `${out.skipped.length} already in the Library, skipped.` : null;
       const next: ImportJob = { ...job, transferId: t.id, state: t.state === "queued" ? "waiting" : "running", note: t.note ?? skipped };
+      jobsRef.current = [...jobsRef.current, next];
       setJobs((prev) => [...prev.slice(-2), next]);
-      if (t.state === "done" || t.state === "failed") void finish(next, t);
+      const done = t.state === "done" || t.state === "failed" ? t : early.current.get(t.id);
+      early.current.delete(t.id);
+      if (done && (done.state === "done" || done.state === "failed" || done.state === "cancelled")) void finish(next, done);
     },
-    [finish],
+    [finish, openSlicer],
   );
 
   const dismiss = useCallback((key: number) => setJobs((prev) => prev.filter((j) => j.key !== key)), []);
