@@ -4,6 +4,8 @@ export interface ScenePlate {
   /** 1-based; 0 = objects standing outside every plate. */
   index: number;
   name: string;
+  /** The project's filaments (1-based) this plate prints with, supports included; empty = not known. */
+  filaments?: number[];
 }
 
 export interface SceneMesh {

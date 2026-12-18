@@ -631,6 +631,41 @@ export function missingFilaments(wants: FilWant[], picks: FilChoice[], loaded: L
   return out;
 }
 
+export interface PlateCheck {
+  /** The materials the plate prints with, as picked ("PLA", "PETG"). */
+  materials: string[];
+  /** Filaments (1-based) on the plate that aren't loaded. */
+  missing: number[];
+  /** More than one material family on the plate: Orca may refuse it (code -62). */
+  mixed: boolean;
+}
+
+/**
+ * Each plate's filaments as they will print: the material of the slot picked for each
+ * (else the file's own), which aren't loaded, and whether the plate mixes materials.
+ */
+export function plateChecks(
+  plateFils: Record<number, number[]>,
+  wants: FilWant[],
+  picks: FilChoice[],
+  loaded: LoadedLike[],
+  missing: number[],
+): Record<number, PlateCheck> {
+  const out: Record<number, PlateCheck> = {};
+  for (const [k, fils] of Object.entries(plateFils)) {
+    const mats = new Set<string>();
+    for (const f of fils) {
+      const c = picks[f - 1];
+      const slotMat = c?.kind === "slot" ? materialBase(loaded.find((s) => s.tool === c.slot)?.material) : null;
+      const m = slotMat ?? materialBase(wants[f - 1]?.material);
+      if (m) mats.add(m);
+    }
+    const materials = [...mats].sort();
+    out[Number(k)] = { materials, missing: fils.filter((f) => missing.includes(f - 1)), mixed: materials.length > 1 };
+  }
+  return out;
+}
+
 /** Orca refuses filaments far apart in temperature on one plate (code -62). */
 export function isTempMixError(error: string | null | undefined): boolean {
   return !!error && error.includes("code -62");

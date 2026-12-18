@@ -41,6 +41,7 @@ import {
   matchFilaments,
   missingFilaments,
   pickQuality,
+  plateChecks,
   type FilWant,
   sendTarget,
   groundOf,
@@ -94,6 +95,8 @@ interface Part {
   /** A multi-plate 3MF: each plate's triangles and name, for the plate tabs. */
   plateTris?: Record<number, Float32Array>;
   plateNames?: Record<number, string>;
+  /** Per plate, the file's filaments it prints with (1-based; supports included). */
+  plateFils?: Record<number, number[]>;
   /** A 3MF project's own filaments (more than one), and what the person picked for each. */
   projWants?: FilWant[];
   projFils?: FilChoice[];
@@ -244,17 +247,19 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
           const real = plates.filter((n) => n > 0);
           const plateTris: Record<number, Float32Array> = {};
           const plateNames: Record<number, string> = {};
+          const plateFils: Record<number, number[]> = {};
           if (real.length > 1) {
             for (const n of real) plateTris[n] = sceneTriangles(scene, n).tri;
             for (const pl of scene.plates) if (pl.index > 0 && pl.name) plateNames[pl.index] = pl.name;
           }
-          return { ...sceneTriangles(scene), plates, plateTris: real.length > 1 ? plateTris : undefined, plateNames };
+          for (const pl of scene.plates) if (pl.index > 0 && pl.filaments?.length) plateFils[pl.index] = pl.filaments;
+          return { ...sceneTriangles(scene), plates, plateTris: real.length > 1 ? plateTris : undefined, plateNames, plateFils };
         })
         .then(
-          ({ tri, colour, plates, plateTris, plateNames }) => {
+          ({ tri, colour, plates, plateTris, plateNames, plateFils }) => {
             // A project laid out on several plates keeps its layout: no auto-arrange by default.
             if (plateTris) setArrangeOn(false);
-            setParts((ps) => ps.map((p) => (p.key === key ? { ...p, tri, colour, plates, plateTris, plateNames } : p)));
+            setParts((ps) => ps.map((p) => (p.key === key ? { ...p, tri, colour, plates, plateTris, plateNames, plateFils } : p)));
           },
           (e) => setParts((ps) => ps.map((p) => (p.key === key ? { ...p, error: errText(e) } : p))),
         );
@@ -555,6 +560,16 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
   const prepPlates = prepPart ? Object.keys(prepPart.plateTris ?? {}).map(Number).sort((a, b) => a - b) : [];
   const prepNames = prepPart?.plateNames ?? {};
   const shownPlate = prepPlates.includes(viewPlate) ? viewPlate : (prepPlates[0] ?? 0);
+  // Each plate's filaments as they'll print: a missing one, or a mix Orca may refuse.
+  const checks =
+    prepPart?.plateFils && projPart?.projWants ? plateChecks(prepPart.plateFils, projPart.projWants, projFilsOf(projPart), loadedLike, missing) : {};
+  const checkNote = (n: number) => {
+    const c = checks[n];
+    if (!c) return "";
+    if (c.missing.length) return `needs filament ${c.missing.join(", ")} (${c.missing.map((f) => projPart?.projWants?.[f - 1]?.material ?? "?").join(", ")}), not loaded`;
+    if (c.mixed) return `${c.materials.join(" + ")}: OrcaSlicer may refuse this mix; the other plates still slice`;
+    return c.materials.join(" + ");
+  };
 
   const slice = async (use: Part[] = parts) => {
     if (block || busy || printerId == null) return;
@@ -988,13 +1003,63 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
                       type="button"
                       className="ui-btn ui-btn--small"
                       aria-pressed={shownPlate === n}
-                      title={prepNames[n] ? `Plate ${n}: ${prepNames[n]}` : undefined}
+                      title={[prepNames[n] ? `Plate ${n}: ${prepNames[n]}` : `Plate ${n}`, checkNote(n)].filter(Boolean).join(" · ")}
+                      data-check={checks[n]?.missing.length ? "missing" : checks[n]?.mixed ? "mixed" : checks[n] ? "ok" : undefined}
                       onClick={() => setViewPlate(n)}
                     >
                       Plate {n}
+                      {(checks[n]?.missing.length || checks[n]?.mixed) && (
+                        <span className="slx-plates__flag" aria-label={checkNote(n)}>
+                          !
+                        </span>
+                      )}
                     </button>
                   ))}
-                  {prepNames[shownPlate] && <span className="slx-plates__name">{prepNames[shownPlate]}</span>}
+                  {(prepNames[shownPlate] || checks[shownPlate]) && (
+                    <span className="slx-plates__name">
+                      {[prepNames[shownPlate], checkNote(shownPlate)].filter(Boolean).join(" · ")}
+                    </span>
+                  )}
+                </div>
+              )}
+              {stage === "result" && job && job.refused.length > 0 && (
+                <div className="slx-refused" role="region" aria-label="Plates not sliced">
+                  <p className="slx-note-sm">
+                    <strong>
+                      {job.refused.length === 1 ? `Plate ${job.refused[0].index} wasn't` : `Plates ${job.refused.map((r) => r.index).join(", ")} weren't`} sliced
+                    </strong>
+                    {isTempMixError(job.refused[0].reason)
+                      ? ": OrcaSlicer won't print their filaments together (temperatures too far apart). The other plates are here."
+                      : `: ${job.refused[0].reason}`}
+                  </p>
+                  <div className="slx-ask__row">
+                    <button
+                      type="button"
+                      className="ui-btn ui-btn--small"
+                      onClick={() => {
+                        editing.current = job;
+                        setJob(null);
+                        if (missing.length) setRemap(missing[0]);
+                      }}
+                    >
+                      Remap filaments
+                    </button>
+                    {job.refused.map((r) => (
+                      <button
+                        key={r.index}
+                        type="button"
+                        className="ui-btn ui-btn--small"
+                        onClick={() => {
+                          editing.current = job;
+                          setJob(null);
+                          setSlicePlate(r.index);
+                          setViewPlate(r.index);
+                        }}
+                      >
+                        Slice plate {r.index} on its own
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
               {stage === "result" && nPlates > 1 && (

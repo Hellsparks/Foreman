@@ -24,6 +24,8 @@ import {
   pickQuality,
   missingFilaments,
   materialBase,
+  plateChecks,
+  type FilChoice,
   setValues,
   sizeAfter,
   sortPrinters,
@@ -48,6 +50,7 @@ const job = (state: SliceJobInfo["state"]): SliceJobInfo => ({
   progress: null,
   error: null,
   plates: [],
+  refused: [],
   warnings: [],
   machine: "Bambu Lab A1 0.4 nozzle",
   process: "0.20mm Standard @BBL A1",
@@ -330,6 +333,23 @@ describe("a 3MF project's filaments", () => {
     expect(matchFilaments(wants, [])).toEqual([{ kind: "auto" }, { kind: "auto" }]);
     // A printer that reports no materials can't be checked: nothing is "missing".
     expect(missingFilaments(wants, [{ kind: "auto" }, { kind: "auto" }], [], [false, false])).toEqual([]);
+  });
+  it("checks each plate's filaments as they will print", () => {
+    const wants = [
+      { material: "PLA", colour: "#AFB1AE" },
+      { material: "PETG", colour: "#FFFFFF" },
+    ];
+    const withPetg = [...loaded];
+    const picks: FilChoice[] = [
+      { kind: "slot", slot: 1 },
+      { kind: "slot", slot: 3 },
+    ];
+    const c = plateChecks({ 1: [1], 3: [1, 2] }, wants, picks, withPetg, []);
+    expect(c[1]).toEqual({ materials: ["PLA"], missing: [], mixed: false });
+    expect(c[3]).toEqual({ materials: ["PETG", "PLA"], missing: [], mixed: true });
+    // PETG not loaded (missing): the plate says so instead.
+    const c2 = plateChecks({ 3: [1, 2] }, wants, [picks[0], { kind: "slot", slot: 0 }], withPetg, [1]);
+    expect(c2[3].missing).toEqual([2]);
   });
   it("matches material families, not exact names", () => {
     expect(materialBase("PLA+")).toBe("PLA");

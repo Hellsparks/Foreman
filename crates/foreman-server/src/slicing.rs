@@ -27,7 +27,7 @@ use foreman_core::{
     slicer::{
         datadir::{owner_orca_dirs, DataDir, FOREMAN_USER},
         discover::{discover, Env},
-        job::{SliceJobInfo, SliceState},
+        job::{RefusedPlate, SliceJobInfo, SliceState},
         mesh::{bed_centre, Mesh},
         output::SliceWarning,
         presets::{
@@ -1803,6 +1803,7 @@ async fn start_inner(
         progress: None,
         error: None,
         plates: Vec::new(),
+        refused: Vec::new(),
         warnings: nozzle_warning(presets.nozzle, presets.installed)
             .into_iter()
             .collect(),
@@ -1929,7 +1930,29 @@ async fn run_job(
     let cb = move |p| {
         let _ = ptx.send(p);
     };
-    let result = backend.slice(&spec, &cb, cancel.clone()).await;
+    let mut result = backend.slice(&spec, &cb, cancel.clone()).await;
+    // Every plate of a project, refused for one plate's filament mix: the plates that
+    // slice are sliced one by one and put back together; the others are listed.
+    let mut refused = Vec::new();
+    if let Err(e) = &result {
+        if !cancel.is_cancelled()
+            && spec.plate == 0
+            && temp_mix(&e.to_string())
+            && one_project(&spec)
+        {
+            info!(
+                job = id,
+                "slicer: a plate's filaments are refused, slicing plate by plate"
+            );
+            match plate_by_plate(&*backend, &spec, &cb, &cancel).await {
+                Ok((outcome, r)) => {
+                    result = Ok(outcome);
+                    refused = r;
+                }
+                Err(e2) => warn!(job = id, "slicer: plate by plate gave nothing: {e2}"),
+            }
+        }
+    }
     drop(cb);
     let _ = forward.await;
     presets.remove();
@@ -1963,6 +1986,7 @@ async fn run_job(
             sl.update(id, |j| {
                 j.info.state = SliceState::Done;
                 j.info.plates = plates;
+                j.info.refused = refused;
                 j.info.warnings.extend(warnings);
                 j.info.finished_at = Some(now());
                 j.outcome = Some(outcome);
@@ -1999,6 +2023,115 @@ async fn run_job(
             .await;
         }
     }
+}
+
+/// Orca's refusal of filaments too far apart in temperature on one plate (code -62).
+fn temp_mix(error: &str) -> bool {
+    error.contains("(code -62)")
+}
+
+/// The slice is one 3MF project (its own plates), not loose models.
+fn one_project(spec: &SliceSpec) -> bool {
+    spec.models.len() == 1
+        && spec.models[0]
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("3mf"))
+}
+
+/// Orca's message without the error kind ("invalid input: ").
+fn plain_error(e: &AppError) -> String {
+    let t = e.to_string();
+    t.strip_prefix("invalid input: ")
+        .map(str::to_owned)
+        .unwrap_or(t)
+}
+
+/// Slices each plate of the project on its own (`--slice N`, each in its own folder) and
+/// merges the ones that worked into the job's `out/` as one every-plate result.
+async fn plate_by_plate(
+    backend: &dyn SlicerBackend,
+    spec: &SliceSpec,
+    progress: &(dyn Fn(foreman_core::slicer::SliceProgress) + Send + Sync),
+    cancel: &CancellationToken,
+) -> Result<(SliceOutcome, Vec<RefusedPlate>), AppError> {
+    let model = spec.models[0].clone();
+    let plates =
+        tokio::task::spawn_blocking(move || foreman_core::library::model::project_plates(&model))
+            .await
+            .map_err(|e| AppError::Internal(e.to_string()))??;
+    let mut done: Vec<(u32, SliceOutcome)> = Vec::new();
+    let mut refused = Vec::new();
+    for n in plates {
+        if cancel.is_cancelled() {
+            return Err(AppError::InvalidInput("cancelled".into()));
+        }
+        let mut one = spec.clone();
+        one.plate = n;
+        one.job_dir = spec.job_dir.join(format!("plate-{n}"));
+        std::fs::create_dir_all(&one.job_dir).map_err(|e| AppError::Internal(e.to_string()))?;
+        match backend.slice(&one, progress, cancel.clone()).await {
+            Ok(o) => done.push((n, o)),
+            Err(e) => refused.push(RefusedPlate {
+                index: n,
+                reason: plain_error(&e),
+            }),
+        }
+    }
+    if done.is_empty() {
+        return Err(AppError::InvalidInput("no plate could be sliced".into()));
+    }
+    let out = spec.job_dir.join("out");
+    let dest = out.join(&spec.output_name);
+    let parts: Vec<(u32, PathBuf)> = done.iter().map(|(n, o)| (*n, o.three_mf.clone())).collect();
+    let copies: Vec<PathBuf> = done
+        .iter()
+        .flat_map(|(n, o)| {
+            let dir = o
+                .three_mf
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_default();
+            [
+                dir.join(format!("plate_{n}.gcode")),
+                dir.join(format!("plate_{n}.statistics.json")),
+            ]
+        })
+        .collect();
+    let (out2, dest2) = (out.clone(), dest.clone());
+    tokio::task::spawn_blocking(move || -> Result<(), String> {
+        std::fs::create_dir_all(&out2).map_err(|e| e.to_string())?;
+        for f in copies.iter().filter(|f| f.is_file()) {
+            if let Some(name) = f.file_name() {
+                std::fs::copy(f, out2.join(name)).map_err(|e| e.to_string())?;
+            }
+        }
+        foreman_core::slicer::merge::merge_plates(&parts, &dest2)
+    })
+    .await
+    .map_err(|e| AppError::Internal(e.to_string()))?
+    .map_err(|e| AppError::Internal(format!("merging the plates: {e}")))?;
+    let mut result = done[0].1.result.clone();
+    result.plates = done
+        .iter()
+        .flat_map(|(_, o)| o.result.plates.clone())
+        .collect();
+    // Each run repeats the project's own warnings: keep one of each.
+    result.warnings = Vec::new();
+    for w in done.iter().flat_map(|(_, o)| o.result.warnings.iter()) {
+        if !result.warnings.contains(w) {
+            result.warnings.push(w.clone());
+        }
+    }
+    let outcome = SliceOutcome {
+        result,
+        plates: foreman_core::slicer::output::read_all_stats(&out),
+        three_mf: dest,
+        gcode: foreman_core::slicer::output::plate_files(&out, ".gcode")
+            .into_iter()
+            .map(|(_, p)| p)
+            .collect(),
+    };
+    Ok((outcome, refused))
 }
 
 /// A printer name as one Library folder name (no slashes, no dot names).

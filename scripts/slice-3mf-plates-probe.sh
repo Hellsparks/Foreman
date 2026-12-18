@@ -27,6 +27,7 @@ for arrange in $modes; do
     case "$(jq -r .state <<<"$j")" in done|failed|cancelled) break ;; esac
     sleep 3
   done
-  echo "arrange=$arrange: $(jq -c '{state, plates: [.plates[].index], error}' <<<"$j" | cut -c1-300)"
-  curl -s -m 10 -o /dev/null -X DELETE "${h[@]}" "$base/api/slicing/jobs/$job"
+  echo "arrange=$arrange: $(jq -c '{state, plates: [.plates[].index], refused: [(.refused // [])[] | .index], error}' <<<"$j" | cut -c1-300)"
+  # KEEP=1 leaves the job (its folder is <data-dir>/slicing/<id>) to look inside.
+  if [ -n "${KEEP:-}" ]; then echo "kept job $job"; else curl -s -m 10 -o /dev/null -X DELETE "${h[@]}" "$base/api/slicing/jobs/$job"; fi
 done

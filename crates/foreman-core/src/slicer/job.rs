@@ -32,6 +32,14 @@ impl SliceState {
     }
 }
 
+/// A plate OrcaSlicer would not slice, and why (its message).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RefusedPlate {
+    pub index: u32,
+    pub reason: String,
+}
+
 /// One slice job.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -48,6 +56,9 @@ pub struct SliceJobInfo {
     /// Why it failed (Orca's message), when it did.
     pub error: Option<String>,
     pub plates: Vec<PlateStats>,
+    /// Plates OrcaSlicer refused when every plate was sliced (the others are in `plates`).
+    #[serde(default)]
+    pub refused: Vec<RefusedPlate>,
     pub warnings: Vec<SliceWarning>,
     /// Machine / process / filament presets used.
     pub machine: String,

@@ -93,6 +93,9 @@ let loadCall = null;
     ok(!(await go.isEnabled()), "Slice waits for the remap");
     const status = (await dlg.locator("footer").textContent()) ?? "";
     ok(/Filament 2 \(PETG\) isn't loaded/.test(status), "the status says which filament");
+    const tabs = dlg.getByRole("group", { name: "Plates in the file" }).getByRole("button");
+    const flags = async () => (await tabs.evaluateAll((bs) => bs.map((b) => b.getAttribute("data-check")))).join(",");
+    ok((await flags()) === "ok,ok,missing,missing,ok,ok,ok", `plates 3 and 4 need the PETG (${await flags()})`);
     await page.screenshot({ path: path.join(OUT, "1-missing.png") });
 
     await missing.getByRole("button", { name: "Remap or load…" }).click();
@@ -127,6 +130,7 @@ let loadCall = null;
     const row = (await fils.nth(1).textContent()) ?? "";
     ok(row.includes("White PETG"), `filament 2 now prints from the PETG ("${row.replace(/\s+/g, " ").slice(0, 60)}")`);
     ok(await go.isEnabled(), "Slice is ready");
+    ok((await flags()) === "ok,ok,mixed,mixed,ok,ok,ok", `plates 3 and 4 now mix PETG and PLA (${await flags()})`);
     await page.screenshot({ path: path.join(OUT, "4-loaded.png") });
     ok(errors.length === 0, `no page errors${errors.length ? `: ${errors[0]}` : ""}`);
   } catch (e) {
