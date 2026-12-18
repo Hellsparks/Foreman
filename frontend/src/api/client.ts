@@ -59,6 +59,11 @@ async function errorText(res: Response, fallback: string): Promise<string> {
 async function parseBody<T>(res: Response): Promise<T> {
   if (res.status === 204) return undefined as T;
   const text = await res.text();
+  // A web page instead of an answer: the request reached something other than Foreman's
+  // API (in the desktop app, its own page while the server connection is down).
+  if (/^\s*</.test(text)) {
+    throw new ApiError(res.status, "Foreman's server didn't answer this (got a web page). Check the connection and try again.", "not_api");
+  }
   return (text ? JSON.parse(text) : undefined) as T;
 }
 

@@ -70,7 +70,8 @@
 .mdl-search { flex: 1 1 280px; display: flex; gap: var(--fw-space-2); align-items: center; min-width: 0; }
 .mdl-search__field { flex: 1; min-width: 0; }
 .mdl-tools > .mdl-filters { margin: 0; }
-.mdl-usage { margin-left: auto; white-space: nowrap; }
+/* Never overflows the bar: it shrinks to an ellipsis (full text in its tooltip). */
+.mdl-usage { margin-left: auto; white-space: nowrap; flex: 0 1 auto; min-width: 4ch; overflow: hidden; text-overflow: ellipsis; }
 /* Wide screens: one row; the search field gives way first. */
 @media (min-width: 1200px) {
   .mdl-tools { flex-wrap: nowrap; }
