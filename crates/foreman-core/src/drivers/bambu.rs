@@ -1750,6 +1750,26 @@ impl PrinterDriver for BambuDriver {
         for (payload, qos1) in payloads {
             self.publish(payload, qos1).await?;
         }
+        // The A1 and P1 send `lights_report` only in a full report, not in the
+        // updates after a switch: show the state the printer accepted.
+        if let PrinterCommand::SetLight {
+            brightness,
+            node: light,
+            ..
+        } = &cmd
+        {
+            let ps = {
+                let mut s = self.status.write().await;
+                let mode = if *brightness > 0.0 { "on" } else { "off" };
+                s.lights
+                    .insert(light.clone().unwrap_or(node), mode.to_owned());
+                s.to_printer_status()
+            };
+            let _ = self.bus_tx.send(ServerEvent::PrinterStatus {
+                printer_id: self.config.printer_id,
+                status: ps,
+            });
+        }
         Ok(())
     }
 
