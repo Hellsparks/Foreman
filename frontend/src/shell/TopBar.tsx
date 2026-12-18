@@ -17,7 +17,7 @@ export const TOPBAR_ACTIONS_ID = "topbar-actions-slot";
 
 const PAGE_TITLES: [string, string][] = [
   ["/fleet", "Fleet"], ["/printer", "Printer"], ["/jobs", "Jobs"], ["/library", "Library"],
-  ["/projects", "Projects"], ["/filament", "Filament"], ["/service", "Service"],
+  ["/models", "Models"], ["/projects", "Projects"], ["/filament", "Filament"], ["/service", "Service"],
   ["/tools", "Tools"], ["/settings", "Settings"], ["/attention", "Attention"],
   ["/setup", "Setup"],
 ];

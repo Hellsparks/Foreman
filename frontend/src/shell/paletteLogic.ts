@@ -29,6 +29,7 @@ export const ACTIONS: PaletteAction[] = [
   { id: "go-jobs", label: "Go to Jobs", keywords: "queue", href: "/jobs" },
   { id: "go-history", label: "Print history", keywords: "jobs past finished failed", href: "/jobs?tab=history" },
   { id: "go-library", label: "Go to Library", keywords: "files models gcode", href: "/library" },
+  { id: "go-models", label: "Go to Models", keywords: "makerworld printables download browse search", href: "/models" },
   { id: "go-projects", label: "Go to Projects", href: "/projects" },
   { id: "go-filament", label: "Go to Filament", keywords: "spools", href: "/filament", needsSpools: true },
   { id: "go-filaments", label: "Filaments", keywords: "materials catalogue", href: "/filament?tab=filaments", needsSpools: true },

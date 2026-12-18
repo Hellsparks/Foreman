@@ -64,6 +64,7 @@ describe("Settings sections", () => {
   it("lists the sections in the agreed order", () => {
     expect(SETTINGS_SECTIONS.map((s) => s.label)).toEqual([
       "Appearance",
+      "Model sites",
       "Printers",
       "Slicing",
       "Slicers",
@@ -108,7 +109,7 @@ describe("Settings sections", () => {
         </PermsProvider>,
       ),
     );
-    expect(links().map((a) => a.textContent)).toEqual(["Appearance", "Security & access", "Notifications", "About"]);
+    expect(links().map((a) => a.textContent)).toEqual(["Appearance", "Model sites", "Security & access", "Notifications", "About"]);
     // A typed URL to a section they can't use falls back to the first one.
     expect(path).toBe("/settings/appearance");
   });
