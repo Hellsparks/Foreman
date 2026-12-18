@@ -263,6 +263,8 @@ export interface PrinterCapabilities {
   ams_slot_count: number | null;
   camera_type: string | null;
   printer_model: string | null;
+  /** Hottest nozzle temperature, °C. */
+  max_nozzle_temp?: number | null;
 }
 
 /** POST body that doesn't return JSON (204 No Content). */
