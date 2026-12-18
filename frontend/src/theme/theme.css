@@ -117,3 +117,10 @@
     --fw-line-height: 1.35;
   }
 }
+
+/* A button without a colour of its own takes the page's text colour. Left alone,
+   each browser paints its own: blue on Safari and iOS (they read as links),
+   off-white in Firefox, black or white in Chrome. Classes that set a colour win. */
+button {
+  color: inherit;
+}
