@@ -573,28 +573,97 @@ function rgb(h: string): [number, number, number] {
   return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) || 0) as [number, number, number];
 }
 
+/** A material's family for matching: "PLA+", "PLA Silk", "pla" → "PLA"; "PETG-CF" → "PETG". */
+export function materialBase(m: string | null | undefined): string | null {
+  const t = m?.trim().split(/[^A-Za-z0-9]/)[0]?.toUpperCase();
+  return t ? t : null;
+}
+
+export type LoadedLike = { tool: number; material: string | null; colour: string | null };
+
+/** Loaded slots, the nearest colour to `colour` first (slots with no colour last). */
+export function byColour<T extends { colour: string | null }>(slots: T[], colour: string | null): T[] {
+  const want = hexOf(colour);
+  if (!want) return [...slots];
+  const [r, g, b] = rgb(want);
+  const dist = (s: T) => {
+    const h = hexOf(s.colour);
+    if (!h) return Number.MAX_SAFE_INTEGER;
+    const [r2, g2, b2] = rgb(h);
+    return (r - r2) ** 2 + (g - g2) ** 2 + (b - b2) ** 2;
+  };
+  return [...slots].sort((a, b2) => dist(a) - dist(b2));
+}
+
 /**
- * A loaded slot for each filament of a 3MF project: same material first, then the nearest
- * colour; nothing of that material loaded = "auto" (a generic profile of the material the
- * server picks). Slots may repeat: two grey filaments can share one grey spool.
+ * A loaded slot for each filament of a 3MF project: same material, nearest colour. With
+ * nothing of that material loaded, the nearest colour of any material; the filament is
+ * then "missing" (see [`missingFilaments`]) until the person remaps or loads it. No slot
+ * at all = "auto". Slots may repeat: two grey filaments can share one grey spool.
  */
-export function matchFilaments(wants: FilWant[], loaded: { tool: number; material: string | null; colour: string | null }[]): FilChoice[] {
+export function matchFilaments(wants: FilWant[], loaded: LoadedLike[]): FilChoice[] {
   return wants.map((w) => {
-    const mat = w.material?.toUpperCase() ?? null;
-    const same = loaded.filter((s) => mat != null && s.material?.toUpperCase() === mat);
-    if (!same.length) return { kind: "auto" };
-    const want = hexOf(w.colour);
-    if (!want) return { kind: "slot", slot: same[0].tool };
-    const [r, g, b] = rgb(want);
-    const dist = (s: { colour: string | null }) => {
-      const h = hexOf(s.colour);
-      if (!h) return Number.MAX_SAFE_INTEGER;
-      const [r2, g2, b2] = rgb(h);
-      return (r - r2) ** 2 + (g - g2) ** 2 + (b - b2) ** 2;
-    };
-    const best = same.reduce((a, s) => (dist(s) < dist(a) ? s : a), same[0]);
-    return { kind: "slot", slot: best.tool };
+    const mat = materialBase(w.material);
+    const same = loaded.filter((s) => mat != null && materialBase(s.material) === mat);
+    const pool = same.length ? same : loaded.filter((s) => s.material || s.colour);
+    const best = byColour(pool, w.colour)[0];
+    return best ? { kind: "slot", slot: best.tool } : { kind: "auto" };
   });
+}
+
+/**
+ * The project filaments whose pick prints a different material than the file asks for
+ * and that the person hasn't accepted yet: these need a remap or a spool loaded.
+ */
+export function missingFilaments(wants: FilWant[], picks: FilChoice[], loaded: LoadedLike[], accepted: boolean[]): number[] {
+  const out: number[] = [];
+  // A printer that says nothing about what it holds can't be checked.
+  if (!loaded.some((s) => materialBase(s.material))) return out;
+  wants.forEach((w, i) => {
+    const want = materialBase(w.material);
+    if (!want || accepted[i]) return;
+    const c = picks[i];
+    const got = c?.kind === "slot" ? materialBase(loaded.find((s) => s.tool === c.slot)?.material) : null;
+    // A spool from stock was picked by hand: that's the person's choice.
+    if (c?.kind === "spool") return;
+    if (got !== want) out.push(i);
+  });
+  return out;
+}
+
+export interface PlateCheck {
+  /** The materials the plate prints with, as picked ("PLA", "PETG"). */
+  materials: string[];
+  /** Filaments (1-based) on the plate that aren't loaded. */
+  missing: number[];
+  /** More than one material family on the plate: Orca may refuse it (code -62). */
+  mixed: boolean;
+}
+
+/**
+ * Each plate's filaments as they will print: the material of the slot picked for each
+ * (else the file's own), which aren't loaded, and whether the plate mixes materials.
+ */
+export function plateChecks(
+  plateFils: Record<number, number[]>,
+  wants: FilWant[],
+  picks: FilChoice[],
+  loaded: LoadedLike[],
+  missing: number[],
+): Record<number, PlateCheck> {
+  const out: Record<number, PlateCheck> = {};
+  for (const [k, fils] of Object.entries(plateFils)) {
+    const mats = new Set<string>();
+    for (const f of fils) {
+      const c = picks[f - 1];
+      const slotMat = c?.kind === "slot" ? materialBase(loaded.find((s) => s.tool === c.slot)?.material) : null;
+      const m = slotMat ?? materialBase(wants[f - 1]?.material);
+      if (m) mats.add(m);
+    }
+    const materials = [...mats].sort();
+    out[Number(k)] = { materials, missing: fils.filter((f) => missing.includes(f - 1)), mixed: materials.length > 1 };
+  }
+  return out;
 }
 
 /** Orca refuses filaments far apart in temperature on one plate (code -62). */

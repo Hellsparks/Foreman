@@ -12,6 +12,7 @@
 pub mod datadir;
 pub mod discover;
 pub mod job;
+pub mod merge;
 pub mod mesh;
 pub mod output;
 pub mod presets;

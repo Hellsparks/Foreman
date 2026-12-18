@@ -59,6 +59,9 @@ pub struct ScenePlate {
     /// 1-based; 0 = objects standing outside every plate.
     pub index: u32,
     pub name: String,
+    /// The project's filaments (1-based) its objects and their supports print with, as
+    /// the project file sets them (painted colours not counted). Empty = not known.
+    pub filaments: Vec<u32>,
 }
 
 #[derive(Debug, Serialize)]
@@ -460,6 +463,7 @@ fn load_stl(path: &Path, budget: usize) -> Result<Vec<u8>, AppError> {
         vec![ScenePlate {
             index: 1,
             name: String::new(),
+            filaments: Vec::new(),
         }],
         vec![PartColour::default()],
         &Palette::default(),
@@ -706,6 +710,41 @@ struct ObjectConfig {
     parts: HashMap<u32, (Option<u32>, bool)>,
     /// PrusaSlicer volumes: first and last triangle, filament, printable geometry.
     volumes: Vec<(usize, usize, Option<u32>, bool)>,
+    /// The object's own support settings (else the project's): on, support filament,
+    /// interface filament (0 = whatever the object prints with).
+    support: Option<bool>,
+    support_filament: Option<u32>,
+    interface_filament: Option<u32>,
+}
+
+/// The project's support settings (`Metadata/project_settings.config`).
+#[derive(Default, Clone, Copy)]
+struct SupportDefaults {
+    on: bool,
+    filament: u32,
+    interface: u32,
+}
+
+impl ObjectConfig {
+    /// The filaments this object prints with (1-based): its own, its parts' and volumes',
+    /// and its support's when support is on. Painted colours are not counted.
+    fn filaments(&self, d: SupportDefaults) -> Vec<u32> {
+        let own = self.filament.unwrap_or(1);
+        let mut out = vec![own];
+        out.extend(self.parts.values().filter_map(|p| p.0));
+        out.extend(self.volumes.iter().filter_map(|v| v.2));
+        if self.support.unwrap_or(d.on) {
+            for f in [
+                self.support_filament.unwrap_or(d.filament),
+                self.interface_filament.unwrap_or(d.interface),
+            ] {
+                out.push(if f == 0 { own } else { f });
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
 }
 
 #[derive(Default)]
@@ -797,10 +836,15 @@ fn parse_config(xml: &str, config: &mut Config) {
                                     p.0 = filament;
                                 }
                             }
-                        } else if key == "extruder" {
-                            o.filament = filament;
-                        } else if key == "name" {
-                            o.name = value;
+                        } else {
+                            match key.as_str() {
+                                "extruder" => o.filament = filament,
+                                "name" => o.name = value,
+                                "enable_support" => o.support = Some(value == "1"),
+                                "support_filament" => o.support_filament = number,
+                                "support_interface_filament" => o.interface_filament = number,
+                                _ => {}
+                            }
                         }
                     }
                 }
@@ -1033,6 +1077,7 @@ struct Walked {
     colours: Vec<PartColour>,
     config: Config,
     palette: Palette,
+    support: SupportDefaults,
 }
 
 fn load_3mf(path: &Path, budget: usize) -> Result<Vec<u8>, AppError> {
@@ -1042,13 +1087,29 @@ fn load_3mf(path: &Path, budget: usize) -> Result<Vec<u8>, AppError> {
         colours,
         config,
         palette,
+        support,
     } = walk_3mf(path)?;
     let mut plates: Vec<ScenePlate> = config
         .plates
         .iter()
-        .map(|p| ScenePlate {
-            index: p.index,
-            name: p.name.clone(),
+        .map(|p| {
+            let mut filaments: Vec<u32> = p
+                .instances
+                .iter()
+                .flat_map(|(id, _)| {
+                    config
+                        .objects
+                        .get(id)
+                        .map_or(vec![1], |o| o.filaments(support))
+                })
+                .collect();
+            filaments.sort_unstable();
+            filaments.dedup();
+            ScenePlate {
+                index: p.index,
+                name: p.name.clone(),
+                filaments,
+            }
         })
         .collect();
     plates.sort_by_key(|p| p.index);
@@ -1056,11 +1117,13 @@ fn load_3mf(path: &Path, budget: usize) -> Result<Vec<u8>, AppError> {
         plates.push(ScenePlate {
             index: 1,
             name: String::new(),
+            filaments: Vec::new(),
         });
     } else if parts.iter().any(|p| p.plate == 0) {
         plates.push(ScenePlate {
             index: 0,
             name: String::new(),
+            filaments: Vec::new(),
         });
     }
     encode(meshes, parts, plates, colours, &palette, budget)
@@ -1068,6 +1131,15 @@ fn load_3mf(path: &Path, budget: usize) -> Result<Vec<u8>, AppError> {
 
 /// One triangle, three corners in millimetres.
 pub type Triangle = [[f64; 3]; 3];
+
+/// The plates of a 3MF project that have parts on them (1-based, sorted).
+pub fn project_plates(path: &Path) -> Result<Vec<u32>, AppError> {
+    let w = walk_3mf(path)?;
+    let mut plates: Vec<u32> = w.parts.iter().map(|p| p.plate).filter(|p| *p > 0).collect();
+    plates.sort_unstable();
+    plates.dedup();
+    Ok(plates)
+}
 
 /// The printed geometry of one plate of a 3MF (default: the first plate with parts), in
 /// millimetres, every part placed as the project lays it out, with the plates that have
@@ -1137,6 +1209,7 @@ fn walk_3mf(path: &Path) -> Result<Walked, AppError> {
         }
     }
     let filaments = filament_colours(&mut pkg);
+    let support = support_defaults(&mut pkg);
 
     let mut builder = Builder {
         pkg,
@@ -1205,7 +1278,32 @@ fn walk_3mf(path: &Path) -> Result<Walked, AppError> {
         colours: builder.colours,
         config,
         palette,
+        support,
     })
+}
+
+/// The project's support settings; none = support off, filaments "as the object".
+fn support_defaults<R: Read + Seek>(pkg: &mut Package<R>) -> SupportDefaults {
+    let Ok(Some(json)) = pkg.text("Metadata/project_settings.config") else {
+        return SupportDefaults::default();
+    };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&json) else {
+        return SupportDefaults::default();
+    };
+    let num = |k: &str| {
+        v.get(k)
+            .and_then(|x| {
+                x.as_str()
+                    .and_then(|s| s.parse().ok())
+                    .or_else(|| x.as_u64().and_then(|n| u32::try_from(n).ok()))
+            })
+            .unwrap_or(0)
+    };
+    SupportDefaults {
+        on: num("enable_support") == 1,
+        filament: num("support_filament"),
+        interface: num("support_interface_filament"),
+    }
 }
 
 #[cfg(test)]
@@ -1370,7 +1468,8 @@ mod tests {
             <build><item objectid="2" transform="1 0 0 0 1 0 0 0 1 100 0 0"/>
               <item objectid="2" transform="1 0 0 0 1 0 0 0 1 400 0 0"/></build></model>"#;
         let settings = r#"<config><object id="2"><metadata key="name" value="Knob"/>
-              <metadata key="extruder" value="2"/></object>
+              <metadata key="extruder" value="2"/><metadata key="enable_support" value="1"/>
+              <metadata key="support_interface_filament" value="3"/></object>
             <plate><metadata key="plater_id" value="1"/><model_instance>
               <metadata key="object_id" value="2"/><metadata key="instance_id" value="0"/></model_instance></plate>
             <plate><metadata key="plater_id" value="2"/><metadata key="plater_name" value="Lid &amp; Hinge"/><model_instance>
@@ -1391,6 +1490,9 @@ mod tests {
         let h = header(&load(&path, "3mf").unwrap());
         assert_eq!(h["plates"].as_array().unwrap().len(), 2);
         assert_eq!(h["plates"][1]["name"], "Lid & Hinge", "entities resolved");
+        // The object prints with filament 2, its support interface with 3; support
+        // itself is "as the object" (0).
+        assert_eq!(h["plates"][0]["filaments"], serde_json::json!([2, 3]));
         assert_eq!(h["meshes"].as_array().unwrap().len(), 1, "instances share");
         assert_eq!(h["triangles"], 4);
         let parts = h["parts"].as_array().unwrap();

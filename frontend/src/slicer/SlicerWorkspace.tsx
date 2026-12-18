@@ -22,6 +22,7 @@ import Checkbox from "../ui/Checkbox";
 import Select from "../ui/Select";
 import { parseScene } from "../viewer/scene";
 import { isModelName, isStlName } from "./models";
+import RemapPanel from "./RemapPanel";
 import type { SlicerOpen } from "./SlicerProvider";
 import { createPrepareStage, type PrepareStage } from "./prepareStage";
 import {
@@ -38,7 +39,9 @@ import {
   gramsPerFilament,
   isTempMixError,
   matchFilaments,
+  missingFilaments,
   pickQuality,
+  plateChecks,
   type FilWant,
   sendTarget,
   groundOf,
@@ -92,9 +95,13 @@ interface Part {
   /** A multi-plate 3MF: each plate's triangles and name, for the plate tabs. */
   plateTris?: Record<number, Float32Array>;
   plateNames?: Record<number, string>;
+  /** Per plate, the file's filaments it prints with (1-based; supports included). */
+  plateFils?: Record<number, number[]>;
   /** A 3MF project's own filaments (more than one), and what the person picked for each. */
   projWants?: FilWant[];
   projFils?: FilChoice[];
+  /** Per file filament: the person chose its slot themselves (a different material is fine). */
+  projOk?: boolean[];
   /** Slice only the geometry of `plate`: OrcaSlicer can't open the project. */
   modelOnly?: boolean;
   plate?: number;
@@ -182,6 +189,8 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
   const [overrides, setOverrides] = useState<Values>(start.overrides ?? {});
   const [tab, setTab] = useState<Tab>("support");
   const [allOpen, setAllOpen] = useState(false);
+  /** The file filament being remapped or loaded (0-based), if any. */
+  const [remap, setRemap] = useState<number | null>(null);
   const [faceTool, setFaceTool] = useState(false);
   const [arrangeOn, setArrangeOn] = useState(true);
   const [orient, setOrient] = useState(false);
@@ -236,17 +245,19 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
           const real = plates.filter((n) => n > 0);
           const plateTris: Record<number, Float32Array> = {};
           const plateNames: Record<number, string> = {};
+          const plateFils: Record<number, number[]> = {};
           if (real.length > 1) {
             for (const n of real) plateTris[n] = sceneTriangles(scene, n).tri;
             for (const pl of scene.plates) if (pl.index > 0 && pl.name) plateNames[pl.index] = pl.name;
           }
-          return { ...sceneTriangles(scene), plates, plateTris: real.length > 1 ? plateTris : undefined, plateNames };
+          for (const pl of scene.plates) if (pl.index > 0 && pl.filaments?.length) plateFils[pl.index] = pl.filaments;
+          return { ...sceneTriangles(scene), plates, plateTris: real.length > 1 ? plateTris : undefined, plateNames, plateFils };
         })
         .then(
-          ({ tri, colour, plates, plateTris, plateNames }) => {
+          ({ tri, colour, plates, plateTris, plateNames, plateFils }) => {
             // A project laid out on several plates keeps its layout: no auto-arrange by default.
             if (plateTris) setArrangeOn(false);
-            setParts((ps) => ps.map((p) => (p.key === key ? { ...p, tri, colour, plates, plateTris, plateNames } : p)));
+            setParts((ps) => ps.map((p) => (p.key === key ? { ...p, tri, colour, plates, plateTris, plateNames, plateFils } : p)));
           },
           (e) => setParts((ps) => ps.map((p) => (p.key === key ? { ...p, error: errText(e) } : p))),
         );
@@ -405,7 +416,20 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
   // A multi-colour 3MF: each of its filaments on the loaded slot that matches best,
   // until the person picks another.
   const loadedLike = slots.map((s) => ({ tool: s.tool, material: s.spool?.material ?? s.tray?.material ?? null, colour: slotColour(s)[0] ?? null }));
-  const projFilsOf = (p: Part): FilChoice[] => p.projFils ?? matchFilaments(p.projWants ?? [], loadedLike);
+  // Picks made by hand stay; the rest follow what is loaded (a slot can change under them).
+  const projFilsOf = (p: Part): FilChoice[] => matchFilaments(p.projWants ?? [], loadedLike).map((c, i) => p.projFils?.[i] ?? c);
+  // The one multi-colour 3MF project on the bed, and its filaments the printer doesn't have.
+  const projPart = parts.length === 1 && parts[0].projWants && !parts[0].modelOnly ? parts[0] : null;
+  const missing = projPart?.projWants ? missingFilaments(projPart.projWants, projFilsOf(projPart), loadedLike, projPart.projOk ?? []) : [];
+  /** Print a file filament from a slot, by the person's choice (no longer "missing"). */
+  const pickProjSlot = (i: number, tool: number) =>
+    setPart(0, (x) => {
+      const fils = [...(x.projFils ?? [])];
+      fils[i] = { kind: "slot", slot: tool };
+      const ok = [...(x.projOk ?? [])];
+      ok[i] = true;
+      return { ...x, projFils: fils, projOk: ok };
+    });
   // A multi-plate 3MF shows the plate picked in the tabs.
   const triOf = (p: Part) => (viewPlate && p.plateTris?.[viewPlate]) || p.tri;
   const sizes = parts.map((p) => {
@@ -452,7 +476,9 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
               ? "Loading the parts…"
               : loadingValues
                 ? "Reading the preset…"
-                : tooBig;
+                : missing.length && projPart?.projWants
+                  ? `Filament ${missing[0] + 1} (${projPart.projWants[missing[0]].material ?? "?"}) isn't loaded on ${printer?.name ?? "the printer"}: remap it or load a spool.`
+                  : tooBig;
 
   // ── 3D view (Prepare) ──
   const host = useRef<HTMLDivElement>(null);
@@ -519,6 +545,16 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
   const prepPlates = prepPart ? Object.keys(prepPart.plateTris ?? {}).map(Number).sort((a, b) => a - b) : [];
   const prepNames = prepPart?.plateNames ?? {};
   const shownPlate = prepPlates.includes(viewPlate) ? viewPlate : (prepPlates[0] ?? 0);
+  // Each plate's filaments as they'll print: a missing one, or a mix Orca may refuse.
+  const checks =
+    prepPart?.plateFils && projPart?.projWants ? plateChecks(prepPart.plateFils, projPart.projWants, projFilsOf(projPart), loadedLike, missing) : {};
+  const checkNote = (n: number) => {
+    const c = checks[n];
+    if (!c) return "";
+    if (c.missing.length) return `needs filament ${c.missing.join(", ")} (${c.missing.map((f) => projPart?.projWants?.[f - 1]?.material ?? "?").join(", ")}), not loaded`;
+    if (c.mixed) return `${c.materials.join(" + ")}: OrcaSlicer may refuse this mix; the other plates still slice`;
+    return c.materials.join(" + ");
+  };
 
   const slice = async (use: Part[] = parts) => {
     if (block || busy || printerId == null) return;
@@ -649,13 +685,14 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || document.querySelector(".sd-scrim")) return;
-      if (allOpen) setAllOpen(false);
+      if (remap != null) setRemap(null);
+      else if (allOpen) setAllOpen(false);
       else if (askClose) setAskClose(false);
       else close();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [allOpen, askClose, close]);
+  }, [allOpen, askClose, close, remap]);
 
   // ── render ──
   const STEPS: { id: typeof stage; label: string }[] = [
@@ -701,11 +738,15 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
               projFils={p.projWants && !p.modelOnly ? projFilsOf(p) : null}
               onProjFil={(k, f) =>
                 setPart(i, (x) => {
-                  const next = [...projFilsOf(x)];
+                  const next = [...(x.projFils ?? [])];
                   next[k] = f;
-                  return { ...x, projFils: next };
+                  const ok = [...(x.projOk ?? [])];
+                  ok[k] = true;
+                  return { ...x, projFils: next, projOk: ok };
                 })
               }
+              missing={p === projPart ? missing : []}
+              onRemap={setRemap}
               slots={slots}
               stock={stock}
               loadStock={() => stock ?? spoolsApi.list().then(setStock, () => setStock([]))}
@@ -840,6 +881,30 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
 
   const nPlates = job?.plates.length ?? 0;
   // Desktop: over the left of the 3D view. Phone: over the whole popup.
+  const remapPanel = remap != null && stage === "prepare" && printerId != null && projPart?.projWants?.[remap] && (
+    <RemapPanel
+      index={remap}
+      want={projPart.projWants[remap]}
+      printerId={printerId}
+      printerName={printer?.name ?? "the printer"}
+      slots={slots}
+      usedBy={projFilsOf(projPart).reduce<Record<number, number[]>>((m, c, k) => {
+        if (k !== remap && c.kind === "slot") (m[c.slot] ??= []).push(k + 1);
+        return m;
+      }, {})}
+      onUse={(tool) => {
+        pickProjSlot(remap, tool);
+        setRemap(null);
+      }}
+      onLoaded={(tool, note) => {
+        pickProjSlot(remap, tool);
+        setRemap(null);
+        onToast(note);
+        spoolsApi.slots(printerId).then(setSlots, () => {});
+      }}
+      onClose={() => setRemap(null)}
+    />
+  );
   const allSettings = allOpen && stage === "prepare" && (
     <AllSettings
       schema={schema}
@@ -923,13 +988,63 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
                       type="button"
                       className="ui-btn ui-btn--small"
                       aria-pressed={shownPlate === n}
-                      title={prepNames[n] ? `Plate ${n}: ${prepNames[n]}` : undefined}
+                      title={[prepNames[n] ? `Plate ${n}: ${prepNames[n]}` : `Plate ${n}`, checkNote(n)].filter(Boolean).join(" · ")}
+                      data-check={checks[n]?.missing.length ? "missing" : checks[n]?.mixed ? "mixed" : checks[n] ? "ok" : undefined}
                       onClick={() => setViewPlate(n)}
                     >
                       Plate {n}
+                      {(checks[n]?.missing.length || checks[n]?.mixed) && (
+                        <span className="slx-plates__flag" aria-label={checkNote(n)}>
+                          !
+                        </span>
+                      )}
                     </button>
                   ))}
-                  {prepNames[shownPlate] && <span className="slx-plates__name">{prepNames[shownPlate]}</span>}
+                  {(prepNames[shownPlate] || checks[shownPlate]) && (
+                    <span className="slx-plates__name">
+                      {[prepNames[shownPlate], checkNote(shownPlate)].filter(Boolean).join(" · ")}
+                    </span>
+                  )}
+                </div>
+              )}
+              {stage === "result" && job && job.refused.length > 0 && (
+                <div className="slx-refused" role="region" aria-label="Plates not sliced">
+                  <p className="slx-note-sm">
+                    <strong>
+                      {job.refused.length === 1 ? `Plate ${job.refused[0].index} wasn't` : `Plates ${job.refused.map((r) => r.index).join(", ")} weren't`} sliced
+                    </strong>
+                    {isTempMixError(job.refused[0].reason)
+                      ? ": OrcaSlicer won't print their filaments together (temperatures too far apart). The other plates are here."
+                      : `: ${job.refused[0].reason}`}
+                  </p>
+                  <div className="slx-ask__row">
+                    <button
+                      type="button"
+                      className="ui-btn ui-btn--small"
+                      onClick={() => {
+                        editing.current = job;
+                        setJob(null);
+                        if (missing.length) setRemap(missing[0]);
+                      }}
+                    >
+                      Remap filaments
+                    </button>
+                    {job.refused.map((r) => (
+                      <button
+                        key={r.index}
+                        type="button"
+                        className="ui-btn ui-btn--small"
+                        onClick={() => {
+                          editing.current = job;
+                          setJob(null);
+                          setSlicePlate(r.index);
+                          setViewPlate(r.index);
+                        }}
+                      >
+                        Slice plate {r.index} on its own
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
               {stage === "result" && nPlates > 1 && (
@@ -964,10 +1079,12 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
                   </div>
                 )}
                 {!phone && allSettings}
+                {!phone && remapPanel}
               </div>
             </div>
           </div>
           {phone && allSettings}
+          {phone && remapPanel}
           <footer className="slx__foot">
             <span className={`slx-status${stage === "prepare" && block ? " slx-status--warn" : ""}`} role="status">
               {status}
@@ -1265,6 +1382,8 @@ function PartCard({
   onFil,
   projFils,
   onProjFil,
+  missing,
+  onRemap,
   slots,
   stock,
   loadStock,
@@ -1281,6 +1400,9 @@ function PartCard({
   /** A multi-colour 3MF project: the pick for each of its own filaments. */
   projFils: FilChoice[] | null;
   onProjFil: (i: number, f: FilChoice) => void;
+  /** File filaments the printer doesn't have loaded (0-based). */
+  missing: number[];
+  onRemap: (i: number) => void;
   slots: LoadedSlot[];
   stock: SpoolRow[] | null;
   loadStock: () => void;
@@ -1326,6 +1448,21 @@ function PartCard({
                 <span className="slx-note-sm">{w.material ?? "?"}</span>
               </span>
               <FilRow choice={projFils[i] ?? { kind: "auto" }} onFil={(f) => onProjFil(i, f)} {...fil} />
+              {missing.includes(i) && (
+                <span className="slx-projfils__missing">
+                  No {w.material ?? "such"} loaded on {printerName}.
+                  <button
+                    type="button"
+                    className="ui-btn ui-btn--small"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onRemap(i);
+                    }}
+                  >
+                    Remap or load…
+                  </button>
+                </span>
+              )}
             </li>
           ))}
         </ul>

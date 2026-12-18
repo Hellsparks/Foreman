@@ -22,6 +22,10 @@ import {
   matchFilaments,
   isTempMixError,
   pickQuality,
+  missingFilaments,
+  materialBase,
+  plateChecks,
+  type FilChoice,
   setValues,
   sizeAfter,
   sortPrinters,
@@ -46,6 +50,7 @@ const job = (state: SliceJobInfo["state"]): SliceJobInfo => ({
   progress: null,
   error: null,
   plates: [],
+  refused: [],
   warnings: [],
   machine: "Bambu Lab A1 0.4 nozzle",
   process: "0.20mm Standard @BBL A1",
@@ -311,8 +316,46 @@ describe("a 3MF project's filaments", () => {
       { kind: "slot", slot: 0 },
     ]);
   });
-  it("leaves a material nobody loaded to the server", () => {
-    expect(matchFilaments([{ material: "ABS", colour: "#000000" }], loaded)).toEqual([{ kind: "auto" }]);
+  it("falls back to the nearest colour when the material isn't loaded, and calls it missing", () => {
+    const wants = [
+      { material: "PLA", colour: "#FFFFFF" },
+      { material: "ABS", colour: "#C02020" },
+    ];
+    const picks = matchFilaments(wants, loaded);
+    expect(picks).toEqual([
+      { kind: "slot", slot: 1 },
+      { kind: "slot", slot: 2 },
+    ]);
+    expect(missingFilaments(wants, picks, loaded, [false, false])).toEqual([1]);
+    // Accepted (remapped by hand) or a spool picked from stock: not missing.
+    expect(missingFilaments(wants, picks, loaded, [false, true])).toEqual([]);
+    expect(missingFilaments(wants, [picks[0], { kind: "spool", spoolId: 9 }], loaded, [false, false])).toEqual([]);
+    expect(matchFilaments(wants, [])).toEqual([{ kind: "auto" }, { kind: "auto" }]);
+    // A printer that reports no materials can't be checked: nothing is "missing".
+    expect(missingFilaments(wants, [{ kind: "auto" }, { kind: "auto" }], [], [false, false])).toEqual([]);
+  });
+  it("checks each plate's filaments as they will print", () => {
+    const wants = [
+      { material: "PLA", colour: "#AFB1AE" },
+      { material: "PETG", colour: "#FFFFFF" },
+    ];
+    const withPetg = [...loaded];
+    const picks: FilChoice[] = [
+      { kind: "slot", slot: 1 },
+      { kind: "slot", slot: 3 },
+    ];
+    const c = plateChecks({ 1: [1], 3: [1, 2] }, wants, picks, withPetg, []);
+    expect(c[1]).toEqual({ materials: ["PLA"], missing: [], mixed: false });
+    expect(c[3]).toEqual({ materials: ["PETG", "PLA"], missing: [], mixed: true });
+    // PETG not loaded (missing): the plate says so instead.
+    const c2 = plateChecks({ 3: [1, 2] }, wants, [picks[0], { kind: "slot", slot: 0 }], withPetg, [1]);
+    expect(c2[3].missing).toEqual([2]);
+  });
+  it("matches material families, not exact names", () => {
+    expect(materialBase("PLA+")).toBe("PLA");
+    expect(materialBase("PETG-CF")).toBe("PETG");
+    expect(materialBase(" pla silk")).toBe("PLA");
+    expect(materialBase("")).toBeNull();
   });
   it("knows Orca's temperature-mix refusal", () => {
     expect(isTempMixError("OrcaSlicer could not slice: The temperature difference … (code -62)")).toBe(true);
