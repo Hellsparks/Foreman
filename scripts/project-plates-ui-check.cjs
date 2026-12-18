@@ -65,7 +65,7 @@ const ok = (c, m) => {
     ok(!!bar && !!last && last.x + last.width <= bar.x + bar.width + 1, "every plate tab fits in the bar");
     const quality = (await dlg.getByLabel(/Quality/i).first().textContent().catch(() => "")) ?? "";
     ok(/0\.20mm/.test(quality), `quality starts on 0.20 mm ("${quality.trim().slice(0, 40)}")`);
-    const fils = dlg.getByRole("list", { name: "The file's filaments" }).locator("li");
+    const fils = dlg.getByRole("list", { name: "Filaments" }).locator(":scope > li");
     ok((await fils.count()) >= 2, `each of the file's filaments gets a pick (${await fils.count()})`);
     await page.screenshot({ path: path.join(OUT, "1-plate1.png") });
     // Another plate draws other objects (the part size line changes with it).

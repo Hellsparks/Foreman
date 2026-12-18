@@ -602,13 +602,137 @@ export function byColour<T extends { colour: string | null }>(slots: T[], colour
  * at all = "auto". Slots may repeat: two grey filaments can share one grey spool.
  */
 export function matchFilaments(wants: FilWant[], loaded: LoadedLike[]): FilChoice[] {
-  return wants.map((w) => {
+  return autoMatch(wants, loaded).map((a) => a.choice);
+}
+
+/** CIE Lab of an `RRGGBB` colour (D65). */
+function lab(hex: string): [number, number, number] {
+  const lin = (v: number) => {
+    const c = v / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  const [r, g, b] = rgb(hex).map(lin);
+  const x = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047;
+  const y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883;
+  const f = (t: number) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+  return [116 * f(y) - 16, 500 * (f(x) - f(y)), 200 * (f(y) - f(z))];
+}
+
+/** How different two colours look (CIE76 ΔE: ~2 just visible, ~10 clearly, 40+ another colour). Unknown → null. */
+export function deltaE(a: string | null | undefined, b: string | null | undefined): number | null {
+  const x = hexOf(a);
+  const y = hexOf(b);
+  if (!x || !y || !/^[0-9A-F]{6}$/.test(x) || !/^[0-9A-F]{6}$/.test(y)) return null;
+  const [l1, a1, b1] = lab(x);
+  const [l2, a2, b2] = lab(y);
+  return Math.hypot(l1 - l2, a1 - a2, b1 - b2);
+}
+
+/** Past this ΔE a loaded colour isn't a match: the pick is flagged, not trusted. */
+export const FAR_DELTA_E = 35;
+
+export interface AutoPick {
+  choice: FilChoice;
+  /** How far the slot's colour is from the file's (null: one of them has none). */
+  deltaE: number | null;
+  /** No loaded colour is close: "no close colour, pick one". */
+  far: boolean;
+}
+
+/**
+ * A loaded slot for each file filament: the same material, the nearest colour (ΔE in Lab).
+ * Different file colours take different slots when one close enough is free (red goes to
+ * the red slot, not to black after black is taken); otherwise slots repeat (two greys can
+ * share one grey spool). The same filaments in the same order always get the same answer.
+ */
+export function autoMatch(wants: FilWant[], loaded: LoadedLike[]): AutoPick[] {
+  const cands = wants.map((w) => {
     const mat = materialBase(w.material);
     const same = loaded.filter((s) => mat != null && materialBase(s.material) === mat);
     const pool = same.length ? same : loaded.filter((s) => s.material || s.colour);
-    const best = byColour(pool, w.colour)[0];
-    return best ? { kind: "slot", slot: best.tool } : { kind: "auto" };
+    return byColour(pool, w.colour).map((s) => ({ tool: s.tool, d: deltaE(w.colour, s.colour) }));
   });
+  const out: AutoPick[] = wants.map(() => ({ choice: { kind: "auto" }, deltaE: null, far: false }));
+  // The closest matches choose first.
+  const order = wants.map((_, i) => i).sort((a, b) => (cands[a][0]?.d ?? 1e9) - (cands[b][0]?.d ?? 1e9) || a - b);
+  const taken = new Set<number>();
+  for (const i of order) {
+    const list = cands[i];
+    if (!list.length) continue;
+    const best = list[0];
+    const free = best.d == null ? undefined : list.find((c) => !taken.has(c.tool) && c.d != null && (c.d <= 12 || c.d <= (best.d as number) + 5));
+    const pick = free ?? best;
+    taken.add(pick.tool);
+    out[i] = { choice: { kind: "slot", slot: pick.tool }, deltaE: pick.d, far: pick.d != null && pick.d > FAR_DELTA_E };
+  }
+  return out;
+}
+
+const COLOUR_NAMES: [string, string][] = [
+  ["white", "FFFFFF"],
+  ["black", "000000"],
+  ["grey", "8E8E8E"],
+  ["silver", "C0C0C0"],
+  ["red", "C8102E"],
+  ["dark red", "7A1712"],
+  ["orange", "FF7A1A"],
+  ["yellow", "F7D417"],
+  ["beige", "F2D4B0"],
+  ["brown", "7B4A2A"],
+  ["green", "1E9E3A"],
+  ["dark green", "1F4D2B"],
+  ["light green", "9BE37A"],
+  ["teal", "13A89E"],
+  ["blue", "1F4FD1"],
+  ["navy", "14213D"],
+  ["light blue", "7EC8F2"],
+  ["purple", "7B3FB5"],
+  ["pink", "F28DB2"],
+  ["magenta", "D6248B"],
+];
+
+/** A plain name for a colour ("beige", "dark green"), the nearest of a short list; null when unknown. */
+export function colourName(hex: string | null | undefined): string | null {
+  let best: string | null = null;
+  let d = Infinity;
+  for (const [name, h] of COLOUR_NAMES) {
+    const e = deltaE(hex, h);
+    if (e != null && e < d) {
+      d = e;
+      best = name;
+    }
+  }
+  return best;
+}
+
+/** "PLA · beige": how a file filament is named in lists. */
+export function filLabel(w: FilWant): string {
+  return [w.material ?? "Filament", colourName(w.colour)].filter(Boolean).join(" · ");
+}
+
+/** The key of a file filament for sharing one pick: material family and colour. */
+export const filKey = (w: FilWant): string => `${materialBase(w.material) ?? "?"}|${hexOf(w.colour) ?? "?"}`;
+
+export interface FilGroup {
+  key: string;
+  want: FilWant;
+  /** Which part (index) and which of its filaments (0-based) print it. */
+  uses: { part: number; index: number }[];
+}
+
+/** The distinct file filaments of the parts on the bed (material + colour), in first-seen order. */
+export function groupFilaments(parts: (FilWant[] | null | undefined)[]): FilGroup[] {
+  const m = new Map<string, FilGroup>();
+  parts.forEach((ws, part) =>
+    (ws ?? []).forEach((want, index) => {
+      const key = filKey(want);
+      const g = m.get(key) ?? { key, want, uses: [] };
+      g.uses.push({ part, index });
+      m.set(key, g);
+    }),
+  );
+  return [...m.values()];
 }
 
 /**

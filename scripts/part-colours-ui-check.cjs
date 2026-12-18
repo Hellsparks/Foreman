@@ -120,7 +120,7 @@ async function share(page, canvas, hue) {
     await sliceBtn.click();
     const dlg = page.locator('.slx[role="dialog"]');
     await dlg.waitFor({ timeout: 20000 });
-    const fils = dlg.getByRole("list", { name: "The file's filaments" }).locator("li");
+    const fils = dlg.getByRole("list", { name: "Filaments" }).locator(":scope > li");
     await fils.first().waitFor({ timeout: 30000 });
     await page.waitForTimeout(2000);
     const legend = dlg.getByRole("list", { name: "Colours in the 3D view" });
@@ -176,7 +176,7 @@ async function share(page, canvas, hue) {
 
     // Remap filament 1 to the red PLA: the parts turn red.
     await fils.nth(0).locator("button.slx-fil").click();
-    await fils.nth(0).getByRole("button", { name: /Red PLA/ }).click();
+    await page.getByRole("dialog", { name: /print it with/ }).locator(".slx-ss__slot", { hasText: "Red PLA" }).click();
     await page.waitForTimeout(800);
     const after = await rows();
     ok(/Red PLA · AMS 1 · slot 3/.test(after[0] ?? ""), `legend follows the remap (${JSON.stringify(after)})`);
