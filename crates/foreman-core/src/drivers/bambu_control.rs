@@ -167,7 +167,10 @@ pub fn led(node: &str, on: bool) -> Result<Value, AppError> {
     Ok(json!({"system": {
         "sequence_id": "0", "command": "ledctrl", "led_node": node,
         "led_mode": if on { "on" } else { "off" },
-        "led_on_time": 500, "led_off_time": 500, "loop_times": 1, "interval_time": 1000
+        // A steady on/off, as ha-bambulab sends it (commands.py CHAMBER_LIGHT_ON/OFF).
+        // `loop_times: 1, interval_time: 1000` was answered "success" by the A1 but the
+        // light did not change (owner test 2026-12-18).
+        "led_on_time": 500, "led_off_time": 500, "loop_times": 0, "interval_time": 0
     }}))
 }
 
@@ -1212,7 +1215,8 @@ mod tests {
         assert!(print_speed(0).is_err() && print_speed(5).is_err());
         let l = led("chamber_light", false).unwrap();
         assert_eq!(l["system"]["led_mode"], "off");
-        assert_eq!(l["system"]["loop_times"], 1);
+        assert_eq!(l["system"]["loop_times"], 0);
+        assert_eq!(l["system"]["interval_time"], 0);
         assert!(led("lamp", true).is_err());
         assert_eq!(gcode_line("G28").unwrap()["print"]["param"], "G28\n");
         assert!(gcode_line("  ").is_err());
