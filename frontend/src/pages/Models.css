@@ -9,6 +9,10 @@
   min-height: 480px;
   display: flex;
   flex-direction: column;
+  /* Its contents never widen the page past the window (WebKitGTK in the desktop app let
+     the one-row top bar's minimum width push the whole page wider, 2026-12-18). */
+  min-width: 0;
+  contain: inline-size;
 }
 /* One row: site chips, search, filters, usage (owner, 2026-12-18); wraps only when narrow. */
 .mdl-top { padding: var(--fw-space-2) var(--fw-space-8); }
