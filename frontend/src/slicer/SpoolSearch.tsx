@@ -21,6 +21,16 @@ interface Props {
   current: number | null;
   onPick: (spoolId: number) => void;
   onClose: () => void;
+  /** Heading (default "Spool from stock"). */
+  title?: string;
+  /** The printer's loaded slots, offered first as big swatches (one tap picks). */
+  slots?: { tool: number; label: string; name: string; colours: string[]; users?: string[] }[];
+  currentSlot?: number | null;
+  onPickSlot?: (tool: number) => void;
+  /** Take a slot another filament prints from, giving that one this one's slot. */
+  onSwapSlot?: (tool: number) => void;
+  /** Load a spool into a slot instead (the remap and load panel). */
+  onLoad?: () => void;
 }
 
 /** The part of the window the keyboard leaves free: its height and how far it is scrolled. */
@@ -41,7 +51,7 @@ function useVisibleViewport(on: boolean): { height: number; top: number } | null
   return vv;
 }
 
-export default function SpoolSearch({ stock, want, limits, printerName, current, onPick, onClose }: Props) {
+export default function SpoolSearch({ stock, want, limits, printerName, current, onPick, onClose, title, slots, currentSlot, onPickSlot, onSwapSlot, onLoad }: Props) {
   const phone = usePhone();
   const [q, setQ] = useState("");
   const [all, setAll] = useState(false);
@@ -49,7 +59,8 @@ export default function SpoolSearch({ stock, want, limits, printerName, current,
   const titleId = useId();
   const vv = useVisibleViewport(phone);
   useEffect(() => {
-    field.current?.focus();
+    // With slots to tap first, the keyboard stays down until the search is wanted.
+    if (!slots?.length) field.current?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
@@ -58,6 +69,7 @@ export default function SpoolSearch({ stock, want, limits, printerName, current,
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onClose]);
   const hits = useMemo(() => (stock ? searchSpools(stock, q, want, limits, all) : []), [stock, q, want, limits, all]);
   const hidden = useMemo(() => (stock && !all ? searchSpools(stock, q, want, limits, true).length - hits.length : 0), [stock, q, want, limits, all, hits]);
@@ -77,12 +89,52 @@ export default function SpoolSearch({ stock, want, limits, printerName, current,
         >
           <div className="slx-ss__head">
             <h3 id={titleId} className="slx-ss__title">
-              Spool from stock
+              {title ?? "Spool from stock"}
             </h3>
             <button type="button" className="slx-x" aria-label="Close" onClick={onClose}>
               ✕
             </button>
           </div>
+          {slots && slots.length > 0 && onPickSlot && (
+            <>
+              <span className="slx-label">Loaded on {printerName}</span>
+              <ul className="slx-ss__slots" aria-label="Loaded slots">
+                {slots.map((s) => (
+                  <li key={s.tool} className="slx-ss__slotcell">
+                    <button
+                      type="button"
+                      className="slx-ss__slot"
+                      aria-current={s.tool === currentSlot ? "true" : undefined}
+                      title={`${s.name} · ${s.label}${s.users?.length ? " · shared with another filament" : ""}`}
+                      onClick={() => onPickSlot(s.tool)}
+                    >
+                      <FilamentSwatch colours={s.colours} size={32} />
+                      <span className="slx-ss__slotname">{s.name}</span>
+                      <span className="slx-note-sm">{s.label.replace(/^AMS \d+ · /, "")}</span>
+                      {s.users && s.users.length > 0 && (
+                        <span className="slx-ss__users" aria-label="Also prints">
+                          {s.users.map((u, k) => (
+                            <FilamentSwatch key={k} colours={u ? [u] : []} size={10} />
+                          ))}
+                        </span>
+                      )}
+                    </button>
+                    {onSwapSlot && s.tool !== currentSlot && s.users && s.users.length > 0 && (
+                      <button type="button" className="ui-btn ui-btn--small" onClick={() => onSwapSlot(s.tool)}>
+                        Swap
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              {onLoad && (
+                <button type="button" className="slx-reset" onClick={onLoad}>
+                  Load a spool into a slot…
+                </button>
+              )}
+              <span className="slx-label">Or print with a spool from stock</span>
+            </>
+          )}
           <input
             ref={field}
             className="ui-input"

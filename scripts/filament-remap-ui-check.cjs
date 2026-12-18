@@ -83,7 +83,7 @@ let loadCall = null;
     const dlg = page.locator('.slx[role="dialog"]');
     await dlg.waitFor({ timeout: 20000 });
     // Pick the faked printer if another is chosen.
-    const fils = dlg.getByRole("list", { name: "The file's filaments" }).locator("li");
+    const fils = dlg.getByRole("list", { name: "Filaments" }).locator(":scope > li");
     await fils.first().waitFor({ timeout: 30000 });
     await page.waitForTimeout(1500);
     const missing = dlg.locator(".slx-projfils__missing");

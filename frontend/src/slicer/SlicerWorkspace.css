@@ -501,3 +501,23 @@
 /* Phone: the view first, the setup under it. */
 .slx--phone .slx-view { order: -1; }
 .slx-ss__bar > :last-child { flex-shrink: 0; white-space: nowrap; }
+/* The picker's loaded slots: big swatches, one tap picks. */
+.slx-ss__slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: var(--fw-space-2); margin: 0; padding: 0; list-style: none; }
+.slx-ss__slot { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 100%; min-height: 84px; padding: var(--fw-space-2) var(--fw-space-1); background: none; color: var(--fw-text); border: var(--fw-border-width) solid var(--fw-border); font: inherit; font-size: 12px; cursor: pointer; }
+.slx-ss__slot:hover, .slx-ss__slot:focus-visible { background: var(--fw-surface); }
+.slx-ss__slot[aria-current="true"] { border-color: var(--fw-accent); box-shadow: inset 0 -3px 0 var(--fw-accent); }
+.slx-ss__slotname { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* One list of the file's filaments, shared by every part that prints them. */
+.slx-fils { display: flex; flex-direction: column; gap: var(--fw-space-2); margin: 0 0 var(--fw-space-2); padding: 0; list-style: none; }
+.slx-fils__row { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: var(--fw-space-1) var(--fw-space-2); }
+.slx-fils__want { display: flex; align-items: center; gap: var(--fw-space-1); font-size: 13px; }
+.slx-fils__row .slx-filrow { grid-column: 1 / -1; }
+.slx-part__swatches { display: flex; flex-wrap: wrap; align-items: center; gap: var(--fw-space-1); }
+.slx-ss__slotcell { display: flex; flex-direction: column; gap: var(--fw-space-1); }
+.slx-ss__users { display: flex; gap: 2px; }
+/* "As designed" / "As loaded": which colours the 3D view shows. */
+.slx-look { display: inline-flex; }
+.slx-look .ui-btn { min-width: 0; }
+.slx-look .ui-btn[aria-pressed="true"] { border-color: var(--fw-accent); box-shadow: inset 0 -3px 0 var(--fw-accent); }
+.slx-look--view { position: absolute; top: var(--fw-space-2); right: var(--fw-space-2); z-index: 3; }
+.slx-fils__head { display: flex; align-items: center; justify-content: space-between; gap: var(--fw-space-2); }

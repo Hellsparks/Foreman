@@ -132,16 +132,17 @@ async function drawn(page, canvas) {
     const ta = await panel.evaluate((el) => getComputedStyle(el).touchAction);
     ok(ta === "auto" || ta.includes("pan-y"), `the setup lets a finger scroll (touch-action ${ta})`);
 
-    // "Other spool from stock…" opens the spool search straight away, field focused.
+    // A tap on the filament opens one picker: the slots first, then the spool search.
     await body.evaluate((b) => (b.scrollTop = 0));
     const fil = dlg.locator(".slx-fil").first();
     await fil.scrollIntoViewIfNeeded();
     await fil.click();
-    await dlg.getByRole("button", { name: "Other spool from stock…" }).first().click();
-    const ss = page.getByRole("dialog", { name: "Spool from stock" });
+    const ss = page.getByRole("dialog", { name: /print it with|Spool from stock/ });
     await ss.waitFor({ timeout: 5000 });
+    ok((await ss.getByRole("list", { name: "Loaded slots" }).locator("li").count()) === 2, "the picker offers the loaded slots");
     const search = ss.getByRole("searchbox", { name: "Search spools" });
-    ok(await search.evaluate((el) => el === document.activeElement), "the search field has focus");
+    await search.click();
+    ok(await search.evaluate((el) => el === document.activeElement), "the search field takes focus when tapped");
     await ss.getByRole("list", { name: "Spools" }).locator("li").first().waitFor({ timeout: 5000 });
     const names = (await ss.getByRole("list", { name: "Spools" }).locator("li").allTextContents()).map((t) => t.replace(/\s+/g, " ").trim());
     ok(names.length === 2 && !names.some((n) => /Carbon|Old/.test(n)), `only spools the printer can print, no archived (${JSON.stringify(names)})`);

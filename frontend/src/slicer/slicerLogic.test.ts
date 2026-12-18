@@ -21,6 +21,10 @@ import {
   sceneTriangles,
   viewColour,
   matchFilaments,
+  autoMatch,
+  deltaE,
+  filKey,
+  groupFilaments,
   isTempMixError,
   pickQuality,
   missingFilaments,
@@ -333,6 +337,37 @@ describe("a 3MF project's filaments", () => {
       { kind: "slot", slot: 2 },
       { kind: "slot", slot: 0 },
     ]);
+  });
+  it("santa: red goes to red, beige shares white, a far colour is flagged; one pick per colour", () => {
+    const santa = [
+      { material: "PLA", colour: "#FFFFFF" },
+      { material: "PLA", colour: "#000000" },
+      { material: "PLA", colour: "#F5D7B0" },
+      { material: "PLA", colour: "#C8312A" },
+    ];
+    const ams = [
+      { tool: 0, material: "PLA", colour: "0A2CA0" },
+      { tool: 1, material: "PLA", colour: "FFFFFF" },
+      { tool: 2, material: "PLA", colour: "C12E1F" },
+      { tool: 3, material: "PLA", colour: "000000" },
+      { tool: 254, material: "PLA", colour: "A0A0A0" },
+    ];
+    const auto = autoMatch(santa, ams);
+    expect(auto.map((a) => a.choice)).toEqual([
+      { kind: "slot", slot: 1 },
+      { kind: "slot", slot: 3 },
+      { kind: "slot", slot: 1 },
+      { kind: "slot", slot: 2 },
+    ]);
+    expect(auto.every((a) => !a.far)).toBe(true);
+    // Green with no green loaded: mapped, but flagged.
+    expect(autoMatch([{ material: "PLA", colour: "#1E8C3A" }], ams)[0].far).toBe(true);
+    // Three copies of the file: four shared rows, each used by all three.
+    const groups = groupFilaments([santa, santa, null, santa]);
+    expect(groups.map((g) => g.uses.length)).toEqual([3, 3, 3, 3]);
+    expect(groups[0].uses.map((u) => u.part)).toEqual([0, 1, 3]);
+    expect(filKey({ material: "pla+", colour: "ffffff" })).toBe(filKey({ material: "PLA", colour: "#FFFFFF" }));
+    expect(deltaE("FFFFFF", "#ffffff")).toBe(0);
   });
   it("falls back to the nearest colour when the material isn't loaded, and calls it missing", () => {
     const wants = [

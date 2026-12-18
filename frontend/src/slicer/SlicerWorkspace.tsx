@@ -40,7 +40,11 @@ import {
   flatFaces,
   gramsPerFilament,
   isTempMixError,
-  matchFilaments,
+  autoMatch,
+  filKey,
+  filLabel,
+  groupFilaments,
+  type AutoPick,
   missingFilaments,
   pickQuality,
   plateChecks,
@@ -210,10 +214,26 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
   const [tab, setTab] = useState<Tab>("support");
   const [allOpen, setAllOpen] = useState(false);
   /** The file filament being remapped or loaded (0-based), if any. */
-  const [remap, setRemap] = useState<number | null>(null);
+  const [remap, setRemap] = useState<string | null>(null);
   const [faceTool, setFaceTool] = useState(false);
   const [arrangeOn, setArrangeOn] = useState(true);
   const [orient, setOrient] = useState(false);
+  /** The person's pick for each file filament (by `filKey`), shared by every part printing it. */
+  const [groupPicks, setGroupPicks] = useState<Record<string, FilChoice>>({});
+  /** File filaments the person mapped themselves (a different material is then fine). */
+  const [groupOk, setGroupOk] = useState<Record<string, boolean>>({});
+  /** The 3D view in the file's own colours instead of what is loaded. */
+  const [asDesigned, setAsDesigned] = useState(false);
+  const lookToggle = (where: "panel" | "view") => (
+    <span className={`slx-look${where === "view" ? " slx-look--view" : ""}`} role="group" aria-label={where === "view" ? "Colours in the view" : "Colours shown"}>
+      <button type="button" className="ui-btn ui-btn--small" aria-pressed={asDesigned} onClick={() => setAsDesigned(true)}>
+        As designed
+      </button>
+      <button type="button" className="ui-btn ui-btn--small" aria-pressed={!asDesigned} onClick={() => setAsDesigned(false)}>
+        As loaded
+      </button>
+    </span>
+  );
   // Phone: the page ends at the on-screen keyboard, and a field that gets focus scrolls
   // into the part left free.
   const body = useRef<HTMLDivElement>(null);
@@ -464,27 +484,54 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
   // A multi-colour 3MF: each of its filaments on the loaded slot that matches best,
   // until the person picks another.
   const loadedLike = slots.map((s) => ({ tool: s.tool, material: s.spool?.material ?? s.tray?.material ?? null, colour: slotColour(s)[0] ?? null }));
-  // Picks made by hand stay; the rest follow what is loaded (a slot can change under them).
-  const projFilsOf = (p: Part): FilChoice[] => matchFilaments(p.projWants ?? [], loadedLike).map((c, i) => p.projFils?.[i] ?? c);
+  // The file filaments on the bed, once each (material + colour): one pick serves every
+  // part that prints it. Auto picks follow what is loaded until the person picks.
+  const projWantsOf = (p: Part) => (p.projWants && !p.modelOnly ? p.projWants : null);
+  const groups = groupFilaments(parts.map(projWantsOf));
+  const autoPicks = autoMatch(
+    groups.map((g) => g.want),
+    loadedLike,
+  );
+  const autoOf: Record<string, AutoPick> = Object.fromEntries(groups.map((g, k) => [g.key, autoPicks[k]]));
+  const groupChoice = (key: string): FilChoice => groupPicks[key] ?? autoOf[key]?.choice ?? { kind: "auto" };
+  // A part's own pick (an exception) wins over the shared one.
+  const projFilsOf = (p: Part): FilChoice[] => (p.projWants ?? []).map((w, i) => p.projFils?.[i] ?? groupChoice(filKey(w)));
   // The one multi-colour 3MF project on the bed, and its filaments the printer doesn't have.
   const projPart = parts.length === 1 && parts[0].projWants && !parts[0].modelOnly ? parts[0] : null;
-  const missing = projPart?.projWants ? missingFilaments(projPart.projWants, projFilsOf(projPart), loadedLike, projPart.projOk ?? []) : [];
-  /** Print a file filament from a slot, by the person's choice (no longer "missing"). */
-  const pickProjSlot = (i: number, tool: number) =>
-    setPart(0, (x) => {
-      const fils = [...(x.projFils ?? [])];
-      fils[i] = { kind: "slot", slot: tool };
-      const ok = [...(x.projOk ?? [])];
-      ok[i] = true;
-      return { ...x, projFils: fils, projOk: ok };
-    });
+  const acceptedOf = (p: Part) => (p.projWants ?? []).map((w, i) => !!groupOk[filKey(w)] || !!p.projOk?.[i]);
+  const missing = projPart?.projWants ? missingFilaments(projPart.projWants, projFilsOf(projPart), loadedLike, acceptedOf(projPart)) : [];
+  /** One shared pick for a file filament: every part printing it follows (the person chose it). */
+  const loadStock = () => {
+    if (!stock) spoolsApi.list().then(setStock, () => setStock([]));
+  };
+  const pickGroup = (key: string, c: FilChoice) => {
+    setGroupPicks((m) => ({ ...m, [key]: c }));
+    setGroupOk((m) => ({ ...m, [key]: true }));
+  };
+  /**
+   * Print this file filament from `tool`, and the filaments that printed from `tool` from
+   * this one's old slot: white-on-1 / black-on-2 against an AMS loaded the other way is one tap.
+   */
+  const swapGroup = (key: string, tool: number) => {
+    const old = groupChoice(key);
+    const others = groups.filter((g) => g.key !== key && groupChoice(g.key).kind === "slot" && (groupChoice(g.key) as { slot: number }).slot === tool);
+    setGroupPicks((m) => ({ ...m, [key]: { kind: "slot", slot: tool }, ...Object.fromEntries(others.map((g) => [g.key, old])) }));
+    setGroupOk((m) => ({ ...m, [key]: true, ...Object.fromEntries(others.map((g) => [g.key, true])) }));
+  };
+  /** Per slot, the colours of the other file filaments printing from it, for the picker. */
+  const slotUsers = (except: string): Record<number, string[]> =>
+    groups.reduce<Record<number, string[]>>((m, g) => {
+      const c = groupChoice(g.key);
+      if (g.key !== except && c.kind === "slot") (m[c.slot] ??= []).push((g.want.colour ?? "").replace(/^#/, ""));
+      return m;
+    }, {});
   // A multi-plate 3MF shows the plate picked in the tabs.
   const triOf = (p: Part) => (viewPlate && p.plateTris?.[viewPlate]) || p.tri;
   const triFilsOf = (p: Part) => (viewPlate && p.plateTris?.[viewPlate] ? p.plateTriFils?.[viewPlate] : p.triFils);
   /** What a filament pick prints with: its colour and name ("auto" = the first slot, as Slice does). */
   const lookOf = (c: FilChoice): { hex: string | null; name: string; where: string } | null => {
     const spool = c.kind === "spool" ? stock?.find((r) => r.spool.id === c.spoolId)?.spool : undefined;
-    if (spool) return { hex: spool.color_hex ?? null, name: `#${spool.id} ${spool.name}`, where: "from stock" };
+    if (spool) return { hex: spool.color_hex ?? spool.multi_color_hexes[0] ?? null, name: `#${spool.id} ${spool.name}`, where: "from stock" };
     const slot = c.kind === "slot" ? slots.find((s) => s.tool === c.slot) : c.kind === "auto" ? slots[0] : undefined;
     return slot ? { hex: slotColour(slot)[0] ?? null, name: slotName(slot), where: slot.label } : null;
   };
@@ -497,12 +544,12 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
     if (p.projWants && !p.modelOnly) {
       const picks = projFilsOf(p);
       const fils = p.projWants.map((w, i) => {
-        const l = lookOf(picks[i]);
+        const l = asDesigned ? null : lookOf(picks[i]);
         return { n: i + 1, hex: (l?.hex ?? w.colour)?.replace(/^#/, "") ?? null, name: l?.name ?? "the file's colour", where: l?.where ?? "", material: w.material };
       });
       return { colour: p.colour, fils };
     }
-    const l = lookOf(p.fil);
+    const l = asDesigned ? null : lookOf(p.fil);
     const hex = (l?.hex ?? p.colour)?.replace(/^#/, "") ?? null;
     return { colour: hex, fils: [{ n: 0, hex, name: l?.name ?? "the file's colour", where: l?.where ?? "", material: null as string | null }] };
   });
@@ -588,26 +635,37 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
     view3d.current?.setBed(bed ?? PREVIEW_BED);
   }, [bed, stage]);
   // The legend: the filaments on the plate in view (a project) or each part's filament.
-  const legend = parts.flatMap((p, i) => {
-    const look = looks[i];
-    if (!look || !p.tri) return [];
-    if (p.projWants && !p.modelOnly) {
-      // The plate in view: the one picked, else the one the view starts on (1, or the first).
-      const real = (p.plates ?? []).filter((n) => n > 0);
-      const shown = viewPlate || (real.includes(1) ? 1 : real[0]);
-      const on = shown && p.plateFils?.[shown]?.length ? p.plateFils[shown] : look.fils.map((f) => f.n);
-      return look.fils
-        .filter((f) => on.includes(f.n))
-        .map((f) => ({
-          key: `${p.key}:${f.n}`,
-          hex: f.hex,
-          label: `Filament ${f.n}${f.material ? ` ${f.material}` : ""}`,
-          to: missing.includes(f.n - 1) ? "not loaded" : `${f.name}${f.where ? ` · ${f.where}` : ""}`,
-        }));
-    }
-    const f = look.fils[0];
-    return [{ key: `${p.key}`, hex: f.hex, label: p.name, to: `${f.name}${f.where ? ` · ${f.where}` : ""}` }];
-  });
+  // A file filament shows once however many parts print it (and once more per part that
+  // picked something else for it).
+  const legend = (() => {
+    const out: { key: string; hex: string | null; from: string | null; label: string; to: string }[] = [];
+    const seen = new Set<string>();
+    parts.forEach((p, i) => {
+      const look = looks[i];
+      if (!look || !p.tri) return;
+      if (p.projWants && !p.modelOnly) {
+        // The filaments the triangles in view print with (the file's per-plate lists miss painted ones).
+        const tf = triFilsOf(p);
+        const on = new Set<number>();
+        if (tf) for (let k = 0; k < tf.length; k++) on.add(tf[k]);
+        if (!tf || on.size === 0 || (on.size === 1 && on.has(0))) look.fils.forEach((f) => on.add(f.n));
+        for (const f of look.fils) {
+          if (!on.has(f.n)) continue;
+          const w = p.projWants[f.n - 1];
+          const to = missing.includes(f.n - 1) ? "not loaded" : `${f.name}${f.where ? ` · ${f.where}` : ""}`;
+          const key = `${filKey(w)}→${to}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          const single = groups.length === p.projWants.length && parts.filter(projWantsOf).length === 1;
+          out.push({ key, hex: f.hex, from: w.colour, label: single ? `Filament ${f.n} ${filLabel(w)}` : filLabel(w), to });
+        }
+        return;
+      }
+      const f = look.fils[0];
+      out.push({ key: `${p.key}`, hex: f.hex, from: null, label: p.name, to: `${f.name}${f.where ? ` · ${f.where}` : ""}` });
+    });
+    return out;
+  })();
   const tipText = (() => {
     const p = tip ? parts[tip.part] : undefined;
     const look = tip ? looks[tip.part] : undefined;
@@ -840,6 +898,50 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
         {view && <NozzleRow view={view} value={nozzle} onChange={setNozzle} warn={installedOther} />}
         <section className="slx-sec" aria-label="Parts and filament">
           <h3 className="slx-label">Parts and filament</h3>
+          {groups.length > 0 && <div className="slx-fils__head">{lookToggle("panel")}</div>}
+          {groups.length > 0 && (
+            <ul className="slx-fils" aria-label="Filaments">
+              {groups.map((g) => {
+                const nParts = new Set(g.uses.map((u) => u.part)).size;
+                const one = parts.filter(projWantsOf).length === 1;
+                const name = one ? `Filament ${g.uses[0].index + 1} · ${filLabel(g.want)}` : filLabel(g.want);
+                const missingHere = projPart ? g.uses.some((u) => missing.includes(u.index)) : false;
+                return (
+                  <li key={g.key} className="slx-fils__row">
+                    <span className="slx-fils__want">
+                      <FilamentSwatch colours={g.want.colour ? [g.want.colour.replace(/^#/, "")] : []} size={14} />
+                      <span>{name}</span>
+                      {!one && <span className="slx-note-sm">{nParts === 1 ? "1 part" : `${nParts} parts`}</span>}
+                    </span>
+                    {missingHere && (
+                      <span className="slx-projfils__missing">
+                        No {g.want.material ?? "such"} loaded.
+                        <button type="button" className="ui-btn ui-btn--small" onClick={() => setRemap(g.key)}>
+                          Remap or load…
+                        </button>
+                      </span>
+                    )}
+                    <FilRow
+                      choice={groupChoice(g.key)}
+                      onFil={(c) => pickGroup(g.key, c)}
+                      want={g.want}
+                      title={`${name}${one ? "" : ` · ${nParts === 1 ? "1 part" : `${nParts} parts`}`}: print it with`}
+                      flag={!groupPicks[g.key] && autoOf[g.key]?.far ? "no close colour, pick one" : null}
+                      usedBy={slotUsers(g.key)}
+                      onSwap={(tool) => swapGroup(g.key, tool)}
+                      onLoad={printerId != null && slots.some((s) => s.writable) ? () => setRemap(g.key) : undefined}
+                      slots={slots}
+                      stock={stock}
+                      loadStock={loadStock}
+                      printerName={printer?.name ?? "the printer"}
+                      guessed={job?.guessed ?? []}
+                      limits={limits}
+                    />
+                  </li>
+                );
+              })}
+            </ul>
+          )}
           {parts.map((p, i) => (
             <PartCard
               key={p.key}
@@ -856,18 +958,18 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
               projFils={p.projWants && !p.modelOnly ? projFilsOf(p) : null}
               onProjFil={(k, f) =>
                 setPart(i, (x) => {
-                  const next = [...(x.projFils ?? [])];
-                  next[k] = f;
+                  // null: back to the shared pick.
+                  const next: (FilChoice | undefined)[] = [...(x.projFils ?? [])];
+                  next[k] = f ?? undefined;
                   const ok = [...(x.projOk ?? [])];
-                  ok[k] = true;
-                  return { ...x, projFils: next, projOk: ok };
+                  ok[k] = !!f;
+                  return { ...x, projFils: next as FilChoice[], projOk: ok };
                 })
               }
-              missing={p === projPart ? missing : []}
-              onRemap={setRemap}
+              swatches={looks[i]?.fils.map((f) => f.hex) ?? []}
               slots={slots}
               stock={stock}
-              loadStock={() => stock ?? spoolsApi.list().then(setStock, () => setStock([]))}
+              loadStock={loadStock}
               printerName={printer?.name ?? "the printer"}
               guessed={job?.guessed ?? []}
               limits={limits}
@@ -1000,23 +1102,25 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
 
   const nPlates = job?.plates.length ?? 0;
   // Desktop: over the left of the 3D view. Phone: over the whole popup.
-  const remapPanel = remap != null && stage === "prepare" && printerId != null && projPart?.projWants?.[remap] && (
+  const remapGroup = remap != null ? groups.find((g) => g.key === remap) : undefined;
+  const remapPanel = remapGroup && stage === "prepare" && printerId != null && (
     <RemapPanel
-      index={remap}
-      want={projPart.projWants[remap]}
+      index={remapGroup.uses[0].index}
+      want={remapGroup.want}
       printerId={printerId}
       printerName={printer?.name ?? "the printer"}
       slots={slots}
-      usedBy={projFilsOf(projPart).reduce<Record<number, number[]>>((m, c, k) => {
-        if (k !== remap && c.kind === "slot") (m[c.slot] ??= []).push(k + 1);
+      usedBy={groups.reduce<Record<number, number[]>>((m, g) => {
+        const c = groupChoice(g.key);
+        if (g.key !== remapGroup.key && c.kind === "slot") (m[c.slot] ??= []).push(g.uses[0].index + 1);
         return m;
       }, {})}
       onUse={(tool) => {
-        pickProjSlot(remap, tool);
+        pickGroup(remapGroup.key, { kind: "slot", slot: tool });
         setRemap(null);
       }}
       onLoaded={(tool, note) => {
-        pickProjSlot(remap, tool);
+        pickGroup(remapGroup.key, { kind: "slot", slot: tool });
         setRemap(null);
         onToast(note);
         spoolsApi.slots(printerId).then(setSlots, () => {});
@@ -1138,7 +1242,7 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
                       onClick={() => {
                         editing.current = job;
                         setJob(null);
-                        if (missing.length) setRemap(missing[0]);
+                        if (missing.length && projPart?.projWants) setRemap(filKey(projPart.projWants[missing[0]]));
                       }}
                     >
                       Remap filaments
@@ -1178,12 +1282,15 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
                 ) : (
                   <div ref={host} className="slx-canvas" aria-label="3D view of the bed" />
                 )}
+                {stage !== "result" && groups.length > 0 && lookToggle("view")}
                 {stage !== "result" && legend.length > 0 && (
                   <ul className="slx-legend" aria-label="Colours in the 3D view">
                     {legend.map((l) => (
                       <li key={l.key}>
-                        <FilamentSwatch colours={l.hex ? [l.hex] : []} size={12} />
+                        {l.from && <FilamentSwatch colours={[l.from.replace(/^#/, "")]} size={12} />}
                         <span className="slx-legend__name">{l.label}</span>
+                        {l.from && <span aria-hidden="true">→</span>}
+                        <FilamentSwatch colours={l.hex ? [l.hex] : []} size={12} />
                         <span className="slx-legend__to">{l.to}</span>
                       </li>
                     ))}
@@ -1512,8 +1619,7 @@ function PartCard({
   onFil,
   projFils,
   onProjFil,
-  missing,
-  onRemap,
+  swatches,
   slots,
   stock,
   loadStock,
@@ -1530,10 +1636,10 @@ function PartCard({
   onFil: (f: FilChoice) => void;
   /** A multi-colour 3MF project: the pick for each of its own filaments. */
   projFils: FilChoice[] | null;
-  onProjFil: (i: number, f: FilChoice) => void;
-  /** File filaments the printer doesn't have loaded (0-based). */
-  missing: number[];
-  onRemap: (i: number) => void;
+  /** A pick for this part only; null = back to the shared pick. */
+  onProjFil: (i: number, f: FilChoice | null) => void;
+  /** The colours the part prints in (as mapped), one per file filament. */
+  swatches: (string | null)[];
   slots: LoadedSlot[];
   stock: SpoolRow[] | null;
   loadStock: () => void;
@@ -1542,6 +1648,9 @@ function PartCard({
   limits: PrinterLimits;
 }) {
   const fil = { slots, stock, loadStock, printerName, guessed, limits };
+  const [own, setOwn] = useState(false);
+  // A project prints with the shared picks above; its own picks are exceptions.
+  const ownRows = projFils && part.projWants ? part.projWants.map((w, i) => ({ w, i })).filter(({ i }) => own || part.projFils?.[i]) : [];
   return (
     <div className={`slx-part${selected ? " slx-part--sel" : ""}`} onClick={onSelect}>
       <div className="slx-part__row">
@@ -1571,33 +1680,49 @@ function PartCard({
         </span>
       </div>
       {projFils && part.projWants ? (
-        <ul className="slx-projfils" aria-label="The file's filaments">
-          {part.projWants.map((w, i) => (
-            <li key={i}>
-              <span className="slx-projfils__want">
-                <span className="slx-note-sm">Filament {i + 1}</span>
-                <FilamentSwatch colours={w.colour ? [w.colour.replace(/^#/, "")] : []} size={12} />
-                <span className="slx-note-sm">{w.material ?? "?"}</span>
-              </span>
-              <FilRow choice={projFils[i] ?? { kind: "auto" }} onFil={(f) => onProjFil(i, f)} want={w} {...fil} />
-              {missing.includes(i) && (
-                <span className="slx-projfils__missing">
-                  No {w.material ?? "such"} loaded on {printerName}.
-                  <button
-                    type="button"
-                    className="ui-btn ui-btn--small"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onRemap(i);
-                    }}
-                  >
-                    Remap or load…
-                  </button>
-                </span>
-              )}
-            </li>
-          ))}
-        </ul>
+        <>
+          <div className="slx-part__row">
+            <span className="slx-part__swatches" aria-label="Its colours">
+              {swatches.map((h, k) => (
+                <FilamentSwatch key={k} colours={h ? [h] : []} size={14} />
+              ))}
+            </span>
+            <button
+              type="button"
+              className="slx-reset"
+              aria-expanded={own}
+              onClick={(e) => {
+                e.stopPropagation();
+                setOwn((o) => !o);
+              }}
+            >
+              {own ? "Done" : "Different filament for this part…"}
+            </button>
+          </div>
+          {ownRows.length > 0 && (
+            <ul className="slx-projfils" aria-label={`${part.name}: its own picks`}>
+              {ownRows.map(({ w, i }) => (
+                <li key={i}>
+                  <span className="slx-projfils__want">
+                    <FilamentSwatch colours={w.colour ? [w.colour.replace(/^#/, "")] : []} size={12} />
+                    <span className="slx-note-sm">
+                      Filament {i + 1} · {w.material ?? "?"}
+                    </span>
+                    {part.projFils?.[i] && (
+                      <>
+                        <span className="slx-badge slx-badge--info">only this part</span>
+                        <button type="button" className="slx-reset" onClick={(e) => (e.stopPropagation(), onProjFil(i, null))}>
+                          Use the shared pick
+                        </button>
+                      </>
+                    )}
+                  </span>
+                  <FilRow choice={projFils[i] ?? { kind: "auto" }} onFil={(f) => onProjFil(i, f)} want={w} title={`${part.name} · Filament ${i + 1}: print it with`} {...fil} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
       ) : (
         <FilRow choice={part.fil} onFil={onFil} want={{ colour: part.colour }} {...fil} />
       )}
@@ -1605,7 +1730,7 @@ function PartCard({
   );
 }
 
-/** One filament pick: the button showing it and the menu to change it. */
+/** One filament pick: the button showing it and the picker to change it. */
 function FilRow({
   choice,
   onFil,
@@ -1616,6 +1741,11 @@ function FilRow({
   guessed,
   limits,
   want,
+  title,
+  flag,
+  usedBy,
+  onSwap,
+  onLoad,
 }: {
   choice: FilChoice;
   onFil: (f: FilChoice) => void;
@@ -1627,65 +1757,76 @@ function FilRow({
   limits: PrinterLimits;
   /** The file's filament this pick is for (sorts the spool search). */
   want: SpoolWant;
+  /** The picker's title ("PLA · 3 parts"). */
+  title?: string;
+  /** A flag on the chip ("no close colour, pick one"). */
+  flag?: string | null;
+  /** Per slot, the colours of other file filaments printing from it (offers "Swap"). */
+  usedBy?: Record<number, string[]>;
+  onSwap?: (tool: number) => void;
+  /** Load a spool of it into a slot (the remap and load panel). */
+  onLoad?: () => void;
 }) {
-  const [menu, setMenu] = useState(false);
-  const [other, setOther] = useState(false);
-  const slot = choice.kind === "slot" ? slots.find((s) => s.tool === (choice as { slot: number }).slot) : choice.kind === "auto" ? slots[0] : undefined;
-  const spool = choice.kind === "spool" ? stock?.find((s) => s.spool.id === (choice as { spoolId: number }).spoolId)?.spool : undefined;
-  const filName = spool ? `#${spool.id} ${spool.name}` : slot ? slotName(slot) : "Generic PLA";
-  const colours = spool ? (spool.color_hex ? [spool.color_hex] : []) : slot ? slotColour(slot) : [];
+  const [open, setOpen] = useState(false);
+  const slot = choice.kind === "slot" ? slots.find((s) => s.tool === choice.slot) : choice.kind === "auto" ? slots[0] : undefined;
+  const spool = choice.kind === "spool" ? stock?.find((s) => s.spool.id === choice.spoolId)?.spool : undefined;
+  const filName = spool ? `#${spool.id} ${spool.name}` : choice.kind === "spool" ? `Spool #${choice.spoolId}` : slot ? slotName(slot) : "Generic PLA";
+  const colours = spool ? spoolColours(spool) : slot ? slotColour(slot) : [];
   const isGuess = guessed.some((g) => g.includes(filName));
-  const badge = isGuess
-    ? { t: "guessed", tone: "warn" }
-    : choice.kind === "spool"
-      ? { t: "picked", tone: "info" }
-      : slot
-        ? { t: `from ${slot.label}`, tone: "ok" }
-        : { t: "generic", tone: "warn" };
+  const badge = flag
+    ? { t: flag, tone: "warn" }
+    : isGuess
+      ? { t: "guessed", tone: "warn" }
+      : choice.kind === "spool"
+        ? { t: "from stock", tone: "info" }
+        : slot
+          ? { t: slot.label, tone: "ok" }
+          : { t: "generic", tone: "warn" };
+  // A spool picked earlier needs the stock list for its name and colour.
+  useEffect(() => {
+    if (choice.kind === "spool" && !stock) loadStock();
+  }, [choice.kind, stock, loadStock]);
   return (
     <div className="slx-filrow">
-      <button type="button" className="slx-fil" aria-expanded={menu} onClick={(e) => (e.stopPropagation(), setMenu((m) => !m))}>
+      <button
+        type="button"
+        className="slx-fil"
+        aria-haspopup="dialog"
+        onClick={(e) => {
+          e.stopPropagation();
+          loadStock();
+          setOpen(true);
+        }}
+      >
         <FilamentSwatch colours={colours} size={14} />
         <span className="slx-fil__name">{filName}</span>
         <span className={`slx-badge slx-badge--${badge.tone}`}>{badge.t}</span>
       </button>
-      {menu && (
-        <div className="slx-fil__menu" onClick={(e) => e.stopPropagation()}>
-          <p className="slx-note-sm">Loaded on {printerName} first. The Orca profile comes from the spool's filament.</p>
-          <ul className="slx-fil__list">
-            {slots.map((s) => (
-              <li key={s.tool}>
-                <button
-                  type="button"
-                  className="slx-fil__opt"
-                  onClick={() => {
-                    onFil({ kind: "slot", slot: s.tool });
-                    setMenu(false);
-                  }}
-                >
-                  <FilamentSwatch colours={slotColour(s)} size={14} />
-                  <span>{slotName(s)}</span>
-                  <span className="slx-note-sm">{s.label}</span>
-                </button>
-              </li>
-            ))}
-            <li>
-              <button
-                type="button"
-                className="slx-fil__opt"
-                onClick={() => {
-                  loadStock();
-                  setOther(true);
-                }}
-              >
-                Other spool from stock…
-              </button>
-            </li>
-          </ul>
-        </div>
-      )}
-      {other && (
+      {open && (
         <SpoolSearch
+          title={title}
+          slots={slots.map((s) => ({ tool: s.tool, label: s.label, name: slotName(s), colours: slotColour(s), users: usedBy?.[s.tool] ?? [] }))}
+          currentSlot={choice.kind === "slot" ? choice.slot : null}
+          onPickSlot={(tool) => {
+            onFil({ kind: "slot", slot: tool });
+            setOpen(false);
+          }}
+          onSwapSlot={
+            onSwap && choice.kind === "slot"
+              ? (tool) => {
+                  onSwap(tool);
+                  setOpen(false);
+                }
+              : undefined
+          }
+          onLoad={
+            onLoad
+              ? () => {
+                  onLoad();
+                  setOpen(false);
+                }
+              : undefined
+          }
           stock={stock}
           want={want}
           limits={limits}
@@ -1693,14 +1834,18 @@ function FilRow({
           current={choice.kind === "spool" ? choice.spoolId : null}
           onPick={(id) => {
             onFil({ kind: "spool", spoolId: id });
-            setMenu(false);
-            setOther(false);
+            setOpen(false);
           }}
-          onClose={() => setOther(false)}
+          onClose={() => setOpen(false)}
         />
       )}
     </div>
   );
+}
+
+/** A stock spool's colours (a multi-colour spool has no single `color_hex`). */
+function spoolColours(s: SpoolRow["spool"]): string[] {
+  return s.multi_color_hexes.length ? s.multi_color_hexes : s.color_hex ? [s.color_hex] : [];
 }
 
 function AddParts({ onAdd }: { onAdd: (ids: number[]) => void }) {
