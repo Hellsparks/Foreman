@@ -10,26 +10,33 @@ function blob(): ArrayBuffer {
       { index: 1, name: "" },
       { index: 2, name: "Lid" },
     ],
-    meshes: [{ vertices: 3, positions_at: 0, groups: [{ indices_at: 36, count: 3 }] }],
+    // Quantized: x and y over 0..65535 steps of 1/65535 mm, from x = 10.
+    meshes: [
+      { vertices: 3, positions_at: 0, origin: [10, 0, 5], step: [1 / 65535, 1 / 65535, 0], groups: [{ indices_at: 20, count: 3 }] },
+    ],
     parts: [{ mesh: 0, plate: 2, name: "a", matrix: [1, 0, 0, 0, 1, 0, 0, 0, 1, 5, 6, 7], colours: ["#ff0000"] }],
   };
   let json = JSON.stringify(header);
   while ((8 + json.length) % 4) json += " ";
-  const out = new ArrayBuffer(8 + json.length + 48);
+  const out = new ArrayBuffer(8 + json.length + 32);
   const bytes = new Uint8Array(out);
-  bytes.set(new TextEncoder().encode("FVM1"));
+  bytes.set(new TextEncoder().encode("FVM2"));
   new DataView(out).setUint32(4, json.length, true);
   bytes.set(new TextEncoder().encode(json), 8);
-  new Float32Array(out, 8 + json.length, 9).set([0, 0, 0, 1, 0, 0, 0, 1, 0]);
-  new Uint32Array(out, 8 + json.length + 36, 3).set([0, 1, 2]);
+  const q = [0, 0, 0, 65535, 0, 0, 0, 65535, 0];
+  const at = 8 + json.length;
+  // Low byte plane, high byte plane, padded to 20; then the indices' four byte planes.
+  bytes.set(q.map((v) => v & 255), at);
+  bytes.set(q.map((v) => v >> 8), at + 9);
+  bytes.set([0, 1, 258 & 255, 0, 0, 258 >> 8, 0, 0, 0, 0, 0, 0], at + 20);
   return out;
 }
 
 describe("3D view model", () => {
   it("reads the buffers the header points at", () => {
     const s = parseScene(blob());
-    expect([...s.meshes[0].positions]).toEqual([0, 0, 0, 1, 0, 0, 0, 1, 0]);
-    expect([...s.meshes[0].groups[0]]).toEqual([0, 1, 2]);
+    expect([...s.meshes[0].positions]).toEqual([10, 0, 5, 11, 0, 5, 10, 1, 5]);
+    expect([...s.meshes[0].groups[0]]).toEqual([0, 1, 258]);
     expect(firstPlate(s)).toBe(2);
     expect(s.plates.map(plateLabel)).toEqual(["Plate 1", "2 · Lid"]);
   });

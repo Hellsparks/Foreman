@@ -34,6 +34,7 @@ pub struct LibraryStore {
     root: PathBuf,
     trash: PathBuf,
     thumbs: PathBuf,
+    models: PathBuf,
     tmp: PathBuf,
     pool: SqlitePool,
 }
@@ -241,10 +242,11 @@ impl LibraryStore {
             root: data_dir.join("library"),
             trash: data_dir.join("library-trash"),
             thumbs: data_dir.join("library-cache").join("thumbs"),
+            models: data_dir.join("library-cache").join("models"),
             tmp: data_dir.join("library-cache").join("tmp"),
             pool,
         };
-        for d in [&s.root, &s.trash, &s.thumbs, &s.tmp] {
+        for d in [&s.root, &s.trash, &s.thumbs, &s.models, &s.tmp] {
             fs::create_dir_all(d).map_err(io)?;
         }
         Ok(s)
@@ -257,6 +259,11 @@ impl LibraryStore {
 
     pub fn thumb_path(&self, id: i64) -> PathBuf {
         self.thumbs.join(format!("{id}.png"))
+    }
+
+    /// Where the 3D view's built models are kept ([`super::model::load_cached`]).
+    pub fn model_cache_dir(&self) -> &Path {
+        &self.models
     }
 
     fn abs(&self, rel: &str) -> PathBuf {
@@ -884,6 +891,7 @@ impl LibraryStore {
             .map_err(db)?;
         for id in &ids {
             let _ = fs::remove_file(self.thumb_path(*id));
+            super::model::drop_cached(&self.models, *id);
         }
         sqlx::query("DELETE FROM library_entry WHERE trash_id = ?")
             .bind(trash_id)
@@ -934,6 +942,7 @@ impl LibraryStore {
             };
             if gone {
                 let _ = fs::remove_file(self.thumb_path(*id));
+                super::model::drop_cached(&self.models, *id);
                 sqlx::query("DELETE FROM library_entry WHERE id = ?")
                     .bind(id)
                     .execute(&self.pool)
