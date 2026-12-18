@@ -139,6 +139,13 @@ Clients that must keep working: Moonraker `[spoolman]` (uses Spoolman's websocke
 ## Corrections log
 (Claude Code: record any place where this brief disagreed with upstream source, and what you did.)
 
+### G-code view drawn by gcode-gpu, not @sindarius/gcodeviewer — 2026-12-18 (owner's request)
+- `@sindarius/gcodeviewer` cuts every G2/G3 into 0.001 mm pieces, so an arc-fitted file became tens of millions of segments (80 M for an 11 MB plate, 913 M for a 52 MB one) and took minutes to draw. It and Babylon.js are gone.
+- The view now uses [Hellsparks/gcode-gpu](https://github.com/Hellsparks/gcode-gpu), the owner's own library. On the server, Rust reads the file once into 40-byte move records, with each arc kept as one record. In the browser, WebGL2 draws each move as an instance, and the shader follows the true arc.
+- The server sends that binary, not the G-code text: `GET /api/library/files/{id}/toolpath?plate=N`, `/api/slicing/jobs/{id}/toolpath?plate=N` and `/api/printers/{id}/storage/toolpath?path=`. Responses are gzipped, and cached under `<data>/cache/toolpath/` by file size and modified time.
+- The layers, the bed, the filament colours and the playback timing now come from the toolpath's header and records, so the browser never reads the G-code text. Klipper's `file_position` still lines up, because each record keeps the byte offset of its line.
+- Check: `bash scripts/gcode-view-check.sh FILE...` (scratch server, endpoints timed, Library view headless).
+
 ### Foreman now slices, with the OrcaSlicer CLI — 2026-12-17 (owner's decision)
 - "Foreman doesn't slice" (docs/08, the Calistar entry below) no longer holds. Foreman drives an installed OrcaSlicer (2.5.0 or newer, found however it is installed); it does not bundle one. Plan, API and UI: docs/slicer.md; what the CLI does: docs/orca-probe.md.
 - Calistar's "Print this star" still looks for an already sliced copy; slicing the STL there is left to the slicer UI PR.
