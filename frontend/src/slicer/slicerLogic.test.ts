@@ -29,6 +29,7 @@ import {
   turn,
   suggestionOf,
   autoMapOf,
+  sendTarget,
   type SegRow,
   type StepRow,
 } from "./slicerLogic";
@@ -49,8 +50,27 @@ const job = (state: SliceJobInfo["state"]): SliceJobInfo => ({
   nozzle: 0.4,
   guessed: [],
   saved_entry_id: null,
+  saved_entry_ids: [],
+  saved_format: null,
   created_at: "",
   finished_at: null,
+});
+
+const plateStats = (index: number) => ({ index, time_secs: 60, weight_g: 1, cost: 0, layer_count: 1, filaments: [] });
+
+describe("send target", () => {
+  it("is nothing until the slice is saved", () => {
+    expect(sendTarget(job("done"), 1)).toBeNull();
+  });
+  it("is the one 3mf on the plate on screen", () => {
+    const j = { ...job("saved"), plates: [plateStats(1), plateStats(2)], saved_entry_id: 7, saved_entry_ids: [7], saved_format: "3mf" };
+    expect(sendTarget(j, 2)).toEqual({ fileId: 7, plate: 2 });
+  });
+  it("is that plate's own G-code file", () => {
+    const j = { ...job("saved"), plates: [plateStats(1), plateStats(2), plateStats(3)], saved_entry_id: 4, saved_entry_ids: [4, 5, 6], saved_format: "gcode" };
+    expect(sendTarget(j, 3)).toEqual({ fileId: 6, plate: 1 });
+    expect(sendTarget(j, 1)).toEqual({ fileId: 4, plate: 1 });
+  });
 });
 
 describe("stages", () => {

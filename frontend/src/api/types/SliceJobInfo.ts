@@ -33,6 +33,14 @@ nozzle: number | null,
  */
 guessed: Array<string>, saved_entry_id: number | null, 
 /**
+ * Every saved Library file: one `.gcode.3mf`, or one G-code per plate in plate order.
+ */
+saved_entry_ids: number[], 
+/**
+ * Saved as `3mf` or `gcode` (null until saved).
+ */
+saved_format: string | null, 
+/**
  * RFC 3339.
  */
 created_at: string, finished_at: string | null, };

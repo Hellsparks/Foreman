@@ -53,6 +53,8 @@ interface Props {
   fileId: number | null;
   /** Put this printer first in its group and mark it (from the slicer). */
   focusPrinter?: number | null;
+  /** Plate of a multi-plate file to start on (from the Slicer). */
+  startPlate?: number;
   /** Live printer state per printer id (Shell's event stream). */
   stateOf: (printerId: number) => PrinterState | null;
   onClose: () => void;
@@ -69,7 +71,7 @@ function Thumb({ url, big }: { url: string | null | undefined; big?: boolean }) 
   return <img className={cls} src={src} alt="" loading="lazy" />;
 }
 
-export default function SendDialog({ fileId: initial, focusPrinter = null, stateOf, onClose, onDone }: Props) {
+export default function SendDialog({ fileId: initial, focusPrinter = null, startPlate = 1, stateOf, onClose, onDone }: Props) {
   const phone = usePhone();
   const titleId = useId();
   const box = useRef<HTMLDivElement>(null);
@@ -103,7 +105,7 @@ export default function SendDialog({ fileId: initial, focusPrinter = null, state
           {fileId == null ? (
             <FileStep onPick={setFileId} onClose={onClose} />
           ) : (
-            <PrinterStep fileId={fileId} focusPrinter={focusPrinter} stateOf={stateOf} onChangeFile={() => setFileId(null)} onClose={onClose} onDone={onDone} />
+            <PrinterStep fileId={fileId} focusPrinter={focusPrinter} startPlate={fileId === initial ? startPlate : 1} stateOf={stateOf} onChangeFile={() => setFileId(null)} onClose={onClose} onDone={onDone} />
           )}
         </div>
       </div>
@@ -200,6 +202,7 @@ function FileStep({ onPick, onClose }: { onPick: (id: number) => void; onClose: 
 function PrinterStep({
   fileId,
   focusPrinter,
+  startPlate = 1,
   stateOf,
   onChangeFile,
   onClose,
@@ -207,6 +210,8 @@ function PrinterStep({
 }: {
   fileId: number;
   focusPrinter: number | null;
+  /** The plate to start on (a multi-plate file opened from the Slicer). */
+  startPlate?: number;
   stateOf: (id: number) => PrinterState | null;
   onChangeFile: () => void;
   onClose: () => void;
@@ -223,7 +228,7 @@ function PrinterStep({
   const [swapAsk, setSwapAsk] = useState<{ msg: string; retry: () => void } | null>(null);
 
   // Bambu: which plate of a multi-plate 3MF, and the pre-print options.
-  const [plate, setPlate] = useState(1);
+  const [plate, setPlate] = useState(startPlate);
   const [levelling, setLevelling] = useState(true);
   const [flowCali, setFlowCali] = useState(false);
   const [timelapse, setTimelapse] = useState(false);
@@ -237,8 +242,11 @@ function PrinterStep({
     [fileId, plate],
   );
 
+  const first = useRef(true);
   useEffect(() => {
-    setPlate(1);
+    // A new file starts on plate 1; the first one on the plate it was opened with.
+    if (first.current) first.current = false;
+    else setPlate(1);
   }, [fileId]);
 
   useEffect(() => {

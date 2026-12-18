@@ -537,6 +537,20 @@ export function duration(secs: number): string {
   return h ? `${h} h ${String(m).padStart(2, "0")} m` : `${m} m`;
 }
 
+/**
+ * What Send opens for the plate on screen of a saved slice: the one `.gcode.3mf` on
+ * that plate, or that plate's own G-code file (no plate choice needed then).
+ */
+export function sendTarget(job: SliceJobInfo, plate: number): { fileId: number; plate: number } | null {
+  const ids = job.saved_entry_ids.length ? job.saved_entry_ids : job.saved_entry_id != null ? [job.saved_entry_id] : [];
+  if (!ids.length) return null;
+  if (job.saved_format === "gcode") {
+    const i = Math.max(0, job.plates.findIndex((p) => p.index === plate));
+    return { fileId: ids[Math.min(i, ids.length - 1)], plate: 1 };
+  }
+  return { fileId: ids[0], plate };
+}
+
 /** Grams per filament slot (1-based) over every plate. */
 export function gramsPerFilament(job: SliceJobInfo): Map<number, number> {
   const out = new Map<number, number>();

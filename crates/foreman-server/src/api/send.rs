@@ -27,7 +27,7 @@ use tracing::info;
 use ts_rs::TS;
 
 use crate::{
-    api::queue::{enqueue, QueuePositions},
+    api::queue::{enqueue_plate, QueuePositions},
     auth::AuthCtx,
     state::AppState,
 };
@@ -251,9 +251,10 @@ pub async fn send_file(
                 None
             };
             let entry = state.library.get(req.file_id).await.map_err(api_err)?;
-            let p = enqueue(
+            let p = enqueue_plate(
                 &state,
                 req.file_id,
+                req.plate,
                 lane,
                 QueueSource::Manual,
                 &ctx.username,

@@ -36,6 +36,7 @@ import {
   fitProblem,
   flatFaces,
   gramsPerFilament,
+  sendTarget,
   groundOf,
   IDENTITY,
   largestFace,
@@ -162,6 +163,8 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
   // ── job ──
   const [job, setJob] = useState<SliceJobInfo | null>(null);
   const [plate, setPlate] = useState(1);
+  /** Prepare: the plate to slice (0 = all). */
+  const [slicePlate, setSlicePlate] = useState(0);
   const [gcode, setGcode] = useState<string | null>(null);
   const [gcodeErr, setGcodeErr] = useState("");
   const [askClose, setAskClose] = useState(false);
@@ -467,6 +470,10 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
     setOrient(false);
   };
 
+  // One multi-plate 3MF project: slice all its plates or just one (doc 25 multi-plate).
+  const projectPlates = parts.length === 1 && !parts[0].stl && !parts[0].modelOnly ? (parts[0].plates ?? []).filter((n) => n > 0) : [];
+  const onePlate = projectPlates.includes(slicePlate) ? slicePlate : 0;
+
   const slice = async (use: Part[] = parts) => {
     if (block || busy || printerId == null) return;
     setBusy(true);
@@ -495,8 +502,9 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
         orient: orient && !anyFace,
         overrides,
         name: use[0]?.name ?? null,
+        plate: use === parts && onePlate ? onePlate : null,
       });
-      setPlate(1);
+      setPlate(use === parts && onePlate ? onePlate : 1);
       setJob(j);
     } catch (e) {
       setError(errText(e));
@@ -540,9 +548,30 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
    *  its own: never under the Slicer. */
   const send = async () => {
     const j = await save();
-    if (j?.saved_entry_id != null) {
+    const to = j ? sendTarget(j, plate) : null;
+    if (to) {
       onClose();
-      openSend(j.saved_entry_id, { printerId: j.printer_id });
+      openSend(to.fileId, { printerId: j?.printer_id ?? null, plate: to.plate });
+    }
+  };
+
+  /** Every plate as its own print: on the printer's queue, or as a Project. */
+  const queueAll = async (asProject: boolean) => {
+    if (!job) return;
+    setBusy(true);
+    setError("");
+    try {
+      const r = await slicing.queuePlates(job.id, { printer_id: asProject ? null : printerId, as_project: asProject, accept_manual_swaps: false });
+      setJob(r.job);
+      onToast(
+        asProject
+          ? `Project made with ${r.queued} plate${r.queued === 1 ? "" : "s"}, all on the fleet queue.`
+          : `${r.queued} plate${r.queued === 1 ? "" : "s"} queued on ${printer?.name ?? "the printer"}.`,
+      );
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -579,7 +608,7 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
 
   const panel =
     stage === "result" && job ? (
-      <ResultPanel job={job} printerName={printer?.name ?? "—"} slots={slots} picks={parts.map((p) => p.fil)} base={base} overrides={overrides} label={label} isBool={isBool} />
+      <ResultPanel job={job} spilled={arrangeOn && parts.every((p) => p.stl || p.modelOnly)} printerName={printer?.name ?? "—"} slots={slots} picks={parts.map((p) => p.fil)} base={base} overrides={overrides} label={label} isBool={isBool} />
     ) : (
       <div className="slx-panel__body">
         <PrinterPicker
@@ -619,6 +648,20 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
             />
           ))}
           <AddParts onAdd={addParts} />
+          {projectPlates.length > 1 && (
+            <label className="slx-plate-pick">
+              <span>Plates to slice</span>
+              <Select
+                aria-label="Plates to slice"
+                value={slicePlate}
+                onChange={(v) => setSlicePlate(v)}
+                options={[
+                  { value: 0, label: `All ${projectPlates.length} plates` },
+                  ...projectPlates.map((n) => ({ value: n, label: `Plate ${n} only` })),
+                ]}
+              />
+            </label>
+          )}
         </section>
         <section className="slx-sec" aria-label="Print settings">
           <div className="slx-sec__head">
@@ -854,8 +897,18 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
                 <button type="button" className="ui-btn ui-btn--secondary" disabled={busy || job?.state === "saved"} onClick={() => void save()}>
                   {job?.state === "saved" ? "Saved" : "Save"}
                 </button>
+                {nPlates > 1 && (
+                  <>
+                    <button type="button" className="ui-btn ui-btn--secondary" disabled={busy || printerId == null} onClick={() => void queueAll(false)}>
+                      Queue all {nPlates} plates
+                    </button>
+                    <button type="button" className="ui-btn ui-btn--secondary" disabled={busy} title="A Project with one row per plate, each tracked; its prints go on the fleet queue" onClick={() => void queueAll(true)}>
+                      As a project
+                    </button>
+                  </>
+                )}
                 <button type="button" className="ui-btn ui-btn--primary" disabled={busy} onClick={() => void send()}>
-                  Send…
+                  {nPlates > 1 ? `Send plate ${plate}…` : "Send…"}
                 </button>
               </>
             )}
@@ -1542,8 +1595,11 @@ function ResultPanel({
   overrides,
   label,
   isBool,
+  spilled,
 }: {
   job: SliceJobInfo;
+  /** Loose parts arranged by Orca (no 3MF project): extra plates mean they overflowed. */
+  spilled: boolean;
   printerName: string;
   slots: LoadedSlot[];
   picks: FilChoice[];
@@ -1574,6 +1630,11 @@ function ResultPanel({
         <dt>Layers</dt>
         <dd>{layers}</dd>
       </dl>
+      {spilled && job.plates.length > 1 && (
+        <p className="slx-note" role="status">
+          The parts didn&apos;t fit on one bed, so they were spread over {job.plates.length} plates. Each plate prints on its own.
+        </p>
+      )}
       <section className="slx-sec" aria-label="Filament">
         <h3 className="slx-label">Filament</h3>
         <ul className="slx-uses">

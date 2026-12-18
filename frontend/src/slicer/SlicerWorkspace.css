@@ -73,6 +73,7 @@
 }
 .slx-modelonly p { margin: 0; flex: 1 1 420px; font-size: 13px; line-height: 1.45; }
 .slx-modelonly__plate { display: flex; align-items: center; gap: var(--fw-space-2); font-size: 13px; }
+.slx-plate-pick { display: flex; align-items: center; justify-content: space-between; gap: var(--fw-space-2); margin-top: var(--fw-space-2); font-size: 13px; }
 
 /* ── body ── */
 .slx__body { position: relative; display: flex; flex: 1; min-height: 0; }

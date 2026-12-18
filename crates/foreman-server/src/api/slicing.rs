@@ -16,6 +16,7 @@
 //! - `GET/POST /api/slicing/jobs` — slice jobs / start one
 //! - `GET  /api/slicing/jobs/{id}` — one job
 //! - `POST /api/slicing/jobs/{id}/cancel`, `/save`; `DELETE /api/slicing/jobs/{id}` (discard)
+//! - `POST /api/slicing/jobs/{id}/queue-plates` — `{printer_id, as_project}`: one print per plate
 //! - `GET  /api/slicing/jobs/{id}/gcode?plate=N` — G-code preview
 //! - `GET  /api/slicing/jobs/{id}/file` — the pending `.gcode.3mf`
 //! - `POST /api/slicing/swatch` — slice a swatch, centred, and save it (Send-ready)
@@ -267,6 +268,20 @@ pub async fn save(
             .map_err(|e| AppError::InvalidInput(format!("Bad save request: {e}")))?
     };
     Ok(Json(svc::save(&s, &id, req).await?))
+}
+
+/// `POST /api/slicing/jobs/{id}/queue-plates` — every plate as its own print
+/// (saves the slice first), optionally as a Project.
+pub async fn queue_plates(
+    State(s): State<AppState>,
+    axum::Extension(ctx): axum::Extension<crate::auth::AuthCtx>,
+    Path(id): Path<String>,
+    Json(req): Json<svc::QueuePlatesRequest>,
+) -> ApiResult<Json<svc::QueuePlatesResult>> {
+    if req.as_project && !ctx.can(foreman_core::permissions::Permission::ProjectsEdit) {
+        return Err(AppError::Forbidden("Needs: Edit projects".into()).into());
+    }
+    Ok(Json(svc::queue_plates(&s, &id, req, &ctx.username).await?))
 }
 
 #[derive(Debug, Deserialize)]

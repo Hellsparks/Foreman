@@ -442,6 +442,7 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("DELETE", "/api/slicing/jobs/{id}", p(SlicerUse)),
     ("POST", "/api/slicing/jobs/{id}/cancel", p(SlicerUse)),
     ("POST", "/api/slicing/jobs/{id}/save", p(SlicerUse)),
+    ("POST", "/api/slicing/jobs/{id}/queue-plates", p(PrintStart)),
     ("GET", "/api/slicing/jobs/{id}/gcode", p(SlicerUse)),
     ("GET", "/api/slicing/jobs/{id}/file", p(SlicerUse)),
     ("POST", "/api/slicing/swatch", p(SlicerUse)),

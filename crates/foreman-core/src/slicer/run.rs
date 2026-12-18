@@ -307,7 +307,7 @@ pub fn slice_args(spec: &SliceSpec, out_dir: &Path, pipe: Option<&Path>) -> Vec<
     a.push(os("--arrange"));
     a.push(os(if spec.arrange { "1" } else { "0" }));
     a.push(os("--slice"));
-    a.push(os("0"));
+    a.push(os(spec.plate.to_string()));
     a.push(os("--mstpp"));
     a.push(os(spec.timeout.as_secs().max(1).to_string()));
     a.push(os("--export-3mf"));

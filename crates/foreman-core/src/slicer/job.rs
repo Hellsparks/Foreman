@@ -60,6 +60,13 @@ pub struct SliceJobInfo {
     pub guessed: Vec<String>,
     #[ts(type = "number | null")]
     pub saved_entry_id: Option<i64>,
+    /// Every saved Library file: one `.gcode.3mf`, or one G-code per plate in plate order.
+    #[serde(default)]
+    #[ts(type = "number[]")]
+    pub saved_entry_ids: Vec<i64>,
+    /// Saved as `3mf` or `gcode` (null until saved).
+    #[serde(default)]
+    pub saved_format: Option<String>,
     /// RFC 3339.
     pub created_at: String,
     pub finished_at: Option<String>,

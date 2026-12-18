@@ -97,6 +97,7 @@ fn spec(dir: &Path, job: &str) -> SliceSpec {
             point: [5.0, 10.0, 40.0],
         }),
         output_name: "out.gcode.3mf".into(),
+        plate: 0,
         timeout: Duration::from_secs(20),
     }
 }

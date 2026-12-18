@@ -611,13 +611,12 @@ pub async fn create_project(
     let plates = t
         .plates
         .iter()
-        .map(|p| {
-            (
-                p.name.clone(),
-                p.file_id,
-                p.copies * req.sets,
-                p.tools.clone(),
-            )
+        .map(|p| repo::project::NewPlate {
+            name: p.name.clone(),
+            file_id: p.file_id,
+            plate: p.plate,
+            copies: p.copies * req.sets,
+            tools: p.tools.clone(),
         })
         .collect();
     let pool = &state.foreman_db.pool;
@@ -818,12 +817,13 @@ pub async fn create_from_files(
                 .filter(|n| !n.is_empty())
                 .map(str::to_owned)
                 .unwrap_or_else(|| plate_name(&e.file_name));
-            (
+            repo::project::NewPlate {
                 name,
-                f.file_id,
-                f.copies * req.sets,
-                map.get(&f.file_id).cloned().unwrap_or_default(),
-            )
+                file_id: f.file_id,
+                plate: None,
+                copies: f.copies * req.sets,
+                tools: map.get(&f.file_id).cloned().unwrap_or_default(),
+            }
         })
         .collect();
     let name = req
@@ -1314,6 +1314,9 @@ pub async fn print_all_remaining(state: &AppState, id: i64, user: &str) -> Resul
                 user,
             )
             .await?;
+            if p.plate.is_some() {
+                repo::queue::set_plate(pool, item.id, p.plate).await?;
+            }
             repo::project::link_queue_item(pool, item.id, p.id).await?;
             added += 1;
         }

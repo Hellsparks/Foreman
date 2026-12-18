@@ -644,8 +644,25 @@ fn spec_with(models: &[&str]) -> super::SliceSpec {
         align_to_y: None,
         ground: None,
         output_name: "out.gcode.3mf".into(),
+        plate: 0,
         timeout: std::time::Duration::from_secs(60),
     }
+}
+
+#[test]
+fn every_plate_or_one_plate_is_sliced() {
+    let slice_of = |plate: u32| {
+        let mut spec = spec_with(&["/j/m.3mf"]);
+        spec.plate = plate;
+        let args: Vec<String> = super::run::slice_args(&spec, std::path::Path::new("/o"), None)
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let i = args.iter().position(|a| a == "--slice").expect("--slice");
+        args[i + 1].clone()
+    };
+    assert_eq!(slice_of(0), "0");
+    assert_eq!(slice_of(3), "3");
 }
 
 #[test]
