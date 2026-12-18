@@ -87,14 +87,21 @@ fn serve(stream: TcpStream) -> std::io::Result<()> {
     let mut parts = request.split_whitespace();
     let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or("/"));
     let mut length = 0usize;
+    let mut gzipped_body = false;
+    let mut takes_gzip = false;
     loop {
         let mut line = String::new();
         if reader.read_line(&mut line)? == 0 || line.trim().is_empty() {
             break;
         }
         if let Some((k, v)) = line.split_once(':') {
-            if k.trim().eq_ignore_ascii_case("content-length") {
-                length = v.trim().parse().unwrap_or(0);
+            let (k, v) = (k.trim(), v.trim());
+            if k.eq_ignore_ascii_case("content-length") {
+                length = v.parse().unwrap_or(0);
+            } else if k.eq_ignore_ascii_case("content-encoding") {
+                gzipped_body = v.eq_ignore_ascii_case("gzip");
+            } else if k.eq_ignore_ascii_case("accept-encoding") {
+                takes_gzip = v.to_ascii_lowercase().contains("gzip");
             }
         }
     }
@@ -114,6 +121,12 @@ fn serve(stream: TcpStream) -> std::io::Result<()> {
             let mut body = vec![0; length];
             reader.read_exact(&mut body)?;
             let t0 = Instant::now();
+            // The page gzips plain G-code before sending it (5–6× smaller).
+            if gzipped_body {
+                let mut plain = Vec::with_capacity(body.len() * 6);
+                flate2::read::GzDecoder::new(&body[..]).read_to_end(&mut plain)?;
+                body = plain;
+            }
             // A sliced 3MF (`.gcode.3mf`) holds one G-code file per plate.
             let mut plates = String::new();
             if body.starts_with(b"PK\x03\x04") {
@@ -140,16 +153,33 @@ fn serve(stream: TcpStream) -> std::io::Result<()> {
             let unzip_ms = t0.elapsed().as_secs_f64() * 1e3;
             let toolpath = gcode_gpu::parse(&body);
             let parse_ms = t0.elapsed().as_secs_f64() * 1e3 - unzip_ms;
-            let bytes = gcode_gpu::encode(&toolpath);
+            let mut bytes = gcode_gpu::encode(&toolpath);
+            let raw = bytes.len();
+            let mut headers = vec![("X-Plates", plates), ("X-Raw-Bytes", raw.to_string())];
+            // Over a LAN the transfer is the slow part: gzip it, fastest level.
+            if takes_gzip {
+                let mut gz = flate2::write::GzEncoder::new(
+                    Vec::with_capacity(raw / 3),
+                    flate2::Compression::fast(),
+                );
+                gz.write_all(&bytes)?;
+                bytes = gz.finish()?;
+                headers.push(("Content-Encoding", "gzip".into()));
+            }
             let total_ms = t0.elapsed().as_secs_f64() * 1e3;
-            let timing = format!(
-                "unzip;dur={unzip_ms:.1}, parse;dur={parse_ms:.1}, total;dur={total_ms:.1}"
-            );
+            headers.push((
+                "Server-Timing",
+                format!(
+                    "unzip;dur={unzip_ms:.1}, parse;dur={parse_ms:.1}, total;dur={total_ms:.1}"
+                ),
+            ));
+            let headers: Vec<(&str, &str)> =
+                headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
             reply(
                 &mut out,
                 "200 OK",
                 "application/octet-stream",
-                &[("Server-Timing", &timing), ("X-Plates", &plates)],
+                &headers,
                 &bytes,
             )
         }

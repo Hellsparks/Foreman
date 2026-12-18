@@ -20,7 +20,16 @@ async function load(file: Blob, name: string, plate?: string) {
   stats.textContent = `Loading ${name} …`;
   for (const k of Object.keys(result)) delete result[k];
   const t0 = performance.now();
-  const response = await fetch(plate ? `/parse?plate=${plate}` : "/parse", { method: "POST", body: file });
+  // Plain G-code shrinks 5–6× gzipped, which matters over Wi-Fi; a 3MF is zipped already.
+  let body: BodyInit = file;
+  const headers: Record<string, string> = {};
+  if (!name.toLowerCase().endsWith(".3mf") && typeof CompressionStream !== "undefined") {
+    body = await new Response(file.stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer();
+    headers["Content-Encoding"] = "gzip";
+  }
+  const sentMB = (body instanceof ArrayBuffer ? body.byteLength : file.size) / 1e6;
+  const tSend = performance.now();
+  const response = await fetch(plate ? `/parse?plate=${plate}` : "/parse", { method: "POST", body, headers });
   if (!response.ok) throw new Error(`${response.status} ${await response.text()}`);
   const buffer = await response.arrayBuffer();
   const t1 = performance.now();
@@ -32,6 +41,8 @@ async function load(file: Blob, name: string, plate?: string) {
   $("plateRow").hidden = plates.length < 2;
   const timing = response.headers.get("Server-Timing") ?? "";
   const serverParse = Number(/parse;dur=([\d.]+)/.exec(timing)?.[1] ?? NaN);
+  const serverUnzip = Number(/unzip;dur=([\d.]+)/.exec(timing)?.[1] ?? 0);
+  const rawMB = Number(response.headers.get("X-Raw-Bytes") ?? buffer.byteLength) / 1e6;
   toolpath = decode(buffer);
   viewer.load(toolpath);
   const t2 = performance.now();
@@ -43,8 +54,12 @@ async function load(file: Blob, name: string, plate?: string) {
   Object.assign(result, {
     name,
     fileMB: +(file.size / 1e6).toFixed(1),
+    compressMs: Math.round(tSend - t0),
+    sentMB: +sentMB.toFixed(1),
+    serverUnzipMs: Math.round(serverUnzip),
     serverParseMs: Math.round(serverParse),
-    requestMs: Math.round(t1 - t0),
+    requestMs: Math.round(t1 - tSend),
+    toolpathMB: +rawMB.toFixed(1),
     uploadToGpuMs: Math.round(t2 - t1),
     firstFrameMs: Math.round(firstFrame),
     totalMs: Math.round(t3 - t0),
@@ -61,8 +76,10 @@ async function load(file: Blob, name: string, plate?: string) {
   showProgress();
   stats.textContent = [
     `${name}  ${result.fileMB} MB`,
+    `gzip in browser  ${result.compressMs} ms (sent ${result.sentMB} MB)`,
+    `server unzip     ${result.serverUnzipMs} ms`,
     `server parse     ${result.serverParseMs} ms`,
-    `request total    ${result.requestMs} ms (upload + parse + download)`,
+    `request total    ${result.requestMs} ms (send + parse + receive, toolpath ${result.toolpathMB} MB before gzip)`,
     `decode + to GPU  ${result.uploadToGpuMs} ms`,
     `first frame      ${result.firstFrameMs} ms`,
     `ready after      ${result.totalMs} ms`,
