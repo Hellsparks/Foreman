@@ -36,6 +36,10 @@ import {
   fitProblem,
   flatFaces,
   gramsPerFilament,
+  isTempMixError,
+  matchFilaments,
+  pickQuality,
+  type FilWant,
   sendTarget,
   groundOf,
   IDENTITY,
@@ -85,6 +89,12 @@ interface Part {
   error?: string;
   /** 3MF plates that have parts (from the preview). */
   plates?: number[];
+  /** A multi-plate 3MF: each plate's triangles and name, for the plate tabs. */
+  plateTris?: Record<number, Float32Array>;
+  plateNames?: Record<number, string>;
+  /** A 3MF project's own filaments (more than one), and what the person picked for each. */
+  projWants?: FilWant[];
+  projFils?: FilChoice[];
   /** Slice only the geometry of `plate`: OrcaSlicer can't open the project. */
   modelOnly?: boolean;
   plate?: number;
@@ -118,6 +128,23 @@ function slotColour(s: LoadedSlot): string[] {
   if (sp) return sp.multi_color_hexes.length ? sp.multi_color_hexes : sp.color_hex ? [sp.color_hex] : [];
   const c = s.tray?.color?.replace(/^#/, "").slice(0, 6);
   return c ? [c] : [];
+}
+
+// The quality picked last for a printer + nozzle, kept in this browser.
+const qualityKey = (printerId: number, nozzle: number) => `foreman.slicer.quality.${printerId}.${nozzle}`;
+function lastQuality(printerId: number, nozzle: number): string | null {
+  try {
+    return localStorage.getItem(qualityKey(printerId, nozzle));
+  } catch {
+    return null;
+  }
+}
+function rememberQuality(printerId: number, nozzle: number, process: string) {
+  try {
+    localStorage.setItem(qualityKey(printerId, nozzle), process);
+  } catch {
+    // Private mode: nothing kept.
+  }
 }
 
 function slotName(s: LoadedSlot): string {
@@ -165,6 +192,8 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
   const [plate, setPlate] = useState(1);
   /** Prepare: the plate to slice (0 = all). */
   const [slicePlate, setSlicePlate] = useState(0);
+  /** The plate of a multi-plate 3MF shown in Prepare (0 = its first). */
+  const [viewPlate, setViewPlate] = useState(0);
   const [askClose, setAskClose] = useState(false);
   const [busy, setBusy] = useState(false);
   /** The result left by "Back to edit": replaced by the next slice. */
@@ -192,16 +221,33 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
       const fil: FilChoice = spool != null ? { kind: "spool", spoolId: spool } : { kind: "auto" };
       setParts((ps) => [...ps, { key, libraryId: id, name: `#${id}`, stl: true, tri: null, colour: null, rot: IDENTITY, face: "as modelled", copies: n, fil }]);
       lib.details(id).then(
-        (d) => setParts((ps) => ps.map((p) => (p.key === key ? { ...p, name: d.entry.name, stl: isStlName(d.entry.name) } : p))),
+        (d) => {
+          const stl = isStlName(d.entry.name);
+          // A multi-colour 3MF project: one pick per filament of its own.
+          const wants = !stl && d.entry.slots.length > 1 ? d.entry.slots.map((s) => ({ material: s.material, colour: s.colour })) : undefined;
+          setParts((ps) => ps.map((p) => (p.key === key ? { ...p, name: d.entry.name, stl, projWants: wants } : p)));
+        },
         () => {},
       );
       getBytes(`/api/library/files/${id}/model`)
         .then((b) => {
           const scene = parseScene(b);
-          return { ...sceneTriangles(scene), plates: [...new Set(scene.parts.map((p) => p.plate))].sort((a, b) => a - b) };
+          const plates = [...new Set(scene.parts.map((p) => p.plate))].sort((a, b) => a - b);
+          const real = plates.filter((n) => n > 0);
+          const plateTris: Record<number, Float32Array> = {};
+          const plateNames: Record<number, string> = {};
+          if (real.length > 1) {
+            for (const n of real) plateTris[n] = sceneTriangles(scene, n).tri;
+            for (const pl of scene.plates) if (pl.index > 0 && pl.name) plateNames[pl.index] = pl.name;
+          }
+          return { ...sceneTriangles(scene), plates, plateTris: real.length > 1 ? plateTris : undefined, plateNames };
         })
         .then(
-          ({ tri, colour, plates }) => setParts((ps) => ps.map((p) => (p.key === key ? { ...p, tri, colour, plates } : p))),
+          ({ tri, colour, plates, plateTris, plateNames }) => {
+            // A project laid out on several plates keeps its layout: no auto-arrange by default.
+            if (plateTris) setArrangeOn(false);
+            setParts((ps) => ps.map((p) => (p.key === key ? { ...p, tri, colour, plates, plateTris, plateNames } : p)));
+          },
           (e) => setParts((ps) => ps.map((p) => (p.key === key ? { ...p, error: errText(e) } : p))),
         );
     }
@@ -300,7 +346,7 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
       (p) => {
         setProcs(p);
         setProcsFor(`${printerId}:${nozzle}`);
-        setProcess((cur) => (cur && p.processes.includes(cur) ? cur : p.default_process ?? p.processes[0] ?? null));
+        setProcess((cur) => (cur && p.processes.includes(cur) ? cur : pickQuality(p.processes, p.default_process, lastQuality(printerId, nozzle))));
       },
       (e) => setError(errText(e)),
     );
@@ -356,7 +402,16 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
   // ── derived ──
   const printer = printers.find((p) => p.id === printerId) ?? null;
   const get = useCallback((k: string) => effective(base, overrides, k), [base, overrides]);
-  const sizes = parts.map((p) => (p.tri ? sizeAfter(p.tri, p.rot) : ([0, 0, 0] as [number, number, number])));
+  // A multi-colour 3MF: each of its filaments on the loaded slot that matches best,
+  // until the person picks another.
+  const loadedLike = slots.map((s) => ({ tool: s.tool, material: s.spool?.material ?? s.tray?.material ?? null, colour: slotColour(s)[0] ?? null }));
+  const projFilsOf = (p: Part): FilChoice[] => p.projFils ?? matchFilaments(p.projWants ?? [], loadedLike);
+  // A multi-plate 3MF shows the plate picked in the tabs.
+  const triOf = (p: Part) => (viewPlate && p.plateTris?.[viewPlate]) || p.tri;
+  const sizes = parts.map((p) => {
+    const t = triOf(p);
+    return t ? sizeAfter(t, p.rot) : ([0, 0, 0] as [number, number, number]);
+  });
   const tooBig = fitProblem(
     parts.map((p, i) => ({ name: p.name, size: sizes[i] })),
     bed,
@@ -365,7 +420,7 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
     // No printer yet: the parts still show, laid out on a stand-in 256 mm bed.
     () => arrange(sizes.map((s) => [s[0], s[1]] as [number, number]), parts.map((p) => p.copies), bed ?? PREVIEW_BED),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [bed, parts],
+    [bed, parts, viewPlate],
   );
   const plates = placed.reduce((a, p) => Math.max(a, p.plate + 1), 0);
   const anyFace = parts.some((p) => p.face !== "as modelled");
@@ -431,11 +486,12 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
   }, [bed, stage]);
   useEffect(() => {
     view3d.current?.setParts(
-      parts.filter((p) => p.tri).map((p) => ({ tri: p.tri as Float32Array, rot: p.rot, colour: p.colour })),
+      parts.filter((p) => triOf(p)).map((p) => ({ tri: triOf(p) as Float32Array, rot: p.rot, colour: p.colour })),
       placed,
       0,
     );
-  }, [parts, placed, stage]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [parts, placed, stage, viewPlate]);
   useEffect(() => {
     view3d.current?.select(parts.length ? sel : null);
   }, [sel, parts.length, stage, placed]);
@@ -458,6 +514,11 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
   // One multi-plate 3MF project: slice all its plates or just one (doc 25 multi-plate).
   const projectPlates = parts.length === 1 && !parts[0].stl && !parts[0].modelOnly ? (parts[0].plates ?? []).filter((n) => n > 0) : [];
   const onePlate = projectPlates.includes(slicePlate) ? slicePlate : 0;
+  // Prepare's plate tabs: the plates of the one multi-plate 3MF on the bed.
+  const prepPart = parts.length === 1 && parts[0].plateTris && !parts[0].modelOnly ? parts[0] : null;
+  const prepPlates = prepPart ? Object.keys(prepPart.plateTris ?? {}).map(Number).sort((a, b) => a - b) : [];
+  const prepNames = prepPart?.plateNames ?? {};
+  const shownPlate = prepPlates.includes(viewPlate) ? viewPlate : (prepPlates[0] ?? 0);
 
   const slice = async (use: Part[] = parts) => {
     if (block || busy || printerId == null) return;
@@ -468,7 +529,19 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
       const prev = editing.current;
       editing.current = null;
       if (prev && prev.state === "done") await slicing.discard(prev.id).catch(() => {});
-      const { filaments, index } = filamentPicks(use.map((p) => p.fil));
+      // A multi-colour 3MF project alone: every filament of its own, in its order.
+      const proj = use.length === 1 && use[0].projWants && !use[0].modelOnly ? projFilsOf(use[0]) : null;
+      const { filaments, index } = proj
+        ? {
+            filaments: proj.map((c) => ({
+              slot: c.kind === "slot" ? c.slot : null,
+              spool_id: c.kind === "spool" ? c.spoolId : null,
+              filament_id: null,
+              preset: null,
+            })),
+            index: [1],
+          }
+        : filamentPicks(use.map((p) => p.fil));
       const j = await slicing.start({
         printer_id: printerId,
         nozzle,
@@ -625,6 +698,14 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
                 setSel((s) => Math.max(0, Math.min(s, parts.length - 2)));
               }}
               onFil={(f) => setPart(i, (x) => ({ ...x, fil: f }))}
+              projFils={p.projWants && !p.modelOnly ? projFilsOf(p) : null}
+              onProjFil={(k, f) =>
+                setPart(i, (x) => {
+                  const next = [...projFilsOf(x)];
+                  next[k] = f;
+                  return { ...x, projFils: next };
+                })
+              }
               slots={slots}
               stock={stock}
               loadStock={() => stock ?? spoolsApi.list().then(setStock, () => setStock([]))}
@@ -639,10 +720,13 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
               <Select
                 aria-label="Plates to slice"
                 value={slicePlate}
-                onChange={(v) => setSlicePlate(v)}
+                onChange={(v) => {
+                  setSlicePlate(v);
+                  if (v) setViewPlate(v);
+                }}
                 options={[
                   { value: 0, label: `All ${projectPlates.length} plates` },
-                  ...projectPlates.map((n) => ({ value: n, label: `Plate ${n} only` })),
+                  ...projectPlates.map((n) => ({ value: n, label: `Plate ${n} only${prepNames[n] ? ` · ${prepNames[n]}` : ""}` })),
                 ]}
               />
             </label>
@@ -661,7 +745,10 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
               aria-label="Quality"
               block
               value={process}
-              onChange={(v: string) => setProcess(v)}
+              onChange={(v: string) => {
+                setProcess(v);
+                if (printerId != null && nozzle != null) rememberQuality(printerId, nozzle, v);
+              }}
               disabled={!procs?.processes.length}
               options={(procs?.processes ?? []).map((p) => ({ value: p, label: p }))}
             />
@@ -743,7 +830,8 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
 
   const status =
     stage === "prepare"
-      ? block ?? `${parts.length} part${parts.length === 1 ? "" : "s"} · ${process ?? "—"} · ${changed} setting${changed === 1 ? "" : "s"} changed · nothing is sent until you press Send`
+      ? block ??
+        `${prepPlates.length > 1 ? `1 project · ${prepPlates.length} plates` : `${parts.length} part${parts.length === 1 ? "" : "s"}`} · ${process ?? "—"} · ${changed} setting${changed === 1 ? "" : "s"} changed · nothing is sent until you press Send`
       : stage === "slicing"
         ? `Slicing for ${printer?.name ?? "the printer"}…`
         : job?.state === "saved"
@@ -795,7 +883,16 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
               )}
             </div>
           )}
-          {error && job?.state === "failed" && parts.some((p) => !p.stl && !p.modelOnly) && (
+          {error && job?.state === "failed" && isTempMixError(error) && (
+            <div className="slx-modelonly" role="region" aria-label="Filaments too far apart">
+              <p className="slx-note-sm">
+                <strong>OrcaSlicer won&apos;t print these filaments together.</strong> A plate uses filaments whose temperatures are too far apart (for example PLA
+                with PETG support interfaces). Pick the same kind of filament for every filament of the file (above, under the part), or slice the plates that
+                don&apos;t mix them one at a time with &ldquo;Plates to slice&rdquo;.
+              </p>
+            </div>
+          )}
+          {error && job?.state === "failed" && !isTempMixError(error) && parts.some((p) => !p.stl && !p.modelOnly) && (
             <ModelOnlyOffer
               parts={parts}
               busy={busy}
@@ -818,6 +915,23 @@ export default function SlicerWorkspace({ start, more, statusOf, onClose, onToas
             <div className="slx-view">
               {toolbar}
               {hint && <p className="slx-hint">{hint}</p>}
+              {stage === "prepare" && prepPlates.length > 1 && (
+                <div className="slx-plates slx-plates--prep" role="group" aria-label="Plates in the file">
+                  {prepPlates.map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      className="ui-btn ui-btn--small"
+                      aria-pressed={shownPlate === n}
+                      title={prepNames[n] ? `Plate ${n}: ${prepNames[n]}` : undefined}
+                      onClick={() => setViewPlate(n)}
+                    >
+                      Plate {n}
+                    </button>
+                  ))}
+                  {prepNames[shownPlate] && <span className="slx-plates__name">{prepNames[shownPlate]}</span>}
+                </div>
+              )}
               {stage === "result" && nPlates > 1 && (
                 <div className="slx-plates" role="group" aria-label="Plates">
                   {job?.plates.map((p) => (
@@ -1149,6 +1263,8 @@ function PartCard({
   onCopies,
   onRemove,
   onFil,
+  projFils,
+  onProjFil,
   slots,
   stock,
   loadStock,
@@ -1162,6 +1278,76 @@ function PartCard({
   onCopies: (n: number) => void;
   onRemove: () => void;
   onFil: (f: FilChoice) => void;
+  /** A multi-colour 3MF project: the pick for each of its own filaments. */
+  projFils: FilChoice[] | null;
+  onProjFil: (i: number, f: FilChoice) => void;
+  slots: LoadedSlot[];
+  stock: SpoolRow[] | null;
+  loadStock: () => void;
+  printerName: string;
+  guessed: string[];
+}) {
+  const fil = { slots, stock, loadStock, printerName, guessed };
+  return (
+    <div className={`slx-part${selected ? " slx-part--sel" : ""}`} onClick={onSelect}>
+      <div className="slx-part__row">
+        <span className="slx-part__name">{part.name}</span>
+        <button type="button" className="slx-x" aria-label={`Remove ${part.name}`} onClick={(e) => (e.stopPropagation(), onRemove())}>
+          ✕
+        </button>
+      </div>
+      <div className="slx-part__row slx-part__meta">
+        <span>
+          {part.error
+            ? part.error
+            : part.tri
+              ? part.plateTris
+                ? `${Object.keys(part.plateTris).length} plates · as laid out in the file`
+                : `${Math.round(size[0])} × ${Math.round(size[1])} × ${Math.round(size[2])} mm · ${part.face}`
+              : "Loading…"}
+        </span>
+        <span className="slx-stepper" role="group" aria-label="Copies">
+          <button type="button" aria-label="Fewer copies" disabled={part.copies <= 1} onClick={(e) => (e.stopPropagation(), onCopies(part.copies - 1))}>
+            −
+          </button>
+          <output aria-live="polite">{part.copies}</output>
+          <button type="button" aria-label="More copies" disabled={part.copies >= 200} onClick={(e) => (e.stopPropagation(), onCopies(part.copies + 1))}>
+            +
+          </button>
+        </span>
+      </div>
+      {projFils && part.projWants ? (
+        <ul className="slx-projfils" aria-label="The file's filaments">
+          {part.projWants.map((w, i) => (
+            <li key={i}>
+              <span className="slx-projfils__want">
+                <span className="slx-note-sm">Filament {i + 1}</span>
+                <FilamentSwatch colours={w.colour ? [w.colour.replace(/^#/, "")] : []} size={12} />
+                <span className="slx-note-sm">{w.material ?? "?"}</span>
+              </span>
+              <FilRow choice={projFils[i] ?? { kind: "auto" }} onFil={(f) => onProjFil(i, f)} {...fil} />
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <FilRow choice={part.fil} onFil={onFil} {...fil} />
+      )}
+    </div>
+  );
+}
+
+/** One filament pick: the button showing it and the menu to change it. */
+function FilRow({
+  choice,
+  onFil,
+  slots,
+  stock,
+  loadStock,
+  printerName,
+  guessed,
+}: {
+  choice: FilChoice;
+  onFil: (f: FilChoice) => void;
   slots: LoadedSlot[];
   stock: SpoolRow[] | null;
   loadStock: () => void;
@@ -1170,14 +1356,14 @@ function PartCard({
 }) {
   const [menu, setMenu] = useState(false);
   const [other, setOther] = useState(false);
-  const slot = part.fil.kind === "slot" ? slots.find((s) => s.tool === (part.fil as { slot: number }).slot) : part.fil.kind === "auto" ? slots[0] : undefined;
-  const spool = part.fil.kind === "spool" ? stock?.find((s) => s.spool.id === (part.fil as { spoolId: number }).spoolId)?.spool : undefined;
+  const slot = choice.kind === "slot" ? slots.find((s) => s.tool === (choice as { slot: number }).slot) : choice.kind === "auto" ? slots[0] : undefined;
+  const spool = choice.kind === "spool" ? stock?.find((s) => s.spool.id === (choice as { spoolId: number }).spoolId)?.spool : undefined;
   const filName = spool ? `#${spool.id} ${spool.name}` : slot ? slotName(slot) : "Generic PLA";
   const colours = spool ? (spool.color_hex ? [spool.color_hex] : []) : slot ? slotColour(slot) : [];
   const isGuess = guessed.some((g) => g.includes(filName));
   const badge = isGuess
     ? { t: "guessed", tone: "warn" }
-    : part.fil.kind === "spool"
+    : choice.kind === "spool"
       ? { t: "picked", tone: "info" }
       : slot
         ? { t: `from ${slot.label}`, tone: "ok" }
@@ -1193,27 +1379,7 @@ function PartCard({
       grams_left: r.spool.remaining_weight,
     }));
   return (
-    <div className={`slx-part${selected ? " slx-part--sel" : ""}`} onClick={onSelect}>
-      <div className="slx-part__row">
-        <span className="slx-part__name">{part.name}</span>
-        <button type="button" className="slx-x" aria-label={`Remove ${part.name}`} onClick={(e) => (e.stopPropagation(), onRemove())}>
-          ✕
-        </button>
-      </div>
-      <div className="slx-part__row slx-part__meta">
-        <span>
-          {part.error ? part.error : part.tri ? `${Math.round(size[0])} × ${Math.round(size[1])} × ${Math.round(size[2])} mm · ${part.face}` : "Loading…"}
-        </span>
-        <span className="slx-stepper" role="group" aria-label="Copies">
-          <button type="button" aria-label="Fewer copies" disabled={part.copies <= 1} onClick={(e) => (e.stopPropagation(), onCopies(part.copies - 1))}>
-            −
-          </button>
-          <output aria-live="polite">{part.copies}</output>
-          <button type="button" aria-label="More copies" disabled={part.copies >= 200} onClick={(e) => (e.stopPropagation(), onCopies(part.copies + 1))}>
-            +
-          </button>
-        </span>
-      </div>
+    <div className="slx-filrow">
       <button type="button" className="slx-fil" aria-expanded={menu} onClick={(e) => (e.stopPropagation(), setMenu((m) => !m))}>
         <FilamentSwatch colours={colours} size={14} />
         <span className="slx-fil__name">{filName}</span>
@@ -1255,7 +1421,7 @@ function PartCard({
           {other && (
             <FilamentPicker
               options={options}
-              value={part.fil.kind === "spool" ? part.fil.spoolId : null}
+              value={choice.kind === "spool" ? choice.spoolId : null}
               label="Spool from stock"
               placeholder={stock ? "Pick a spool" : "Loading spools…"}
               onChange={(id) => {

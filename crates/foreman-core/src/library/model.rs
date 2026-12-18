@@ -410,10 +410,15 @@ struct Model {
 }
 
 /// Attribute `name`, any namespace prefix.
+/// An attribute's value with XML entities resolved ("Grip &amp; Trigger" → "Grip & Trigger").
 fn attr(e: &BytesStart<'_>, name: &str) -> Option<String> {
-    e.attributes()
-        .flatten()
-        .find_map(|a| (a.key.local_name().as_ref() == name).then(|| a.value.to_string()))
+    e.attributes().flatten().find_map(|a| {
+        (a.key.local_name().as_ref() == name).then(|| {
+            a.normalized_value(quick_xml::XmlVersion::default())
+                .map(|v| v.into_owned())
+                .unwrap_or_else(|_| a.value.to_string())
+        })
+    })
 }
 
 fn num<T: std::str::FromStr>(e: &BytesStart<'_>, name: &str) -> Option<T> {
@@ -1110,7 +1115,7 @@ mod tests {
               <metadata key="extruder" value="2"/></object>
             <plate><metadata key="plater_id" value="1"/><model_instance>
               <metadata key="object_id" value="2"/><metadata key="instance_id" value="0"/></model_instance></plate>
-            <plate><metadata key="plater_id" value="2"/><metadata key="plater_name" value="Lid"/><model_instance>
+            <plate><metadata key="plater_id" value="2"/><metadata key="plater_name" value="Lid &amp; Hinge"/><model_instance>
               <metadata key="object_id" value="2"/><metadata key="instance_id" value="1"/></model_instance></plate>
             </config>"#;
         let path = zip_of(
@@ -1127,7 +1132,7 @@ mod tests {
         );
         let h = header(&load(&path, "3mf").unwrap());
         assert_eq!(h["plates"].as_array().unwrap().len(), 2);
-        assert_eq!(h["plates"][1]["name"], "Lid");
+        assert_eq!(h["plates"][1]["name"], "Lid & Hinge", "entities resolved");
         assert_eq!(h["meshes"].as_array().unwrap().len(), 1, "instances share");
         assert_eq!(h["triangles"], 4);
         let parts = h["parts"].as_array().unwrap();
