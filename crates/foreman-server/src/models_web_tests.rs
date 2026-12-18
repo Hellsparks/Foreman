@@ -1146,3 +1146,100 @@ async fn printables_sign_in_is_per_person() {
     let (_, b) = call(&app, "GET", "/api/me/printables", &ann, None).await;
     assert!(b["sign_in"].is_null(), "{b}");
 }
+
+/// Files the person downloaded by hand in the desktop app's Printables window (doc 24
+/// W6d): no sign-in, a "Download all" zip unpacked, each file in the model's folder
+/// with the model's source and licence, matched to its Printables file by name.
+#[tokio::test]
+async fn hand_downloaded_printables_files_are_imported() {
+    use std::io::Write as _;
+
+    use axum::body::Body;
+    use foreman_core::permissions::Role;
+    use tower::ServiceExt as _;
+
+    use crate::route_perms_tests::person;
+
+    let dir = tempfile::TempDir::new().expect("tmp");
+    let fake = Arc::new(FakePrintables {
+        file_url: "http://127.0.0.1:9/unused".into(),
+        revoked: std::sync::atomic::AtomicBool::new(false),
+        auth: Mutex::new(Vec::new()),
+    });
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let pr_base = format!("http://{}", l.local_addr().expect("addr"));
+    let router = Router::new()
+        .fallback(printables_answer)
+        .with_state(Arc::clone(&fake));
+    tokio::spawn(async move {
+        let _ = axum::serve(l, router).await;
+    });
+    let (app, state) = with_fakes(&dir, &pr_base).await;
+    let (_, ann) = person(&state, "ann", Role::Operator).await;
+
+    let mut zip = Vec::new();
+    {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut zip));
+        let o = zip::write::SimpleFileOptions::default();
+        z.start_file("klamma/klamma-cable-clip-small.stl", o)
+            .expect("f");
+        z.write_all(b"solid small\nendsolid small\n").expect("w");
+        z.start_file("klamma/notes.txt", o).expect("f");
+        z.write_all(b"hello").expect("w");
+        z.finish().expect("zip");
+    }
+    let b = "handImportBoundary";
+    let mut body = Vec::new();
+    body.extend(
+        format!(
+            "--{b}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"klamma-all.zip\"\r\n\
+             Content-Type: application/zip\r\n\r\n"
+        )
+        .bytes(),
+    );
+    body.extend_from_slice(&zip);
+    body.extend(format!("\r\n--{b}--\r\n").bytes());
+    let req = axum::http::Request::builder()
+        .method("POST")
+        .uri("/api/models-web/printables/hand-import?model_id=359285")
+        .header("authorization", format!("Bearer {ann}"))
+        .header("content-type", format!("multipart/form-data; boundary={b}"))
+        .body(Body::from(body))
+        .expect("request");
+    let res = app.clone().oneshot(req).await.expect("response");
+    let status = res.status();
+    let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+        .await
+        .expect("body");
+    let v: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    assert_eq!(status, StatusCode::CREATED, "{v}");
+    let folder = v["folder"].as_str().expect("folder");
+    assert!(folder.starts_with("Models/Printables/"), "{folder}");
+    let entries = v["entries"].as_array().expect("entries");
+    let names: Vec<&str> = entries.iter().filter_map(|e| e["name"].as_str()).collect();
+    assert_eq!(names, ["klamma-cable-clip-small.stl", "notes.txt"]);
+
+    let pool = &state.foreman_db.pool;
+    let small =
+        foreman_core::models_web::import::source_of(pool, entries[0]["id"].as_i64().expect("id"))
+            .await
+            .expect("q")
+            .expect("source");
+    assert!(small.remote_variant_id.starts_with("stl:"), "{small:?}");
+    assert_eq!(small.remote_model_id, "359285");
+    assert_eq!(small.licence_code.as_deref(), Some("CC-BY-SA"));
+    let notes =
+        foreman_core::models_web::import::source_of(pool, entries[1]["id"].as_i64().expect("id"))
+            .await
+            .expect("q")
+            .expect("source");
+    assert_eq!(notes.remote_variant_id, "upload:notes.txt");
+    // Nothing was downloaded with a token: the person has no Printables sign-in.
+    assert!(fake
+        .auth
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .is_empty());
+}

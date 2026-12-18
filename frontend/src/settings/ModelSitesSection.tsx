@@ -1,7 +1,8 @@
 /**
  * Settings → Model sites (every person, doc 24 W6, W6b): their own sign-ins for the
- * Models section. A Bambu account for MakerWorld downloads, and a Printables sign-in
- * (the desktop app opens printables.com's own login; web and phone paste the token).
+ * Models section. A Bambu account for MakerWorld downloads, and an optional Printables
+ * sign-in (the desktop app opens printables.com's own login; web and phone paste the
+ * token). The desktop app also imports from Printables without one (W6d).
  * Only the person can see or use them; the server keeps only the token, encrypted.
  */
 import { useCallback, useEffect, useState, type FormEvent } from "react";
@@ -90,7 +91,9 @@ function PrintablesSignIn() {
       <p className="auth__hint bc__intro">
         {usable
           ? "Printables imports use your sign-in. Sign-ins from printables.com last only a few hours; Foreman tells you, only you, when it runs out."
-          : "You can browse Printables in Models without signing in; Import needs a sign-in."}
+          : printablesApi.windowAvailable
+            ? "Optional. Without a sign-in, the desktop app imports from Printables through a window where you press Download yourself. A sign-in lets Foreman download the files you pick directly."
+            : "Optional. In a browser, importing from Printables needs a sign-in. The Foreman desktop app imports without one: you press Download on the Printables page it opens."}
       </p>
       {err && (
         <p className="auth__hint bc__err" role="alert">

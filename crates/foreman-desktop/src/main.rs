@@ -9,7 +9,7 @@ use std::{
 use foreman_desktop::{
     autostart, discover,
     lifecycle::{self, CloseAction, Local},
-    native_ui, printables_login, probe, settings, store,
+    native_ui, printables_download, printables_login, probe, settings, store,
 };
 use serde::Serialize;
 use tauri::{
@@ -368,6 +368,24 @@ async fn printables_sign_in(app: AppHandle) -> Result<Option<String>, String> {
     printables_login::sign_in(&app).await
 }
 
+/// Printables download window (doc 24 W6d): the model's page on printables.com; the
+/// person presses Download there. Returns the files they downloaded (paths for
+/// `printables_take`), empty when they closed the window without one.
+#[tauri::command]
+async fn printables_download(app: AppHandle, model_id: String) -> Result<Vec<String>, String> {
+    Ok(printables_download::download(&app, &model_id)
+        .await?
+        .into_iter()
+        .map(|p| p.display().to_string())
+        .collect())
+}
+
+/// One file from `printables_download`, as bytes (read once, then deleted).
+#[tauri::command]
+fn printables_take(app: AppHandle, path: String) -> Result<tauri::ipc::Response, String> {
+    printables_download::take(&app, std::path::Path::new(&path)).map(tauri::ipc::Response::new)
+}
+
 /// Remember a native-UI window's geometry after it moved or resized.
 fn remember_native_ui(window: &tauri::Window) {
     let Some(id) = native_ui::printer_of(window.label()) else {
@@ -603,6 +621,8 @@ fn main() {
             open_native_ui,
             open_in_browser,
             printables_sign_in,
+            printables_download,
+            printables_take,
         ])
         .build(tauri::generate_context!());
     let app = match app {

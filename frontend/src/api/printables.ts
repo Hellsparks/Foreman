@@ -1,8 +1,10 @@
-/** A person's own Printables sign-in (doc 24 W6b). The token goes to the server once
- *  and is never sent back; without one, Printables in the Models tab is browse-only. */
+/** A person's own Printables sign-in (doc 24 W6b), optional. The token goes to the
+ *  server once and is never sent back. Without one, the desktop app imports through a
+ *  Printables window where the person presses Download (W6d); web and phone browse. */
 import { invoke } from "@tauri-apps/api/core";
 import { IS_TAURI } from "../shell/window";
 import { request } from "./client";
+import type { ModelHandImport } from "./types/ModelHandImport";
 import type { PrintablesStatus } from "./types/PrintablesStatus";
 
 export type { PrintablesStatus };
@@ -29,5 +31,25 @@ export const printablesApi = {
   signInWithWindow: async (): Promise<PrintablesStatus | null> => {
     const token = await invoke<string | null>("printables_sign_in");
     return token ? printablesApi.save(token) : null;
+  },
+  /** Desktop app only, no sign-in needed (doc 24 W6d): open the model's page on
+   *  printables.com in its own window; the person presses Download there. Resolves to
+   *  the files they downloaded, or `[]` when they closed the window without one. */
+  downloadWithWindow: async (modelId: string): Promise<File[]> => {
+    const paths = await invoke<string[]>("printables_download", { modelId });
+    const files: File[] = [];
+    for (const path of paths) {
+      const bytes = await invoke<ArrayBuffer>("printables_take", { path });
+      const name = path.split(/[\\/]/).pop() || "printables-file";
+      files.push(new File([bytes], name));
+    }
+    return files;
+  },
+  /** Put files downloaded by hand from a Printables model into the Library, with the
+   *  model's source and licence; a "Download all" zip is unpacked. */
+  handImport: (modelId: string, files: File[]) => {
+    const f = new FormData();
+    for (const file of files) f.append("file", file, file.name);
+    return request<ModelHandImport>("POST", `/api/models-web/printables/hand-import?model_id=${encodeURIComponent(modelId)}`, undefined, f);
   },
 };

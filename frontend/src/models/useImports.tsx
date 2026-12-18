@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { useEventStream } from "../hooks/useEventStream";
 import { lib, type LibraryEntry, type TransferInfo } from "../api/library";
 import { modelsApi, type ModelCard } from "../api/modelsWeb";
+import { printablesApi } from "../api/printables";
 import { useSlicer } from "../slicer/SlicerProvider";
 import { isModelName } from "../slicer/models";
 import { Button, ProgressBar } from "../ui";
@@ -136,6 +137,43 @@ export function useImports(onImported: (card: ModelCard) => void) {
     [finish, openSlicer],
   );
 
+  /** Desktop app, no Printables sign-in (doc 24 W6d): the model's page opens in its own
+   *  window, the person presses Download there, and the files go to the Library. */
+  const startByHand = useCallback(
+    async (card: ModelCard, slice: boolean) => {
+      const job: ImportJob = {
+        key: ++nextKey,
+        card,
+        what: "Press Download on the Printables page",
+        transferId: null,
+        state: "waiting",
+        pct: 0,
+        note: "Press Download in the Printables window that opened. Close it to stop.",
+        entries: [],
+        slice,
+      };
+      jobsRef.current = [...jobsRef.current, job];
+      setJobs((prev) => [...prev.slice(-2), job]);
+      try {
+        const files = await printablesApi.downloadWithWindow(card.id);
+        if (!files.length) {
+          setJobs((prev) => prev.filter((j) => j.key !== job.key));
+          return;
+        }
+        patch(job.key, { state: "running", pct: 50, note: null, what: `${files.length} file${files.length === 1 ? "" : "s"} → Library` });
+        const out = await printablesApi.handImport(card.id, files);
+        patch(job.key, { state: "done", pct: 100, entries: out.entries, note: null });
+        rememberImport(card);
+        onImportedRef.current(card);
+        const models = out.entries.filter((e) => isModelName(e.name)).map((e) => e.id);
+        if (slice && models.length) openSlicer({ libraryIds: models });
+      } catch (e) {
+        patch(job.key, { state: "failed", note: errText(e) });
+      }
+    },
+    [patch, openSlicer],
+  );
+
   const dismiss = useCallback((key: number) => setJobs((prev) => prev.filter((j) => j.key !== key)), []);
 
   const open = useCallback(
@@ -178,7 +216,7 @@ export function useImports(onImported: (card: ModelCard) => void) {
     [patch],
   );
 
-  return { jobs, start, dismiss, open, slice, undo, restore };
+  return { jobs, start, startByHand, dismiss, open, slice, undo, restore };
 }
 
 export type Imports = ReturnType<typeof useImports>;
@@ -190,7 +228,7 @@ function jobText(j: ImportJob): string {
     case "running":
       return `Importing ${j.card.title} from ${from}…`;
     case "waiting":
-      return `${j.card.title} is waiting to download`;
+      return j.transferId === null ? `${j.card.title}: download it on Printables` : `${j.card.title} is waiting to download`;
     case "done":
       return `${j.card.title} is in the Library${j.slice ? ". Opening the Slicer…" : ""}`;
     case "already":

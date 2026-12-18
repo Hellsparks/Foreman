@@ -80,6 +80,88 @@ pub fn file_name_for(name: &str, fallback: &str) -> String {
     }
 }
 
+/// The model file a file downloaded by hand is (doc 24 W6d): the variant with the same
+/// name (case ignored), else the only one of that size, else `upload:<name>`.
+pub fn variant_for_file(d: &ModelDetail, name: &str, size: Option<u64>) -> String {
+    let files: Vec<&super::FileVariant> = d
+        .variants
+        .iter()
+        .filter_map(|v| match v {
+            super::Variant::File(f) => Some(f),
+            super::Variant::Profile(_) => None,
+        })
+        .collect();
+    if let Some(f) = files.iter().find(|f| f.name.eq_ignore_ascii_case(name)) {
+        return f.id.clone();
+    }
+    if let Some(size) = size {
+        let same: Vec<_> = files
+            .iter()
+            .filter(|f| f.size_bytes == Some(size))
+            .collect();
+        if let [one] = same.as_slice() {
+            return one.id.clone();
+        }
+    }
+    format!("upload:{name}")
+}
+
+/// Most files taken out of one downloaded archive, and their total size.
+const UNZIP_MAX_FILES: usize = 500;
+const UNZIP_MAX_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
+/// A `.zip` the person downloaded ("Download all"): its files, each written to a new
+/// temp file in `into` (names as in the archive, folders dropped; system junk skipped).
+/// The caller owns the temp files.
+pub fn unpack_zip(
+    zip: &std::path::Path,
+    into: &std::path::Path,
+) -> Result<Vec<(String, std::path::PathBuf)>, AppError> {
+    let bad = |e: String| AppError::InvalidInput(format!("Could not open the download: {e}"));
+    let file = std::fs::File::open(zip).map_err(|e| bad(e.to_string()))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| bad(e.to_string()))?;
+    let mut out: Vec<(String, std::path::PathBuf)> = Vec::new();
+    let mut total = 0u64;
+    let result = (|| {
+        for i in 0..archive.len() {
+            let mut entry = archive.by_index(i).map_err(|e| bad(e.to_string()))?;
+            if entry.is_dir() {
+                continue;
+            }
+            let full = entry.name().map_err(|e| bad(e.to_string()))?.into_owned();
+            let name = full
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap_or_default()
+                .to_owned();
+            if name.is_empty() || name.starts_with('.') || full.starts_with("__MACOSX") {
+                continue;
+            }
+            if out.len() >= UNZIP_MAX_FILES {
+                return Err(bad(format!("more than {UNZIP_MAX_FILES} files")));
+            }
+            let tmp = into.join(format!(".foreman-unzip-{}", uuid::Uuid::new_v4()));
+            let mut w = std::fs::File::create(&tmp).map_err(|e| bad(e.to_string()))?;
+            out.push((name, tmp));
+            let left = UNZIP_MAX_BYTES.saturating_sub(total);
+            let n = std::io::copy(&mut std::io::Read::take(&mut entry, left + 1), &mut w)
+                .map_err(|e| bad(e.to_string()))?;
+            total += n;
+            if total > UNZIP_MAX_BYTES {
+                return Err(bad("it unpacks to more than 4 GiB".into()));
+            }
+        }
+        Ok(())
+    })();
+    if let Err(e) = result {
+        for (_, p) in &out {
+            let _ = std::fs::remove_file(p);
+        }
+        return Err(e);
+    }
+    Ok(out)
+}
+
 /// Where an imported Library file came from (Library file Inspector → Source, W8).
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[ts(export)]

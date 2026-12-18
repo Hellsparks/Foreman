@@ -135,6 +135,11 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("POST", "/api/models-web/resolve-url", p(LibraryView)),
     ("GET", "/api/models-web/img", p(LibraryView)),
     ("POST", "/api/models-web/import", p(LibraryUpload)),
+    (
+        "POST",
+        "/api/models-web/printables/hand-import",
+        p(LibraryUpload),
+    ),
     ("GET", "/api/models-web/makerworld/usage", p(LibraryView)),
     // The caller's own MakerWorld lists: their own token only (checked in the handler).
     (

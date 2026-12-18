@@ -1341,6 +1341,11 @@ fn api_routes() -> Router<AppState> {
             post(api::models_web::start_import),
         )
         .route(
+            "/api/models-web/printables/hand-import",
+            post(api::models_web::printables_hand_import)
+                .layer(DefaultBodyLimit::max(UPLOAD_LIMIT)),
+        )
+        .route(
             "/api/models-web/makerworld/usage",
             get(api::models_web::makerworld_usage),
         )

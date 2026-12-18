@@ -333,12 +333,36 @@ export default function ModelInspector({ target, card, fleet, accounts, imports,
           {openOn}
         </div>
       </>
+    ) : printablesApi.windowAvailable ? (
+      // Desktop app without a sign-in (doc 24 W6d): the person downloads on the model's
+      // own page in a Foreman window; Foreman picks the files up.
+      <>
+        <p className="mdl-note mdl-note--info" role="status">
+          {pr?.sign_in ? "Your Printables sign-in has run out. " : ""}
+          No account needed: the model&apos;s Printables page opens in a window. Press Download there, and Foreman puts the files in the Library.
+        </p>
+        <div className="mdl-row">
+          <Button variant="primary" className="mdl-foot__main" disabled={busy || !canImport} title={locked.title} onClick={() => void imports.startByHand(detail.card, false)}>
+            Download on Printables
+          </Button>
+          <Button disabled={busy || !canImport} title={locked.title} onClick={() => void imports.startByHand(detail.card, true)}>
+            Download &amp; slice
+          </Button>
+        </div>
+        <div className="mdl-foot__sub">
+          <button type="button" className="mdl-linkbtn" onClick={() => void signIn()}>
+            Sign in to import picked files directly
+          </button>
+          {openOn}
+        </div>
+      </>
     ) : (
       <>
         <p className="mdl-note mdl-note--info" role="status">
-          {pr?.sign_in?.rejected_at || pr?.sign_in
-            ? "Your Printables sign-in has run out. Sign in again to import; until then, browse here and download on printables.com."
-            : "Sign in to Printables to import. Until then you can browse here and download on printables.com."}
+          {pr?.sign_in
+            ? "Your Printables sign-in has run out. Sign in again to import here."
+            : "Sign in to Printables to import here."}{" "}
+          The Foreman desktop app imports without an account: you press Download on the Printables page it opens.
         </p>
         <div className="mdl-row">
           {shown?.url && (
@@ -346,13 +370,9 @@ export default function ModelInspector({ target, card, fleet, accounts, imports,
               Open on Printables
             </ExternalLink>
           )}
-          {printablesApi.windowAvailable ? (
-            <Button onClick={() => void signIn()}>Sign in to Printables</Button>
-          ) : (
-            <Link className="ui-btn ui-btn--secondary" to="/settings/model-sites">
-              Sign in to Printables
-            </Link>
-          )}
+          <Link className="ui-btn ui-btn--secondary" to="/settings/model-sites">
+            Sign in to Printables
+          </Link>
         </div>
       </>
     );
