@@ -180,6 +180,12 @@ export function outcome(mode: SendMode, file: string, printer: { id: number; nam
 
 /** The printed part's footprint from the G-code ("60 × 50 mm"), not the bed the
  *  slicer profile was made for. */
+/** Plate N of a multi-plate file: that plate's own picture (the thumb route's `plate`). */
+export function plateThumb(url: string | null | undefined, plate: number): string | null {
+  if (!url) return null;
+  return plate > 1 ? `${url}${url.includes("?") ? "&" : "?"}plate=${plate}` : url;
+}
+
 export function partSize(meta: { part?: PartBounds | null } | null | undefined): string {
   const p = meta?.part;
   if (!p) return "—";

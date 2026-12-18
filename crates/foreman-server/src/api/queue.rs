@@ -322,7 +322,11 @@ pub async fn board(State(state): State<AppState>) -> Result<Json<QueueBoard>, Ap
             (g > 0.0).then_some(g)
         });
         lanes[lane_idx].items.push(QueueCard {
-            thumb_url: entry.as_ref().and_then(|e| e.thumb_url.clone()),
+            // Plate N of a multi-plate file shows plate N, not the file's plate 1.
+            thumb_url: foreman_core::library::plate_thumb_url(
+                entry.as_ref().and_then(|e| e.thumb_url.clone()),
+                item.plate,
+            ),
             material: first.as_ref().and_then(|t| t.material.clone()),
             colour: first.as_ref().and_then(|t| t.colour.clone()),
             print_time_secs: entry.as_ref().and_then(|e| e.print_time_secs),

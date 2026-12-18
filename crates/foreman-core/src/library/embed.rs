@@ -3,6 +3,7 @@
 //! Library, Send and the printer's own UI all show it.
 
 use std::{
+    collections::HashMap,
     fs::{self, File},
     io::{self, Read, Write},
     path::Path,
@@ -57,9 +58,58 @@ pub fn add_gcode_thumbnail(path: &Path, png: &[u8]) -> io::Result<bool> {
     Ok(true)
 }
 
+/// The plate number of a 3MF's `Metadata/plate_N.png` (not `_small`, `no_light`, …).
+fn picture_plate(name: &str) -> Option<u32> {
+    name.strip_prefix("Metadata/plate_")?
+        .strip_suffix(".png")?
+        .parse()
+        .ok()
+}
+
+/// Each plate's own picture in a 3MF project or sliced 3MF (`Metadata/plate_N.png`).
+pub fn plate_pictures(path: &Path) -> HashMap<u32, Vec<u8>> {
+    let mut out = HashMap::new();
+    let Ok(f) = File::open(path) else {
+        return out;
+    };
+    let Ok(mut zip) = zip::ZipArchive::new(f) else {
+        return out;
+    };
+    for i in 0..zip.len() {
+        let Ok(mut e) = zip.by_index(i) else { continue };
+        let Some(n) = e.name().ok().and_then(|n| picture_plate(&n)) else {
+            continue;
+        };
+        let mut png = Vec::new();
+        if e.read_to_end(&mut png).is_ok() && png_size(&png).is_some() {
+            out.insert(n, png);
+        }
+    }
+    out
+}
+
+/// Plate `n`'s own picture in a 3MF, if it has one.
+pub fn plate_picture(path: &Path, n: u32) -> Option<Vec<u8>> {
+    let mut zip = zip::ZipArchive::new(File::open(path).ok()?).ok()?;
+    let mut e = zip.by_name(&format!("Metadata/plate_{n}.png")).ok()?;
+    let mut png = Vec::new();
+    e.read_to_end(&mut png).ok()?;
+    png_size(&png).map(|_| png)
+}
+
 /// Adds `Metadata/plate_N.png` for each plate G-code of a 3MF that has none.
 /// Returns whether the file changed.
 pub fn add_3mf_thumbnail(path: &Path, png: &[u8]) -> Result<bool, String> {
+    add_3mf_thumbnails(path, &HashMap::new(), Some(png))
+}
+
+/// [`add_3mf_thumbnail`] with each plate's own picture from `pictures` (plate → PNG),
+/// `fallback` for a plate that has none there.
+pub fn add_3mf_thumbnails(
+    path: &Path,
+    pictures: &HashMap<u32, Vec<u8>>,
+    fallback: Option<&[u8]>,
+) -> Result<bool, String> {
     let names: Vec<String> = {
         let f = File::open(path).map_err(|e| e.to_string())?;
         let zip = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
@@ -71,14 +121,18 @@ pub fn add_3mf_thumbnail(path: &Path, png: &[u8]) -> Result<bool, String> {
             })
             .collect()
     };
-    let wanted: Vec<String> = names
+    let wanted: Vec<(String, &[u8])> = names
         .iter()
         .filter_map(|n| {
-            n.strip_prefix("Metadata/plate_")
-                .and_then(|r| r.strip_suffix(".gcode"))
-                .map(|i| format!("Metadata/plate_{i}.png"))
+            let i: u32 = n
+                .strip_prefix("Metadata/plate_")?
+                .strip_suffix(".gcode")?
+                .parse()
+                .ok()?;
+            let png = pictures.get(&i).map(Vec::as_slice).or(fallback)?;
+            Some((format!("Metadata/plate_{i}.png"), png))
         })
-        .filter(|p| !names.contains(p))
+        .filter(|(p, _)| !names.contains(p))
         .collect();
     if wanted.is_empty() {
         return Ok(false);
@@ -89,7 +143,7 @@ pub fn add_3mf_thumbnail(path: &Path, png: &[u8]) -> Result<bool, String> {
         .open(path)
         .map_err(|e| e.to_string())?;
     let mut zip = zip::ZipWriter::new_append(f).map_err(|e| e.to_string())?;
-    for name in &wanted {
+    for (name, png) in &wanted {
         zip.start_file(name.as_str(), zip::write::SimpleFileOptions::default())
             .map_err(|e| e.to_string())?;
         zip.write_all(png).map_err(|e| e.to_string())?;
@@ -395,5 +449,38 @@ mod tests {
             .unwrap();
         assert_eq!(got, png);
         assert!(!add_3mf_thumbnail(&p, &png).unwrap());
+    }
+
+    #[test]
+    fn each_plate_gets_its_own_picture() {
+        let d = dir();
+        let p = d.path().join("frog.gcode.3mf");
+        {
+            let mut zip = zip::ZipWriter::new(File::create(&p).unwrap());
+            for n in [1, 2, 5] {
+                zip.start_file(
+                    format!("Metadata/plate_{n}.gcode"),
+                    zip::write::SimpleFileOptions::default(),
+                )
+                .unwrap();
+                zip.write_all(b"G28\n").unwrap();
+            }
+            zip.finish().unwrap();
+        }
+        let (one, two, other) = (tiny_png(), [tiny_png(), vec![0]].concat(), tiny_png());
+        let pictures = HashMap::from([(1, one.clone()), (2, two.clone())]);
+        assert!(add_3mf_thumbnails(&p, &pictures, Some(&other)).unwrap());
+        let got = plate_pictures(&p);
+        assert_eq!(got.len(), 3);
+        assert_eq!(got[&1], one);
+        assert_eq!(got[&2], two, "plate 2 shows plate 2, not plate 1");
+        assert_eq!(
+            got[&5], other,
+            "a plate with no picture of its own: the fallback"
+        );
+        assert_eq!(plate_picture(&p, 2), Some(two));
+        assert_eq!(plate_picture(&p, 3), None);
+        assert_eq!(picture_plate("Metadata/plate_2_small.png"), None);
+        assert_eq!(picture_plate("Metadata/plate_no_light_2.png"), None);
     }
 }

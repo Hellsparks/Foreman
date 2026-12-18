@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { LoadCandidate } from "../api/types/LoadCandidate";
 import { ACTIONS, GROUP, result, VERDICTS as ALL } from "./fixtures";
-import { fitSummary, fixLabel, fleetQueue, groupRows, outcome, partSize, plan, rowButtons, spoolOptions } from "./sendLogic";
+import { fitSummary, fixLabel, fleetQueue, groupRows, outcome, partSize, plan, plateThumb, rowButtons, spoolOptions } from "./sendLogic";
+
+describe("plateThumb", () => {
+  it("asks for the picked plate's own picture", () => {
+    expect(plateThumb("/api/library/files/7/thumb?v=ab", 3)).toBe("/api/library/files/7/thumb?v=ab&plate=3");
+    expect(plateThumb("/api/library/files/7/thumb?v=ab", 1)).toBe("/api/library/files/7/thumb?v=ab");
+    expect(plateThumb(null, 2)).toBeNull();
+  });
+});
 
 describe("groupRows", () => {
   it("puts each printer in the group the server gave it", () => {
