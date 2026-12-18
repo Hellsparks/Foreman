@@ -15,7 +15,7 @@
 - Never chain edit/format/commit in one command. Run the commit as its own step only after the previous step succeeded.
 - Max 3 attempts per failure, then stop and paste the actual error.
 - Never control the owner's mouse, keyboard or screen (xdotool, ydotool, input injection, screen automation). Test through headless browsers, the app's inspector or test hooks only.
-- On Sim, never cancel or touch a job you didn't start. If Sim is busy, wait for it or tell the owner.
+- Simulators are free to play with (start, cancel, reset, clear errors) as long as nothing else is interrupted: if another session's print is running on one, wait for it. Details in docs/test-printers.md.
 
 ## Docs (decisions are final)
 - Read before feature work: `docs/01` (architecture D1–D10, workflows, build order), `docs/02` (UI decisions), `docs/03` (UI design brief), `docs/04` (task list: tick boxes, commit per session).
@@ -45,7 +45,7 @@
 - rust-analyzer (LSP) is installed: prefer it for types, definitions and references.
 
 ## Test hardware
-- Simulators on 10.0.0.11 (docs/test-printers.md) are free to use - never touch a job you didn't start. HellV0 and the P1Ss stay read-only. The A1 may run real actions only after the owner writes "A1 go" (one go = one test, plate clear).
+- Simulators on 10.0.0.11 (docs/test-printers.md) are free to use as long as nothing else is interrupted (stale errors may be cleared). HellV0 and the P1Ss stay read-only. The A1 may run real actions only after the owner writes "A1 go" (one go = one test, plate clear).
 - Their logins live only in `test-printers.local.toml` (gitignored); `bash scripts/test-printers-probe.sh` checks them read-only.
 
 ## Testing

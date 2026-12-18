@@ -1,8 +1,13 @@
 # Test printers
 
 Simulators for driver work and end-to-end tests, all on the Windows box **10.0.0.11**.
-They are free to use, but never touch a job you didn't start. Real hardware (HellV0, the
-Bambus) stays read-only: see CLAUDE.md.
+They are free to use (owner, 2026-12-18: "the sim printers are for you to play with, as long
+as you're not interrupting anything else"): sessions may start, cancel and reset jobs and clear
+errors on them without asking. The one limit: don't interrupt anything else. Before touching a
+simulator, check that no other session is using it (a print running or recently started that
+this session didn't start); if one is, wait. A stale error or a finished/cancelled job left
+behind may be cleared. Real hardware is unchanged: HellV0 and the P1Ss stay read-only, the A1
+needs "A1 go" (see CLAUDE.md).
 
 Logins live only in `test-printers.local.toml` (gitignored), one section per printer
 below. Never put them in docs, code, commits or logs.
