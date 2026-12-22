@@ -13,6 +13,9 @@ vi.stubGlobal("localStorage", {
   clear: () => mem.clear(),
 });
 
+// jsdom has no font loading; a skin with its own mono font waits for it.
+Object.defineProperty(document, "fonts", { value: { ready: Promise.resolve(), add: () => undefined, delete: () => undefined } });
+
 // The server's skin list, in memory.
 const server = vi.hoisted(() => ({ skins: [] as { id: string; theme: Record<string, unknown> }[], n: 0 }));
 vi.mock("../api/themes", () => ({
@@ -36,6 +39,7 @@ vi.mock("../api/themes", () => ({
 vi.mock("./LongestLabels", () => ({ default: () => null }));
 
 import { themesApi } from "../api/themes";
+import { coloured } from "./skinColours";
 import ThemeSettings from "./ThemeSettings";
 
 (globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -140,6 +144,45 @@ describe("skin list", () => {
     expect(names()).not.toContain("Mine");
     expect(radio("Fieldwork (built in)").checked).toBe(true);
     expect(skinCss()).toBeNull();
+  });
+
+  it("your own colours: on the standard look and Bubble only, kept per skin, gone after Reset", async () => {
+    await render();
+    const button = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label^="${label}"]`);
+    const pickAccent = async (skin: string, hex: string) => {
+      act(() => button(`${skin} accent`)!.click());
+      act(() => document.querySelector<HTMLButtonElement>(`.ui-colour__preset[aria-label="${hex}"]`)!.click());
+      await flush();
+      act(() => button(`${skin} accent`)!.click());
+    };
+    const css = () => document.getElementById("fw-user-theme")?.textContent ?? "";
+
+    const pink = coloured(null, { accent: "#E0457B" })!.dark!["--fw-accent"];
+    await pickAccent("Fieldwork (built in)", "#E0457B");
+    expect(css()).toContain(`--fw-accent: ${pink}`);
+    expect(mem.get("fw-user-theme-id")).toBe("builtin:fieldwork");
+    expect(radio("Fieldwork (built in)").checked).toBe(true);
+    expect(themesApi.create).not.toHaveBeenCalled();
+
+    act(() => radio("Orca-style").click());
+    await flush();
+    expect(document.querySelector(".ths__colours")).toBeNull();
+
+    act(() => radio("Bubble").click());
+    await flush();
+    expect(css()).toContain("--fw-accent: #5C6BC8");
+    await pickAccent("Bubble", "#2F7FD1");
+    expect(css()).toContain("--fw-accent: #2F7FD1");
+    expect(mem.get("fw-user-theme-id")).toBe("builtin:bubble");
+
+    act(() => radio("Fieldwork (built in)").click());
+    await flush();
+    expect(css()).toContain(`--fw-accent: ${pink}`);
+    act(() => button("Reset Fieldwork (built in) colours")!.click());
+    await flush();
+    expect(mem.get("fw-user-theme")).toBeUndefined();
+    expect(document.getElementById("fw-user-theme")).toBeNull();
+    expect(radio("Fieldwork (built in)").checked).toBe(true);
   });
 
   it("built-ins can be duplicated, not deleted", async () => {

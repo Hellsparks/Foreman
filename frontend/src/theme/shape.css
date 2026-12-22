@@ -83,7 +83,7 @@
 
 /* ── Fields and small buttons that never got the control radius ───────────── */
 :where(
-  .ss-input, .slicer-copy__label input, .slx-select, .slx-input, .sd-select, .slx-stepper, .notify__seg, .tpl-pref input[type="color"]
+  .ss-input, .slicer-copy__label input, .slx-select, .slx-input, .sd-select, .slx-stepper, .notify__seg
 ) {
   border-radius: var(--fw-radius-control);
 }

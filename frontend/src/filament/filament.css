@@ -398,16 +398,6 @@
 .ff-preview { display: flex; }
 .ff-colour { display: flex; align-items: center; gap: var(--fw-space-2); }
 .ff-colour__n { width: 16px; font: 12px var(--fw-mono); color: var(--fw-muted); }
-.ff-colour input[type="color"] {
-  width: var(--fw-control-h);
-  height: var(--fw-control-h);
-  padding: 2px;
-  border: var(--fw-border-width) solid var(--fw-muted);
-  background: var(--fw-raised);
-  border-radius: var(--fw-radius-control);
-  cursor: pointer;
-}
-.ff-colour input[type="color"]:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: 2px; }
 .ff-colour__hex { flex: 1; min-width: 0; font-family: var(--fw-mono); }
 .ff-add { align-self: flex-start; }
 .ff-textarea { min-height: 64px; padding-top: var(--fw-space-2); resize: vertical; }

@@ -38,4 +38,4 @@ done
 CODE="$(sed -e 's/\x1b\[[0-9;]*m//g' "$LOG" | grep -o 'Setup code: [^ ]*' | head -1 | cut -d' ' -f3)"
 [ -n "$CODE" ] || { echo "FAIL no setup code in $LOG"; exit 1; }
 
-BASE="http://127.0.0.1:$PORT" SETUP_CODE="$CODE" node "$ROOT/scripts/theme-crawl.cjs"
+BASE="http://127.0.0.1:$PORT" SETUP_CODE="$CODE" node "${CRAWL:-$ROOT/scripts/theme-crawl.cjs}"

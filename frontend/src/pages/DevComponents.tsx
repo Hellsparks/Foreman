@@ -19,6 +19,7 @@ import {
   SuggestInput,
   DateField,
   TimeField,
+  ColourField,
   confirmDialog,
   ToastStack,
   useToasts,
@@ -61,6 +62,7 @@ export default function DevComponents() {
   const [date, setDate] = useState("");
   const [time, setTime] = useState("02:00");
   const [shelf, setShelf] = useState("");
+  const [colour, setColour] = useState("#DA4B27");
   const { toasts, addToast, removeToast } = useToasts();
 
   return (
@@ -218,7 +220,7 @@ export default function DevComponents() {
         <Row>
           <input className="ui-input" style={{ maxWidth: 240 }} placeholder="ui-input text field" aria-label="Text field" />
           <input className="ui-input" style={{ maxWidth: 120 }} type="number" defaultValue={215} aria-label="Number field" />
-          <input type="color" defaultValue="#DA4B27" aria-label="Colour" />
+          <ColourField aria-label="Colour" value={colour} onChange={setColour} presets={["#DA4B27", "#5C6BC8", "#1F9A8A"]} />
           <DateField aria-label="Date" value={date} onChange={setDate} />
           <TimeField aria-label="Time" value={time} onChange={setTime} />
           <SuggestInput className="ui-input" style={{ maxWidth: 240 }} aria-label="Suggestions" placeholder="Shelf…" suggestions={["Shelf A1", "Shelf A2", "Dry box"]} value={shelf} onChange={setShelf} />

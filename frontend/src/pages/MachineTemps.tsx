@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { LightReading } from "../api/types/LightReading";
 import type { MachineReadings } from "../api/types/MachineReadings";
-import { Popover, Range, SectionLabel, Swatch } from "../ui";
+import { ColourPicker, Popover, Range, SectionLabel, Swatch } from "../ui";
 import type { TempReading } from "../api/types/TempReading";
 
 function Row({ name, t, note }: { name: string; t: TempReading; note?: string }) {
@@ -121,7 +121,7 @@ export function LightControls({ machine, cmd }: { machine: MachineReadings | und
 }
 
 /** Colours offered in one tap; any other comes from the picker. */
-const LIGHT_PRESETS = ["FFFFFF", "FFD8A8", "FF0000", "FF8000", "FFFF00", "00FF00", "00FFFF", "0000FF", "FF00FF"];
+const LIGHT_PRESETS = ["#FFFFFF", "#FFD8A8", "#FF0000", "#FF8000", "#FFFF00", "#00FF00", "#00FFFF", "#0000FF", "#FF00FF"];
 
 function LightRow({ light: l, cmd }: { light: LightReading; cmd: (kind: string, body: Record<string, unknown>) => void }) {
   const on = l.mode !== "off";
@@ -151,35 +151,16 @@ function LightRow({ light: l, cmd }: { light: LightReading; cmd: (kind: string, 
             <Swatch color={on && l.color ? `#${l.color}` : undefined} kind={on && l.color ? "solid" : "empty"} size={14} />
           </button>
           <Popover anchorRef={anchor} open={open} onClose={() => setOpen(false)} label={`${l.label} colour`}>
-            <div style={{ display: "grid", gap: "var(--fw-space-2)", padding: "var(--fw-space-3)", minWidth: 220 }}>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--fw-space-1)" }}>
-                {LIGHT_PRESETS.map((p) => (
-                  <button
-                    key={p}
-                    type="button"
-                    className="heater-row__off"
-                    aria-label={`Colour #${p}`}
-                    aria-pressed={hex.toUpperCase() === p}
-                    onClick={() => {
-                      setHex(p);
-                      apply(p, level);
-                    }}
-                  >
-                    <Swatch color={`#${p}`} size={14} />
-                  </button>
-                ))}
-              </div>
-              <label style={{ display: "flex", alignItems: "center", gap: "var(--fw-space-2)", fontSize: 13 }}>
-                Custom
-                <input
-                  type="color"
-                  value={`#${hex}`}
-                  onChange={(e) => setHex(e.target.value.slice(1).toUpperCase())}
-                  onBlur={() => apply(hex, level)}
-                  aria-label={`${l.label} custom colour`}
-                />
-              </label>
-              <label style={{ display: "grid", gap: "var(--fw-space-1)", fontSize: 13 }}>
+            <div style={{ display: "grid" }}>
+              {/* The printer gets the colour when the drag ends, not every step of it. */}
+              <ColourPicker
+                aria-label={`${l.label} colour`}
+                value={`#${hex}`}
+                presets={LIGHT_PRESETS}
+                onChange={(c) => setHex(c.slice(1))}
+                onCommit={(c) => apply(c.slice(1), level)}
+              />
+              <label style={{ display: "grid", gap: "var(--fw-space-1)", padding: "0 var(--fw-space-3) var(--fw-space-3)", fontSize: 13 }}>
                 Brightness {level} %
                 <Range min={1} max={100} value={level} onChange={setLevel} onPointerUp={() => apply(hex, level)} onKeyUp={() => apply(hex, level)} aria-label={`${l.label} brightness`} />
               </label>

@@ -1,7 +1,8 @@
 // Opens every page, menu, sheet and dialog with a skin on, on desktop and phone, and lists what
 // ignores it: square frames, foreign fonts, colours that aren't tokens, browser-drawn controls.
 // Run through scripts/theme-crawl.sh (throwaway server; passes BASE and SETUP_CODE).
-//   SKIN=builtin:bubble  MODE=dark|light  VIEW=desktop|phone  ONLY=/path[,/path]  WORKERS=6  SCALE=1
+//   ACCENT=E0457B  BACKGROUND=FBEFF4   your own colours, for builtin:bubble and builtin:fieldwork
+//   SKIN=builtin:bubble  MODE=dark|light VIEW=desktop|phone  ONLY=/path[,/path]  WORKERS=6  SCALE=1
 // Output: PASS/FAIL lines, .dev-logs/theme-crawl/<mode>-<view>/*.png and report.json.
 const fs = require("fs");
 const os = require("os");
@@ -91,6 +92,7 @@ const LIVE = {
   display_message: null, layer: 118, total_layers: 240, remaining_time: 2510, fans: { part_fan: 80, aux_fan: null, chamber_fan: null, heatbreak_fan: null },
   ams_trays: [{ slot: 0, color: "FF7F6E", material: "PLA", remaining: 71 }, { slot: 1, color: "8FDCC0", material: "PETG", remaining: 40 }],
   tray_identity: [], hms_codes: [], print_end: null, print_message: null, filament_used_mm: 8000, tool_estimates_mm: [], print_end_guessed: false,
+  machine: { nozzles: [], chamber: null, ams_units: [], lights: [{ node: "led", label: "Chamber light", mode: "on", rgb: true, color: "FFD8A8" }] },
   waiting_at_printer: false, tool_used_mm: [], streamed_by_foreman: false,
 };
 const STATES = [{}, { state: "paused" }, { state: "idle", progress: null, filename: null, layer: null, total_layers: null, remaining_time: null }];
@@ -105,7 +107,7 @@ const busy = (list) =>
 const PAGES = [
   "/fleet", "/printer/1", "/printer/1?tab=Config", "/printer/2", "/printer/3", "/jobs", "/jobs/queue", "/jobs/history", "/jobs/stats", "/library", "/library#slicer", "/models",
   "/projects", "/projects/new", "/projects/templates", "/projects/templates/new", "/projects/templates/1", "/projects/1",
-  "/filament", "/filament/spools", "/filament/filaments", "/filament/inventory", "/filament/vendors", "/filament/locations", "/filament/printers",
+  "/filament", ...["filaments", "inventory", "vendors", "locations", "printers"].map((t) => `/filament?tab=${t}`),
   "/service", "/tools", "/tools/calibration", "/attention", "/setup", "/dev/components",
   ...["appearance", "model-sites", "printers", "slicing", "slicers", "filament", "integrations", "people", "security", "remote", "notifications", "backup", "setup", "about"].map((s) => `/settings/${s}`),
 ].filter((p) => !ONLY || ONLY.split(",").some((o) => p.startsWith(o)));
@@ -300,6 +302,12 @@ async function prepareSkin(browser, storageState) {
   const want = SKIN.replace("builtin:", "");
   const row = page.locator(".ths__skin", { hasText: new RegExp(want, "i") }).first();
   await row.locator("label").first().click({ timeout: 15000 });
+  for (const [part, hex] of [["accent", process.env.ACCENT], ["background", process.env.BACKGROUND]]) {
+    if (!hex) continue;
+    await row.locator(`button[aria-label*=" ${part}: "]`).click();
+    await page.locator(".ui-colour__hex").fill(hex);
+    await page.keyboard.press("Escape");
+  }
   await page.waitForFunction(() => localStorage.getItem("fw-user-theme-id"));
   fs.writeFileSync(path.join(OUT, "skin.json"), await page.evaluate(() => localStorage.getItem("fw-user-theme")));
   await c.close();
