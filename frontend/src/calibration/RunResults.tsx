@@ -1,7 +1,7 @@
 /** One checked run under the chart: what it recommends, then notes and context. */
 import { useRef, useState } from "react";
 import { shaketuneApi, type ShakeTunePatch, type ShakeTuneRunDetail } from "../api/shaketune";
-import { relTime, StatusChip } from "../ui";
+import { relTime, StatusChip, SuggestInput } from "../ui";
 import { recommendations } from "./compareLogic";
 import { KIND_LABEL, roleLabel } from "./resonanceLogic";
 
@@ -199,12 +199,7 @@ export default function RunResults({ detail, number, slot, allTags, onChange, on
               void addTag();
             }}
           >
-            <input className="tl-input" aria-label="New tag" placeholder="Add tag" list={`res-tags-${run.id}`} value={tag} onChange={(e) => setTag(e.target.value)} />
-            <datalist id={`res-tags-${run.id}`}>
-              {allTags.map((t) => (
-                <option key={t} value={t} />
-              ))}
-            </datalist>
+            <SuggestInput className="tl-input" aria-label="New tag" placeholder="Add tag" suggestions={allTags} value={tag} onChange={setTag} />
             {tag.trim() && (
               <button type="submit" className="res-btn" disabled={busy}>
                 Add

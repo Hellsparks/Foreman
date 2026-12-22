@@ -1,0 +1,141 @@
+/* Shape map: which corner radius every framed thing gets.
+ *
+ * Components draw their own borders and fills; this file is the one place that rounds
+ * them, so a skin's radius reaches every panel, menu, dialog, sheet, row and chip.
+ * Fieldwork itself is square: all four tokens default to 0 (theme.css), so without a
+ * skin nothing changes. A skin that sets only --fw-radius gets that radius for all four
+ * (userTheme.ts, themeCss).
+ *
+ *   --fw-radius-panel    cards, sections, tables, notes
+ *   --fw-radius-overlay  popovers, menus, dialogs, bottom sheets, toasts
+ *   --fw-radius-item     rows, tiles and options inside those
+ *   --fw-radius-chip     status chips, badges, tags
+ *
+ * :where() = no specificity: a component that sets its own radius still wins.
+ * theme/shape.guard.test.ts fails when a new framed class is neither rounded in its own
+ * CSS nor listed here: add it to the group it belongs to.
+ */
+
+/* ── Panels ───────────────────────────────────────────────────────────────── */
+:where(
+  .ui-panel, .fw-panel, .pwa-install, .dk-notes,
+  /* filament */
+  .fil-note, .load-slot, .load-panel__current, .load-override, .fil-table-wrap, .fil-bar, .spool-insp__box, .ff-sec, .ff-abr,
+  .ns-list, .spool-insp__clone, .pslot, .pspool, .inv-tile, .inv-sec, .loc-card, .fil-selbar,
+  /* fleet and printer */
+  .cockpit-needs, .cockpit-card, .cockpit-panel, .fleet__add-panel, .fleet-card, .fleet-insp__section, .fleet__form-tasks,
+  .live-panel, .console-output, .cancel-dialog,
+  /* files */
+  .pf-note, .pf-panel, .pf-term, .pf-snipform textarea, .pf-ssh, .pf-ssh__key,
+  .fw-browser, .fw-inspector-preview, .fw-model-viewer,
+  /* jobs, service, tools, calibration */
+  .jobs-lane, .jobs-card, .jh-table-wrap, .jh-insp, .jh-facts, .jh-kpi, .jh-panel,
+  .svc-list, .svc-box, .svc-bare__row,
+  .tl-sec, .tl-mode, .tl-tile, .tl-note, .tl-list,
+  .res-list, .res-chart, .res-result, .res-trend,
+  /* projects and models */
+  .prj-sec, .prj-note, .prj-card, .tpl-card, .np-foot, .np-map, .np-mat, .lp-card,
+  .mdl-card, .mdl-empty, .mdl-down, .mdl-gallery__big, .mdl-variant, .mdl-plate__img, .mdl-review,
+  /* slicer and send */
+  .slicer-box, .ss-nozzle, .ss-printer, .ss-gcode__warn, .slx-part, .slx-fil, .slx-fil__menu, .slx-add, .slx-printer__menu,
+  .slx-printer__btn, .slx-legend, .slx-progress, .slx-ask, .slx-ask__box, .sd-row, .sd-warn, .sd-error,
+  /* settings, sign-in, setup */
+  .auth__server, .auth__note, .auth__alert, .security__row, .security__secret, .connect__row, .connect__panel, .connect__lan, .connect__notice,
+  .mcp__snippet, .mcp__panel, .ths__msg, .ths__skins, .ll__stage, .set-nav,
+  .ppl-row, .ppl-add, .ppl-link, .ppl-role, .ppl-grid-frame,
+  .remote__status, .remote__step, .remote__copy code, .push__box, .notify__bulk, .notify__list,
+  .su-card, .su-found, .su-panel, .su-choice, .su-detect, .su-row, .su-list, .su-code--secret,
+  .bk-warn, .bk-danger, .bk-restore,
+  .attn-card
+) {
+  border-radius: var(--fw-radius-panel);
+}
+
+/* Rows and pictures that fill a panel edge to edge follow its corners. `clip`, not
+   `hidden`: no scroll container, so sticky heads inside keep working. */
+:where(.cockpit-card, .ppl-row, .fleet-card, .ths__skins, .res-list, .svc-list, .tl-list, .set-nav, .fil-table-wrap, .jh-table-wrap, .mdl-card, .tpl-card, .prj-card, .notify__list, .su-list, .ths__preview) {
+  overflow: clip;
+}
+
+/* ── Things that float ────────────────────────────────────────────────────── */
+:where(
+  .ui-pop, .ui-toast, .fw-popover, .fw-info-popup, .fw-tooltip, .fw-toast,
+  .assign-dialog__box, .res-dialog, .lp, .sd, .slx, .slx-ss, .slx-tip, .mv, .cam-ov
+) {
+  border-radius: var(--fw-radius-overlay);
+}
+/* tokens.css squares it by class; same specificity here, and later. */
+.fw-dialog { border-radius: var(--fw-radius-overlay); }
+
+/* ── Rows, tiles, thumbnails, steps ───────────────────────────────────────── */
+:where(
+  .ui-menu__item, .ui-select__opt, .ui-overflow-item, .fp-opt, .cmdk__opt, .cmdk__close, .phone-sheet__link, .phone-sheet__close,
+  .load-cand, .attn-pop__all, .ns-opt, .ui-swatch, .spool-swatch, .cmdk__swatch,
+  .prj-opt, .prj-thumb, .pd-slotchip, .lp-card__tick, .jobs-card__thumb, .jobs-card__swatch, .jh-thumb, .fleet-card__cam, .sd-thumb, .sd-file, .sd-dot,
+  .mdl-thumb, .mdl-lic, .fw-file-card, .fw-file-tick, .fw-fact, .fw-swatches i, .fw-browser-locations button,
+  .fw-folder-back, .fw-folder-paper, .fw-folder-front, .fw-document-face,
+  .slx-printer__opt, .slx-fil__opt, .slx-ss__opt, .slx-ss__slot, .slx-step, .slx-close, .slx-x,
+  .cs-slot, .cs-prow, .ex-dot, .res-item, .rail__toggle, .phone-nav__btn, .topbar__search-toggle, .topbar__psearch-close, .sd-close,
+  .notify__seg button, .su-steps__n, .remote__num, .fw-file-inspector pre
+) {
+  border-radius: var(--fw-radius-item);
+}
+
+/* ── Fields and small buttons that never got the control radius ───────────── */
+:where(
+  .ss-input, .slicer-copy__label input, .slx-select, .slx-input, .sd-select, .slx-stepper, .notify__seg
+) {
+  border-radius: var(--fw-radius-control);
+}
+
+/* ── Chips ────────────────────────────────────────────────────────────────── */
+:where(
+  .ui-status-chip, .prj-chip, .prj-flag, .ppl-role-chip, .cockpit-card__fw, .cockpit-card__chip, .fleet-card__fw, .fleet-card__chip,
+  .printer-header__fw, .live-watch__label, .slx-badge, .slx-plates__flag, .mdl-badge, .topbar__via, .topbar__kbd, .cmdk__keys kbd, .ths__preview
+) {
+  border-radius: var(--fw-radius-chip);
+}
+
+/* ── Bars ─────────────────────────────────────────────────────────────────── */
+:where(.ui-progress, .prj-bar, .svc-meter, .fw-xfer__bar, .jh-bar__track) {
+  border-radius: var(--fw-radius-chip);
+  overflow: hidden;
+}
+
+/* ── Joined buttons: only the ends of the row are round ───────────────────── */
+:where(.fil-seg, .jh-seg__btn, .prj-seg, .svc-seg button, .cockpit-rate__btn, .slx-seg__opt, .step-btn, .ext-btn, .prj-step button, .inv-step button):first-of-type {
+  border-start-start-radius: var(--fw-radius-control);
+  border-end-start-radius: var(--fw-radius-control);
+}
+:where(.fil-seg, .jh-seg__btn, .prj-seg, .svc-seg button, .cockpit-rate__btn, .slx-seg__opt, .step-btn, .ext-btn, .prj-step button, .inv-step button):last-of-type {
+  border-start-end-radius: var(--fw-radius-control);
+  border-end-end-radius: var(--fw-radius-control);
+}
+:where(.slx-stepper) { overflow: hidden; }
+
+/* ── Tabs: round on top, joined to what's under them ──────────────────────── */
+:where(.fil-tab, .jobs-tab, .tl-tab, .printer-tab) {
+  border-radius: var(--fw-radius-item) var(--fw-radius-item) 0 0;
+}
+
+/* ── Check marks, switches, sliders (tokens.css has fixed corners) ────────── */
+.fw-control--check input, .ui-mark.ui-mark--check { border-radius: min(var(--fw-radius), 7px); }
+:where(.tl-code-inline) { border-radius: min(var(--fw-radius-item), 6px); }
+.fw-control--switch input { border-radius: min(var(--fw-radius), 12px); }
+.fw-control--switch input::after { border-radius: min(var(--fw-radius-panel), 8px); }
+.fw-range { border-radius: var(--fw-radius-chip); }
+.fw-range::-webkit-slider-thumb { border-radius: min(var(--fw-radius), 12px); }
+.fw-range::-moz-range-thumb { border-radius: min(var(--fw-radius), 12px); }
+
+/* ── Phone ────────────────────────────────────────────────────────────────── */
+@media (max-width: 759px) {
+  /* Bottom sheets: round where they meet the page. */
+  :where(.phone-sheet, .sd, .slx-ss--phone) {
+    border-radius: var(--fw-radius-overlay) var(--fw-radius-overlay) 0 0;
+  }
+  /* Full screen: nothing to round. */
+  .cmdk.fw-dialog,
+  .ui-pop.ui-pop--sheet,
+  .slx.slx--phone,
+  .mv { border-radius: 0; }
+}

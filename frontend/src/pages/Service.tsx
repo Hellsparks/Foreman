@@ -29,7 +29,7 @@ import {
 import { useEventStream } from "../hooks/useEventStream";
 import { Checkbox, EmptyState, FilterBar, PageHeader, Select } from "../ui";
 import type { ShellContext } from "../shell/Shell";
-import { ToastStack, useToasts } from "../ui";
+import { confirmDialog, ToastStack, useToasts } from "../ui";
 import "./Service.css";
 
 type Filter = "all" | "due" | "over";
@@ -497,7 +497,7 @@ function TaskInspector({ v, onClose, onDone, onChanged, onDeleted, onError }: {
 
       <button type="button" className="svc-btn svc-btn--small svc-btn--danger"
         onClick={async () => {
-          if (!window.confirm(`Delete "${t.name}" on ${v.printer_name}? Its service history is kept.`)) return;
+          if (!(await confirmDialog({ title: `Delete "${t.name}" on ${v.printer_name}?`, body: "Its service history is kept.", action: "Delete", danger: true }))) return;
           try { await maintenanceApi.remove(t.id); onDeleted(); } catch (e) { onError(errText(e)); }
         }}>
         Delete task

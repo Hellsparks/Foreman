@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react
 import { usersApi, type Catalogue, type Invite, type LinkResult, type PeopleList, type Role, type User } from "../api/users";
 import type { AuditEvent } from "../api/types/AuditEvent";
 import { usePerms } from "../auth/permissions";
-import { Button, EmptyState, StatusChip, relTime, type Tone } from "../ui";
+import { Button, confirmDialog, DateField, EmptyState, StatusChip, relTime, type Tone } from "../ui";
 import Select from "../ui/Select";
 
 const ROLE_LABEL: Record<Role, string> = { owner: "Owner", admin: "Admin", operator: "Operator", viewer: "Viewer" };
@@ -29,7 +29,7 @@ function parseTs(ts: string): number {
   return Date.parse(ts.includes("T") ? ts : `${ts.replace(" ", "T")}Z`);
 }
 
-/** `<input type="date">` value → end of that day, local time, as RFC 3339. */
+/** A DateField value → end of that day, local time, as RFC 3339. */
 function dayEnd(day: string): string | null {
   if (!day) return null;
   const d = new Date(`${day}T23:59:59`);
@@ -191,10 +191,10 @@ function AddPerson({ roles, onDone, onCancel }: { roles: Role[]; onDone: () => v
         <input className="auth__input" value={name} onChange={(e) => setName(e.target.value)} maxLength={64} autoFocus />
       </label>
       <RolePicker roles={roles} value={role} onChange={setRole} />
-      <label className="auth__field">
+      <div className="auth__field">
         <span>Access ends (optional)</span>
-        <input type="date" className="auth__input" value={ends} onChange={(e) => setEnds(e.target.value)} />
-      </label>
+        <DateField aria-label="Access ends" className="ui-select--block" placeholder="Never" value={ends} onChange={setEnds} />
+      </div>
       {temp && (
         <div className="ppl-temp">
           <label className="auth__field">
@@ -295,18 +295,19 @@ function PersonPanel({
                 }
               />
             </div>
-            <label className="auth__field">
+            <div className="auth__field">
               <span>Access ends</span>
-              <input
-                type="date"
-                className="auth__input"
-                defaultValue={dayOf(user.expires_at)}
-                onBlur={(e) => {
-                  const v = dayEnd(e.target.value);
+              <DateField
+                aria-label="Access ends"
+                className="ui-select--block"
+                placeholder="Never"
+                value={dayOf(user.expires_at)}
+                onChange={(day) => {
+                  const v = dayEnd(day);
                   if (dayOf(v) !== dayOf(user.expires_at)) void run(() => usersApi.update(user.id, { expires_at: v }));
                 }}
               />
-            </label>
+            </div>
           </div>
           {link && <LinkCard link={link} title={`Password reset link for ${user.display_name}`} onDone={() => setLink(null)} />}
           <div className="ppl-actions">
@@ -326,8 +327,8 @@ function PersonPanel({
             </Button>
             <Button
               variant="danger"
-              onClick={() => {
-                if (window.confirm(`Delete ${user.display_name}? Their sessions and API keys stop working. This can't be undone.`))
+              onClick={async () => {
+                if (await confirmDialog({ title: `Delete ${user.display_name}?`, body: "Their sessions and API keys stop working. This can't be undone.", action: "Delete", danger: true }))
                   void run(() => usersApi.remove(user.id));
               }}
             >
@@ -449,7 +450,7 @@ export default function PeopleSection() {
     setError("");
     try {
       if (what === "renew") setInviteLink({ id: i.id, link: await usersApi.renewInvite(i.id) });
-      else if (window.confirm(`Cancel the invite for ${i.display_name}? The link stops working.`)) {
+      else if (await confirmDialog({ title: `Cancel the invite for ${i.display_name}?`, body: "The link stops working.", action: "Cancel invite", dismiss: "Keep it", danger: true })) {
         await usersApi.cancelInvite(i.id);
       }
       load();

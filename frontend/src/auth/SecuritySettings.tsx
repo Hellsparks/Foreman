@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, request, type ApiKey, type NetworkSettings } from "../api/client";
 import Button from "../ui/Button";
 import Checkbox from "../ui/Checkbox";
+import { confirmDialog } from "../ui/confirm";
 import { useAuth } from "./AuthGate";
 import { useRoute } from "../desktop/route";
 import McpSettings from "./McpSettings";
@@ -151,7 +152,7 @@ export default function SecuritySettings() {
   };
 
   const revoke = async (k: ApiKey) => {
-    if (!window.confirm(`Revoke the API key "${k.name}"? Anything using it stops working.`)) return;
+    if (!(await confirmDialog({ title: `Revoke the API key "${k.name}"?`, body: "Anything using it stops working.", action: "Revoke", danger: true }))) return;
     setError("");
     try {
       await api.revokeApiKey(k.id);

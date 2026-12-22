@@ -40,9 +40,20 @@ describe("per-mode colours and skin CSS", () => {
   });
 });
 
-describe("built-in slicer skins", () => {
-  it("are four, each with light and dark colours and its own CSS", () => {
-    expect(BUILTIN_SKINS.map((s) => s.theme.name)).toEqual(["Orca-style", "Bambu-style", "Prusa-style", "Cura-style"]);
+describe("corner radii", () => {
+  it("panels, menus, rows and chips take --fw-radius unless the skin sets them", () => {
+    const one = themeCss(ok({ name: "S", tokens: { "--fw-radius": "8px" } }));
+    for (const k of ["panel", "overlay", "item", "chip"]) expect(one).toContain(`--fw-radius-${k}: var(--fw-radius);`);
+    const own = themeCss(ok({ name: "S", tokens: { "--fw-radius": "8px", "--fw-radius-panel": "20px" } }));
+    expect(own).toContain("--fw-radius-panel: 20px;");
+    expect(own).not.toContain("--fw-radius-panel: var(--fw-radius);");
+    expect(themeCss(ok({ name: "S", tokens: { "--fw-accent": "#112233" } }))).not.toContain("--fw-radius");
+  });
+});
+
+describe("built-in skins", () => {
+  it("are Bubble and the four slicers', each with light and dark colours and its own CSS", () => {
+    expect(BUILTIN_SKINS.map((s) => s.theme.name)).toEqual(["Bubble","Orca-style", "Bambu-style", "Prusa-style", "Cura-style"]);
     for (const s of BUILTIN_SKINS) {
       expect(isBuiltin(s.id)).toBe(true);
       expect(s.theme.css, s.id).toBeTruthy();

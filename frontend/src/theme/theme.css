@@ -12,6 +12,11 @@
   /* Shape */
   --fw-radius: 2px;
   --fw-border-width: 1px;
+  /* Framed things (theme/shape.css): square in Fieldwork. --fw-radius-panel is
+     tokens.css's own; a skin that sets only --fw-radius gets it for all four. */
+  --fw-radius-overlay: 0px;
+  --fw-radius-item: 0px;
+  --fw-radius-chip: 0px;
 
   /* Control heights: standard 44, list rows 40, small 36 */
   --fw-control-h: 44px;
@@ -43,6 +48,11 @@
    :where() keeps this at zero specificity: any component rule still wins. */
 :where(button, input, select) {
   font-family: var(--fw-font-body);
+}
+
+/* Same for code: the theme's mono slot, not the browser's own monospace. */
+:where(code, pre, kbd, samp) {
+  font-family: var(--fw-font-mono);
 }
 
 /* Native-control safety net. Every control should come from ui/ (Select, Checkbox,

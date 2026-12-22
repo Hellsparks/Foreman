@@ -54,6 +54,15 @@ describe("themed controls", () => {
     expect(bad).toEqual([]);
   });
 
+  it("no browser-drawn popups outside ui/ (use confirmDialog, SuggestInput, DateField, TimeField, ColourField)", () => {
+    const bad = files.flatMap(({ path, text }) =>
+      [...text.matchAll(/<datalist\b|type="(?:color|date|time|datetime-local|month|week)"|(?:\bwindow\.|[^.\w])(?:confirm|alert|prompt)\(/g)].map(
+        (m) => `${path}:${line(text, m.index ?? 0)}`,
+      ),
+    );
+    expect(bad).toEqual([]);
+  });
+
   it("no hardcoded colours in inline styles (use --fw-* tokens)", () => {
     const bad = files.flatMap(({ path, text }) =>
       [...text.matchAll(/(?:color|background|borderColor|fill|stroke)\w*:\s*["'`](?:#[0-9a-fA-F]{3,8}|rgba?\()/g)].map(

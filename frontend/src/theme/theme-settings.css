@@ -28,6 +28,10 @@
 .ths__skin-desc { font-size: var(--fw-type-label); color: var(--fw-muted); max-width: 72ch; }
 .ths__skin-actions { display: flex; gap: var(--fw-space-2); flex: none; }
 .ths__skin-actions .ui-btn { min-width: 0; }
+/* Your colours, under the skin in use. */
+.ths__colours { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--fw-space-2) var(--fw-space-5); padding: var(--fw-space-2) 0; }
+.ths__colour { font-size: var(--fw-font-size); display: inline-flex; align-items: center; gap: var(--fw-space-2); }
+.ths__colours-help { flex: 1 1 100%; }
 .ths__preview { display: inline-flex; flex: none; border: var(--fw-border-width) solid var(--fw-border); }
 .ths__dot { width: 14px; height: 28px; }
 

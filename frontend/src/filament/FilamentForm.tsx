@@ -29,7 +29,7 @@ import {
 } from "../api/filaments";
 import { ColourSwatch } from "./SpoolSwatch";
 import CatalogueHits from "./CatalogueHits";
-import { Checkbox, ExternalLink, Select, safeHref } from "../ui";
+import { Checkbox, ColourField, ExternalLink, Select, safeHref } from "../ui";
 
 type SecId = "fil" | "col" | "prt" | "ext";
 const ORDER: SecId[] = ["fil", "col", "prt", "ext"];
@@ -291,7 +291,7 @@ export function FilamentSections({
         {d.colours.map((c, i) => (
           <div key={i} className="ff-colour">
             <span className="ff-colour__n">{i + 1}</span>
-            <input type="color" value={c} onChange={(e) => setColour(i, e.target.value)} aria-label={`Colour ${i + 1}`} />
+            <ColourField value={c} onChange={(hex) => setColour(i, hex)} aria-label={`Colour ${i + 1}`} />
             <input
               className="fil-input ff-colour__hex"
               defaultValue={c}

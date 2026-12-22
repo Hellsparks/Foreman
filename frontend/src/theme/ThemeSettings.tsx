@@ -7,7 +7,7 @@
  * browser so it shows before the server answers.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Button, Checkbox, Radio, SectionLabel } from "../ui";
+import { Button, Checkbox, ColourField, Radio, SectionLabel } from "../ui";
 import { saveBlob } from "../api/client";
 import { themesApi, type SavedSkin } from "../api/themes";
 import {
@@ -30,6 +30,16 @@ import {
   type UserTheme,
 } from "./userTheme";
 import { BUILTIN_SKINS, isBuiltin } from "./skins";
+import {
+  ACCENT_PRESETS,
+  BACKGROUND_PRESETS,
+  COLOURABLE,
+  STANDARD_ID,
+  coloured,
+  saveColours,
+  savedColours,
+  type SkinColours,
+} from "./skinColours";
 import { announceThemeApplied } from "./events";
 import { unavailableFonts } from "./fonts";
 import LongestLabels from "./LongestLabels";
@@ -80,11 +90,14 @@ function asTheme(s: SavedSkin): UserTheme | null {
   return r.ok ? r.theme : null;
 }
 
+/** A skin that takes your colours, without them (null = the standard look). */
+const plainSkin = (key: string) => BUILTIN_SKINS.find((b) => b.id === key)?.theme ?? null;
+
 /** Three dots: background, accent, text, in the mode on screen. */
 function Preview({ theme }: { theme: UserTheme | null }) {
   const t = theme ? tokensFor(theme, currentMode(theme)) : {};
   const dot = (token: string) => (
-    <span className="ths__dot" style={{ background: t[token] ?? `var(${token})` }} aria-hidden="true" />
+    <span className="ths__dot" style={{ background: t[token] ?? schemeValue(token) }} aria-hidden="true" />
   );
   return (
     <span className="ths__preview">
@@ -99,6 +112,57 @@ interface Row {
   id: string | null;
   theme: UserTheme | null;
   builtin: boolean;
+  /** Where this skin's own colours are kept; absent = it takes none. */
+  colourKey?: string;
+}
+
+/** Redraw when the scheme or light/dark changes: swatches show what is on screen. */
+function useAppearanceTick() {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const seen = new MutationObserver(() => tick((n) => n + 1));
+    seen.observe(document.documentElement, { attributes: true, attributeFilter: ["data-fw-theme", "data-fw-mode"] });
+    return () => seen.disconnect();
+  }, []);
+}
+
+/** Your own accent and background on the skin in use. */
+function SkinColourRow({ theme, name, colours, onChange, onCommit }: {
+  theme: UserTheme | null;
+  name: string;
+  colours: SkinColours;
+  onChange: (c: SkinColours) => void;
+  onCommit: (c: SkinColours) => void;
+}) {
+  // Not picked yet: the colour on screen now.
+  const onScreen = (token: string) => (theme && tokensFor(theme, currentMode(theme))[token]) || schemeValue(token);
+  const field = (part: keyof SkinColours, label: string, token: string, presets: string[]) => (
+    <span className="ths__colour">
+      <ColourField
+        aria-label={`${name} ${label.toLowerCase()}`}
+        value={colours[part] ?? onScreen(token)}
+        presets={presets}
+        onChange={(hex) => onChange({ ...colours, [part]: hex })}
+        onCommit={(hex) => onCommit({ ...colours, [part]: hex })}
+      />
+      <span>{label}</span>
+    </span>
+  );
+  return (
+    <div className="ths__colours" role="group" aria-label={`${name} colours`}>
+      {field("accent", "Accent", "--fw-accent-hover", ACCENT_PRESETS)}
+      {field("background", "Background", "--fw-background", BACKGROUND_PRESETS)}
+      {(colours.accent || colours.background) && (
+        <Button variant="small" onClick={() => onCommit({})} aria-label={`Reset ${name} colours`}>
+          Reset
+        </Button>
+      )}
+      <p className="ths__help ths__colours-help">
+        One pick does light and dark: each gets a shade that keeps text and buttons readable. Kept in this browser; Duplicate saves
+        it as a skin for all of them.
+      </p>
+    </div>
+  );
 }
 
 export default function ThemeSettings() {
@@ -111,7 +175,9 @@ export default function ThemeSettings() {
   const [notice, setNotice] = useState<string | null>(null);
   const [customCss, setCustomCssState] = useState(customCssEnabled);
   const [showLabels, setShowLabels] = useState(false);
+  const [colours, setColours] = useState<Record<string, SkinColours>>(() => Object.fromEntries(COLOURABLE.map((k) => [k, savedColours(k)])));
   const fileRef = useRef<HTMLInputElement>(null);
+  useAppearanceTick();
 
   const load = useCallback(async () => {
     try {
@@ -161,6 +227,19 @@ export default function ThemeSettings() {
       setWarnings(await themeWarnings(theme));
       announceThemeApplied(); // again, now that fonts are in
     }
+  };
+
+  /** Your colours on a built-in skin. While dragging (`done` false) only the page follows. */
+  const recolour = (key: string, next: SkinColours, done: boolean) => {
+    setColours((all) => ({ ...all, [key]: next }));
+    saveColours(key, next);
+    const theme = coloured(plainSkin(key), next);
+    const id = theme ? key : null;
+    if (done) return void apply(theme, id);
+    applyTheme(theme);
+    saveTheme(theme, id);
+    setCurrent(theme);
+    setActive(id);
   };
 
   const importFiles = async (files: File[]) => {
@@ -232,14 +311,19 @@ export default function ThemeSettings() {
     }
   };
 
+  const standard = coloured(null, colours[STANDARD_ID]);
   const rows: Row[] = [
-    { id: null, theme: null, builtin: true },
-    ...BUILTIN_SKINS.map((b) => ({ id: b.id, theme: b.theme, builtin: true })),
+    { id: standard && STANDARD_ID, theme: standard, builtin: true, colourKey: STANDARD_ID },
+    ...BUILTIN_SKINS.map((b) =>
+      COLOURABLE.includes(b.id)
+        ? { id: b.id, theme: coloured(b.theme, colours[b.id]), builtin: true, colourKey: b.id }
+        : { id: b.id, theme: b.theme, builtin: true },
+    ),
     ...saved.map((s) => ({ id: s.id, theme: s.theme, builtin: false })),
   ];
   // Applied here but in no list (not saved, or deleted elsewhere): still show it.
   const unlisted = current && !rows.some((r) => r.id !== null && r.id === active);
-  const isActive = (r: Row) => (r.id === null ? !current : !unlisted && r.id === active);
+  const isActive = (r: Row) => (r.id === null ? !current : !!current && !unlisted && r.id === active);
 
   return (
     <div className="ths">
@@ -247,10 +331,12 @@ export default function ThemeSettings() {
         <legend className="ths__legend">Skins</legend>
         <ul className="ths__skins" aria-label="Skins">
           {rows.map((r) => {
-            const name = r.theme?.name ?? "Fieldwork (built in)";
+            const isStandard = r.colourKey === STANDARD_ID;
+            const name = isStandard ? "Fieldwork (built in)" : r.theme!.name;
+            const own = r.colourKey && (colours[r.colourKey].accent || colours[r.colourKey].background) ? "your colours" : null;
             const both = r.theme && (r.theme.light || r.theme.dark) ? "light + dark" : r.theme?.modes?.length === 1 ? `${r.theme.modes[0]} only` : null;
             return (
-              <li key={r.id ?? "none"} className="ths__skin" data-active={isActive(r) || undefined}>
+              <li key={r.colourKey ?? r.id} className="ths__skin" data-active={isActive(r) || undefined}>
                 <Radio
                   name="fw-skin"
                   className="ths__pick"
@@ -261,7 +347,7 @@ export default function ThemeSettings() {
                   <span className="ths__skin-text">
                     <b>{name}</b>
                     <span className="ths__skin-meta">
-                      {[r.id === null ? "the scheme picked above" : r.builtin ? "built in" : "saved", both, r.theme?.css ? "custom CSS" : null]
+                      {[isStandard ? "the scheme picked above" : r.builtin ? "built in" : "saved", both, r.theme?.css ? "custom CSS" : null, own]
                         .filter(Boolean)
                         .join(" · ")}
                     </span>
@@ -283,6 +369,15 @@ export default function ThemeSettings() {
                       </Button>
                     )}
                   </span>
+                )}
+                {r.colourKey && isActive(r) && (
+                  <SkinColourRow
+                    theme={r.theme}
+                    name={name}
+                    colours={colours[r.colourKey]}
+                    onChange={(c) => recolour(r.colourKey!, c, false)}
+                    onCommit={(c) => recolour(r.colourKey!, c, true)}
+                  />
                 )}
               </li>
             );
@@ -332,7 +427,7 @@ export default function ThemeSettings() {
           again; importing one with the same name updates it. Colours for one mode go under <code>"light"</code> or{" "}
           <code>"dark"</code>; <code>"modes": ["dark"]</code> locks a skin to one mode. A skin can carry its own CSS
           in <code>"css"</code>, or pick its <code>.css</code> file together with the <code>.json</code>; it may not
-          load anything from another site. Fonts: JetBrains Mono and Chakra Petch come with Foreman; any other font
+          load anything from another site. Fonts: JetBrains Mono, Chakra Petch and Nunito come with Foreman; any other font
           needs a <code>.woff2</code> file in the server's data folder under <code>fonts/</code>, listed in the
           skin's <code>fonts</code>.
         </p>

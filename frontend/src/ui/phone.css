@@ -244,8 +244,7 @@
   position: fixed;
   inset: 0;
   z-index: 24;
-  background: var(--fw-text);
-  opacity: 0.35;
+  background: var(--fw-scrim);
 }
 .edge-panel {
   --edge-w: min(85vw, 360px);
@@ -576,7 +575,7 @@
   .shell .prj-card--phone .prj-bar { grid-column: 2 / -1; margin: 0; }
   .prj-phone-add { display: grid; grid-template-columns: 1fr 1fr; gap: var(--fw-space-2); }
   .nav-slot .prj-segs { display: flex; flex-direction: column; }
-  .nav-slot .prj-seg { min-height: 48px; width: 100%; text-align: left; border-radius: 0; padding: 0 var(--fw-space-4); }
+  .nav-slot .prj-seg { min-height: 48px; width: 100%; text-align: left; border-radius: var(--fw-radius-item); padding: 0 var(--fw-space-4); }
 }
 @media (max-width: 759px) {
   /* Header back link (detail pages). */

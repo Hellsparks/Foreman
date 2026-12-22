@@ -38,9 +38,9 @@ export default function PrintersSection() {
       {printers.length === 0 ? (
         <p style={{ color: "var(--fw-muted)", fontSize: 13 }}>No printers registered.</p>
       ) : (
-        <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: "var(--fw-space-2)" }}>
           {printers.map((p) => (
-            <div key={p.id} style={{ border: "var(--fw-border-width) solid var(--fw-border)", background: "var(--fw-raised)" }}>
+            <div key={p.id} style={{ border: "var(--fw-border-width) solid var(--fw-border)", borderRadius: "var(--fw-radius-panel)", background: "var(--fw-raised)" }}>
               <div
                 style={{
                   display: "flex",
@@ -434,6 +434,7 @@ function SettingsPrinterConfigForm({ printer }: { printer: PrinterWithStatus }) 
                 gap: "var(--fw-space-2)",
                 padding: "6px var(--fw-space-2)",
                 border: "var(--fw-border-width) solid var(--fw-border)",
+                borderRadius: "var(--fw-radius-item)",
                 background: "var(--fw-surface)",
               }}
             >

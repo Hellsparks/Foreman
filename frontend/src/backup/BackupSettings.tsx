@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { backupApi, type BackupEntry, type BackupOverview, type BackupSettingsDto, type InspectResult } from "../api/backup";
 import Button from "../ui/Button";
 import Checkbox from "../ui/Checkbox";
+import { TimeField } from "../ui/DateField";
 import Select from "../ui/Select";
 import { useFilament } from "../filament/policy";
 import { compareRows, countsLine, fmtBytes, fmtWhen, scheduleText, WEEKDAYS } from "./backupLogic";
@@ -154,7 +155,7 @@ export default function BackupSettings() {
             />
           )}
           {draft.schedule !== "off" && (
-            <input type="time" className="bk-select" aria-label="Time" value={draft.time} onChange={(e) => set({ time: e.target.value })} />
+            <TimeField aria-label="Time" value={draft.time} onChange={(time) => set({ time })} />
           )}
           <label className="auth__hint bk-field">
             Keep

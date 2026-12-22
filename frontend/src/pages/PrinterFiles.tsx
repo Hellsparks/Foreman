@@ -5,7 +5,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { api, ApiError } from "../api/client";
 import type { FilesInfo, PrinterSsh, SftpEntry, ShellMacro, TextFile } from "../api/client";
-import { Checkbox, EdgePanel, EmptyState, FilterBar, Menu, Radio, Select, ToastStack, useToasts } from "../ui";
+import { Checkbox, confirmDialog, EdgePanel, EmptyState, FilterBar, Menu, Radio, Select, ToastStack, useToasts } from "../ui";
 import { usePhone } from "../hooks/useMediaQuery";
 import { useSignedUrl } from "../hooks/useSignedUrl";
 import "./PrinterFiles.css";
@@ -712,8 +712,8 @@ function FileBrowser({
                       label: "Delete…",
                       danger: true,
                       disabled: isLog || busy,
-                      onSelect: () => {
-                        if (confirm(`Delete ${sel.name} from the printer?`)) void remove();
+                      onSelect: async () => {
+                        if (await confirmDialog({ title: `Delete ${sel.name} from the printer?`, action: "Delete", danger: true })) void remove();
                       },
                     },
                   ]}
@@ -777,8 +777,8 @@ function FileBrowser({
                                 {
                                   label: isPrinting ? "Restart refused while printing" : "Save + FIRMWARE_RESTART…",
                                   disabled: isPrinting || busy,
-                                  onSelect: () => {
-                                    if (confirm(`Save ${sel.name} and send FIRMWARE_RESTART?`)) void save(true);
+                                  onSelect: async () => {
+                                    if (await confirmDialog({ title: `Save ${sel.name} and restart the firmware?`, body: "Foreman saves the file and sends FIRMWARE_RESTART.", action: "Save + restart" })) void save(true);
                                   },
                                 },
                               ]}
@@ -1589,7 +1589,7 @@ export function SshSettings({
   };
 
   const remove = async () => {
-    if (!confirm("Remove SSH settings for this printer?")) return;
+    if (!(await confirmDialog({ title: "Remove SSH settings for this printer?", action: "Remove", danger: true }))) return;
     try {
       await api.deleteSsh(printerId);
       setCfg(null);

@@ -23,7 +23,7 @@ import {
 } from "../api/projects";
 import Thumb, { Dot } from "./Thumb";
 import LibraryPicker from "./LibraryPicker";
-import { Checkbox, EmptyState, PageHeader } from "../ui";
+import { Checkbox, ColourField, EmptyState, PageHeader, SuggestInput } from "../ui";
 import { entrySlots } from "./grouping";
 
 const EMPTY: TemplateForm = { name: "", category: null, notes: null, thumb_file_id: null, slots: [], plates: [] };
@@ -241,12 +241,7 @@ export default function TemplateEditor() {
             </label>
             <label className="prj-field">
               <span className="prj-field__label">Category</span>
-              <input className="prj-input" list="tpl-categories" value={form.category ?? ""} onChange={(e) => edit({ ...form, category: e.target.value || null })} placeholder="Games" />
-              <datalist id="tpl-categories">
-                {categories.map((c) => (
-                  <option key={c} value={c} />
-                ))}
-              </datalist>
+              <SuggestInput className="prj-input" suggestions={categories} value={form.category ?? ""} onChange={(category) => edit({ ...form, category: category || null })} placeholder="Games" />
             </label>
             <label className="prj-field">
               <span className="prj-field__label">Notes</span>
@@ -367,11 +362,10 @@ export default function TemplateEditor() {
                       </td>
                       <td>
                         <span className="tpl-pref">
-                          <input
-                            type="color"
+                          <ColourField
                             aria-label={`Preferred colour for ${s.key}`}
                             value={`#${s.hex ?? "8a8f94"}`}
-                            onChange={(e) => edit({ ...form, slots: form.slots.map((x, j) => (j === si ? { ...x, hex: e.target.value.slice(1).toUpperCase() } : x)) })}
+                            onChange={(hex) => edit({ ...form, slots: form.slots.map((x, j) => (j === si ? { ...x, hex: hex.slice(1) } : x)) })}
                           />
                           <input
                             className="prj-input"

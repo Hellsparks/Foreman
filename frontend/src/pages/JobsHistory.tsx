@@ -7,7 +7,7 @@ import { FAIL_CATEGORIES, failLabel, jobs, type FailCategory, type Job, type Job
 import FailureStats from "./FailureStats";
 import { useEventStream } from "../hooks/useEventStream";
 import { useSignedUrl } from "../hooks/useSignedUrl";
-import { EmptyState, FilterBar, StatusChip, relTime, type Tone } from "../ui";
+import { confirmDialog, EmptyState, FilterBar, StatusChip, relTime, type Tone } from "../ui";
 import { OVERLAY_INSPECTOR_QUERY, usePhone } from "../hooks/useMediaQuery";
 import EdgePanel from "../ui/EdgePanel";
 
@@ -201,7 +201,7 @@ export function JobsHistory({
   };
 
   const remove = async (j: Job) => {
-    if (!window.confirm(`Delete the history record for ${j.file_name}? ${spools ? "Spool weights are not changed." : ""}`.trim())) return;
+    if (!(await confirmDialog({ title: `Delete the history record for ${j.file_name}?`, body: spools ? "Spool weights are not changed." : undefined, action: "Delete", danger: true }))) return;
     try {
       await jobs.remove(j.id);
       setSel(null);

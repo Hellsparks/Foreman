@@ -33,6 +33,10 @@ export interface TokenSpec {
 
 const LAYOUT: Record<string, TokenSpec> = {
   "--fw-radius": { kind: "length", label: "Corner radius" },
+  "--fw-radius-panel": { kind: "length", label: "Corner radius, panels" },
+  "--fw-radius-overlay": { kind: "length", label: "Corner radius, menus and dialogs" },
+  "--fw-radius-item": { kind: "length", label: "Corner radius, rows and tiles" },
+  "--fw-radius-chip": { kind: "length", label: "Corner radius, chips" },
   "--fw-border-width": { kind: "length", label: "Border width" },
   "--fw-control-h": { kind: "length", label: "Control height" },
   "--fw-control-h-md": { kind: "length", label: "Control height, list rows" },
@@ -64,6 +68,9 @@ const COLOR_NAMES = [
 const COLORS: Record<string, TokenSpec> = Object.fromEntries(
   COLOR_NAMES.map((n) => [`--fw-${n}`, { kind: "color" as const, label: n }]),
 );
+
+/** Follow --fw-radius in a theme that doesn't set them itself. */
+const SHAPE_TOKENS = ["--fw-radius-panel", "--fw-radius-overlay", "--fw-radius-item", "--fw-radius-chip"];
 
 export const TOKENS: Record<string, TokenSpec> = { ...LAYOUT, ...TYPE, ...COLORS };
 
@@ -480,7 +487,13 @@ export function themeCss(theme: UserTheme): string {
   const heading = theme.tokens["--fw-font-heading"]
     ? `html:root[data-fw-theme][data-fw-mode] :is(h1, h2, h3, h4, [role="heading"]) {\n  font-family: var(--fw-font-heading) !important;\n}\n`
     : "";
-  return `html:root[data-fw-theme][data-fw-mode] {\n${block(theme.tokens)}\n}\n${modes}${heading}`;
+  // One radius given: panels, menus, rows and chips take it too (theme/shape.css).
+  const shape = theme.tokens["--fw-radius"]
+    ? SHAPE_TOKENS.filter((k) => !(k in theme.tokens))
+        .map((k) => `  ${k}: var(--fw-radius);\n`)
+        .join("")
+    : "";
+  return `html:root[data-fw-theme][data-fw-mode] {\n${shape}${block(theme.tokens)}\n}\n${modes}${heading}`;
 }
 
 /** Apply (or clear, with null) a theme on the page: its tokens, then its CSS, keeping custom.css last. */

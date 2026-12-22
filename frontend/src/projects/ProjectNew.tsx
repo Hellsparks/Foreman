@@ -24,6 +24,7 @@ import { leftLabel } from "../api/spools";
 import LibraryPicker from "./LibraryPicker";
 import { choicesFor, entrySlots, groupMaterials, groupSlots, memberId, type Assign, type PickedFile } from "./grouping";
 import Thumb, { Dot } from "./Thumb";
+import { DateField } from "../ui/DateField";
 import Select from "../ui/Select";
 
 const SHOW = 6;
@@ -398,12 +399,12 @@ export default function ProjectNew() {
             <span className="prj-field__label">Name</span>
             <input className="prj-input" value={name ?? defaultName} onChange={(e) => setName(e.target.value)} />
           </label>
-          <label className="prj-field">
+          <div className="prj-field">
             <span className="prj-field__label">
               Due date <span className="prj-muted">(optional)</span>
             </span>
-            <input className="prj-input" type="date" value={due} onChange={(e) => setDue(e.target.value)} />
-          </label>
+            <DateField aria-label="Due date" className="ui-select--block" value={due} onChange={setDue} />
+          </div>
           <div className="prj-field">
             <span className="prj-field__label">How many sets</span>
             <span className="prj-step">

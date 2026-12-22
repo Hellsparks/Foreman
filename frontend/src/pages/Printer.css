@@ -486,8 +486,8 @@
 }
 
 .step-btn--active {
-  border-color: var(--fw-accent);
-  background: var(--fw-accent);
+  border-color: var(--fw-accent-hover);
+  background: var(--fw-accent-hover);
   color: var(--fw-on-accent);
 }
 
@@ -538,8 +538,8 @@
 }
 
 .ext-btn--active {
-  border-color: var(--fw-accent);
-  background: var(--fw-accent);
+  border-color: var(--fw-accent-hover);
+  background: var(--fw-accent-hover);
   color: var(--fw-on-accent);
 }
 
