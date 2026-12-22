@@ -11,7 +11,9 @@ import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { usePhone } from "../hooks/useMediaQuery";
 import FilterSheet from "./FilterSheet";
+import { DateField } from "./DateField";
 import Select from "./Select";
+import SuggestInput from "./SuggestInput";
 import { HeaderActions, HeaderSearch, PagePrimarySlot, usePageSearchSlot } from "./PhoneHeader";
 
 export type FilterDef =
@@ -31,7 +33,7 @@ export type FilterDef =
       type?: "text" | "date";
       placeholder?: string;
       size?: number;
-      /** Suggestions (datalist). */
+      /** What to offer while typing. */
       suggestions?: string[];
     };
 
@@ -102,24 +104,21 @@ function Control({ f }: { f: FilterDef }) {
         />
       );
     case "field": {
-      const listId = f.suggestions ? `ui-fbar-${f.key}` : undefined;
+      if (f.type === "date") {
+        return (
+          <div className="ui-fbar__field">
+            <span className="ui-fbar__field-k">{f.label}</span>
+            <DateField aria-label={f.label} value={f.value} onChange={f.onChange} placeholder={f.placeholder ?? "Any day"} />
+          </div>
+        );
+      }
       return (
         <label className="ui-fbar__field">
           <span className="ui-fbar__field-k">{f.label}</span>
-          <input
-            type={f.type ?? "text"}
-            value={f.value}
-            placeholder={f.placeholder}
-            size={f.size}
-            list={listId}
-            onChange={(e) => f.onChange(e.target.value)}
-          />
-          {f.suggestions && (
-            <datalist id={listId}>
-              {f.suggestions.map((s) => (
-                <option key={s} value={s} />
-              ))}
-            </datalist>
+          {f.suggestions ? (
+            <SuggestInput value={f.value} placeholder={f.placeholder} size={f.size} suggestions={f.suggestions} onChange={f.onChange} />
+          ) : (
+            <input type="text" value={f.value} placeholder={f.placeholder} size={f.size} onChange={(e) => f.onChange(e.target.value)} />
           )}
         </label>
       );

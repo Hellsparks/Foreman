@@ -21,7 +21,7 @@ import { useEventStream } from "../hooks/useEventStream";
 import { usePhone } from "../hooks/useMediaQuery";
 import { useSwipeBack } from "../ui/useSheetDismiss";
 import { useSend } from "../send/SendProvider";
-import { HeaderActions, OverflowMenu, PhoneTitle } from "../ui";
+import { DateField, HeaderActions, OverflowMenu, PhoneTitle } from "../ui";
 import { dueLabel } from "./ProjectList";
 import Thumb, { Dot } from "./Thumb";
 import { money } from "../api/inventory";
@@ -165,17 +165,15 @@ export default function ProjectDetail() {
                 {p.sets > 1 ? ` × ${p.sets} sets` : ""}
               </span>
             )}
-            <label>
+            <span className="pd-due">
               Due{" "}
-              <input
-                type="date"
-                className="prj-input"
-                style={{ width: "auto" }}
+              <DateField
+                aria-label="Due"
                 disabled={ro}
                 value={p.due_date ?? ""}
-                onChange={(e) => void run(() => projectsApi.update(pid, { name: null, due_date: e.target.value, status: null }))}
+                onChange={(due_date) => void run(() => projectsApi.update(pid, { name: null, due_date, status: null }))}
               />
-            </label>
+            </span>
             <span className={`prj-chip prj-tone--${due.tone}`}>{due.text}</span>
           </div>
         </div>

@@ -520,3 +520,48 @@
 @media (max-width: 759px) {
   .ui-select__opt { min-height: var(--fw-control-h); }
 }
+
+/* ── Date and time (ui/DateField.tsx) ───────────────────────────────────── */
+.ui-date { min-width: 148px; }
+.ui-time { display: inline-flex; align-items: center; gap: var(--fw-space-1); font-variant-numeric: tabular-nums; }
+.ui-cal { padding: var(--fw-space-3); }
+.ui-cal__head { display: flex; align-items: center; gap: var(--fw-space-2); margin-bottom: var(--fw-space-2); }
+.ui-cal__month { flex: 1; text-align: center; font-weight: bold; }
+.ui-cal__nav {
+  width: var(--fw-control-h-md); height: var(--fw-control-h-md); border: 0; border-radius: var(--fw-radius-control);
+  background: transparent; color: var(--fw-text); font: 20px/1 var(--fw-sans); cursor: pointer;
+}
+.ui-cal__row { display: grid; grid-template-columns: repeat(7, 38px); }
+.ui-cal__wd { padding-block: var(--fw-space-1); text-align: center; color: var(--fw-muted); font-size: 12px; }
+.ui-cal__day {
+  height: 36px; padding: 0; border: var(--fw-border-width) solid transparent; border-radius: var(--fw-radius-control);
+  background: transparent; color: var(--fw-text); font: inherit; font-variant-numeric: tabular-nums; cursor: pointer;
+}
+.ui-cal__day[data-out] { color: var(--fw-muted); }
+.ui-cal__day[aria-current="date"] { border-color: var(--fw-muted); }
+.ui-cal__nav:hover, .ui-cal__day:hover { background: var(--fw-surface); }
+.ui-cal__day[aria-selected="true"] { background: var(--fw-accent-hover); color: var(--fw-on-accent); font-weight: bold; }
+.ui-cal__foot { display: flex; justify-content: space-between; margin-top: var(--fw-space-2); }
+.ui-cal__link {
+  min-height: var(--fw-control-h-sm); padding: 0 var(--fw-space-2); border: 0; border-radius: var(--fw-radius-control);
+  background: transparent; color: var(--fw-info); font: inherit; cursor: pointer;
+}
+.ui-cal__link:hover:not(:disabled) { background: var(--fw-surface); }
+.ui-cal__link:disabled { color: var(--fw-muted); cursor: default; }
+.ui-cal__nav:focus-visible, .ui-cal__day:focus-visible, .ui-cal__link:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: -2px; }
+@media (max-width: 759px) {
+  .ui-cal__row { grid-template-columns: repeat(7, 44px); }
+  .ui-cal__day { height: 44px; }
+  .ui-cal__nav { width: 44px; height: 44px; }
+  .ui-cal__link { min-height: 44px; }
+}
+
+/* ── confirmDialog (ui/confirm.tsx) ─────────────────────────────────────── */
+.ui-confirm { width: min(420px, calc(100vw - 32px)); }
+.ui-confirm__box { padding: var(--fw-space-6); }
+.ui-confirm__title { margin: 0; font: 600 18px/1.35 var(--fw-sans); overflow-wrap: anywhere; }
+.ui-confirm__body { margin: var(--fw-space-2) 0 0; }
+.ui-confirm__foot { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--fw-space-2); margin-top: var(--fw-space-6); }
+@media (max-width: 759px) {
+  .ui-confirm__foot .ui-btn { flex: 1; }
+}

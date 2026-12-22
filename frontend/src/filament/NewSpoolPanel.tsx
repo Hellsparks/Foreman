@@ -26,6 +26,7 @@ import {
 import { draftReady, FilamentSections } from "./FilamentForm";
 import { ColourSwatch } from "./SpoolSwatch";
 import CatalogueHits from "./CatalogueHits";
+import SuggestInput from "../ui/SuggestInput";
 
 const MAX_QTY = 50;
 
@@ -356,12 +357,7 @@ export default function NewSpoolPanel({
             </label>
             <label className="fil-field">
               <span className="fil-field__label">Location</span>
-              <input className="fil-input" list="ns-locations" value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Shelf A1" />
-              <datalist id="ns-locations">
-                {locations.map((l) => (
-                  <option key={l} value={l} />
-                ))}
-              </datalist>
+              <SuggestInput className="fil-input" suggestions={locations} value={location} onChange={setLocation} placeholder="Shelf A1" />
             </label>
           </div>
           <label className="fil-field">

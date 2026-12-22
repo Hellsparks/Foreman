@@ -125,7 +125,8 @@ textarea.prj-input { min-height: 72px; padding: var(--fw-space-2) var(--fw-space
 .pd-activity > div { display: flex; gap: 10px; padding: 6px 0; border-top: var(--fw-border-width) solid var(--fw-border); font-size: 13px; }
 .pd-activity > div > span:first-child { font: 12px var(--fw-mono); color: var(--fw-muted); white-space: nowrap; min-width: 84px; }
 .pd-facts { display: flex; flex-wrap: wrap; gap: 6px var(--fw-space-4); align-items: center; font-size: 13px; color: var(--fw-muted); }
-.pd-facts input[type="date"] { min-height: var(--fw-control-h-sm); }
+.pd-due { display: inline-flex; align-items: center; gap: var(--fw-space-2); }
+.pd-facts .ui-date { min-height: var(--fw-control-h-sm); }
 @media (max-width: 980px) {
   .tpl-grid, .pd-grid { grid-template-columns: minmax(0, 1fr); }
 }

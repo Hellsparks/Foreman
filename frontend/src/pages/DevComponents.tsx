@@ -16,6 +16,10 @@ import {
   Radio,
   Range,
   Select,
+  SuggestInput,
+  DateField,
+  TimeField,
+  confirmDialog,
   ToastStack,
   useToasts,
 } from "../ui";
@@ -54,6 +58,9 @@ export default function DevComponents() {
   const [many, setMany] = useState(3);
   const [check, setCheck] = useState(true);
   const [radio, setRadio] = useState<"a" | "b">("a");
+  const [date, setDate] = useState("");
+  const [time, setTime] = useState("02:00");
+  const [shelf, setShelf] = useState("");
   const { toasts, addToast, removeToast } = useToasts();
 
   return (
@@ -212,7 +219,15 @@ export default function DevComponents() {
           <input className="ui-input" style={{ maxWidth: 240 }} placeholder="ui-input text field" aria-label="Text field" />
           <input className="ui-input" style={{ maxWidth: 120 }} type="number" defaultValue={215} aria-label="Number field" />
           <input type="color" defaultValue="#DA4B27" aria-label="Colour" />
-          <input type="date" aria-label="Date" />
+          <DateField aria-label="Date" value={date} onChange={setDate} />
+          <TimeField aria-label="Time" value={time} onChange={setTime} />
+          <SuggestInput className="ui-input" style={{ maxWidth: 240 }} aria-label="Suggestions" placeholder="Shelf…" suggestions={["Shelf A1", "Shelf A2", "Dry box"]} value={shelf} onChange={setShelf} />
+          <Button
+            variant="danger"
+            onClick={() => void confirmDialog({ title: "Delete part.gcode?", body: "It goes to the trash for 30 days.", action: "Delete", danger: true })}
+          >
+            Confirm…
+          </Button>
         </Row>
         <Row>
           <Checkbox checked={check} onChange={setCheck}>Checkbox</Checkbox>

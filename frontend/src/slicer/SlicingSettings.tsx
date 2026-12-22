@@ -4,11 +4,12 @@
  * and each printer's profile per nozzle size (machine preset, default and allowed
  * qualities, the swatch quality). The owner's Orca folders are only ever read.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { api, type PrinterWithStatus } from "../api/client";
 import { slicing, type GcodeView, type MappingView, type PresetEntry, type PrinterGcode, type PrinterMapping } from "../api/slicing";
 import StatusChip from "../ui/StatusChip";
 import Select from "../ui/Select";
+import SuggestInput from "../ui/SuggestInput";
 import Checkbox from "../ui/Checkbox";
 import { SUGGESTED_BY, suggestionOf } from "./slicerLogic";
 import type { NozzleView } from "../api/types/NozzleView";
@@ -17,6 +18,9 @@ import "./slicer.css";
 import "./SlicingSettings.css";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** Every machine preset's name: what the nozzle editors' profile fields suggest. */
+const Machines = createContext<string[]>([]);
 
 export default function SlicingSettings() {
   const [status, setStatus] = useState<SlicingStatus | null>(null);
@@ -164,12 +168,9 @@ export default function SlicingSettings() {
 
       <h3 className="slicer-h3 ss-h3">Printers</h3>
       <p className="slicer-muted">Each nozzle size has its own Orca profile. Setting up one size also sets up the sizes Orca has for the same printer.</p>
-      <datalist id="ss-machines">
-        {machines.map((m) => (
-          <option key={m} value={m} />
-        ))}
-      </datalist>
-      <PrinterList printers={printers} processes={processes} />
+      <Machines.Provider value={machines}>
+        <PrinterList printers={printers} processes={processes} />
+      </Machines.Provider>
       {printers.length === 0 && <p className="slicer-muted">Add a printer first.</p>}
     </section>
   );
@@ -421,6 +422,7 @@ function NozzleEditor({
     if (s) setM(s);
   }, [nv.mapping, nv.suggestion]);
   const [busy, setBusy] = useState(false);
+  const machines = useContext(Machines);
   const fit = nv.processes.length ? nv.processes : processes;
   const save = async () => {
     setBusy(true);
@@ -452,7 +454,7 @@ function NozzleEditor({
       </legend>
       <label className="ss-field">
         <span className="slicer-muted">Printer profile (Orca machine preset)</span>
-        <input className="ss-input" list="ss-machines" value={m.machine_preset} onChange={(e) => setM({ ...m, machine_preset: e.target.value })} />
+        <SuggestInput className="ss-input" suggestions={machines} value={m.machine_preset} onChange={(machine_preset) => setM({ ...m, machine_preset })} />
       </label>
       <label className="ss-field">
         <span className="slicer-muted">Default quality</span>

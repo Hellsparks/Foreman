@@ -16,6 +16,10 @@ export { default as Radio } from "./Radio";
 export { default as Range } from "./Range";
 export { default as Select } from "./Select";
 export type { SelectOption } from "./Select";
+export { default as SuggestInput } from "./SuggestInput";
+export { DateField, TimeField } from "./DateField";
+export { confirmDialog } from "./confirm";
+export type { ConfirmOptions } from "./confirm";
 export { default as SectionLabel } from "./SectionLabel";
 export { default as ProgressBar } from "./ProgressBar";
 

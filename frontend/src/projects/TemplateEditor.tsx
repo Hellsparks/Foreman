@@ -23,7 +23,7 @@ import {
 } from "../api/projects";
 import Thumb, { Dot } from "./Thumb";
 import LibraryPicker from "./LibraryPicker";
-import { Checkbox, EmptyState, PageHeader } from "../ui";
+import { Checkbox, EmptyState, PageHeader, SuggestInput } from "../ui";
 import { entrySlots } from "./grouping";
 
 const EMPTY: TemplateForm = { name: "", category: null, notes: null, thumb_file_id: null, slots: [], plates: [] };
@@ -241,12 +241,7 @@ export default function TemplateEditor() {
             </label>
             <label className="prj-field">
               <span className="prj-field__label">Category</span>
-              <input className="prj-input" list="tpl-categories" value={form.category ?? ""} onChange={(e) => edit({ ...form, category: e.target.value || null })} placeholder="Games" />
-              <datalist id="tpl-categories">
-                {categories.map((c) => (
-                  <option key={c} value={c} />
-                ))}
-              </datalist>
+              <SuggestInput className="prj-input" suggestions={categories} value={form.category ?? ""} onChange={(category) => edit({ ...form, category: category || null })} placeholder="Games" />
             </label>
             <label className="prj-field">
               <span className="prj-field__label">Notes</span>

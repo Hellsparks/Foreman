@@ -25,6 +25,7 @@ const MODES: { mode: FilamentMode; title: string; means: string }[] = [
 const h2 = { font: "500 18px/1.3 var(--fw-sans)", margin: "0 0 var(--fw-space-4)", letterSpacing: "-0.02em" } as const;
 const box = {
   border: "var(--fw-border-width) solid var(--fw-border)",
+  borderRadius: "var(--fw-radius-panel)",
   background: "var(--fw-raised)",
   padding: "var(--fw-space-3) var(--fw-space-4)",
   display: "flex",
@@ -74,7 +75,7 @@ export default function FilamentSettings() {
       setPreview(mode === s?.policy.mode ? null : await trackingApi.preview(mode));
     });
 
-  const confirm = (p: SwitchPreview) =>
+  const applySwitch = (p: SwitchPreview) =>
     act(async () => {
       const r = await trackingApi.setMode(p.to);
       setS(r.settings);
@@ -135,6 +136,7 @@ export default function FilamentSettings() {
           style={{
             marginTop: "var(--fw-space-3)",
             border: "var(--fw-border-width) solid var(--fw-warning)",
+            borderRadius: "var(--fw-radius-panel)",
             padding: "var(--fw-space-3) var(--fw-space-4)",
             background: "var(--fw-raised)",
           }}
@@ -149,7 +151,7 @@ export default function FilamentSettings() {
             </p>
           )}
           <div style={{ display: "flex", gap: "var(--fw-space-2)" }}>
-            <Button variant="primary" disabled={busy} onClick={() => void confirm(preview)}>
+            <Button variant="primary" disabled={busy} onClick={() => void applySwitch(preview)}>
               {preview.to === "off" ? "Turn tracking off" : "Switch"}
             </Button>
             <Button variant="secondary" disabled={busy} onClick={() => setPreview(null)}>
