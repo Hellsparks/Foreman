@@ -674,6 +674,7 @@ body {
     flex: 1;
     min-width: 0;
     margin: 0;
+    color: var(--fw-text);
     font-size: 22px;
     line-height: 1.15;
     letter-spacing: -0.02em;
@@ -800,8 +801,7 @@ body {
     position: fixed;
     inset: 0;
     z-index: 20;
-    background: var(--fw-text);
-    opacity: 0.35;
+    background: var(--fw-scrim);
   }
 
   .phone-sheet {

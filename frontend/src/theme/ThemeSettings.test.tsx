@@ -70,9 +70,9 @@ afterEach(() => {
 });
 
 describe("skin list", () => {
-  it("shows the scheme, the four slicer skins and the saved ones", async () => {
+  it("shows the scheme, the built-in skins and the saved ones", async () => {
     await render();
-    expect(names()).toEqual(["Fieldwork (built in)", "Orca-style", "Bambu-style", "Prusa-style", "Cura-style", "Mine"]);
+    expect(names()).toEqual(["Fieldwork (built in)", "Bubble","Orca-style", "Bambu-style", "Prusa-style", "Cura-style", "Mine"]);
     expect(radio("Fieldwork (built in)").checked).toBe(true);
   });
 

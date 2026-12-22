@@ -11,6 +11,7 @@ import type { Tone } from "../ui";
 import { PrinterCard } from "../pages/Fleet";
 import SpoolSwatch from "../filament/SpoolSwatch";
 import type { PrinterWithStatus } from "../api/client";
+import type { PrinterFeatures } from "../api/types/PrinterFeatures";
 import type { PrinterStatus } from "../api/types/PrinterStatus";
 import type { LoadedSlot } from "../api/spools";
 import type { SpoolFacts } from "../api/types/SpoolFacts";
@@ -55,14 +56,21 @@ function spool(id: number, name: string, hex: string, material: string): SpoolFa
   };
 }
 
+/** Everything on: the cards show the most they ever can. */
+const CAPABILITIES: PrinterFeatures = {
+  watch_only: false, console: true, macros: true, jog: true, z_babystep: true, motors_off: true, extruder: true,
+  set_temps: true, print_control: true, webcam: true, files: true, terminal: true, send: true, native_ui: true,
+  speed_levels: true, fans: true, console_send_only: false,
+};
+
 const printerA = {
   id: -1, name: LONG_PRINTER_NAMES[0], firmware: "moonraker", active_path_index: 1,
-  active_path_name: "Tailscale backup route", primary_url: null,
+  active_path_name: "Tailscale backup route", primary_url: null, capabilities: CAPABILITIES,
 } as unknown as PrinterWithStatus;
 
 const printerB = {
   id: -2, name: LONG_PRINTER_NAMES[1], firmware: "bambu", active_path_index: 0,
-  active_path_name: null, primary_url: null,
+  active_path_name: null, primary_url: null, capabilities: CAPABILITIES,
 } as unknown as PrinterWithStatus;
 
 const slotsA = [0, 1].map((tool) => ({

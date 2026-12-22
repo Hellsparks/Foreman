@@ -9,6 +9,9 @@ import "@fontsource/jetbrains-mono/latin-400.css";
 import "@fontsource/jetbrains-mono/latin-600.css";
 import "@fontsource/chakra-petch/latin-500.css";
 import "@fontsource/chakra-petch/latin-700.css";
+import "@fontsource/nunito/latin-400.css";
+import "@fontsource/nunito/latin-600.css";
+import "@fontsource/nunito/latin-700.css";
 
 export interface BundledFont {
   family: string;
@@ -33,6 +36,13 @@ export const BUNDLED_FONTS: BundledFont[] = [
     licence: "OFL-1.1",
     holder: "The Chakra Petch Project Authors",
     source: "https://github.com/m4rc1e/Chakra-Petch",
+  },
+  {
+    family: "Nunito",
+    weights: "400, 600, 700",
+    licence: "OFL-1.1",
+    holder: "The Nunito Project Authors",
+    source: "https://github.com/googlefonts/nunito",
   },
 ];
 

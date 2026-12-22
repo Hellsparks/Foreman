@@ -332,7 +332,7 @@ export default function ThemeSettings() {
           again; importing one with the same name updates it. Colours for one mode go under <code>"light"</code> or{" "}
           <code>"dark"</code>; <code>"modes": ["dark"]</code> locks a skin to one mode. A skin can carry its own CSS
           in <code>"css"</code>, or pick its <code>.css</code> file together with the <code>.json</code>; it may not
-          load anything from another site. Fonts: JetBrains Mono and Chakra Petch come with Foreman; any other font
+          load anything from another site. Fonts: JetBrains Mono, Chakra Petch and Nunito come with Foreman; any other font
           needs a <code>.woff2</code> file in the server's data folder under <code>fonts/</code>, listed in the
           skin's <code>fonts</code>.
         </p>

@@ -1,12 +1,13 @@
 /**
- * Built-in skins that match the slicers Foreman works next to. Each has light and dark
- * colours plus a little CSS of its own. Colours come from each slicer's own open-source
+ * Built-in skins: Bubble (soft and round), and four that match the slicers Foreman works
+ * next to. Each has light and dark colours plus a little CSS of its own. The slicers' colours come from each slicer's own open-source
  * theme files (named in the description), nudged only where a pair failed the contrast
  * checks in userTheme.ts. Names only, no logos: not affiliated with the slicers' makers.
  *
  * Built-ins can't be deleted or edited; "Duplicate" saves a copy to edit.
  */
 import type { UserTheme } from "./userTheme";
+import { BUBBLE_CSS } from "./bubbleCss";
 
 export interface BuiltinSkin {
   id: `builtin:${string}`;
@@ -15,7 +16,68 @@ export interface BuiltinSkin {
 
 const BODY = "system-ui, \"Segoe UI\", Arial, sans-serif";
 
+const ROUND = "\"Nunito\", system-ui, \"Segoe UI\", Arial, sans-serif";
+
 export const BUILTIN_SKINS: BuiltinSkin[] = [
+  {
+    id: "builtin:bubble",
+    theme: {
+      name: "Bubble",
+      description: "Soft and round: pastel colours, pill buttons, floating cards and a rounded font.",
+      tokens: {
+        "--fw-radius": "14px",
+        "--fw-radius-panel": "20px",
+        "--fw-radius-overlay": "22px",
+        "--fw-radius-item": "12px",
+        "--fw-radius-chip": "999px",
+        "--fw-font-body": ROUND,
+        "--fw-font-mono": ROUND,
+      },
+      light: {
+        "--fw-background": "#F1F3FC",
+        "--fw-surface": "#E6EAF9",
+        "--fw-raised": "#FFFFFF",
+        "--fw-text": "#3A3F5C",
+        "--fw-muted": "#5C6284",
+        "--fw-border": "#D9DEF3",
+        "--fw-accent": "#5C6BC8",
+        "--fw-accent-hover": "#5C6BC8",
+        "--fw-on-accent": "#FFFFFF",
+        "--fw-button-hover": "#4C5AB4",
+        "--fw-focus": "#5C6BC8",
+        "--fw-success": "#2C7257",
+        "--fw-warning": "#855514",
+        "--fw-danger": "#B03A5B",
+        "--fw-info": "#3A67A8",
+        "--fw-success-bg": "#DDF4E9",
+        "--fw-warning-bg": "#FDEFD3",
+        "--fw-danger-bg": "#FCE4EA",
+        "--fw-info-bg": "#E0ECFC",
+      },
+      dark: {
+        "--fw-background": "#1F2133",
+        "--fw-surface": "#282B41",
+        "--fw-raised": "#303450",
+        "--fw-text": "#E8EAF8",
+        "--fw-muted": "#AEB4D4",
+        "--fw-border": "#434867",
+        "--fw-accent": "#A9B6FA",
+        "--fw-accent-hover": "#A9B6FA",
+        "--fw-on-accent": "#232743",
+        "--fw-button-hover": "#C2CBFF",
+        "--fw-focus": "#C2CBFF",
+        "--fw-success": "#A3E3C6",
+        "--fw-warning": "#F8D79B",
+        "--fw-danger": "#FFB3C4",
+        "--fw-info": "#A8D0FA",
+        "--fw-success-bg": "#294A46",
+        "--fw-warning-bg": "#4A4138",
+        "--fw-danger-bg": "#50344A",
+        "--fw-info-bg": "#2D4468",
+      },
+      css: BUBBLE_CSS,
+    },
+  },
   {
     id: "builtin:orca",
     theme: {

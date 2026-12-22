@@ -458,7 +458,7 @@ export default function Printer() {
                 onAnswer={(dialogId, button) => api.sendCommand(printerId, "dialog", { dialog_id: dialogId, button })}
               />
             )}
-            <section aria-label="Webcams" style={{ border: "var(--fw-border-width) solid var(--fw-border)", background: "var(--fw-raised)" }}>
+            <section aria-label="Webcams" style={{ border: "var(--fw-border-width) solid var(--fw-border)", borderRadius: "var(--fw-radius-panel)", overflow: "clip", background: "var(--fw-raised)" }}>
               <div className="webcam-bar">
                 <div role="tablist" aria-label="Choose webcam" style={{ display: "flex", flexWrap: "wrap" }}>
                   {can?.webcam && webcams.map((wc, i) => (
@@ -1286,6 +1286,7 @@ function PrinterConfigTab({
       <section
         style={{
           border: "var(--fw-border-width) solid var(--fw-border)",
+          borderRadius: "var(--fw-radius-panel)",
           background: "var(--fw-raised)",
           padding: "var(--fw-space-5)",
           display: "flex",
@@ -1346,6 +1347,7 @@ function PrinterConfigTab({
                   gap: "var(--fw-space-2)",
                   padding: "6px var(--fw-space-2)",
                   border: "var(--fw-border-width) solid var(--fw-border)",
+                  borderRadius: "var(--fw-radius-item)",
                   background: "var(--fw-surface)",
                 }}
               >
@@ -1588,6 +1590,7 @@ function PrinterConfigTab({
         aria-label="Display"
         style={{
           border: "var(--fw-border-width) solid var(--fw-border)",
+          borderRadius: "var(--fw-radius-panel)",
           background: "var(--fw-raised)",
           padding: "var(--fw-space-5)",
           display: "flex",
@@ -1615,6 +1618,7 @@ function PrinterConfigTab({
       <section
         style={{
           border: "var(--fw-border-width) solid var(--fw-border)",
+          borderRadius: "var(--fw-radius-panel)",
           background: "var(--fw-raised)",
           padding: "var(--fw-space-5)",
           display: "flex",

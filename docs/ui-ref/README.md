@@ -24,6 +24,7 @@ A user theme (Settings → Appearance → Import) can change every token below, 
 | Token | Default | Use for |
 |---|---|---|
 | `--fw-radius` | 2px | every `border-radius` that was 2 px (buttons, fields, chips with corners). `--fw-radius-control` follows it. |
+| `--fw-radius-panel`, `-overlay`, `-item`, `-chip` | 0 | corners of cards and sections; menus, dialogs and sheets; rows and tiles; chips. `theme/shape.css` maps every framed class to one of them. A skin that sets only `--fw-radius` gets it for all four. |
 | `--fw-border-width` | 1px | every 1 px border: `border: var(--fw-border-width) solid var(--fw-border)`. Focus outlines stay 2 px. |
 | `--fw-control-h` | 44px | standard button / field / touch target height; `min-width: 44px` touch targets. `--fw-control-height` follows it. |
 | `--fw-control-h-md` | 40px | buttons in lists and rows |
