@@ -759,6 +759,7 @@
     inset: 11px;
     z-index: -1;
     border: var(--fw-border-width) solid var(--fw-muted);
+    border-radius: min(var(--fw-radius-item), 7px);
     background: var(--fw-raised);
   }
   .shell .fw-file-tick[aria-checked="true"] { background: transparent; }

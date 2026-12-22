@@ -248,6 +248,7 @@
   padding: var(--fw-space-1) var(--fw-space-3) var(--fw-space-1) var(--fw-control-h);
   text-align: left;
   border-bottom-color: var(--fw-border);
+  border-radius: 0; /* a line between rows curls up at round corners */
 }
 .fw-file-grid[data-layout="list"] .fw-file-art { zoom: 0.4; flex: none; margin: 0; }
 /* The format and size are in the row's text. */
@@ -265,6 +266,7 @@
   height: 22px;
   padding: 0;
   border: var(--fw-border-width) solid var(--fw-muted);
+  border-radius: min(var(--fw-radius-item), 7px); /* a check box, not a radio's circle */
   background: var(--fw-raised);
   color: var(--fw-on-accent) !important;
   font-size: 12px !important;
@@ -310,6 +312,8 @@
   inset: 3px var(--fw-space-2) 0;
   background: var(--fw-surface);
   border: var(--fw-border-width) solid var(--fw-muted);
+  border-radius: var(--fw-radius-item);
+  border-start-start-radius: 0; /* the tab grows out of this corner */
 }
 .fw-folder-back::before {
   content: "";
@@ -317,10 +321,11 @@
   width: 36%;
   height: 9px;
   top: -9px;
-  left: -1px;
+  left: calc(-1 * var(--fw-border-width));
   background: var(--fw-surface);
   border: var(--fw-border-width) solid var(--fw-muted);
   border-bottom: 0;
+  border-radius: min(var(--fw-radius-item), 7px) min(var(--fw-radius-item), 7px) 0 0;
 }
 .fw-folder-paper {
   position: absolute;

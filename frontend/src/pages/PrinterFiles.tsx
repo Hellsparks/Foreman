@@ -8,6 +8,8 @@ import type { FilesInfo, PrinterSsh, SftpEntry, ShellMacro, TextFile } from "../
 import { Checkbox, confirmDialog, EdgePanel, EmptyState, FilterBar, Menu, Radio, Select, ToastStack, useToasts } from "../ui";
 import { usePhone } from "../hooks/useMediaQuery";
 import { useSignedUrl } from "../hooks/useSignedUrl";
+import { THEME_APPLIED_EVENT } from "../theme/events";
+import { gridFont } from "../theme/fonts";
 import "./PrinterFiles.css";
 import { CodeArea } from "./CodeArea";
 import { isConfigName } from "./klipperSyntax";
@@ -1078,7 +1080,7 @@ function SshTerminal({ printerId }: { printerId: number }) {
     const host = hostRef.current;
     if (!host) return;
     const term = new Terminal({
-      fontFamily: cssVar("--fw-mono") || "monospace",
+      fontFamily: "monospace", // until gridFont() below has the skin's
       fontSize: 12,
       cursorBlink: true,
       theme: xtermTheme(),
@@ -1173,13 +1175,15 @@ function SshTerminal({ printerId }: { printerId: number }) {
     // size comes from the layout, never from the terminal, so this can't loop.
     let fitTimer: ReturnType<typeof setTimeout> | null = null;
     let last = { w: host.clientWidth, h: host.clientHeight };
+    let fontChanged = false;
     const refit = () => {
       fitTimer = null;
       const w = host.clientWidth;
       const h = host.clientHeight;
       // Hidden tab (display: none) reports 0×0; keep the last size.
-      if (w === 0 || h === 0 || (w === last.w && h === last.h)) return;
+      if (w === 0 || h === 0 || (!fontChanged && w === last.w && h === last.h)) return;
       last = { w, h };
+      fontChanged = false;
       const before = { cols: term.cols, rows: term.rows };
       fit.fit();
       if (term.cols === before.cols && term.rows === before.rows) return;
@@ -1192,13 +1196,25 @@ function SshTerminal({ printerId }: { printerId: number }) {
     });
     ro.observe(host);
 
-    // Follow theme/mode switches on <html>.
+    // Follow theme/mode switches on <html>, and skins.
     const mo = new MutationObserver(() => {
       term.options.theme = xtermTheme();
     });
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-fw-theme", "data-fw-mode"] });
+    const onSkin = () => {
+      term.options.theme = xtermTheme();
+      void gridFont(cssVar("--fw-mono")).then((font) => {
+        if (disposed || term.options.fontFamily === font) return;
+        term.options.fontFamily = font;
+        fontChanged = true; // same box, other cells: fit again (now, or when the tab shows)
+        refit();
+      });
+    };
+    onSkin();
+    window.addEventListener(THEME_APPLIED_EVENT, onSkin);
 
     return () => {
+      window.removeEventListener(THEME_APPLIED_EVENT, onSkin);
       ro.disconnect();
       if (fitTimer) clearTimeout(fitTimer);
       mo.disconnect();

@@ -33,6 +33,8 @@ const box = {
   alignItems: "flex-start",
   cursor: "pointer",
 } as const;
+/** The same, with its fill and "this one" mark from settings.css, where a skin can reach them. */
+const choice = { ...box, background: undefined };
 
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -109,7 +111,7 @@ export default function FilamentSettings() {
       <h2 id="filament-heading" style={h2}>Filament</h2>
       <div role="radiogroup" aria-label="Filament tracking" style={{ display: "flex", flexDirection: "column", gap: 2 }}>
         {MODES.map((m) => (
-          <label key={m.mode} style={{ ...box, boxShadow: shown === m.mode ? "inset 3px 0 0 var(--fw-accent-hover)" : undefined }}>
+          <label key={m.mode} className="set-choice" data-on={shown === m.mode || undefined} style={choice}>
             <input
               type="radio"
               className="ui-mark ui-mark--radio"

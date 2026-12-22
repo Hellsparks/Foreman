@@ -5,6 +5,8 @@
   gap: var(--fw-space-6);
   align-items: start;
 }
+.set-choice { background: var(--fw-raised); }
+.set-choice[data-on] { box-shadow: inset 3px 0 0 var(--fw-accent-hover); }
 .set-nav {
   position: sticky;
   top: 0;

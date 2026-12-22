@@ -10,10 +10,12 @@ const BUTTONS = [
   ".preset-btn", ".macro-btn", ".babystep-btn", ".printer-menu__btn", ".topbar__search-toggle",
   ".ui-page-head__more", ".ui-page-head__secondary", ".ui-page-head__primary", ".ui-filter-chip", ".ui-fbar__toggle", ".ui-toast__undo",
   ".cockpit-pchips__chip", ".pspools__chip", ".attn-chip", ".fb-button", ".webcam-bar__toggle", ".live-compact__btn", ".jog-btn",
-  ".ext-actions button", ".console-input button", ".bk-small", ".res-small", ".printer-title__back", ".topbar__back",
+  ".heater-row__off", ".jobs-card__more", ".fleet-card__menu-btn", ".fleet__form-submit", ".ui-empty__action", ".printer-config__save", ".pf-btn--primary", ".pf-btn--dashed",
+  ".fil-close", ".fp-close", ".svc-insp__close", ".cmdk__close", ".attn-pop__close",
+  ".ext-actions button", ".console-input button", ".printer-title__back", ".topbar__back",
 ].join(", ");
 /** Buttons that say something with their colour keep it. */
-const COLOURED = '[class*="--pri"], [class*="primary"], [class*="danger"], [class*="homed"], [class*="--flag"], .fil-selbar__go,[aria-pressed="true"], [aria-checked="true"], [aria-selected="true"], [aria-current="page"]';
+const COLOURED = '[class*="--pri"], [class*="primary"], [class*="danger"], [class*="homed"], [class*="--flag"], .fil-selbar__go, .printer-config__save, .fleet__form-submit, .pf-btn--dashed,[aria-pressed="true"], [aria-checked="true"], [aria-selected="true"], [aria-current="page"]';
 const FIELDS = [
   ".ui-input", ".ui-select", ".topbar__search", ".auth__input", ".console-input", ".fil-input", ".fp-input", ".fw-field", ".heater-row__input",
   ".lp__search", ".pf-input", ".prj-input", ".slx-input", ".ss-input", ".svc-input", ".tl-input",
@@ -39,6 +41,10 @@ html :is(${BUTTONS}) { border-radius: 999px; }
 html :is(${BUTTONS}):not(${COLOURED}) { background: var(--bub-tint); border-color: transparent; }
 html :is(${BUTTONS}):not(${COLOURED}, :disabled):hover { background: var(--bub-tint-strong); }
 html :is(${BUTTONS})[class*="--primary"]:not(:disabled) { box-shadow: var(--bub-btn); }
+html .fw-browser .fb-button { border-radius: 999px; }
+html .fw-browser .fb-button:not(.fb-primary, [aria-pressed="true"]) { border-color: transparent; }
+/* Buttons on the Config and Settings pages that carry their own style. */
+html :is(.printer-config__cols, .set-section) button[style*="border-radius: var(--fw-radius);"] { border-radius: 999px !important; }
 
 /* Rows of joined buttons: one pill. */
 html :is(${SEGMENTS}):not(.nav-slot *):first-of-type { border-start-start-radius: 999px; border-end-start-radius: 999px; }
@@ -55,12 +61,30 @@ html .topbar__search { border-radius: 999px; padding-inline: 16px; }
 
 /* Cards float. */
 html :is(${CARDS}) { box-shadow: var(--bub-card); }
+@media (max-width: 759px) { html .mdl-card { box-shadow: none; } }
 
 /* Menus and lists: rows are pills inside the rounded box, not stripes across it. */
 html .ui-menu__list, html .ui-select__list { padding: 6px; }
 html .ui-menu__item { padding-inline: 12px; }
 html .ui-menu__item--sub { padding-left: 24px; }
 html .ui-menu__heading { padding-inline: 12px; }
+
+/* "This one" is a tint. A bar down the edge bends around round corners. */
+html :is(.slx-printer__opt[aria-current="true"], .slx-ss__opt[aria-current="true"], .slx-part--sel, .slx-row--changed, .su-choice--on, .cs-prow[aria-current="true"], .sd-row--focus, .set-choice[data-on]) { box-shadow: none; background: var(--bub-tint); }
+html .cmdk__opt { border-left: 0; margin-inline: 8px; }
+html .cmdk__opt--on { background: var(--bub-tint-strong); }
+html :is(.cockpit-needs, .jobs-lane--fleet) { border-left-width: var(--fw-border-width); }
+html :is(.res-pick, .sd-fix) { border-left: 0; border-radius: var(--fw-radius-item); background: var(--bub-tint); }
+html .su-note { border-left: 0; border-radius: var(--fw-radius-item); }
+/* A drawn run keeps its line's colour, as a small bar clear of the corners. */
+html .res-item { position: relative; }
+html .res-item[data-on] { box-shadow: none; }
+html .res-item[data-on]::before { content: ""; position: absolute; left: 5px; top: 50%; width: 4px; height: 24px; margin-top: -12px; border-radius: 2px; background: var(--res-line); }
+
+/* Library folders: solid and soft instead of outlined. */
+html .fw-folder-back, html .fw-folder-back::before { border-color: transparent; background: color-mix(in srgb, var(--fw-accent) 62%, var(--fw-surface)); }
+html .fw-folder-paper { border-color: transparent; }
+html .fw-folder-front { border: 0; background: color-mix(in srgb, var(--fw-accent) 38%, var(--fw-raised)); box-shadow: var(--bub-card); }
 
 /* Navigation: a filled pill marks where you are, instead of a bar on the edge. */
 html .rail__link { margin: 2px 8px; padding: 0 10px; border-left: 0; border-radius: 14px; }

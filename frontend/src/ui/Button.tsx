@@ -14,12 +14,13 @@ export default function Button({
   style,
   children,
   type = "button",
+  className,
   ...rest
 }: ButtonProps) {
   return (
     <button
       type={type}
-      className={`ui-btn ui-btn--${variant}`}
+      className={`ui-btn ui-btn--${variant}${className ? ` ${className}` : ""}`}
       style={fixedWidth != null ? { width: fixedWidth, minWidth: fixedWidth, ...style } : style}
       {...rest}
     >
