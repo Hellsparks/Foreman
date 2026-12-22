@@ -13,8 +13,9 @@ set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="$ROOT/target/debug/foreman-server"
 PORT="${PORT:-9197}"
-DATA="$ROOT/.dev-logs/scratch/theme-crawl"
-LOG="$ROOT/.dev-logs/theme-crawl-server.log"
+# Per port, so a light and a dark run can go side by side (PORT=9198 MODE=light …).
+DATA="$ROOT/.dev-logs/scratch/theme-crawl-$PORT"
+LOG="$ROOT/.dev-logs/theme-crawl-server-$PORT.log"
 
 [ -x "$BIN" ] || { echo "FAIL $BIN not built (cargo build -p foreman-server)"; exit 1; }
 [ -f "$ROOT/frontend/dist/index.html" ] || { echo "FAIL frontend/dist missing (npm --prefix frontend run build)"; exit 1; }
