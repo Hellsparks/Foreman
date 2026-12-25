@@ -61,6 +61,7 @@ const status = (state: PrinterStatus["state"], extra: Partial<PrinterStatus> = {
   print_end_guessed: false,
   waiting_at_printer: false,
   tool_used_mm: [],
+  tool_progress: [],
   streamed_by_foreman: false, tray_identity: [],
   ...extra,
 });

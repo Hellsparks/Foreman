@@ -28,7 +28,7 @@ They come from different places on different printers, so they're two capabiliti
 |---|---|---|
 | `host_live` | The printer host reports usage to Spoolman itself; **Foreman never deducts** | Klipper + Moonraker with its `[spoolman]` pointed at Foreman (port 7912) |
 | `foreman_stream` | Foreman streams the G-code and counts extrusion exactly | Marlin over TCP when Foreman streams |
-| `foreman_progress` | Foreman deducts per-tool estimate × progress, live | Bambu (per AMS tray via the job's AMS mapping), PrusaLink, OctoPrint, Klipper without Moonraker spoolman, Marlin SD prints |
+| `foreman_progress` | Foreman deducts per-tool estimate × progress, live | Bambu (per AMS tray via the job's AMS mapping), PrusaLink, OctoPrint, Klipper without Moonraker spoolman (progress = each tool's own share of its extruded filament, read from the G-code), Marlin SD prints |
 | `end_only` | Deduct once at the end | printers that report no progress |
 | `none` | Tracking Off | — |
 

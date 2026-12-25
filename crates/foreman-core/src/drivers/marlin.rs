@@ -367,6 +367,7 @@ impl MarlinState {
             } else {
                 Vec::new()
             },
+            tool_progress: Vec::new(),
             streamed_by_foreman: self.online && self.streaming(),
             dialog: None,
             printer_material: None,

@@ -233,4 +233,13 @@ describe("progressLine", () => {
     );
     expect(progressLine({ progress: 0.1, layer: null, total_layers: null, remaining_time: null })).toBe("10%");
   });
+  it("adds toolswaps and the next stop when the file is known", () => {
+    const at = (in_secs: number, filament_change: boolean) =>
+      progressLine({
+        progress: 0.5, layer: null, total_layers: null, remaining_time: 3600,
+        gcode: { toolchanges: [10, 66], next_pause: { in_secs, filament_change, colour: null } },
+      });
+    expect(at(720, true)).toBe("50% · 1 h 0 m left · swap 10/66 · filament change in 12 m");
+    expect(at(30, false)).toBe("50% · 1 h 0 m left · swap 10/66 · pause now");
+  });
 });

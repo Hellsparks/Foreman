@@ -126,6 +126,27 @@ pub struct GcodeProgress {
     /// Toolhead position in the file's own coordinates, mm (live position less the
     /// G-code offset).
     pub xyz: Option<(f64, f64, f64)>,
+    /// The next stop in the file that waits for someone. None: none left, or unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub next_pause: Option<NextPause>,
+    /// Toolchanges behind the print and in the whole file. None until the file is read,
+    /// and for a file without any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub toolchanges: Option<(u32, u32)>,
+}
+
+/// A pause or manual filament change ahead in the G-code.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct NextPause {
+    /// Seconds of printing until it.
+    pub in_secs: u32,
+    /// It asks for another filament, not just a look.
+    pub filament_change: bool,
+    /// The colour to load, `#rrggbb`, when the slicer names it.
+    pub colour: Option<String>,
 }
 
 /// A printer status snapshot with temps, progress, and job info.
@@ -145,11 +166,11 @@ pub struct PrinterStatus {
     pub print_duration: Option<f64>,
     /// Display message from the printer (M117).
     pub display_message: Option<String>,
-    /// Current layer number (Bambu).
+    /// Current layer number (Bambu; Klipper once the file is read).
     pub layer: Option<u32>,
-    /// Total layers in print (Bambu).
+    /// Total layers in print (Bambu; Klipper once the file is read).
     pub total_layers: Option<u32>,
-    /// Estimated remaining time in seconds (Bambu).
+    /// Estimated remaining time in seconds (Bambu; Klipper from the file's own times).
     pub remaining_time: Option<u32>,
     /// Fan speeds (Bambu).
     pub fans: Option<FanSpeeds>,
@@ -196,6 +217,11 @@ pub struct PrinterStatus {
     /// stream mode, `filament.usage = foreman_stream`). Empty otherwise.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tool_used_mm: Vec<f64>,
+    /// Share of its own filament (0–1) each tool has used, read from the G-code up to
+    /// where the printer is (Klipper). `progress` is time, which filament doesn't follow.
+    /// Stays after the print ends, for the closing deduction; empty when unknown.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tool_progress: Vec<f64>,
     /// Foreman is streaming this print line by line: it stops if the server stops.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub streamed_by_foreman: bool,

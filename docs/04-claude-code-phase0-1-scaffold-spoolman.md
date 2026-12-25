@@ -139,6 +139,12 @@ Clients that must keep working: Moonraker `[spoolman]` (uses Spoolman's websocke
 ## Corrections log
 (Claude Code: record any place where this brief disagreed with upstream source, and what you did.)
 
+### Klipper progress is time, read from the G-code — 2026-12-25 (owner's request)
+- Klipper reports bytes read out of file size, which is neither time nor filament. When a Klipper print starts, Foreman reads its file from the printer once with [Hellsparks/Rust-Gcode-Stats](https://github.com/Hellsparks/Rust-Gcode-Stats) (`gcode-stats`, the owner's own crate, pinned by commit) and looks up `file_position` in it.
+- `progress` is the share of the time; layer, time left, next pause and toolswaps come from the same lookup. Files without the slicer's times get no time left or time until the pause.
+- Filament deducted by Foreman follows `tool_progress`, each tool's own share of its filament, not `progress`.
+- While the file is read, progress is unknown. If it can't be read, Klipper's byte progress is shown, as before.
+
 ### G-code view drawn by gcode-gpu, not @sindarius/gcodeviewer — 2026-12-18 (owner's request)
 - `@sindarius/gcodeviewer` cuts every G2/G3 into 0.001 mm pieces, so an arc-fitted file became tens of millions of segments (80 M for an 11 MB plate, 913 M for a 52 MB one) and took minutes to draw. It and Babylon.js are gone.
 - The view now uses [Hellsparks/gcode-gpu](https://github.com/Hellsparks/gcode-gpu), the owner's own library. On the server, Rust reads the file once into 40-byte move records, with each arc kept as one record. In the browser, WebGL2 draws each move as an instance, and the shader follows the true arc.

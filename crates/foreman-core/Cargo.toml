@@ -19,6 +19,9 @@ ts-rs = { workspace = true }
 # Async traits
 async-trait = { workspace = true }
 
+# Time and filament at a byte of the G-code (Klipper prints)
+gcode-stats = { workspace = true }
+
 # WebSocket (Moonraker JSON-RPC)
 tokio-tungstenite = { workspace = true }
 url = { workspace = true }

@@ -40,15 +40,15 @@ print_duration: number | null,
  */
 display_message: string | null, 
 /**
- * Current layer number (Bambu).
+ * Current layer number (Bambu; Klipper once the file is read).
  */
 layer: number | null, 
 /**
- * Total layers in print (Bambu).
+ * Total layers in print (Bambu; Klipper once the file is read).
  */
 total_layers: number | null, 
 /**
- * Estimated remaining time in seconds (Bambu).
+ * Estimated remaining time in seconds (Bambu; Klipper from the file's own times).
  */
 remaining_time: number | null, 
 /**
@@ -108,6 +108,12 @@ filament_runout?: string,
  * stream mode, `filament.usage = foreman_stream`). Empty otherwise.
  */
 tool_used_mm: Array<number>, 
+/**
+ * Share of its own filament (0–1) each tool has used, read from the G-code up to
+ * where the printer is (Klipper). `progress` is time, which filament doesn't follow.
+ * Stays after the print ends, for the closing deduction; empty when unknown.
+ */
+tool_progress: Array<number>, 
 /**
  * Foreman is streaming this print line by line: it stops if the server stops.
  */
