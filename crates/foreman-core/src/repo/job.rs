@@ -582,7 +582,7 @@ struct UsageAgg {
 
 fn rate(failed: i64, jobs: i64, cancelled: i64, running: i64) -> Option<f64> {
     let base = jobs - cancelled - running;
-    (base > 0).then(|| failed as f64 / base as f64)
+    (base > 0).then_some(failed as f64 / base as f64)
 }
 
 #[derive(FromRow)]

@@ -178,5 +178,5 @@ pub fn bed_centre(printable_area: &serde_json::Value) -> Option<(f64, f64)> {
         ys.iter().cloned().fold(f64::MAX, f64::min),
         ys.iter().cloned().fold(f64::MIN, f64::max),
     );
-    (x0 <= x1 && y0 <= y1).then(|| ((x0 + x1) / 2.0, (y0 + y1) / 2.0))
+    (x0 <= x1 && y0 <= y1).then_some(((x0 + x1) / 2.0, (y0 + y1) / 2.0))
 }
