@@ -53,9 +53,11 @@
 
 /* Rows and pictures that fill a panel edge to edge follow its corners. `clip`, not
    `hidden`: no scroll container, so sticky heads inside keep working. */
-:where(.cockpit-card, .ppl-row, .fleet-card, .ths__skins, .res-list, .svc-list, .tl-list, .set-nav, .fil-table-wrap, .jh-table-wrap, .mdl-card, .tpl-card, .prj-card, .notify__list, .su-list, .ths__preview) {
+:where(.cockpit-card, .ppl-row, .fleet-card, .ths__skins, .res-list, .svc-list, .tl-list, .set-nav, .fil-table-wrap, .jh-table-wrap, .mdl-card, .tpl-card, .prj-card, .notify__list, .su-list, .ns-list, .ths__preview) {
   overflow: clip;
 }
+/* Not clipped (its focus ring sits outside): the bottom part follows the corners itself. */
+:where(.mdl-variant__detail) { border-radius: 0 0 var(--fw-radius-panel) var(--fw-radius-panel); }
 
 /* ── Things that float ────────────────────────────────────────────────────── */
 :where(
@@ -67,15 +69,16 @@
 /* tokens.css squares it by class; same specificity here, and later. */
 .fw-dialog { border-radius: var(--fw-radius-overlay); }
 
-/* ── Rows, tiles, thumbnails, steps ───────────────────────────────────────── */
+/* ── Rows, tiles, thumbnails, steps ───────────────────────────────────────────
+   Not rows with only a line between them: the line would curl up at both ends. */
 :where(
   .ui-menu__item, .ui-select__opt, .ui-overflow-item, .fp-opt, .cmdk__opt, .cmdk__close, .phone-sheet__link, .phone-sheet__close,
-  .load-cand, .attn-pop__all, .ns-opt, .ui-swatch, .spool-swatch, .cmdk__swatch,
-  .prj-opt, .prj-thumb, .pd-slotchip, .lp-card__tick, .jobs-card__thumb, .jobs-card__swatch, .jh-thumb, .fleet-card__cam, .sd-thumb, .sd-file, .sd-dot,
-  .mdl-thumb, .mdl-lic, .fw-file-card, .fw-file-tick, .fw-fact, .fw-swatches i, .fw-browser-locations button,
-  .fw-folder-back, .fw-folder-paper, .fw-folder-front, .fw-document-face,
-  .slx-printer__opt, .slx-fil__opt, .slx-ss__opt, .slx-ss__slot, .slx-step, .slx-close, .slx-x,
-  .cs-slot, .cs-prow, .ex-dot, .res-item, .rail__toggle, .phone-nav__btn, .topbar__search-toggle, .topbar__psearch-close, .sd-close,
+  .load-cand, .ui-swatch, .spool-swatch, .cmdk__swatch,
+  .prj-opt, .prj-thumb, .pd-slotchip, .lp-card__tick, .jobs-card__thumb, .jobs-card__swatch, .jh-thumb, .fleet-card__cam, .sd-thumb, .sd-dot,
+  .mdl-thumb, .mdl-lic, .mdl-note, .tl-code, .fw-file-card, .fw-fact, .fw-swatches i, .fw-browser-locations button,
+  .fw-folder-paper, .fw-folder-front, .fw-document-face,
+  .slx-printer__opt, .slx-fil__opt, .slx-ss__slot, .slx-step, .slx-close, .slx-x,
+  .cs-slot, .cs-prow, .ex-dot, .rail__toggle, .phone-nav__btn, .topbar__search-toggle, .topbar__psearch-close, .sd-close,
   .notify__seg button, .su-steps__n, .remote__num, .fw-file-inspector pre
 ) {
   border-radius: var(--fw-radius-item);

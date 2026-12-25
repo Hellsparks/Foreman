@@ -10,12 +10,13 @@ export default function IconButton({
   style,
   children,
   type = "button",
+  className,
   ...rest
 }: IconButtonProps) {
   return (
     <button
       type={type}
-      className="ui-icon-btn"
+      className={`ui-icon-btn${className ? ` ${className}` : ""}`}
       style={{ width: size, height: size, ...style }}
       {...rest}
     >

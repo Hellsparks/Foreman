@@ -627,6 +627,7 @@
 .pf-ssh__key {
   font-family: var(--fw-mono);
   font-size: 11px;
+  white-space: pre-wrap;
   word-break: break-all;
   border: var(--fw-border-width) solid var(--fw-border);
   background: var(--fw-surface);

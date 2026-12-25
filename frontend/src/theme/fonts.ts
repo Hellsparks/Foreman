@@ -53,6 +53,24 @@ export const SYSTEM_FONTS = [
   "sans-serif", "serif", "monospace",
 ];
 
+const CODE_FONT = '"JetBrains Mono", ui-monospace, monospace';
+
+/**
+ * `family` when every letter in it is equally wide, else the bundled code font. A skin may
+ * use a rounded or condensed font as its "mono" (labels, numbers); a terminal is a grid.
+ * Loads the bundled font first: the terminal measures its cells when it opens.
+ */
+export async function gridFont(family: string): Promise<string> {
+  const ctx = document.createElement("canvas").getContext("2d");
+  if (family && ctx) {
+    await document.fonts.load(`40px ${family}`).catch(() => undefined);
+    ctx.font = `40px ${family}`;
+    if (Math.abs(ctx.measureText("iiiiiiiiii").width - ctx.measureText("MMMMMMMMMM").width) < 1) return family;
+  }
+  await document.fonts.load(`40px ${CODE_FONT}`).catch(() => undefined);
+  return CODE_FONT;
+}
+
 /** The font families named in a CSS font-family list. */
 export function familiesOf(list: string): string[] {
   return list
