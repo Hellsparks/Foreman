@@ -7,7 +7,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, type FormEvent } from "react";
 import { bambuApi, myBambuApi, type AccountCalls, type BambuAccountView, type DeviceRow, type Region } from "../api/bambu";
 import { Button, Radio, Select, StatusChip } from "../ui";
-import { canListDevices, codePrompt, deviceAction, isSixDigits, removeWarning, stateChip } from "./bambuLogic";
+import { canListDevices, codeDigits, codePrompt, deviceAction, isSixDigits, removeWarning, stateChip } from "./bambuLogic";
 import "./BambuCloud.css";
 
 function errText(e: unknown): string {
@@ -52,6 +52,27 @@ export function AddMyBambuAccount({ onCancel, onAdded }: { onCancel: () => void;
     <Calls.Provider value={myBambuApi}>
       <Personal.Provider value>
         <AddAccount onCancel={onCancel} onAdded={onAdded} />
+      </Personal.Provider>
+    </Calls.Provider>
+  );
+}
+
+/** Finish a person's own sign-in that waits for its code, in place (the Models footer).
+ *  "Start over" asks for the password again, which sends a new code. */
+export function MyBambuCode({ account, onChanged }: { account: BambuAccountView; onChanged: () => void }) {
+  const [restart, setRestart] = useState(false);
+  const done = () => {
+    setRestart(false);
+    onChanged();
+  };
+  return (
+    <Calls.Provider value={myBambuApi}>
+      <Personal.Provider value>
+        {restart ? (
+          <SigninForm account={account} onDone={done} onFailed={() => {}} onCancel={() => setRestart(false)} />
+        ) : (
+          <CodeForm account={account} onDone={done} onRestart={() => setRestart(true)} />
+        )}
       </Personal.Provider>
     </Calls.Provider>
   );
@@ -323,7 +344,8 @@ function AccountCard({
         </div>
       </div>
 
-      {a.state === "code_required" && <CodeForm account={a} onDone={signedIn} onRestart={() => setReauth(true)} />}
+      {/* Not by state: an account re-authenticating keeps its old token's state (connected, expired…). */}
+      {a.code_channel && !reauth && <CodeForm account={a} onDone={signedIn} onRestart={() => setReauth(true)} />}
 
       {live && <Devices key={signins} account={a} onReload={onReload} />}
 
@@ -437,10 +459,9 @@ function CodeForm({
           className="auth__input auth__input--code"
           inputMode="numeric"
           autoComplete="one-time-code"
-          maxLength={6}
           autoFocus
           value={code}
-          onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
+          onChange={(e) => setCode(codeDigits(e.target.value))}
         />
         <span className="auth__hint">{codePrompt(account.code_channel)}</span>
       </label>
