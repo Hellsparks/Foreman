@@ -15,6 +15,9 @@ export function fmtDate(iso: string): string {
 }
 
 export function stateChip(a: BambuAccountView): StateChip {
+  // A pending code comes first: an account signing in again keeps its old token, and with
+  // it a state like "connected", until the code is entered.
+  if (a.code_channel) return { tone: "info", symbol: "…", word: "Code needed", detail: codePrompt(a.code_channel) };
   switch (a.state) {
     case "connected":
       return {
@@ -76,6 +79,11 @@ export function deviceAction(d: DeviceRow): { kind: "linked" | "attach" | "creat
   if (d.linked) return { kind: "linked", label: d.printer_name ?? "Linked" };
   if (d.printer_id != null) return { kind: "attach", label: `Attach to ${d.printer_name ?? "printer"}` };
   return { kind: "create", label: "Create printer" };
+}
+
+/** A typed or pasted code as six digits: "123 456" and "123-456" work too. */
+export function codeDigits(s: string): string {
+  return s.replace(/\D/g, "").slice(0, 6);
 }
 
 export function isSixDigits(s: string): boolean {

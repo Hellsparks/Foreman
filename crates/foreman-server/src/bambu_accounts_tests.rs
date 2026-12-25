@@ -287,6 +287,28 @@ async fn email_code_path_one_form_wrong_code_waits() {
     assert_eq!(b["code_channel"], Value::Null);
 }
 
+/// Signing in again keeps the old token's state while the code is pending, so the UI must
+/// ask for the code by `code_channel`, not by state.
+#[tokio::test]
+async fn signing_in_again_reports_the_pending_code_beside_connected() {
+    let (_d, r, _s, t, _h) = setup().await;
+    let id = add(&r, &t, "email@x").await;
+    let url = |step: &str| format!("/api/bambu/accounts/{id}/{step}");
+    let token = Some(json!({"token": "TOKEN-PASTE"}));
+    let (_, b) = call(&r, "POST", &url("token"), &t, token).await;
+    assert_eq!(b["state"], "connected", "{b}");
+
+    let password = Some(json!({"password": "pw-email"}));
+    let (_, b) = call(&r, "POST", &url("signin"), &t, password).await;
+    assert_eq!(b["state"], "connected", "{b}");
+    assert_eq!(b["code_channel"], "email", "{b}");
+
+    let code = Some(json!({"code": "123456"}));
+    let (_, b) = call(&r, "POST", &url("code"), &t, code).await;
+    assert_eq!(b["state"], "connected", "{b}");
+    assert_eq!(b["code_channel"], Value::Null, "{b}");
+}
+
 #[tokio::test]
 async fn authenticator_path_uses_tfa_cookie() {
     let (_d, r, _s, t, hits) = setup().await;

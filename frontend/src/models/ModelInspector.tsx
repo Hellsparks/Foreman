@@ -15,7 +15,7 @@ import {
 import { ApiError } from "../api/client";
 import { printablesApi } from "../api/printables";
 import { usePhone } from "../hooks/useMediaQuery";
-import { AddMyBambuAccount } from "../integrations/BambuCloudSettings";
+import { AddMyBambuAccount, MyBambuCode } from "../integrations/BambuCloudSettings";
 import { BackButton, Button, Checkbox, ExternalLink, Radio, Swatch } from "../ui";
 import {
   atLimit,
@@ -219,7 +219,18 @@ export default function ModelInspector({ target, card, fleet, accounts, imports,
   } else if (detail && isMw) {
     const access = makerworldAccess(accounts);
     const u = usageFor(accounts.usage);
-    if (signingIn || access.kind === "none") {
+    // Bambu sent a code: ask for it here, also after the page reloaded on the way back from the mail app.
+    const waiting = accounts.mine.find((a) => a.code_channel);
+    const codeForm = waiting && (
+      <div className="mdl-signin" role="region" aria-label="Finish signing in">
+        <strong>Finish signing in to Bambu</strong>
+        <span className="mdl-muted">{waiting.email}</span>
+        <MyBambuCode key={waiting.id} account={waiting} onChanged={accounts.reload} />
+      </div>
+    );
+    if (codeForm && access.kind !== "own") {
+      foot = codeForm;
+    } else if (signingIn || access.kind === "none") {
       foot = (
         <div className="mdl-signin" role="region" aria-label="Sign in to download">
           <strong>MakerWorld needs a Bambu account to download.</strong>
@@ -266,6 +277,8 @@ export default function ModelInspector({ target, card, fleet, accounts, imports,
               : null;
       foot = (
         <>
+          {/* Still signed in with the old token: the code and Import both show. */}
+          {codeForm}
           {note && (
             <p className={`mdl-note mdl-note--${note.tone}`} role="status">
               {note.text}
