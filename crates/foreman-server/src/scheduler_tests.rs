@@ -1406,6 +1406,26 @@ mod jobs {
         assert_eq!(rows_sum(&rows), (5.0, 3.75, 6.25));
     }
 
+    /// Klipper: `progress` is time. The filament follows the tool's own share of the
+    /// G-code instead, live and when the print is cancelled.
+    #[tokio::test]
+    async fn filament_follows_the_tools_share_not_the_time() {
+        let r = rig(None).await;
+        r.start_one().await;
+        let at = |state, end| PrinterStatus {
+            progress: Some(0.60),
+            tool_progress: vec![0.20],
+            ..st(state, end)
+        };
+        r.push(1, at(PrinterState::Printing, None)).await;
+        assert_eq!(r.deductions(), vec![(7, 2.5)], "12.5 g × 20 %");
+        r.push(1, at(PrinterState::Idle, Some(PrintEnd::Cancelled)))
+            .await;
+        let j = &r.jobs().await[0];
+        assert_eq!((j.grams_used, j.grams_deducted), (Some(2.5), 2.5));
+        assert_eq!(j.progress_confirmed, Some(0.60));
+    }
+
     /// Moonraker reporting to another Spoolman than Foreman's: Foreman counts the
     /// estimate and asks the owner to point it at Foreman.
     #[tokio::test]

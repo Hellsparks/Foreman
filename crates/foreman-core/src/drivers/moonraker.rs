@@ -32,6 +32,7 @@ use crate::driver::{
 };
 use crate::drivers::klipper_lights::{self, KlipperLight};
 use crate::drivers::moonraker_files::MoonrakerFiles;
+use crate::drivers::print_plan::{self, PlanStatus, PrintPlan};
 use crate::error::AppError;
 use crate::events::{
     ConnectionEvent, ConnectionEventKind, GcodeProgress, MachineReadings, Motion, PrintEnd,
@@ -209,6 +210,15 @@ struct CachedStatus {
     print_end: Option<PrintEnd>,
     print_message: Option<String>,
     filament_used_mm: Option<f64>,
+    /// The running print's G-code, read.
+    plan: PrintPlan,
+    /// Counts the files asked for, so a late answer for an earlier print is dropped.
+    plan_no: u64,
+    /// The last file read, for when it can't be read again after a reconnect: falling
+    /// back to bytes mid-print would look like another print.
+    last_read: Option<(String, Arc<gcode_stats::Stats>)>,
+    /// Share of its filament per tool; kept after the print for the closing deduction.
+    tool_progress: Vec<f64>,
     /// Filament sensors by object name: (filament detected, enabled).
     sensors: std::collections::BTreeMap<String, (Option<bool>, Option<bool>)>,
     /// `print_stats.filename` only: `filename` may hold the absolute path.
@@ -235,9 +245,60 @@ fn xyz(v: &Value) -> Option<[f64; 3]> {
 }
 
 impl CachedStatus {
+    fn running(&self) -> bool {
+        matches!(self.state, PrinterState::Printing | PrinterState::Paused)
+    }
+
+    /// The file to read for a print that just showed up, with the number to hand its
+    /// plan back under. Asked once per print.
+    fn wants_plan(&mut self) -> Option<(u64, String)> {
+        if !self.running() || !matches!(self.plan, PrintPlan::None) {
+            return None;
+        }
+        let file = self.print_file.clone()?;
+        self.plan_no += 1;
+        self.plan = PrintPlan::Loading(self.plan_no);
+        Some((self.plan_no, file))
+    }
+
+    fn set_plan(&mut self, no: u64, stats: Option<Arc<gcode_stats::Stats>>) {
+        if !matches!(self.plan, PrintPlan::Loading(n) if n == no) {
+            return;
+        }
+        if let (Some(stats), Some(file)) = (&stats, &self.print_file) {
+            self.last_read = Some((file.clone(), Arc::clone(stats)));
+        }
+        let known = || {
+            let (file, stats) = self.last_read.as_ref()?;
+            (Some(file) == self.print_file.as_ref()).then(|| Arc::clone(stats))
+        };
+        self.plan = stats
+            .or_else(known)
+            .map_or(PrintPlan::Failed, PrintPlan::Ready);
+        self.note_tool_progress();
+    }
+
+    fn note_tool_progress(&mut self) {
+        if let (true, PrintPlan::Ready(stats), Some(at)) =
+            (self.running(), &self.plan, self.file_position)
+        {
+            self.tool_progress = print_plan::tool_progress(stats, at);
+        }
+    }
+
+    /// What the plan says about the running print.
+    fn planned(&self) -> Option<PlanStatus> {
+        match (&self.plan, self.file_position) {
+            (PrintPlan::Ready(stats), Some(at)) if self.running() => {
+                Some(print_plan::status_at(stats, at))
+            }
+            _ => None,
+        }
+    }
+
     /// Where the running print is in its file.
-    fn gcode_progress(&self) -> Option<Box<GcodeProgress>> {
-        if !matches!(self.state, PrinterState::Printing | PrinterState::Paused) {
+    fn gcode_progress(&self, plan: Option<&PlanStatus>) -> Option<Box<GcodeProgress>> {
+        if !self.running() {
             return None;
         }
         let o = self.gcode_offset;
@@ -247,6 +308,8 @@ impl CachedStatus {
             xyz: self
                 .live_position
                 .map(|p| (p[0] - o[0], p[1] - o[1], p[2] - o[2])),
+            next_pause: plan.and_then(|p| p.next_pause.clone()),
+            toolchanges: plan.and_then(|p| p.toolchanges),
         }))
     }
 
@@ -284,6 +347,7 @@ impl CachedStatus {
     }
 
     fn to_printer_status(&self) -> PrinterStatus {
+        let plan = self.planned();
         PrinterStatus {
             state: self.state.clone(),
             nozzle: Some(TempReading {
@@ -294,13 +358,19 @@ impl CachedStatus {
                 actual: self.bed_actual,
                 target: self.bed_target,
             }),
-            progress: Some(self.progress),
+            // While the file is read the progress is unknown, not Klipper's byte share: the
+            // two differ, and a jump back looks like another print to the job engine.
+            progress: match (&plan, &self.plan) {
+                (Some(p), _) => Some(p.progress),
+                (None, PrintPlan::Loading(_)) if self.running() => None,
+                _ => Some(self.progress),
+            },
             filename: self.filename.clone(),
             print_duration: Some(self.print_duration),
             display_message: self.display_message.clone(),
-            layer: None,
-            total_layers: None,
-            remaining_time: None,
+            layer: plan.as_ref().and_then(|p| p.layer),
+            total_layers: plan.as_ref().and_then(|p| p.total_layers),
+            remaining_time: plan.as_ref().and_then(|p| p.remaining_time),
             fans: None,
             ams_trays: Vec::new(),
             tray_identity: Vec::new(),
@@ -313,10 +383,11 @@ impl CachedStatus {
             waiting_at_printer: false,
             filament_runout: self.filament_runout(),
             tool_used_mm: Vec::new(),
+            tool_progress: self.tool_progress.clone(),
             streamed_by_foreman: false,
             dialog: None,
             printer_material: None,
-            gcode: self.gcode_progress(),
+            gcode: self.gcode_progress(plan.as_ref()),
             machine: (!self.lights.is_empty()).then(|| {
                 Box::new(MachineReadings {
                     lights: self
@@ -333,6 +404,18 @@ impl CachedStatus {
 
     /// Merge a partial `notify_status_update` payload into this status.
     fn merge_update(&mut self, objects: &Value) {
+        let was_running = self.running();
+        let file = self.print_file.clone();
+        self.merge_objects(objects);
+        if self.running() && (!was_running || self.print_file != file) {
+            // A new print, or back online: the file may be another, or changed.
+            self.plan = PrintPlan::None;
+            self.tool_progress.clear();
+        }
+        self.note_tool_progress();
+    }
+
+    fn merge_objects(&mut self, objects: &Value) {
         if let Some(obj) = objects.as_object() {
             for (key, val) in obj {
                 match key.as_str() {
@@ -589,6 +672,7 @@ impl MoonrakerDriver {
         let bus_tx = Arc::clone(&self.bus_tx);
         let status = Arc::clone(&self.status);
         let capabilities = Arc::clone(&self.capabilities);
+        let files = Arc::clone(&self.files);
         let mut shutdown_rx = self.shutdown_tx.subscribe();
 
         tokio::spawn(async move {
@@ -611,6 +695,7 @@ impl MoonrakerDriver {
                     &bus_tx,
                     &status,
                     &capabilities,
+                    &files,
                     &mut shutdown_rx,
                 )
                 .await
@@ -660,6 +745,21 @@ impl MoonrakerDriver {
         })
     }
 
+    /// Reads the print's file in the background; the next status carries what it says.
+    fn load_plan(
+        printer_id: i64,
+        (no, path): (u64, String),
+        files: &Arc<MoonrakerFiles>,
+        status: &Arc<RwLock<CachedStatus>>,
+    ) {
+        let files = Arc::clone(files);
+        let status = Arc::clone(status);
+        tokio::spawn(async move {
+            let stats = print_plan::load(files.as_ref(), printer_id, &path).await;
+            status.write().await.set_plan(no, stats);
+        });
+    }
+
     /// Run a single WebSocket connection session. Returns Ok(()) on clean
     /// shutdown, Err on connection loss.
     #[allow(clippy::too_many_arguments)]
@@ -669,8 +769,9 @@ impl MoonrakerDriver {
         http_base: &str,
         api_key: Option<&str>,
         bus_tx: &broadcast::Sender<ServerEvent>,
-        status: &RwLock<CachedStatus>,
+        status: &Arc<RwLock<CachedStatus>>,
         capabilities: &RwLock<Option<PrinterCapabilities>>,
+        files: &Arc<MoonrakerFiles>,
         shutdown_rx: &mut watch::Receiver<bool>,
     ) -> Result<(), AppError> {
         use tokio_tungstenite::tungstenite;
@@ -796,6 +897,9 @@ impl MoonrakerDriver {
                                         let mut s = status.write().await;
                                         let before = (s.state.clone(), s.print_end, s.filament_runout());
                                         s.merge_update(objects);
+                                        if let Some(want) = s.wants_plan() {
+                                            Self::load_plan(printer_id, want, files, status);
+                                        }
                                         let state_changed = before != (s.state.clone(), s.print_end, s.filament_runout());
                                         drop(s);
 
@@ -911,6 +1015,9 @@ impl MoonrakerDriver {
                         if let Some(status_obj) = result.get("status") {
                             let mut s = status.write().await;
                             s.merge_update(status_obj);
+                            if let Some(want) = s.wants_plan() {
+                                Self::load_plan(printer_id, want, files, status);
+                            }
                             drop(s);
                             let ps = status.read().await.to_printer_status();
                             let _ = bus_tx.send(ServerEvent::PrinterStatus {
@@ -1444,6 +1551,58 @@ mod tests {
         );
         c.merge_update(&json!({"print_stats": {"state": "complete"}}));
         assert!(c.to_printer_status().gcode.is_none());
+    }
+
+    #[test]
+    fn progress_comes_from_the_file_once_it_is_read() {
+        let gcode = b"; estimated printing time (normal mode) = 10m 0s\nM83\nG1 X90 E1 F600\n\
+                      ; a line long enough for the parser to note where the next one starts\n\
+                      G1 X100 E9\n; settings that are no print at all\n";
+        let stats = Arc::new(gcode_stats::analyse(gcode));
+        let second = gcode.windows(7).position(|w| w == b"G1 X100");
+        let update = json!({
+            "print_stats": {"state": "printing", "filename": "a.gcode"},
+            "virtual_sdcard": {"progress": 0.4, "file_position": second},
+        });
+        let mut c = CachedStatus::default();
+        c.merge_update(&update);
+        let (no, file) = c.wants_plan().expect("a file to read");
+        assert_eq!(file, "a.gcode");
+        assert_eq!(c.wants_plan(), None, "asked once");
+        assert_eq!(c.to_printer_status().progress, None, "being read");
+
+        // The first move is behind it: nine tenths of the time, a tenth of the filament.
+        c.set_plan(no, Some(Arc::clone(&stats)));
+        let s = c.to_printer_status();
+        assert!((s.progress.expect("progress") - 0.9).abs() < 0.02, "{s:?}");
+        assert!((s.tool_progress[0] - 0.1).abs() < 0.02, "{s:?}");
+        assert!(s.remaining_time.is_some_and(|t| t <= 72), "{s:?}");
+
+        // Cancelled, with the file reset in the same breath: the filament share stays.
+        c.merge_update(&json!({
+            "print_stats": {"state": "cancelled"},
+            "virtual_sdcard": {"progress": 0.0, "file_position": 0},
+        }));
+        let s = c.to_printer_status();
+        assert!((s.tool_progress[0] - 0.1).abs() < 0.02, "{s:?}");
+        assert_eq!((s.layer, s.remaining_time), (None, None));
+
+        // The same file again is a new print; the old answer no longer counts.
+        c.merge_update(&update);
+        assert!(c.to_printer_status().tool_progress.is_empty());
+        let (again, _) = c.wants_plan().expect("read again");
+        c.set_plan(no, Some(stats));
+        assert_eq!(c.to_printer_status().progress, None, "an old answer");
+        c.set_plan(again, None);
+        let p = c.to_printer_status().progress.expect("progress");
+        assert!((p - 0.9).abs() < 0.02, "read before, so still known: {p}");
+
+        // Never read at all: Klipper's own progress.
+        let mut c = CachedStatus::default();
+        c.merge_update(&update);
+        let (no, _) = c.wants_plan().expect("a file to read");
+        c.set_plan(no, None);
+        assert_eq!(c.to_printer_status().progress, Some(0.4));
     }
 
     #[test]

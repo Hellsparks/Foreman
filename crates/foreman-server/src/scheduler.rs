@@ -1095,8 +1095,14 @@ impl Scheduler {
                 debug!(printer_id, "record progress: {e}");
             }
             // Foreman is this job's reporter: deduct live as progress moves.
-            if let Err(e) =
-                crate::usage_engine::on_progress(&self.pool, self.env.as_ref(), printer_id, p).await
+            if let Err(e) = crate::usage_engine::on_progress(
+                &self.pool,
+                self.env.as_ref(),
+                printer_id,
+                p,
+                &status.tool_progress,
+            )
+            .await
             {
                 debug!(printer_id, "live deduction: {e}");
             }

@@ -32,6 +32,9 @@ tower-http = { version = "0.6", features = ["fs", "cors", "trace", "compression-
 # a git submodule (`git submodule update --init`), so the Rust and the TypeScript halves
 # (frontend's `gcode-gpu` dependency) always come from the same commit.
 gcode-gpu = { path = "libs/gcode-gpu" }
+# Real progress of a print: time, filament per tool, pauses and toolchanges at any byte
+# of its G-code. The owner's own crate, Rust only, so pinned by commit.
+gcode-stats = { git = "https://github.com/Hellsparks/Rust-Gcode-Stats", rev = "a9b2234cf0920935f0747843267b08be7e58e76e" }
 
 # Serialisation
 serde = { version = "1", features = ["derive"] }

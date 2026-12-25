@@ -371,6 +371,7 @@ impl OctoState {
             waiting_at_printer: false,
             filament_runout: None,
             tool_used_mm: Vec::new(),
+            tool_progress: Vec::new(),
             streamed_by_foreman: false,
             dialog: None,
             printer_material: None,

@@ -622,7 +622,13 @@ pub async fn job_ended(
                 measured_grams.insert(t.index, g);
                 Some(g)
             }
-            None => t.grams_planned.map(|g| round2(g * frac)),
+            None => {
+                let share = match status.tool_progress.get(t.index as usize) {
+                    Some(p) if end != JobEnd::Complete => *p,
+                    _ => frac,
+                };
+                t.grams_planned.map(|g| round2(g * share))
+            }
         };
     }
     let duration_secs = chrono::DateTime::parse_from_rfc3339(&job.started_at)
@@ -698,6 +704,7 @@ pub async fn job_ended(
             measured_grams: None,
         }),
         measured: measured_grams,
+        tool_progress: status.tool_progress.clone(),
     };
     let closed_job = repo::job::get(pool, job.id).await?;
     crate::usage_engine::settle_job(pool, env, &closed_job, tools, &report).await?;

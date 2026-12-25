@@ -2299,6 +2299,7 @@ dependencies = [
  "chrono",
  "flate2",
  "futures-util",
+ "gcode-stats",
  "getrandom 0.4.3",
  "hex",
  "md5",
@@ -2551,6 +2552,11 @@ dependencies = [
 [[package]]
 name = "gcode-gpu"
 version = "0.1.0"
+
+[[package]]
+name = "gcode-stats"
+version = "0.1.0"
+source = "git+https://github.com/Hellsparks/Rust-Gcode-Stats?rev=a9b2234cf0920935f0747843267b08be7e58e76e#a9b2234cf0920935f0747843267b08be7e58e76e"
 
 [[package]]
 name = "gdk"

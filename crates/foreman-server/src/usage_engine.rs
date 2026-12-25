@@ -153,12 +153,14 @@ fn deductible(t: &JobTool) -> Option<(i64, f64)> {
 
 /// While a `foreman_progress` job prints: deduct live in steps of 1 g or 1 % of the
 /// tool's estimate, whichever is larger. The range while it prints is "nothing … all of
-/// the estimate", the best guess follows progress.
+/// the estimate", the best guess follows the tool's own share of its filament when the
+/// driver knows it (`tool_progress`), else the print's progress.
 pub async fn on_progress(
     pool: &SqlitePool,
     env: &dyn SchedEnv,
     printer_id: i64,
     progress: f64,
+    tool_progress: &[f64],
 ) -> Result<(), AppError> {
     let Some(job) = repo::job::running_for_printer(pool, printer_id).await? else {
         return Ok(());
@@ -167,11 +169,15 @@ pub async fn on_progress(
         return Ok(());
     }
     let s = load_settings(pool).await;
-    let p = progress.clamp(0.0, 1.0);
     for t in &job.tools {
         let Some((spool, est)) = deductible(t) else {
             continue;
         };
+        let p = tool_progress
+            .get(t.index as usize)
+            .copied()
+            .unwrap_or(progress)
+            .clamp(0.0, 1.0);
         let range = round_range(used_range(est, Basis::Printing { progress: p }, &s));
         let have = ledger::live_of(pool, job.id, t.index).await?;
         let from = have.as_ref().map(|r| r.range.best).unwrap_or(0.0);
@@ -194,6 +200,8 @@ pub struct EndReport {
     pub facts: Option<EndFacts>,
     /// Grams Foreman counted from the stream, per tool index.
     pub measured: HashMap<u32, f64>,
+    /// Share of its filament each tool had used, when the driver knows it.
+    pub tool_progress: Vec<f64>,
 }
 
 /// Close a job's deductions, exactly once: write each tool's closing row (the
@@ -245,6 +253,10 @@ pub async fn settle_job(
         };
         let mut f = base;
         f.measured_grams = report.measured.get(&t.index).copied();
+        if let Some(p) = report.tool_progress.get(t.index as usize) {
+            f.progress = Some(*p);
+            f.last_progress = Some(*p);
+        }
         let Some((fin, closing)) = closing_plan(est, &f, &s) else {
             continue;
         };
@@ -319,6 +331,7 @@ pub fn report_from_row(job: &Job) -> EndReport {
             measured_grams: None,
         }),
         measured,
+        tool_progress: Vec::new(),
     }
 }
 

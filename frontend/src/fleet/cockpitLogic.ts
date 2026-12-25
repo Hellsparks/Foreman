@@ -6,6 +6,7 @@
  */
 import type { AttentionItem, PrinterFeatures } from "../api/client";
 import type { Job } from "../api/jobs";
+import type { GcodeProgress } from "../api/types/GcodeProgress";
 import type { QueueBoard, QueueCard, QueueLane } from "../api/queue";
 import type { LoadedSlot } from "../api/spools";
 import { ATTENTION_PREFIX } from "../api/maintenance";
@@ -209,17 +210,25 @@ export function fmtDuration(secs: number): string {
   return h > 0 ? `${h} h ${m} m` : `${m} m`;
 }
 
-/** "42% · layer 120/300 · 1 h 5 m left" (parts the printer reports). */
+/** "42% · layer 120/300 · 1 h 5 m left · swap 10/66 · filament change in 12 m" (parts
+ *  the printer reports). */
 export function progressLine(s: {
   progress: number | null;
   layer: number | null;
   total_layers: number | null;
   remaining_time: number | null;
+  gcode?: Pick<GcodeProgress, "next_pause" | "toolchanges"> | null;
 } | null): string {
   if (!s) return "";
   const parts: string[] = [];
   if (s.progress != null) parts.push(`${Math.round(s.progress * 100)}%`);
   if (s.layer != null && s.total_layers) parts.push(`layer ${s.layer}/${s.total_layers}`);
   if (s.remaining_time != null && s.remaining_time > 0) parts.push(`${fmtDuration(s.remaining_time)} left`);
+  const { toolchanges, next_pause } = s.gcode ?? {};
+  if (toolchanges) parts.push(`swap ${toolchanges[0]}/${toolchanges[1]}`);
+  if (next_pause) {
+    const what = next_pause.filament_change ? "filament change" : "pause";
+    parts.push(next_pause.in_secs < 60 ? `${what} now` : `${what} in ${fmtDuration(next_pause.in_secs)}`);
+  }
   return parts.join(" · ");
 }
